@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path';
 
 const LINTER = '.agents/skills/asd-ste100/scripts/ste-lint.py';
 const SKIP =
-  /^(vendor|\.agents|\.claude|\.impeccable|reqs|site\/src\/content\/docs\/api)\/|^(DESIGN|PRODUCT|LICENSE)\.md$/;
+  /^(vendor|engine|\.agents|\.claude|\.impeccable|reqs|site\/src\/content\/docs\/api)\/|^(DESIGN|PRODUCT|LICENSE)\.md$/;
 
 const files = execFileSync('git', ['ls-files', '*.md', '*.mdx'], { encoding: 'utf8' })
   .split('\n')

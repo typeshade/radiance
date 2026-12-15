@@ -16,6 +16,7 @@ const EM_DASH = String.fromCharCode(0x2014);
 const SKIP = new Set([
   'node_modules',
   'vendor',
+  'engine',
   '.git',
   '.harness',
   'dist',

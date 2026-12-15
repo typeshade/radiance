@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test';
+import { order, runFrame, targetSize, tierOf, TargetPool, TIERS, type PassDecl } from './graph.ts';
+
+describe('pass graph', () => {
+  test('the order follows the declared reads and writes, not the declaration order', () => {
+    const passes: PassDecl<never>[] = [
+      { name: 'resolve', kind: 'render', reads: ['picture'], writes: ['canvas'] },
+      { name: 'main', kind: 'render', reads: ['shadowMap', 'visible'], writes: ['picture', 'depth'] },
+      { name: 'hzb', kind: 'compute', reads: ['depth'], writes: ['hzb'], optional: true },
+      { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], optional: true },
+      { name: 'cull', kind: 'compute', reads: ['hzb@prev'], writes: ['visible'] },
+    ];
+    expect(order(passes)).toEqual(['cull', 'shadow', 'main', 'resolve', 'hzb']);
+    expect(order(passes, new Set(['shadow', 'hzb']))).toEqual(['cull', 'main', 'resolve']);
+    expect(() => order(passes, new Set(['main']))).toThrow('cannot be left out');
+    // without @prev, cull reading the pyramid main's depth makes is a cycle
+    expect(() => order([...passes.slice(0, 4), { name: 'cull', kind: 'compute', reads: ['hzb'], writes: ['visible'] }])).toThrow('cycle');
+  });
+
+  test('transient targets are leased from first to last use and reused next frame; a new size drops the old ones', () => {
+    const made: string[] = [], dropped: string[] = [], log: string[] = [];
+    const pool = new TargetPool((d) => { const t = `${d.format}#${made.length}`; made.push(t); return t; }, (t) => dropped.push(t));
+    const passes: PassDecl<string[]>[] = [
+      { name: 'resolve', kind: 'render', reads: ['msaa'], writes: ['canvas'], record: (l, t) => l.push(`resolve ${t('msaa')}`) },
+      { name: 'main', kind: 'render', reads: [], writes: ['msaa', 'depth'], record: (l, t) => l.push(`main ${t('msaa')} ${t('depth')}`) },
+    ];
+    const at = (w: number) => ({ msaa: { size: [w, 10] as const, format: 'c', samples: 4 }, depth: { size: [w, 10] as const, format: 'd', samples: 4 } });
+    expect(runFrame(passes, log, at(10), pool)).toEqual(['main', 'resolve']);
+    expect(log).toEqual(['main c#0 d#1', 'resolve c#0']);
+    runFrame(passes, log, at(10), pool);
+    expect(made.length).toBe(2); expect(pool.idle).toBe(2);
+    runFrame(passes, log, at(20), pool);
+    expect(made.length).toBe(4); expect(dropped.sort()).toEqual(['c#0', 'd#1']);
+    expect(() => runFrame([{ name: 'x', kind: 'render', reads: [], writes: [], record: (_l, t) => t('msaa') }], log, at(20), pool)).toThrow('did not declare');
+  });
+});
+
+describe('tiers', () => {
+  test('desktop by default with MSAA; phone by form factor or software adapter; laptop by memory or a small adapter; URL override', () => {
+    const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0 Safari/537.36';
+    const d = tierOf({ userAgent: chrome, mobile: false, adapterMaxBuffer: 4 * 2 ** 30, deviceMemoryGB: 8 });
+    expect(d.name).toBe('desktop'); expect(d.samples).toBe(4);
+    // the default device limit (256 MiB) is not the adapter's: it does not make a desktop a phone
+    expect(tierOf({ userAgent: chrome, adapterMaxBuffer: 2 ** 31 }).name).toBe('desktop');
+    expect(tierOf({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/158.0 Mobile Safari/537.36', mobile: true }).name).toBe('phone');
+    expect(tierOf({ userAgent: chrome, fallback: true }).name).toBe('phone');
+    expect(tierOf({ userAgent: chrome, deviceMemoryGB: 4 }).name).toBe('laptop');
+    expect(tierOf({ userAgent: chrome, adapterMaxBuffer: 2 ** 28 }).name).toBe('laptop');
+    expect(tierOf({ userAgent: chrome, mobile: true, override: 'desktop' }).name).toBe('desktop');
+  });
+  test('target sizes', () => {
+    expect(targetSize([1920, 1080], 1, TIERS[0]!, 8192)).toEqual([1920, 1080]);
+    expect(targetSize([1000, 2000], 3, TIERS[2]!, 8192)).toEqual([800, 1600]);
+  });
+});

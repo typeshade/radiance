@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-scene/1",
+  "title": "engine scene document, format engine-scene/1",
+  "description": "The shape of a scene document. The types live in src/store/contract.ts (SceneDoc); the rules a schema cannot say (sums, index ranges, the store's own assets) are checkScene and checkAgainstStore there. tools/check_scene.ts runs all three.",
+  "type": "object",
+  "required": ["format", "name", "store", "terrain", "meshes", "instances", "sun", "sky", "views", "firstView"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "engine-scene/1" },
+    "name": { "type": "string", "minLength": 1 },
+    "store": { "type": "string" },
+    "terrain": {
+      "type": "object", "required": ["size", "height", "grounds"], "additionalProperties": false,
+      "properties": {
+        "size": { "type": "number", "exclusiveMinimum": 0 },
+        "height": {
+          "type": "object", "required": ["file", "n", "min", "max"], "additionalProperties": false,
+          "properties": { "file": { "$ref": "#/$defs/file" }, "n": { "type": "integer", "minimum": 2, "maximum": 8192 }, "min": { "type": "number" }, "max": { "type": "number" } }
+        },
+        "grounds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 4 },
+        "mix": {
+          "type": "object", "required": ["layers"], "additionalProperties": false,
+          "properties": {
+            "layers": { "type": "array", "minItems": 1, "maxItems": 4, "items": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "noise": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+                "slope": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                "map": { "type": "integer", "minimum": 0, "maximum": 3 }
+              } } },
+            "map": { "type": "object", "required": ["file", "n", "channels"], "additionalProperties": false,
+              "properties": { "file": { "$ref": "#/$defs/file" }, "n": { "type": "integer", "minimum": 2, "maximum": 8192 }, "channels": { "type": "integer", "minimum": 1, "maximum": 4 } } },
+            "moss": { "type": "object", "required": ["noise", "on"], "additionalProperties": false,
+              "properties": { "noise": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 }, "on": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": 4 } } }
+          }
+        }
+      }
+    },
+    "meshes": {
+      "type": "array", "minItems": 1, "maxItems": 1024,
+      "items": {
+        "type": "object", "required": ["id", "params"], "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+          "params": {
+            "type": "object", "additionalProperties": false,
+            "required": ["cls", "smin", "smax", "lean", "sink", "far", "shadow", "thin", "sway", "flutter", "through"],
+            "properties": {
+              "cls": { "type": "string" }, "smin": { "type": "number", "exclusiveMinimum": 0 }, "smax": { "type": "number" },
+              "lean": { "type": "number" }, "sink": { "type": "number" }, "far": { "type": "number" }, "shadow": { "type": "number" },
+              "thin": { "type": "number" }, "sway": { "type": "number" }, "flutter": { "type": "number" }, "through": { "type": "number" },
+              "cover": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "instances": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object", "required": ["kind", "tiles", "near", "files", "perMesh"], "additionalProperties": false,
+            "properties": {
+              "kind": { "const": "packed" }, "tiles": { "type": "integer", "minimum": 1 }, "near": { "type": "number", "minimum": 0 },
+              "files": { "type": "array", "items": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/plantFile" }] } },
+              "perMesh": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+            }
+          },
+          {
+            "type": "object", "required": ["kind", "items"], "additionalProperties": false,
+            "properties": {
+              "kind": { "const": "list" },
+              "items": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 6, "maxItems": 6 } }
+            }
+          },
+          {
+            "type": "object", "required": ["kind", "meshes", "count", "seed", "area"], "additionalProperties": false,
+            "properties": {
+              "kind": { "const": "scatter" }, "meshes": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 1 },
+              "count": { "type": "integer", "minimum": 0, "maximum": 1048576 }, "seed": { "type": "number" },
+              "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 }
+            }
+          }
+        ]
+      }
+    },
+    "sun": {
+      "type": "object", "required": ["dir", "color"], "additionalProperties": false,
+      "properties": { "dir": { "$ref": "#/$defs/vec3" }, "color": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } }
+    },
+    "sky": { "type": "object", "required": ["fog"], "additionalProperties": false, "properties": { "fog": { "type": "number", "minimum": 0 } } },
+    "views": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": {
+        "type": "object", "required": ["pos", "yaw", "pitch"],
+        "properties": { "pos": { "$ref": "#/$defs/vec3" }, "yaw": { "type": "number" }, "pitch": { "type": "number" } }
+      }
+    },
+    "firstView": { "type": "string" }
+  },
+  "$defs": {
+    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "file": {
+      "type": "object", "required": ["p", "n"],
+      "properties": { "p": { "type": "string" }, "n": { "type": "integer", "minimum": 0 }, "z": { "type": "integer", "minimum": 0 } }
+    },
+    "plantFile": {
+      "type": "object", "required": ["p", "n", "count"],
+      "properties": { "p": { "type": "string" }, "n": { "type": "integer", "minimum": 0 }, "z": { "type": "integer", "minimum": 0 }, "count": { "type": "integer", "minimum": 0 } }
+    }
+  }
+}
