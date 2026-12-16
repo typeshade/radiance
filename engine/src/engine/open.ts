@@ -87,6 +87,8 @@ export interface EngineStats {
   readonly textures: { readonly bc: boolean; readonly encoder: EncodeStats | null };
   readonly passes: readonly string[];
   readonly error: string | null;
+  /** B2.1: ms from open() to each step of the opening (gpu, files, device, raster, firstUnits, frame3) */
+  readonly marks: Readonly<Record<string, number>>;
 }
 export interface Engine {
   readonly name: string;
@@ -112,33 +114,84 @@ export interface Engine {
 const json = <T>(b: Uint8Array): T => JSON.parse(new TextDecoder().decode(b)) as T;
 
 export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<Engine> {
-  const t0 = performance.now();
-  const gpu: Gpu = await openGpu(canvas, { copySrc: !!o.readable });
+  const t0 = performance.now(), marks: Record<string, number> = {}, stamp = (k: string) => { marks[k] = Math.round(performance.now() - t0); };
+  const gpu: Gpu = await openGpu(canvas, { copySrc: !!o.readable }); stamp('gpu');
   let pageReq = 0, pageBytes = 0, error: string | null = null;
   const never = new AbortController().signal;
   const get = async (u: string): Promise<Uint8Array> => { const b = await browserFetch(u, { timeoutMs: 30000, reload: false, signal: never }); pageReq++; pageBytes += b.length; return b; };
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
-  const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href));
+  const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href)); stamp('files');
   const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean }; deviceMemory?: number };
   const tier = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' });
   // the store check with the device's tier: the contract's size limits of a mesh file and an image (B2.1 item 5)
   const storeBad = checkAgainstStore(doc, cat as unknown as Parameters<typeof checkAgainstStore>[1], TIER_NAMES.find((t) => t === tier.name)); if (storeBad.length) { closeGpu(gpu); throw new Error(storeBad.join('; ')); }
   const { scene, inline } = toInternal(doc);
-  // B2: with block compression an image holds at most 1 B a texel (BC1 0.5, BC3 and BC7 1), and its load holds the
-  // encode scratch for a while (ground.ts loadScratch): both go into the unit's figures
+  // B2: with block compression the images of a material hold at most 3 B a texel together, 1.5 B an image (B2.1:
+  // colour BC1 0.5 or BC3 1, the planes two BC5 2), and its load holds the encode scratch for a while (ground.ts
+  // loadScratch): both go into the unit's figures
   const bcOn = gpu.caps.bc && o.textures?.bc !== false;
-  const man = tables(cat, scene), units = sceneUnits(man, scene, storeUrl, sceneUrl, bcOn ? { texel: 1, scratch: (S, alpha) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S) => loadScratch(S, 'rgba8unorm') }), info = modelInfo(man, scene, { imp: false });
+  const man = tables(cat, scene), units = sceneUnits(man, scene, storeUrl, sceneUrl, bcOn ? { texel: 1.5, scratch: (S, alpha) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S) => loadScratch(S, 'rgba8unorm') }), info = modelInfo(man, scene, { imp: false });
+  // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
+  // picture's files come (and their images decode) meanwhile; a load waits for that setup (`setup`)
+  let setupDone: () => void = () => {}; const setup = new Promise<void>((ok) => { setupDone = ok; });
+  let ledgerNow = (): number => 0;
+  const gm = man.ground.map((g) => man.materials[g.mat]!);
+  const firstOfGround = new Map<number, number>(); gm.forEach((m, i) => firstOfGround.set(m.first.f, i));
+  const pairsOfFirst = new Map<number, string[]>(); for (const t of units.pairs) { const f = man.materials[t.mat]!.first.f; pairsOfFirst.set(f, [...(pairsOfFirst.get(f) ?? []), t.key]); }
+  type H = TexturePair | MeshRun | InstanceRun | null;
+  const records = [...man.files, scene.height.file, scene.mix?.map?.file ?? null, ...scene.plants.files.filter(Boolean)];
+  const recOf = new Map<string, { z?: number }>(); for (const r of records) if (r) recOf.set(r.p, r);
+  const fileIx = new Map<string, number>(); man.files.forEach((r, i) => fileIx.set('first:' + r.p, i));
+  // close(): every load, frame, read and bench in progress is held in `work`; close() waits for all of them before
+  // it closes the device, and each of them stops at its next step once `closed` is set (B2.1 item 1)
+  // B2.1 item 2: the images are decoded as soon as their files come (createImageBitmap works off the page's
+  // thread), not when their load gets its turn: the fetcher starts the decodes, the load takes them
+  const cutsOf = new Map<string, (readonly [number, number])[]>();
+  const whole = [[0, -1] as const];
+  for (const sp of units.specs) {
+    if (units.images.has(sp.id) || units.ground.has(sp.id)) for (const f of sp.files) cutsOf.set(f.url, whole);
+    const f = fileIx.get(sp.id); if (f === undefined) continue;
+    const ms = [...(firstOfGround.has(f) ? [gm[firstOfGround.get(f)!]!] : []), ...(pairsOfFirst.get(f) ?? []).map((key) => man.materials[units.pairs.find((t) => t.key === key)!.mat]!)];
+    if (ms.length) cutsOf.set(sp.files[0]!.url, ms.flatMap((m) => [m.first.c, m.first.n]));
+  }
+  const deflated = (url: string) => [...recOf.entries()].some(([k, r]) => !!r.z && url.endsWith('/' + k));
+  const decoded = new WeakMap<Uint8Array, Map<number, Promise<ImageBitmap>>>();
+  const fetchAhead: typeof browserFetch = async (url, fo) => {
+    const b = await browserFetch(url, fo), rs = cutsOf.get(url);
+    if (rs && !closed && !deflated(url)) {
+      const m = new Map<number, Promise<ImageBitmap>>();
+      for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1])); p.catch(() => undefined); m.set(r[0], p); }
+      decoded.set(b, m);
+    }
+    return b;
+  };
+  /** the decode of a file (or of a range of it) the fetcher started, or a decode now. A decode is taken once: a load
+   *  closes its bitmaps, and a file two units share comes to both (the second decodes again) */
+  const bitmap = (b: Uint8Array, r?: readonly [number, number]): Promise<ImageBitmap> => {
+    const m = decoded.get(b), k = r ? r[0] : 0, p = m?.get(k);
+    if (p) { m!.delete(k); return p; }
+    return bitmapOf(r ? b.subarray(r[0], r[0] + r[1]) : b);
+  };
+  let closed = false;
+  const work = new Set<Promise<unknown>>();
+  const held = <T>(p: Promise<T>): Promise<T> => { work.add(p); const end = () => { work.delete(p); }; p.then(end, end); return p; };
+  const alive = () => { if (closed) throw new Error('the engine is closed'); };
+  const ceilingMB = o.budget || tier.budget / 1e6;
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
+  rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep });
-  const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check });
+  const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check }); stamp('device');
+  ledgerNow = () => eg.ledger.total;
   let sun = { dir: doc.sun.dir as readonly number[], color: doc.sun.color as readonly number[] };
 
   // ---- the terrain's textures, the detail records, the shadow map, the shade cover
-  const gm = man.ground.map((g) => man.materials[g.mat]!), GS = gm[0]!.size;
+  const GS = gm[0]!.size;
   const groundPairs = new Map<number, TexturePair>();
   const shownGround = () => groundPairs.get(Math.min(...groundPairs.keys()))!;
   groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', prep, gm.some((m) => m.alpha)));
@@ -160,19 +213,18 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { format: gpu.format, samples: tier.samples, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView() } });
+  stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
   const matsOf = new Map<string, number[]>();
   for (const t of units.pairs) matsOf.set(t.key, man.materials.map((_m, i) => i).filter((i) => { const m = man.materials[i]!; return m.tex + '|' + (m.again ?? []).join(',') === t.key && m.first.size * FIRST === m.size; }));
   const pairSteps = new Map<string, Map<number, TexturePair>>();
   const showPair = (key: string) => {
     const steps = pairSteps.get(key); if (!steps || !steps.size) return;
-    const t = steps.get(Math.min(...steps.keys()))!, color = t.color.texture.createView(), nra = t.nra.texture.createView();
-    for (const mi of matsOf.get(key) ?? []) mesh.setTexture(mi, color, nra);
+    const t = steps.get(Math.min(...steps.keys()))!, [color, nra, ro] = t.views();
+    for (const mi of matsOf.get(key) ?? []) mesh.setTexture(mi, color, nra, ro);
   };
   const firstPair = new Map<string, TexturePair>();
   for (const t of units.pairs) { const m = man.materials[t.mat]!; const p = new TexturePair(eg, m.first.size, 1, FIRST, 'first:tex:' + t.key, prep, !!m.alpha); firstPair.set(t.key, p); pairSteps.set(t.key, new Map([[FIRST, p]])); }
-  const firstOfGround = new Map<number, number>(); gm.forEach((m, i) => firstOfGround.set(m.first.f, i));
-  const pairsOfFirst = new Map<number, string[]>(); for (const t of units.pairs) { const f = man.materials[t.mat]!.first.f; pairsOfFirst.set(f, [...(pairsOfFirst.get(f) ?? []), t.key]); }
   // the scene's height samples on the GPU (metres, r32float: the terrain grid and the placement kernel read them,
   // lib-common terrainHeight) and its weight map (the ground mix; 1 x 1 when the scene has none)
   let heights: Uint16Array | null = null, heightTex: Texture | null = null, mixTex: Texture | null = null;
@@ -183,16 +235,6 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const cellSets = man.models.map(() => new Set<number>()), farWords: Uint32Array[] = [];
 
   // ---- the one resource manager: every unit of the scene. A load is one run and returns its handle.
-  type H = TexturePair | MeshRun | InstanceRun | null;
-  const records = [...man.files, scene.height.file, scene.mix?.map?.file ?? null, ...scene.plants.files.filter(Boolean)];
-  const recOf = new Map<string, { z?: number }>(); for (const r of records) if (r) recOf.set(r.p, r);
-  const fileIx = new Map<string, number>(); man.files.forEach((r, i) => fileIx.set('first:' + r.p, i));
-  // close(): every load, frame, read and bench in progress is held in `work`; close() waits for all of them before
-  // it closes the device, and each of them stops at its next step once `closed` is set (B2.1 item 1)
-  let closed = false;
-  const work = new Set<Promise<unknown>>();
-  const held = <T>(p: Promise<T>): Promise<T> => { work.add(p); const end = () => { work.delete(p); }; p.then(end, end); return p; };
-  const alive = () => { if (closed) throw new Error('the engine is closed'); };
   const load = (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => held(loadUnit(u, rawBytes));
   const loadUnit = async (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => {
     alive();
@@ -221,11 +263,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     if (u.first) {
       const f = fileIx.get(u.id)!;
       if (man.pieces[f]!.length) mesh.putMeshFile(f, bytes[0]!, u.id);
-      const cut = (r: readonly [number, number]) => bytes[0]!.subarray(r[0], r[0] + r[1]);
-      const gi = firstOfGround.get(f);
-      if (gi !== undefined) { const m = gm[gi]!; await groundPairs.get(FIRST)!.put(prep, m, gi, [await bitmapOf(cut(m.first.c)), await bitmapOf(cut(m.first.n))], gainsAt(m, FIRST)); }
-      for (const key of pairsOfFirst.get(f) ?? []) { const m = man.materials[units.pairs.find((t) => t.key === key)!.mat]!; await firstPair.get(key)!.put(prep, m, 0, [await bitmapOf(cut(m.first.c)), await bitmapOf(cut(m.first.n))], gainsAt(m, FIRST)); showPair(key); }
-      await eg.check(); return null;
+      const two = (m: { first: { c: readonly [number, number]; n: readonly [number, number] } }) => Promise.all([bitmap(bytes[0]!, m.first.c), bitmap(bytes[0]!, m.first.n)]);
+      const gi = firstOfGround.get(f), puts: Promise<void>[] = [];
+      if (gi !== undefined) { const m = gm[gi]!; puts.push(two(m).then((b) => groundPairs.get(FIRST)!.put(prep, m, gi, b, gainsAt(m, FIRST)))); }
+      for (const key of pairsOfFirst.get(f) ?? []) { const m = man.materials[units.pairs.find((t) => t.key === key)!.mat]!; puts.push(two(m).then((b) => firstPair.get(key)!.put(prep, m, 0, b, gainsAt(m, FIRST))).then(() => showPair(key))); }
+      await Promise.all(puts); await eg.check(); return null;
     }
     const L = units.lod.get(u.id);
     if (L) { const r = mesh.putMeshFile(L.f, bytes[0]!, u.id); await eg.check(); return r; }
@@ -233,13 +275,13 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const I = units.images.get(u.id);
     if (I) {
       const m = man.materials[I.pair.mat]!, pair = new TexturePair(eg, m.size / I.div, 1, I.div, u.id, prep, !!m.alpha);
-      try { await pair.put(prep, m, 0, [await bitmapOf(bytes[0]!), await bitmapOf(bytes[1]!)], gainsAt(m, I.div)); await eg.check(); } catch (e) { pair.free(); throw e; }
+      try { await pair.put(prep, m, 0, await Promise.all([bitmap(bytes[0]!), bitmap(bytes[1]!)]), gainsAt(m, I.div)); await eg.check(); } catch (e) { pair.free(); throw e; }
       return pair;
     }
     if (units.ground.has(u.id)) {
       const div = units.ground.get(u.id)!.div, pair = new TexturePair(eg, GS / div, gm.length, div, u.id, prep, gm.some((m) => m.alpha));
       try {
-        for (let i = 0; i < gm.length; i++) await pair.put(prep, gm[i]!, i, [await bitmapOf(bytes[2 * i]!), await bitmapOf(bytes[2 * i + 1]!)], gainsAt(gm[i]!, div));
+        await Promise.all(gm.map(async (g, i) => pair.put(prep, g, i, await Promise.all([bitmap(bytes[2 * i]!), bitmap(bytes[2 * i + 1]!)]), gainsAt(g, div))));
         await eg.check();
       } catch (e) { pair.free(); throw e; }
       return pair;
@@ -261,12 +303,16 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     else if (h && 'range' in h) mesh.dropInstances(h);
     eg.freeOwner(u.id);
   };
-  const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: browserFetch, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 1, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, ledgerTotal: () => eg.ledger.total, load, landed, unload, bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
-  const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
+  setupDone();
+  const DEPTH = 'depth32float', S = tier.samples;
+  // the terrain's and the sky's pipelines are compiled while the first units come
+  const pTerrainP = eg.programs.terrain.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } });
+  const pSkyP = eg.programs.sky.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } });
+  pTerrainP.catch(() => undefined); pSkyP.catch(() => undefined);
   await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (!rm.firstLeft()) ok(); else setTimeout(wait, 20); }; wait(); });
   // the instances the document writes out or gives by a rule: resident from the start (placed on the height samples, here now)
   if (inline.length) { const runs: [number, number][] = []; for (let i = 0; i < inline.length; i += 2) { const m = inline[i + 1]! & 1023, last = runs[runs.length - 1]; if (last && last[0] === m) last[1]++; else runs.push([m, 1]); } mesh.putInstances(inline, runs, 'scene:inline', 'the scene document'); farWords.push(inline); addCells(cellSets, inline); }
+  stamp('firstUnits');
   const firstNet = { requests: rm.stats().requests + pageReq, bytes: rm.stats().wireBytes + pageBytes };
   rm.firstPictureDone();
   const allFar = new Uint32Array(farWords.reduce((s, w) => s + w.length, 0)); { let k = 0; for (const w of farWords) { allFar.set(w, k); k += w.length; } }
@@ -276,9 +322,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const ctx: NeedContext = { man, scene, units, info, cells: cellSets.map((s) => [...s]), ground: groundCells(HM, scene, OG), tileBox: tileBoxes(man, scene, info, HM, units.near) };
 
   // ---- terrain and sky
-  const DEPTH = 'depth32float', S = tier.samples;
-  const pTerrain = await eg.programs.terrain.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } });
-  const pSky = await eg.programs.sky.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } });
+  const pTerrain = await pTerrainP, pSky = await pSkyP;
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
@@ -308,7 +352,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       const ground = shownGround();
       c.frame.pass({ color: [{ target: S > 1 ? t('msaa') : canvasView(gpu), clear: [0, 0, 0, 1], store: 'store' }], depth: { target: t('depth'), clear: 1, store: 'discard' } }, (p) => {
         mesh.drawMain(p.raw, 'opaque');
-        p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT }, { count: gidx.length, indices: gridBuf });
+        p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT }, { count: gidx.length, indices: gridBuf });
         mesh.drawMain(p.raw, 'cutout');
         p.draw(pSky, { frame: c.values }, { count: 3 });
       });
@@ -374,7 +418,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     }
     await render(undefined, frameNo % 15 === 0); frameMs.push(performance.now() - t); frameNo++;
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
-    if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; }
+    if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
     const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; streamFrame = frameNo; }
     const was = settled; settled = settle.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, changeFrame });
     if (settled && !was) settledAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
@@ -426,7 +470,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
-        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null } };
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null } };
     },
     read() { alive(); return held(readOnce()); },
     bench(n) { alive(); return held(benchRun(n)); },

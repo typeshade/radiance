@@ -60,6 +60,11 @@ export interface ManagerOptions<H = unknown> {
   /** loads that may work at once (B2; default no limit). The engine passes 1: the ledger then passes the ceiling
    *  by at most one upload (the real bytes of the load that works above its reservation). */
   readonly uploads?: number;
+  /** B2.1: with `uploads` > 1, more than one load works only while the worst case of the loads that work (each
+   *  reservation scaled by the largest real/expected ratio seen for its kind) stays within the largest streamed
+   *  unit's need, so the bound stays one upload; a kind not seen land yet works alone. The first picture's units
+   *  take no slot. Default false: `uploads` is a plain count. */
+  readonly uploadBytes?: boolean;
   /** The GPU memory ceiling. `high`: the bytes the device may hold for everything the ledger counts;
    *  the streamed units get `high` minus the ledger's other bytes (`ledgerTotal`, re-read each pump).
    *  Above it a unit is admitted only by evicting units of lower need; units no view wants are evicted

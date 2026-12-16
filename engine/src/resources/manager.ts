@@ -284,6 +284,7 @@ export class ResourceManager<H = unknown> {
     this.#index.set(spec.id, ix); this.#u.push(u);
     for (const f of spec.files) { const h = this.#holders.get(f.url); if (h === undefined) this.#holders.set(f.url, u); else if (Array.isArray(h)) h.push(u); else this.#holders.set(f.url, [h, u]); }
     if (spec.first) { this.#firstLeft++; this.#refresh(u); }
+    else this.#maxNeed = Math.max(this.#maxNeed, spec.gpuBytes + (spec.transient ?? 0));
     return ix;
   }
   #holdersOf(url: string): readonly Unit[] { const h = this.#holders.get(url); return h === undefined ? NO_CHILDREN : Array.isArray(h) ? h : [h]; }
@@ -516,12 +517,39 @@ export class ResourceManager<H = unknown> {
 
   get #uploadLimit(): number { return this.#o.uploads ?? Infinity; }
   #uploading = 0;
-  readonly #uploadWait: ((release: () => void) => void)[] = [];
-  /** a slot for one load to work; the returned function gives it back (to the next waiting load, if any) */
-  #uploadSlot(): Promise<() => void> {
-    const release = (): void => { const next = this.#uploadWait.shift(); if (next) next(release); else this.#uploading--; };
-    if (this.#uploading < this.#uploadLimit) { this.#uploading++; return Promise.resolve(release); }
-    return new Promise((ok) => this.#uploadWait.push(ok));
+  readonly #uploadWait: { readonly u: Unit; readonly ok: (release: () => void) => void }[] = [];
+  /** B2.1 (`uploadBytes`): the loads that work now and what each may put over its reservation, the largest
+   *  real/expected ratio seen for each unit kind, and the largest need of a streamed unit (the bound's one upload) */
+  readonly #working = new Map<Unit, number>();
+  #workingBytes = 0;
+  readonly #ratio = new Map<string, number>();
+  #maxNeed = 0;
+  /** what a working load may hold at most: its reservation scaled by the largest real/expected ratio of its kind */
+  #worst(u: Unit): number { return u.spec.gpuBytes * (this.#ratio.get(u.spec.kind) ?? 1) + (u.spec.transient ?? 0); }
+  /** may u work now? One load always may. With `uploadBytes`, more may while the worst case of all the loads that
+   *  work stays within the largest streamed unit's need (so a shed that dooms them all, or real bytes above the
+   *  reservations, passes the ceiling by at most one upload, as with one load), and only for a kind whose ratio of
+   *  real to expected bytes has been seen (a kind not seen yet works alone). */
+  #mayWork(u: Unit): boolean {
+    if (this.#uploading === 0) return true;
+    if (this.#uploading >= this.#uploadLimit) return false;
+    if (!this.#o.uploadBytes || !this.#ratio.has(u.spec.kind)) return false;
+    for (const w of this.#working.keys()) if (!this.#ratio.has(w.spec.kind)) return false;
+    return this.#workingBytes + this.#worst(u) <= this.#maxNeed;
+  }
+  #enter(u: Unit): () => void {
+    this.#uploading++; const b = this.#worst(u); this.#working.set(u, b); this.#workingBytes += b;
+    let done = false;
+    return (): void => {
+      if (done) return; done = true;
+      this.#uploading--; this.#working.delete(u); this.#workingBytes -= b;
+      while (this.#uploadWait.length && this.#mayWork(this.#uploadWait[0]!.u)) { const w = this.#uploadWait.shift()!; w.ok(this.#enter(w.u)); }
+    };
+  }
+  /** a slot for one load to work; the returned function gives it back (to the next waiting loads that may work) */
+  #uploadSlot(u: Unit): Promise<() => void> {
+    if (this.#uploadWait.length === 0 && this.#mayWork(u)) return Promise.resolve(this.#enter(u));
+    return new Promise((ok) => this.#uploadWait.push({ u, ok }));
   }
 
   /** the end (the engine's close): no more pumps, the timer is cancelled, every fetch is aborted; a load that is
@@ -756,7 +784,9 @@ export class ResourceManager<H = unknown> {
       if (u.run !== run) return;                    // cancelled while its files came: nothing was made
       // B2: at most `uploads` loads work at once (the engine: 1), so the ledger passes the ceiling by at most
       // one upload (its real bytes above its reservation, or a doomed run's bytes until it ends)
-      const slot = this.#uploadLimit === Infinity ? null : await this.#uploadSlot();
+      // B2.1: a unit of the first picture holds no streamed bytes (it is part of the fixed bytes the smallest budget
+      // counts): with `uploadBytes` it does not wait for a slot
+      const slot = this.#uploadLimit === Infinity || (this.#o.uploadBytes && u.spec.first) ? null : await this.#uploadSlot(u);
       try {
         if (u.run !== run || this.#stale) return;   // cancelled (or the manager closed) while it waited for the slot
         u.phase = 2;
@@ -807,6 +837,7 @@ export class ResourceManager<H = unknown> {
     u.handle = h;
     const real = this.#o.bytesOf?.(u.spec) ?? u.spec.gpuBytes;
     if (!u.spec.first) { this.#used += real - u.bytes; this.#usedReal += real; } else { this.#gpuFirst += real; this.#firstLeft--; }
+    if (!u.spec.first && u.spec.gpuBytes > 0) { const r = real / u.spec.gpuBytes, k = u.spec.kind; this.#ratio.set(k, Math.max(this.#ratio.get(k) ?? 1, r)); this.#maxNeed = Math.max(this.#maxNeed, real + (u.spec.transient ?? 0)); }
     u.bytes = real; u.est = real; this.#gpu += real; u.state = 'resident'; u.tries = 0; this.#dirty = true;
     this.#vplace(u);
     for (const f of u.spec.files) { this.#failures.delete(f.url); this.#inflight.get(f.url)?.waiting.delete(u); if (this.#held.has(f.url)) this.#recheckHeld(f.url); }
