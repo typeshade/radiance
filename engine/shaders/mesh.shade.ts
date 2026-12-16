@@ -248,6 +248,17 @@ function cutout(a: f32, aw: f32, f: VOut, tl: vec2, foot: f32): f32 {
   return mix(alpha, min(far, 1.), smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
 }
 
+// The one-sample path (frame.ground.z > 0.5: the tier draws with one sample, and WebGPU refuses alpha to coverage there).
+// A fragment is there or it is not, so the opacity becomes a test: true when a fragment of opacity a is dropped. Where a
+// is the sharp edge of the cut-out (sharp 1) the test is at 0.5: the edge falls where the texture crosses the cut-off,
+// with no fringe (alpha to coverage would draw that pixel half covered). Where a is a share (sharp 0: the far card's mean
+// opacity, the fade of a card) the threshold is the card's own random number r (0..1), as in the shadow pass (fsShadow):
+// a card is there as a whole or not, and the share of the cards that are there is a. A threshold per pixel (an ordered
+// noise) gives the same share, but with one sample and no blend over frames it shows as speckle (B2.1 item 8).
+function dropOneSample(a: f32, sharp: f32, r: f32): bool {
+  return a < mix(r, 0.5, sharp);
+}
+
 // The normal of the surface with the normal map on it, in the frame the screen derivatives of the place and of the uv give
 // (GL convention: +y is up in the image, v grows downward).
 function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2): vec3 {
@@ -317,7 +328,10 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
   let alpha = 1.;
   if (part.mat.x > 0.) {
     alpha = cutout(c0.a, aw, f, tl, foot) * f.card.w;
-    if (alpha < 0.004) {
+    // how much of alpha is the sharp edge of the cut-out (cutout's near part, one pixel wide); the rest is a share (the
+    // far card's mean opacity, the fade of a card)
+    const sharp = select(0., 1., f.card.w > 0.999) * (1. - smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
+    if (alpha < 0.004 || (frame.ground.z > 0.5 && dropOneSample(alpha, sharp, f.tile.w))) {
       discard;
     }
   } else if (f.card.w <= hash21(floor(f.clip.xy))) {
