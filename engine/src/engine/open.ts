@@ -281,7 +281,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     if (units.ground.has(u.id)) {
       const div = units.ground.get(u.id)!.div, pair = new TexturePair(eg, GS / div, gm.length, div, u.id, prep, gm.some((m) => m.alpha));
       try {
-        await Promise.all(gm.map(async (g, i) => pair.put(prep, g, i, await Promise.all([bitmap(bytes[2 * i]!), bitmap(bytes[2 * i + 1]!)]), gainsAt(g, div))));
+        // B3 item 0a: one layer at a time, so the load holds one layer's encode scratch (the unit's `transient`)
+        for (let i = 0; i < gm.length; i++) { const g = gm[i]!; await pair.put(prep, g, i, await Promise.all([bitmap(bytes[2 * i]!), bitmap(bytes[2 * i + 1]!)]), gainsAt(g, div)); alive(); }
         await eg.check();
       } catch (e) { pair.free(); throw e; }
       return pair;

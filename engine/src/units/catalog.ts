@@ -84,11 +84,13 @@ export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl
       specs.push({ id, kind: 'images', files: [sf(st.c), sf(st.n)], gpuBytes: 2 * texBytes(m.size / div), ...(o.scratch ? { transient: o.scratch(m.size / div, t.cards) } : {}), group: 'tex:' + t.key, div });
     }
   }
-  // the ground's four pairs in one piece, at the steps all four have
+  // the ground's four pairs in one piece, at the steps all four have. B3 item 0a: its load encodes the layers one at a
+  // time, so it holds one layer's encode scratch (`transient`, reserved with the unit; before B3 it declared none
+  // and held two)
   const gm = man.ground.map((g) => man.materials[g.mat]!), ground = new Map<string, { div: number }>();
   for (const div of gm.map(divsOf).reduce((a, d) => a.filter((v) => d.includes(v)))) {
     const id = 'ground:' + div; ground.set(id, { div });
-    specs.push({ id, kind: 'terrain', files: gm.flatMap((m) => { const st = stepOf(m, div); return [sf(st.c), sf(st.n)]; }), gpuBytes: 2 * texBytes(gm[0]!.size / div, 4), group: 'ground', div });
+    specs.push({ id, kind: 'terrain', files: gm.flatMap((m) => { const st = stepOf(m, div); return [sf(st.c), sf(st.n)]; }), gpuBytes: 2 * texBytes(gm[0]!.size / div, 4), ...(o.scratch ? { transient: o.scratch(gm[0]!.size / div, gm.some((m) => !!m.alpha)) } : {}), group: 'ground', div });
   }
   // detail records, one unit per file
   const detail = new Map<string, { f: number; users: number[] }>(), byFile = new Map<number, number[]>();

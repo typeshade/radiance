@@ -44,6 +44,9 @@ const LEGS = mode === 'fly' ? [{ seconds: 2 }, { seconds: 16, speed: 12 }, { sec
       const C = Number(MB) * 1e6, upload = await p.evaluate(() => window.__app.engine.stats().manager.loadMs), U = await p.evaluate(() => window.__app.engine.stats().budget.upload);
       const over = samples.filter((s) => s.total > C);
       out.final = st;
+      // B3 item 0a: the ledger's own peak (raised at every allocation, so nothing between two samples escapes it) against
+      // the bound: ceiling + one upload (the largest streamed unit and its transient scratch)
+      out.ledgerPeak = { peak: st.gpu.peak, bound: C + U, over: st.gpu.peak > C + U, excess: st.gpu.peak - (C + U) };
       await p.screenshot({ path: path.join(outDir, `${name}.png`) });
       out.budget = { MB: Number(MB), samples: samples.length, over: over.length, worst: Math.max(...samples.map((s) => s.total)) / C, worstTotal: Math.max(...samples.map((s) => s.total)), worstExcess: Math.max(...samples.map((s) => s.total - C)), minTotal: Math.min(...samples.map((s) => s.total)), upload: U, violations: samples.filter((s) => s.total > C + U).length, poolFull: samples[samples.length - 1].poolFull, last: samples[samples.length - 1], loadMs: upload, requests: reqs.length - n0, bytes: reqs.slice(n0).reduce((a, u) => a + Number(u.split(' ').pop()), 0) };
       out.samples = samples.map((s) => [Math.round(s.t), s.total, s.high, s.ext, s.streamed, s.budget, s.draining, s.ev, s.poolFull]);

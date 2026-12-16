@@ -19,8 +19,25 @@ import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gp
 import { RasterProgram, StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
 import type { Tables, Lod, Cards } from '../store/catalog.ts';
 import type { Scene } from '../store/types.ts';
+import { LIMITS } from '../store/contract.ts';
 import type { ModelInfo } from '../scene/models.ts';
 import { MeshoptDecoder } from '../../lib/meshopt_decoder.mjs';
+
+/** B3 item 0b: the faults of a fetched mesh file against the limits, read from the file itself at load (the store
+ *  check reads only the catalog's declared counts): its byte length against the catalog's record, each piece's
+ *  range inside it, and the GPU bytes its LODs decode to against LIMITS.meshFileBytes. null: none. */
+export function meshFileFaults(man: Pick<Tables, 'files' | 'pieces'>, f: number, data: Uint8Array): string | null {
+  const rec = man.files[f]!, want = rec.z ?? rec.n, fmt = (v: number) => v.toLocaleString('en-US');
+  if (data.length !== want) return `${rec.p}: the file holds ${fmt(data.length)} B, the catalog names ${fmt(want)} B`;
+  let gpu = 0;
+  for (const pc of man.pieces[f]!) {
+    const ranges = 'lod' in pc ? [pc.lod.v, pc.lod.i] : 'pal' in pc ? [pc.pal.pal.o] : [pc.tier.o];
+    for (const r of ranges) if (r[0] < 0 || r[1] < 0 || r[0] + r[1] > data.length) return `${rec.p}: a piece's range ${r[0]}+${r[1]} passes the file's ${fmt(data.length)} B`;
+    if ('lod' in pc) gpu += pc.lod.nv * 12 + pc.lod.ni * 4;
+  }
+  if (gpu > LIMITS.meshFileBytes) return `${rec.p}: the file decodes to ${fmt(gpu)} GPU bytes (vertices 12 B, indices 4 B); a mesh LOD file holds at most ${fmt(LIMITS.meshFileBytes)} B`;
+  return null;
+}
 
 const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
 export const NW = 5;   // words a model has in the kernel's list of what the view needs (cull.shade.ts, needs)
@@ -264,6 +281,7 @@ export class MeshRaster {
 
   /** decode the pieces of a store file (meshes, card rectangles, card records) into pool ranges and the cards buffer; the run's handle */
   putMeshFile(f: number, data: Uint8Array, owner: string): MeshRun {
+    const bad = meshFileFaults(this.man, f, data); if (bad) throw new Error(bad);
     const q = this.eg.raster.queue, run: MeshRun = { f, ranges: [], lods: [] }, cut = (o: readonly [number, number]) => data.subarray(o[0], o[0] + o[1]);
     try {
       for (const pc of this.man.pieces[f]!) {
@@ -271,8 +289,10 @@ export class MeshRaster {
           const l = pc.lod, v = this.vpool.alloc(l.nv * 12, owner); run.ranges.push(v);
           const ix = this.ipool.alloc(l.ni * 4, owner); run.ranges.push(ix);
           const vb = new Uint8Array(l.nv * 12), ib = new Uint8Array(l.ni * 4);
-          if (l.nv) MeshoptDecoder.decodeVertexBuffer(vb, l.nv, 12, cut(l.v));
-          if (l.ni) MeshoptDecoder.decodeIndexBuffer(ib, l.ni, 4, cut(l.i));
+          try {
+            if (l.nv) MeshoptDecoder.decodeVertexBuffer(vb, l.nv, 12, cut(l.v));
+            if (l.ni) MeshoptDecoder.decodeIndexBuffer(ib, l.ni, 4, cut(l.i));
+          } catch (e) { throw new Error(`${this.man.files[f]!.p}: a LOD's streams (${l.v[1]} B vertices, ${l.i[1]} B indices) do not decode to the ${l.nv} vertices and ${l.ni} indices the catalog names: ${(e as Error).message}`); }
           q.writeBuffer(v.buffer, v.at, vb); q.writeBuffer(ix.buffer, ix.at, ib);
           this.#lodAt.set(l, [ix.at / 4, v.at / 12, v.buffer, ix.buffer]); run.lods.push(l);
         } else if ('pal' in pc) {
