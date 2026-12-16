@@ -13,12 +13,12 @@
 //   both, BC3 keeps the alpha as its own 8-value channel.
 // - nra (normal x, normal y, roughness, occlusion: four channels the shaders read, mesh.shade.ts n0.xy/z/w): BC7
 //   mode 6 (1 B a texel, 1/4). BC5 + BC4 would need a third texture and new bindings in every shader that reads nra.
-// The scratch pair is freed as soon as its blocks are copied; one encode at a time (`Encoder.lock`), so the ledger
-// holds at most one scratch pair over the compressed pairs. Without the feature (or `bc` off): rgba8 as before.
+// The scratch pair is freed as soon as its blocks are copied; at most two encodes at a time (`Encoder.lock`), so the
+// ledger holds at most two scratch pairs over the compressed pairs. Without the feature (or `bc` off): rgba8 as before.
 // ASTC and ETC2 encoders are not written: an adapter without BC gets rgba8.
 import type { EngineGpu, Layered } from '../gpu/device.ts';
 import { layerView } from '../gpu/ext.ts';
-import { levelLayout } from '../gpu/ledger.ts';
+import { levelLayout, textureBytes } from '../gpu/ledger.ts';
 import { RasterProgram, type RasterPack } from '../gpu/raster.ts';
 import type { Material } from '../store/catalog.ts';
 
@@ -34,15 +34,31 @@ export interface EncodeStats { images: number; encodeMs: number[]; putMs: number
 /** the compute encoder of the block formats, and its numbers */
 export class Encoder {
   readonly prog: RasterProgram;
-  readonly pipe: Record<'bc1' | 'bc3' | 'bc7' | 'texels', GPUComputePipeline>;
+  pipe!: Record<'bc1' | 'bc3' | 'bc7' | 'texels', GPUComputePipeline>;
   readonly stats: EncodeStats = { images: 0, encodeMs: [], putMs: [], scratchPeak: 0, checks: [] };
-  #chain: Promise<unknown> = Promise.resolve();
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly measure: boolean) {
+  readonly #ready: Promise<void>;
+  #free: number;
+  readonly #waiting: (() => void)[] = [];
+  #scratch = 0;
+  /** slots: encodes at a time (each holds its scratch pair: the ledger holds at most `slots` scratch pairs) */
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly measure: boolean, readonly slots = 2) {
     this.prog = new RasterProgram(eg.raster, pack, 'bcenc');
-    this.pipe = { bc1: this.prog.compute('bc1'), bc3: this.prog.compute('bc3'), bc7: this.prog.compute('bc7'), texels: this.prog.compute('texels') };
+    this.#free = slots;
+    // the pipelines are compiled off the page's thread while the first files come; the first encode waits for them
+    const names = ['bc1', 'bc3', 'bc7', 'texels'] as const;
+    this.#ready = Promise.all(names.map((n) => eg.raster.computeAsync({ layout: 'auto', compute: { module: this.prog.module, entryPoint: n } }))).then((p) => {
+      this.pipe = { bc1: p[0]!, bc3: p[1]!, bc7: p[2]!, texels: p[3]! };
+    });
+    this.#ready.catch(() => undefined);
   }
-  /** one encode at a time: the scratch images of two loads are never held together */
-  lock<T>(work: () => Promise<T>): Promise<T> { const r = this.#chain.then(work, work); this.#chain = r.catch(() => undefined); return r; }
+  /** at most `slots` encodes at a time (a load waits for a slot), after the pipelines are made */
+  async lock<T>(work: () => Promise<T>): Promise<T> {
+    await this.#ready;
+    if (this.#free > 0) this.#free--; else await new Promise<void>((ok) => this.#waiting.push(ok));
+    try { return await work(); } finally { const next = this.#waiting.shift(); if (next) next(); else this.#free++; }
+  }
+  /** the scratch bytes the encodes in flight hold (their sum's peak is `stats.scratchPeak`) */
+  hold(bytes: number): void { this.#scratch += bytes; this.stats.scratchPeak = Math.max(this.stats.scratchPeak, this.#scratch); }
 }
 
 export async function prepPipelines(eg: EngineGpu<'texprep'>, bc?: { readonly pack: RasterPack; readonly on: boolean; readonly measure?: boolean }) {
@@ -60,6 +76,19 @@ type Draw = Prep['unpack'];
 /** the formats of a pair: rgba8, or the block formats when the encoder is on */
 export const pairFormats = (enc: boolean, alpha: boolean, size: number): { color: GPUTextureFormat; nra: GPUTextureFormat } =>
   enc && size >= 4 && size % 4 === 0 ? { color: alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm', nra: 'bc7-rgba-unorm' } : { color: 'rgba8unorm', nra: 'rgba8unorm' };
+
+/** the GPU bytes a load of one layer holds for a while over its pair (under the pair's owner, category `work`, freed
+ *  when the layer is done): the packed normal image (2S x 1.5S rgba8); with a block format also the rgba8 scratch pair
+ *  with its mips, the blocks of every level (rows padded to 256 bytes) and the encoder's parameters. Not counted: the
+ *  error check's buffers (a test switch). */
+export function loadScratch(size: number, color: string): number {
+  const packed = size * size * 12;
+  if (color === 'rgba8unorm') return packed;
+  const levels = Math.log2(size) + 1;
+  let blocks = 0;
+  for (const f of [color, 'bc7-rgba-unorm']) for (let l = 0; l < levels; l++) { const lay = levelLayout(f, size, size, l); blocks += Math.ceil(lay.bytesPerRow / 256) * 256 * lay.rows; }
+  return packed + 2 * textureBytes(size, size, 1, 'rgba8unorm', levels) + blocks + 2 * levels * 256;
+}
 
 export class TexturePair {
   readonly color: Layered;
@@ -84,26 +113,28 @@ export class TexturePair {
     if (!this.compressed || !prep.enc) return this.#build(prep, layer, cb, nb, gains, this.color, this.nra, layer);
     const enc = prep.enc;
     return enc.lock(async () => {
-      const t0 = performance.now(), eg = this.eg, levels = this.color.texture.mipLevelCount, own = this.owner + ':prep';
+      const t0 = performance.now(), eg = this.eg, levels = this.color.texture.mipLevelCount, own = this.owner;
       const sc = eg.layered({ size: [S, S, 1], format: 'rgba8unorm', mipLevelCount: levels }, 'work', own, 'scratch colour');
       const sn = eg.layered({ size: [S, S, 1], format: 'rgba8unorm', mipLevelCount: levels }, 'work', own, 'scratch nra');
       const held: object[] = [sc, sn];
+      let scratch = 0;
       try {
         // texprep and the encoder in one submission: one wait on the GPU an image
         const record = this.#encode(enc, sc, sn, layer, levels, held);
-        enc.stats.scratchPeak = Math.max(enc.stats.scratchPeak, eg.ledger.byOwner(own));
+        // the scratch pair, the blocks and the packed normal image #build makes (2S x 1.5S rgba8)
+        scratch = loadScratch(S, this.color.format); enc.hold(scratch);
         const t1 = performance.now();
         await this.#build(prep, layer, cb, nb, gains, sc, sn, 0, record);
         enc.stats.encodeMs.push(performance.now() - t1);
         if (enc.measure) await this.#check(enc, m, sc, sn, layer, held);
         enc.stats.images++; enc.stats.putMs.push(performance.now() - t0);
-      } finally { for (const h of held) eg.free(h); }
+      } finally { for (const h of held) eg.free(h); enc.hold(-scratch); }
     });
   }
 
   /** texprep: colour into `color` layer `at`, the planes unpacked into `nra`, and both mip chains */
   async #build(prep: Prep, _layer: number, cb: ImageBitmap, nb: ImageBitmap, gains: readonly number[] | undefined, color: Layered, nra: Layered, at: number, after?: (e: GPUCommandEncoder) => void): Promise<void> {
-    const S = this.size, eg = this.eg, tmp = eg.layered({ size: [2 * S, S * 1.5, 1], format: 'rgba8unorm', mipLevelCount: 1 }, 'work', this.owner + ':prep', 'packed normal');
+    const S = this.size, eg = this.eg, tmp = eg.layered({ size: [2 * S, S * 1.5, 1], format: 'rgba8unorm', mipLevelCount: 1 }, 'work', this.owner, 'packed normal');
     try {
       color.putBitmap(cb, at); tmp.putBitmap(nb, 0); cb.close(); nb.close();
       const f = eg.frame();
@@ -122,7 +153,7 @@ export class TexturePair {
   /** the buffers of the blocks of every level of the scratch pair, and the recording of the encode and the copies into
    *  layer `layer` of the pair (into the encoder that made the scratch pair's levels, after them) */
   #encode(enc: Encoder, sc: Layered, sn: Layered, layer: number, levels: number, held: object[]): (e: GPUCommandEncoder) => void {
-    const eg = this.eg, ops = eg.raster, S = this.size, own = this.owner + ':prep';
+    const eg = this.eg, ops = eg.raster, S = this.size, own = this.owner;
     type Job = { src: Layered; dst: Layered; level: number; pipe: GPUComputePipeline; at: number; stride: number; bx: number; by: number };
     const jobs: Job[] = []; let total = 0;
     for (const [src, dst] of [[sc, this.color], [sn, this.nra]] as const) {
@@ -155,7 +186,7 @@ export class TexturePair {
 
   /** measurement: level 0 of both images as the sampler reads them, compressed and rgba8; PSNR per channel */
   async #check(enc: Encoder, m: Material, sc: Layered, sn: Layered, layer: number, held: object[]): Promise<void> {
-    const eg = this.eg, ops = eg.raster, S = this.size, n = S * S, own = this.owner + ':prep';
+    const eg = this.eg, ops = eg.raster, S = this.size, n = S * S, own = this.owner;
     const out = eg.buffer(n * 16, BU.STORAGE | BU.COPY_SRC, 'work', own, 'check'); held.push(out);
     const back = eg.buffer(n * 16, BU.COPY_DST | BU.MAP_READ, 'readback', own, 'check back'); held.push(back);
     const params = eg.buffer(4 * 256, BU.UNIFORM | BU.COPY_DST, 'work', own, 'check params'); held.push(params);
