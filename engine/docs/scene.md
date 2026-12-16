@@ -144,8 +144,8 @@ What the engine does with it:
 - A page is usable when it and all its dependencies are resident. The GPU cut (`shaders/clusters.shade.ts`) draws a
   cluster when its parent's error projects over `tau` pixels and its own error does not, or when its children's page
   is not usable. A missing page falls back to its resident ancestor.
-- The cut writes, for each page, the largest projected error that wants it. The CPU reads this back every 8 frames.
-  A wanted page whose dependencies are not usable passes its score to them. A page keeps its score for 3 s after the
+- The cut writes, for each page, the largest projected error that wants it. The CPU reads this back every 2 frames.
+  A wanted page whose dependencies are not usable passes its score to them. A page keeps its score for 10 s after the
   cut last asked for it.
 - Stage B3's mesh path draws no voxel cluster. A triangle cluster whose parent group became voxels is a root in this
   path.

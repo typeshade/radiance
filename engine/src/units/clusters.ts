@@ -24,7 +24,7 @@ const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, IN
 const REC = 16, HEAD = 4;
 /** the part mark of a voxel cluster (no draw takes it) and the bits of the root's parent error (3.4e38) */
 /** how long a page keeps its score after the camera's cut last asked for it (ms) */
-const HOLD_MS = 3000;
+const HOLD_MS = 10000;
 const VOXEL = 255, ROOT_ERR_BITS = new Uint32Array(new Float32Array([3.4e38]).buffer)[0]!;
 
 export type GeoAsset = GeoAssetRec;
@@ -235,7 +235,7 @@ export class ClusterRaster {
       cp.setPipeline(P.scatter); cp.setBindGroup(0, bg['scatter']!); cp.dispatchWorkgroupsIndirect(st.disp, 12);
     }
     cp.end();
-    if (wk >= 0 && this.stats.frames % 8 === 0) {
+    if (wk >= 0 && this.stats.frames % 2 === 0) {
       const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
       for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
       const m0 = this.models[0]; if (m0) enc.copyBufferToBuffer(this.mesh.cullOut.sets[0]!.counts, this.mesh.modelFirst[m0.mi]! * 4, this.#wantBack[wk]!, G4 + 48, 4);
@@ -267,7 +267,7 @@ export class ClusterRaster {
   /** the pages the view wants (scores > 0). A page the camera's cut asks for is wanted when its dependencies are
    *  usable; otherwise its missing dependencies are wanted in its place (they are coarser, so they come first). The cut
    *  asks for resident pages it uses too, so they keep their scores. A page keeps its score for HOLD_MS after the cut
-   *  last asked for it (the read-back runs every 8 frames). */
+   *  last asked for it (the read-back runs every 2 frames). */
   needs(out: Map<string, number>, now = performance.now()): void {
     const seen = new Set<number>();
     const ask = (g: number, w: number): void => {
