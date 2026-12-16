@@ -16,7 +16,7 @@ export class Frame {
   camRight: vec4;     // xyz: camera right times tan(half fov) times aspect, w: 0 for the camera; a shadow map (the viewer is the sun): depth per metre along the light
   camUp: vec4;        // xyz: camera up times tan(half fov), w: metres a texel of this shadow map spans (0 for the camera)
   camFwd: vec4;       // xyz: view direction, w: the least distance the LOD is chosen for (a shadow map shows no more than its texels)
-  ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: not used, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
+  ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: 1 when the tier draws with one sample (no alpha to coverage: mesh fs dropOneSample), else 0, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
   expo: vec4;         // x: exposure of the picture: the eye's adaptation to the shade under the crowns (1 in the open),
                       // y: how strong the sunlight is that the crowns let through (shadeLight), z: how far the eye has adapted to the
                       // shade under the crowns (0 the open .. 1 closed crowns, times the adapt option; applyFog),
