@@ -143,7 +143,7 @@ export class MeshRaster {
     const vlayout: GPUVertexBufferLayout[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
     const M = this.#mesh.module, S = o.samples;
     const main = (cull: GPUCullMode, a2c: boolean, card: boolean) => ops.render({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fs', targets: [{ format: o.format }] },
-      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S, alphaToCoverageEnabled: a2c } });
+      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S, alphaToCoverageEnabled: a2c && S > 1 } });   // WebGPU refuses alpha to coverage with one sample (the phone tier)
     // shadow casters: depth only, but with a fragment stage and no colour target (WebKit; see the top)
     const shadow = (card: boolean) => ops.render({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fsShadow', targets: [] },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
