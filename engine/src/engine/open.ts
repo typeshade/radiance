@@ -115,7 +115,8 @@ const json = <T>(b: Uint8Array): T => JSON.parse(new TextDecoder().decode(b)) as
 
 export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<Engine> {
   const t0 = performance.now(), marks: Record<string, number> = {}, stamp = (k: string) => { marks[k] = Math.round(performance.now() - t0); };
-  const gpu: Gpu = await openGpu(canvas, { copySrc: !!o.readable }); stamp('gpu');
+  // B3 item 0c: the device opens while the page's first files (programs, scene, catalog) come
+  const gpuP = openGpu(canvas, { copySrc: !!o.readable }).then((g) => { stamp('gpu'); return g; });
   let pageReq = 0, pageBytes = 0, error: string | null = null;
   const never = new AbortController().signal;
   const get = async (u: string): Promise<Uint8Array> => { const b = await browserFetch(u, { timeoutMs: 30000, reload: false, signal: never }); pageReq++; pageBytes += b.length; return b; };
@@ -123,6 +124,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
   const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href)); stamp('files');
+  const gpu: Gpu = await gpuP;
   const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean }; deviceMemory?: number };
   const tier = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' });
   // the store check with the device's tier: the contract's size limits of a mesh file and an image (B2.1 item 5)
@@ -194,7 +196,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const GS = gm[0]!.size;
   const groundPairs = new Map<number, TexturePair>();
   const shownGround = () => groundPairs.get(Math.min(...groundPairs.keys()))!;
-  groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', prep, gm.some((m) => m.alpha)));
+  // B3 item 0c: the ground's first pair is rgba8 (no block encode before the first picture: the encoder's pipelines and
+  // four encodes were on its path); its finer steps are block-encoded as before
+  groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', undefined, gm.some((m) => m.alpha)));
   const DL = Math.max(man.detail.layers, 1);
   const gainTex = eg.layered({ size: [128, 128, DL], format: 'rg8unorm', mipLevelCount: 1 }, 'images', 'detail'), tileTex = eg.layered({ size: [128, 128, DL], format: 'rgba8unorm', mipLevelCount: 2 }, 'images', 'detail');
   const SHN = FRAME_DEFAULTS.shadowMap, shadowTex = eg.layered({ size: [SHN, SHN, 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
@@ -229,10 +233,15 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // lib-common terrainHeight) and its weight map (the ground mix; 1 x 1 when the scene has none)
   let heights: Uint16Array | null = null, heightTex: Texture | null = null, mixTex: Texture | null = null;
   let heightLanded: () => void = () => {}; const heightReady = new Promise<void>((ok) => { heightLanded = ok; });
+  // B3 item 0c: the first frame waits only for the terrain's first units (height, weight map, the ground's first images)
+  let mixLanded: () => void = () => {}; const mixReady = new Promise<void>((ok) => { mixLanded = ok; });
+  let groundLanded: () => void = () => {}; const groundReady = new Promise<void>((ok) => { groundLanded = ok; });
+  let groundLayers = 0;
   const MIX = scene.mix?.map, MIXC = MIX ? (MIX.channels === 1 ? 1 : MIX.channels === 2 ? 2 : 4) : 1;
   const mixFormat = MIXC === 1 ? 'r8unorm' : MIXC === 2 ? 'rg8unorm' : 'rgba8unorm';
-  if (!MIX) { mixTex = eg.texture({ size: [1, 1], format: 'r8unorm' }, 'terrain', 'terrain'); mixTex.write(new Uint8Array([0])); }
+  if (!MIX) { mixTex = eg.texture({ size: [1, 1], format: 'r8unorm' }, 'terrain', 'terrain'); mixTex.write(new Uint8Array([0])); mixLanded(); }
   const cellSets = man.models.map(() => new Set<number>()), farWords: Uint32Array[] = [];
+  let farDirty = false;
 
   // ---- the one resource manager: every unit of the scene. A load is one run and returns its handle.
   const load = (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => held(loadUnit(u, rawBytes));
@@ -252,12 +261,12 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     if (u.id === 'first:mix' && MIX) {
       const n = MIX.n, c = MIX.channels, src = bytes[0]!, px = new Uint8Array(n * n * MIXC);
       for (let i = 0; i < n * n; i++) for (let j = 0; j < c; j++) px[i * MIXC + j] = src[i * c + j]!;
-      const t = eg.texture({ size: [n, n], format: mixFormat }, 'terrain', u.id); t.write(px); mixTex = t; return null;
+      const t = eg.texture({ size: [n, n], format: mixFormat }, 'terrain', u.id); t.write(px); mixTex = t; mixLanded(); return null;
     }
     const far = units.far.find((p) => u.id === 'first:' + p.file.p);
     if (far || units.tiles.has(u.id)) await heightReady;
     alive();
-    if (far) { const d = decodePlants(bytes[0]!, far.from, far.span, far.file.p); farWords.push(d.words); addCells(cellSets, d.words); return mesh.putInstances(d.words, d.runs, u.id, far.file.p); }
+    if (far) { const d = decodePlants(bytes[0]!, far.from, far.span, far.file.p); farWords.push(d.words); addCells(cellSets, d.words); farDirty = true; return mesh.putInstances(d.words, d.runs, u.id, far.file.p); }
     const tile = units.tiles.get(u.id);
     if (tile) { const d = decodePlants(bytes[0]!, tile.from, tile.span, tile.file.p); return mesh.putInstances(d.words, d.runs, u.id, tile.file.p); }
     if (u.first) {
@@ -265,7 +274,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       if (man.pieces[f]!.length) mesh.putMeshFile(f, bytes[0]!, u.id);
       const two = (m: { first: { c: readonly [number, number]; n: readonly [number, number] } }) => Promise.all([bitmap(bytes[0]!, m.first.c), bitmap(bytes[0]!, m.first.n)]);
       const gi = firstOfGround.get(f), puts: Promise<void>[] = [];
-      if (gi !== undefined) { const m = gm[gi]!; puts.push(two(m).then((b) => groundPairs.get(FIRST)!.put(prep, m, gi, b, gainsAt(m, FIRST)))); }
+      if (gi !== undefined) { const m = gm[gi]!; puts.push(two(m).then((b) => groundPairs.get(FIRST)!.put(prep, m, gi, b, gainsAt(m, FIRST))).then(() => { if (++groundLayers === gm.length) groundLanded(); })); }
       for (const key of pairsOfFirst.get(f) ?? []) { const m = man.materials[units.pairs.find((t) => t.key === key)!.mat]!; puts.push(two(m).then((b) => firstPair.get(key)!.put(prep, m, 0, b, gainsAt(m, FIRST))).then(() => showPair(key))); }
       await Promise.all(puts); await eg.check(); return null;
     }
@@ -310,20 +319,34 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const pTerrainP = eg.programs.terrain.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } });
   const pSkyP = eg.programs.sky.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } });
   pTerrainP.catch(() => undefined); pSkyP.catch(() => undefined);
-  await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (!rm.firstLeft()) ok(); else setTimeout(wait, 20); }; wait(); });
+  const terrainFirst = Promise.all([heightReady, mixReady, groundReady]); let terrainIn = false; void terrainFirst.then(() => { terrainIn = true; });
+  await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (terrainIn) ok(); else setTimeout(wait, 10); }; wait(); });
   // the instances the document writes out or gives by a rule: resident from the start (placed on the height samples, here now)
   if (inline.length) { const runs: [number, number][] = []; for (let i = 0; i < inline.length; i += 2) { const m = inline[i + 1]! & 1023, last = runs[runs.length - 1]; if (last && last[0] === m) last[1]++; else runs.push([m, 1]); } mesh.putInstances(inline, runs, 'scene:inline', 'the scene document'); farWords.push(inline); addCells(cellSets, inline); }
-  stamp('firstUnits');
-  const firstNet = { requests: rm.stats().requests + pageReq, bytes: rm.stats().wireBytes + pageBytes };
-  rm.firstPictureDone();
-  const allFar = new Uint32Array(farWords.reduce((s, w) => s + w.length, 0)); { let k = 0; for (const w of farWords) { allFar.set(w, k); k += w.length; } }
-  const cover = makeCover(man, scene, allFar, allFar.length / 2); coverTex.write(cover.texels);
+  stamp('terrain');
+  // the rest of the first units land while frames are drawn: the first frame shows what is here (B3 item 0c); when the
+  // last first unit lands, the manager leaves its first-picture mode (firstUnits, below)
+  let firstNet = { requests: 0, bytes: 0 }, firstAll = false;
+  const firstCheck = () => {
+    if (firstAll || rm.firstLeft()) return;
+    firstAll = true; stamp('firstUnits'); firstNet = { requests: rm.stats().requests + pageReq, bytes: rm.stats().wireBytes + pageBytes }; rm.firstPictureDone();
+  };
+  const farAll = () => { const a = new Uint32Array(farWords.reduce((s, w) => s + w.length, 0)); let k = 0; for (const w of farWords) { a.set(w, k); k += w.length; } return a; };
+  let allFar = farAll(), cover = makeCover(man, scene, allFar, allFar.length / 2); coverTex.write(cover.texels); farDirty = false;
   const H0 = heights as Uint16Array | null, HT = heightTex as Texture | null, MT = mixTex as Texture | null; if (!H0 || !HT || !MT) throw new Error('no height samples or weight map');
   const HM: Uint16Array = H0;
-  const ctx: NeedContext = { man, scene, units, info, cells: cellSets.map((s) => [...s]), ground: groundCells(HM, scene, OG), tileBox: tileBoxes(man, scene, info, HM, units.near) };
+  const groundC = groundCells(HM, scene, OG), tileBox = tileBoxes(man, scene, info, HM, units.near);
+  let ctx: NeedContext = { man, scene, units, info, cells: cellSets.map((s) => [...s]), ground: groundC, tileBox };
+  // a far placement unit that lands after the first frame: the shade cover and the need context take its plants
+  const farLanded = () => {
+    if (!farDirty) return; farDirty = false;
+    allFar = farAll(); cover = makeCover(man, scene, allFar, allFar.length / 2); coverTex.write(cover.texels);
+    ctx = { man, scene, units, info, cells: cellSets.map((s) => [...s]), ground: groundC, tileBox };
+  };
 
   // ---- terrain and sky
-  const pTerrain = await pTerrainP, pSky = await pSkyP; await mesh.ready; stamp('pipes');
+  // B3 item 0c: the first frames do not wait for the plant pipelines (they draw the terrain and the sky until then)
+  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); void mesh.ready.then(() => stamp('meshPipes'));
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
@@ -413,7 +436,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const loop = async () => {
     if (closed) return;
     const t = performance.now(); track(t);
-    if (t - lastPump > 250) {
+    firstCheck(); farLanded();
+    // streamed needs go out once every first unit is in (as before B3: the first units have the fetch slots to themselves)
+    if (firstAll && t - lastPump > 250) {
       lastPump = t; pumpNeeds();
       const ms = rm.stats(); if (ms.highBytes < Infinity) eg.ledger.raise(ms.highBytes + ms.externalBytes);
     }

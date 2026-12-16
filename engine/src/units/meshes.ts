@@ -125,6 +125,8 @@ export class MeshRaster {
   /** B2.1: the culling and draw pipelines compile asynchronously (Dawn compiles them in parallel, off the queue that
    *  carries the first units' uploads). Settles when all nine are made; no frame is drawn before (open.ts awaits it). */
   readonly ready: Promise<void>;
+  /** the pipelines are made (B3 item 0c: frames before that draw the terrain and the sky only) */
+  #live = false;
   #placePipe: GPUComputePipeline;
   #bgMain: (GPUBindGroup | null)[] = [];
   #bgShadow: (GPUBindGroup | null)[][] = [[], []];
@@ -171,7 +173,7 @@ export class MeshRaster {
     const all = [main('back', false, false), main('none', false, false), main('none', true, false), main('none', true, true), shadow(false), shadow(false), shadow(true)] as const;
     this.ready = Promise.all([Promise.all(all), cc('cull'), cc('finish')]).then(([[opaque, double, leaf, card, sh, shLeaf, shCard], cull, finish]) => {
       this.#p = { opaque, double, leaf, card, shadow: sh, shadowLeaf: shLeaf, shadowCard: shCard }; this.#cullPipe = cull; this.#finishPipe = finish;
-      this.#bindSets(); this.#stale = true;
+      this.#bindSets(); this.#stale = true; this.#live = true;
     });
 
     // ---- buffers: the model table, parts, frames, views, cards, the quad list
@@ -372,6 +374,7 @@ export class MeshRaster {
 
   /** the culling of the three views, before the passes: uniforms, the kernel, and the copy of what the view needs */
   cull(encoder: object, f: FrameIn, view: ViewOpts): void {
+    if (!this.#live) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
     if (this.#modelsDirty) this.#fillModels();
     if (this.#stale) this.#bind();
@@ -399,6 +402,7 @@ export class MeshRaster {
 
   /** the shadow casters of cascade c, into a depth pass (RenderPass.raw) */
   drawShadow(pass: object, c: 0 | 1): void {
+    if (!this.#live) return;
     const e = this.eg.raster.nativePass(pass), args = this.#sets[c + 1]!.args;
     const run = this.#runner(e, args, (i) => this.#bgShadow[c]![i]);
     const m = (d: Draw) => this.man.materials[d.mat]!;
@@ -421,6 +425,7 @@ export class MeshRaster {
   }
   /** the camera's draws: `which` 'opaque' (opaque and double-sided meshes) before the terrain, 'cutout' (leaves, leaf cards) after it */
   drawMain(pass: object, which: 'opaque' | 'cutout'): void {
+    if (!this.#live) return;
     const e = this.eg.raster.nativePass(pass), args = this.#sets[0]!.args, m = (d: Draw) => this.man.materials[d.mat]!;
     const run = this.#runner(e, args, (i) => this.#bgMain[i]);
     if (which === 'opaque') { run(this.#p.opaque, (d) => !d.card && !m(d).alpha && !m(d).double); run(this.#p.double, (d) => !d.card && !m(d).alpha && m(d).double); return; }
