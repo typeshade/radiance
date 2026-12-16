@@ -41,29 +41,67 @@ export function vnoise(p: vec2): f32 {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// Height of the ground in metres at world (x, z): the scene's height samples (an n x n r32float texture of metres,
-// texel (i, j) at x = (i / (n - 1) - 0.5) * size, z = (j / (n - 1) - 0.5) * size), bilinear between them. The same
-// sum as the CPU's groundAt (store/plants.ts), clamp included, so a camera, the need estimate, the placement
-// kernel and the terrain grid stand on the same ground.
-export function terrainHeight(heightTex: texture_2d<f32>, p: vec2, size: f32): f32 {
-  const n = f32(textureDimensions(heightTex, 0).x);
-  const u = clamp((p / size + 0.5) * (n - 1.), vec2(0., 0.), vec2(n - 1.001, n - 1.001));
-  const i = floor(u);
-  const f = u - i;
-  const a = vec2i(i);
-  const h00 = textureLoad(heightTex, a, 0).x;
-  const h10 = textureLoad(heightTex, a + vec2i(1, 0), 0).x;
-  const h01 = textureLoad(heightTex, a + vec2i(0, 1), 0).x;
-  const h11 = textureLoad(heightTex, a + vec2i(1, 1), 0).x;
-  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+// Catmull-Rom weights of the four samples i - 1 .. i + 2 at the fraction t of the cell (i, i + 1).
+function crWeights(t: f32): vec4 {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return vec4(-t3 + 2. * t2 - t, 3. * t3 - 5. * t2 + 2., -3. * t3 + 4. * t2 + t, t3 - t2) * 0.5;
 }
 
-// The ground's normal at (x, z): central differences of terrainHeight one sample step apart.
+// Their derivatives along t.
+function crSlopes(t: f32): vec4 {
+  const t2 = t * t;
+  return vec4(-3. * t2 + 4. * t - 1., 9. * t2 - 10. * t, -9. * t2 + 8. * t + 1., 3. * t2 - 2. * t) * 0.5;
+}
+
+// One row of four samples (columns i - 1 .. i + 2, clamped to the map), weighted by w and by the slopes s: (value, slope).
+function crRow(heightTex: texture_2d<f32>, i: i32, j: i32, m: i32, w: vec4, s: vec4): vec2 {
+  const r = clamp(j, 0, m);
+  const h = vec4(textureLoad(heightTex, vec2i(clamp(i - 1, 0, m), r), 0).x, textureLoad(heightTex, vec2i(i, r), 0).x,
+                 textureLoad(heightTex, vec2i(min(i + 1, m), r), 0).x, textureLoad(heightTex, vec2i(min(i + 2, m), r), 0).x);
+  return vec2(dot(h, w), dot(h, s));
+}
+
+// Height of the ground and its slope at world (x, z): x the height in metres, y dh/dx, z dh/dz. The scene's height samples
+// are an n x n r32float texture of metres, texel (i, j) at x = (i / (n - 1) - 0.5) * size, z = (j / (n - 1) - 0.5) * size.
+// Between them a Catmull-Rom (bicubic) surface: it passes through every sample, and its slope has no step at a cell's
+// edge (a bilinear surface's slope jumps there, and the plants' lean and the light on the ground showed the cells). The
+// slope is the surface's own derivative, not a difference of heights. The same sum as the CPU's groundAt
+// (store/plants.ts), clamp included, so a camera, the need estimate, the placement kernel and the terrain grid stand on the
+// same ground.
+export function terrainHeightGrad(heightTex: texture_2d<f32>, p: vec2, size: f32): vec3 {
+  const nn = i32(textureDimensions(heightTex, 0).x);
+  const n = f32(nn);
+  const u = clamp((p / size + 0.5) * (n - 1.), vec2(0., 0.), vec2(n - 1.001, n - 1.001));
+  const c = floor(u);
+  const f = u - c;
+  const i = i32(c.x);
+  const j = i32(c.y);
+  const m = nn - 1;
+  const wx = crWeights(f.x);
+  const sx = crSlopes(f.x);
+  const wz = crWeights(f.y);
+  const sz = crSlopes(f.y);
+  const r0 = crRow(heightTex, i, j - 1, m, wx, sx);
+  const r1 = crRow(heightTex, i, j, m, wx, sx);
+  const r2 = crRow(heightTex, i, j + 1, m, wx, sx);
+  const r3 = crRow(heightTex, i, j + 2, m, wx, sx);
+  const h = vec4(r0.x, r1.x, r2.x, r3.x);
+  const hx = vec4(r0.y, r1.y, r2.y, r3.y);
+  // per metre: one cell is size / (n - 1) metres
+  const k = (n - 1.) / size;
+  return vec3(dot(h, wz), dot(hx, wz) * k, dot(h, sz) * k);
+}
+
+// Height of the ground in metres at world (x, z) (terrainHeightGrad).
+export function terrainHeight(heightTex: texture_2d<f32>, p: vec2, size: f32): f32 {
+  return terrainHeightGrad(heightTex, p, size).x;
+}
+
+// The ground's normal at (x, z): from the surface's own slope (terrainHeightGrad).
 export function terrainNormal(heightTex: texture_2d<f32>, p: vec2, size: f32): vec3 {
-  const e = size / (f32(textureDimensions(heightTex, 0).x) - 1.);
-  const hx = terrainHeight(heightTex, p + vec2(e, 0.), size) - terrainHeight(heightTex, p - vec2(e, 0.), size);
-  const hz = terrainHeight(heightTex, p + vec2(0., e), size) - terrainHeight(heightTex, p - vec2(0., e), size);
-  return normalize(vec3(-hx, 2. * e, -hz));
+  const g = terrainHeightGrad(heightTex, p, size);
+  return normalize(vec3(-g.y, 1., -g.z));
 }
 
 export function quatRotate(q: vec4, v: vec3): vec3 {

@@ -79,10 +79,28 @@ export function encodeHeight(h: Uint16Array, n: number): Uint8Array {
   return out;
 }
 
-/** The ground height at (x, z) metres, bilinear between the height map's samples (main.js, groundAt). */
+// Catmull-Rom weights of the samples i - 1 .. i + 2 at the fraction t of the cell (i, i + 1), and their derivatives along t.
+const crW = (t: number): [number, number, number, number] => { const t2 = t * t, t3 = t2 * t; return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2]; };
+const crS = (t: number): [number, number, number, number] => { const t2 = t * t; return [(-3 * t2 + 4 * t - 1) / 2, (9 * t2 - 10 * t) / 2, (-9 * t2 + 8 * t + 1) / 2, (3 * t2 - 2 * t) / 2]; };
+
+/** The ground at (x, z) metres: [height, dh/dx, dh/dz]. A Catmull-Rom (bicubic) surface through the height map's samples,
+ *  samples past the map's edge clamped to it; its slope has no step at a cell's edge. The same sum as the GPU's
+ *  terrainHeightGrad (shaders/lib-common.shade.ts), clamp included. */
+export function groundGrad(h: Uint16Array, scene: Scene, x: number, z: number): [number, number, number] {
+  const HN = scene.height.n, m = HN - 1, cl = (v: number) => Math.min(Math.max((v / scene.size + 0.5) * m, 0), HN - 1.001);
+  const u = cl(x), v = cl(z), i = Math.floor(u), j = Math.floor(v), wx = crW(u - i), sx = crS(u - i), wz = crW(v - j), sz = crS(v - j);
+  const at = (a: number, b: number) => h[Math.min(Math.max(a, 0), m) + HN * Math.min(Math.max(b, 0), m)]! / 65535 * (scene.height.max - scene.height.min) + scene.height.min;
+  let y = 0, gx = 0, gz = 0;
+  for (let b = 0; b < 4; b++) {
+    let r = 0, rs = 0;
+    for (let a = 0; a < 4; a++) { const s = at(i - 1 + a, j - 1 + b); r += s * wx[a]!; rs += s * sx[a]!; }
+    y += r * wz[b]!; gx += rs * wz[b]!; gz += r * sz[b]!;
+  }
+  const k = m / scene.size;
+  return [y, gx * k, gz * k];
+}
+
+/** The ground height at (x, z) metres (groundGrad). */
 export function groundAt(h: Uint16Array, scene: Scene, x: number, z: number): number {
-  const HN = scene.height.n, cl = (v: number) => Math.min(Math.max((v / scene.size + 0.5) * (HN - 1), 0), HN - 1.001);
-  const u = cl(x), v = cl(z), i = Math.floor(u), j = Math.floor(v), fx = u - i, fz = v - j;
-  const at = (a: number, b: number) => h[a + HN * b]! / 65535 * (scene.height.max - scene.height.min) + scene.height.min;
-  return (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fz) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fz;
+  return groundGrad(h, scene, x, z)[0];
 }
