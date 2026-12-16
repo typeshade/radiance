@@ -26,7 +26,7 @@
     "./page": "./src/page.ts"
   },
   "dependencies": {
-    "typeshade": "https://github.com/typeshade/typeshade/archive/6d6a979bbf9859c364d483f002a688401796021c.tar.gz",
+    "typeshade": "https://github.com/typeshade/typeshade/archive/49404d93bd99261f58e1091a7fabca1d0162ab80.tar.gz",
     "typescript": "5.6.3",
     "vite": "7.3.7"
   },
