@@ -62,6 +62,12 @@ export class Allocator<H extends object = object> {
     for (const h of [...s]) { b += this.#held.get(h)?.a.bytes ?? 0; this.free(h); }
     return b;
   }
+  /** let go of every allocation (the engine's close); the bytes freed */
+  freeAll(): number {
+    let b = 0;
+    for (const h of [...this.#held.keys()]) { b += this.#held.get(h)?.a.bytes ?? 0; this.free(h); }
+    return b;
+  }
   bytesOf(owner: string): number { return this.ledger.byOwner(owner); }
   /** the bytes a run holds now */
   bytesOfRun(run: number): number { let b = 0; for (const h of this.#byRun.get(run) ?? []) b += this.#held.get(h)?.a.bytes ?? 0; return b; }

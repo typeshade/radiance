@@ -8,7 +8,7 @@ import { createDevice, type Device, type Texture, type Program, type Frame, type
 import { Ledger, textureBytes, type Category } from './ledger.ts';
 import { Allocator } from './allocator.ts';
 export { Allocator, OutOfMemory } from './allocator.ts';
-import { allocScoped, anisoSampler, shadowSampler, tileSampler, canvasSize, layeredTexture, nativeDevice, rasterOps, rawBuffer, rawTexture, readbackBuffer, type Gpu, type Layered, type RasterOps } from './ext.ts';
+import { allocScoped, anisoSampler, shadowSampler, tileSampler, canvasSize, layeredTexture, nativeDevice, rasterOps, rawBuffer, rawTexture, readbackBuffer, type Gpu, type Layered, type RasterOps, closeGpu } from './ext.ts';
 import type { ProgramBindings } from './program-types.ts';
 
 export type { Layered } from './ext.ts';
@@ -43,6 +43,9 @@ export interface EngineGpu<N extends keyof ProgramBindings = keyof ProgramBindin
   sync(canvasImages?: number): void;
   /** wait for the allocations made so far to be checked; throws OutOfMemory if one was refused */
   check(): Promise<void>;
+  /** the end: free every allocation, dispose the Device (its pooled arrays), clear the external amounts and
+   *  destroy the WebGPU device; the ledger is then 0 */
+  dispose(): Promise<void>;
 }
 
 export async function openEngineGpu<N extends keyof ProgramBindings>(gpu: Gpu, packs: { readonly [K in N]: Pack<ProgramBindings[K]> }, limit = Infinity): Promise<EngineGpu<N>> {
@@ -97,5 +100,12 @@ export async function openEngineGpu<N extends keyof ProgramBindings>(gpu: Gpu, p
       ledger.setExternal('samplers', 'other', 0 * samplers);
     },
     async check() { const p = pending.splice(0); await Promise.all(p); alloc.takeRefusal(); },
+    async dispose() {
+      await Promise.all(pending.splice(0)).catch(() => {});
+      alloc.freeAll();
+      await device.dispose();
+      ledger.clearExternal();
+      closeGpu(gpu);
+    },
   };
 }

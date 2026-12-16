@@ -32,11 +32,11 @@
 //
 // Rule D (budget). The streamed budget is min(ceiling, cap) less the ledger's other bytes, re-read each
 //   pump. An out-of-memory refusal drops the cap to what is held and reserved; it stays GRACE (2 s), then
-//   climbs back to the ceiling over RECOVER (16 s). Grace (`shedAfter`, default 0): a rise of the ledger's
-//   other bytes counts against the budget once it has lasted `shedAfter` ms (a fall counts at once; a
-//   refusal ends the grace), so a short swing of the other bytes neither sheds nor starves the loads.
-//   The cost: the ledger's total may exceed the ceiling by that rise for at most `shedAfter` ms (a real
-//   refusal of the device then drops the cap at once). When the budget falls below the held bytes, the
+//   climbs back to the ceiling over RECOVER (16 s).
+//   B2: there is no grace any more: every change of the other bytes counts at once, so the ledger stays
+//   within the ceiling (B1's `shedAfter` let it pass the ceiling for up to 1000 ms). A pool
+//   that may not grow under the ceiling refuses (PoolFull): the bytes it asked for count as other bytes until
+//   a load lands, so the pump sheds by the rule below; the cap does not fall (no device refusal). When the budget falls below the held bytes, the
 //   pump sheds: residents the least kept first, then fetching runs (cancelled), then runs whose load works
 //   (doomed: their bytes leave when they end, `drainingBytes`). Bound: after a pump, budgetBytes -
 //   drainingBytes <= the budget in force. A doomed run is revived (wanted again) only if its reservation
@@ -223,6 +223,8 @@ export class ResourceManager<H = unknown> {
   #reclaimed = 0;
   #reclaimedBytes = 0;
   #refusals = 0;
+  #poolFull = 0;         // loads a pool refused (PoolFull: no new chunk under the ceiling), not the device
+  #poolNeed = 0;         // the bytes the last refused pool asked for: counted as external bytes until a load lands
   #deferred = 0;
   #runSeq = 0;
   readonly #tooLarge = new Set<Unit>();
@@ -237,9 +239,7 @@ export class ResourceManager<H = unknown> {
   #external = 0;
   #cap = Infinity;       // the ceiling after an out-of-memory refusal (on the ledger's total)
   #refusedAt = -Infinity;
-  #extCounted = 0;       // the external bytes the budget counts (a rise counts after `shedAfter` ms)
-  #extAbove = -Infinity; // since when the external bytes are above the counted ones
-  #extAt = Infinity;     // when a rise of the external bytes will count
+  #extCounted = 0;       // the external bytes the budget counts (since B2 always the external bytes)
   #r = 1;                // the share of leavers that came back
   #lat = -1;             // the measured time of a run (ms, moving average)
   #prefetchAt = 0;
@@ -474,7 +474,7 @@ export class ResourceManager<H = unknown> {
     return { requests: this.#requests, wireBytes: this.#wire, byKind: { ...this.#byKind }, inFlight: this.#inflight.size, mostInFlight: this.#most,
       gpuBytes: this.#gpu, gpuFirstBytes: this.#gpuFirst, budgetBytes: this.#used, evictions: this.#evictions, refetches: this.#refetches,
       deferred: this.#deferred, tooLarge: this.#tooLarge.size, cancelled: this.#cancelled, aborted: this.#aborted, late: this.#late, heldBytes: this.#heldBytes,
-      leaks: this.#leaks, refusals: this.#refusals, failed: [...this.#failures.values()], stale: this.#stale,
+      leaks: this.#leaks, refusals: this.#refusals, poolFull: this.#poolFull, failed: [...this.#failures.values()], stale: this.#stale,
       highBytes: this.#high, externalBytes: this.#external, holdMs: this.holdMs, drained: this.#drained, drainingBytes: this.#drainBytes,
       reclaimed: this.#reclaimed, reclaimedBytes: this.#reclaimedBytes, loadMs: this.#lat, externalGraceBytes: this.#external - this.#extCounted };
   }
@@ -497,20 +497,40 @@ export class ResourceManager<H = unknown> {
       for (const u of this.#loading) if (!u.spec.first) ext -= this.#o.bytesOf?.(u.spec) ?? 0;
       ext = Math.max(0, ext);
     }
+    ext += this.#poolNeed;
     this.#external = ext;
-    // rule D grace: a fall of the external bytes counts at once, a rise once it has lasted `shedAfter` ms
-    const after = this.#o.shedAfter ?? 0;
-    if (ext <= this.#extCounted || after <= 0) { this.#extCounted = ext; this.#extAbove = -Infinity; this.#extAt = Infinity; }
-    else {
-      if (this.#extAbove === -Infinity) this.#extAbove = now;
-      if (now - this.#extAbove >= after) { this.#extCounted = ext; this.#extAbove = -Infinity; this.#extAt = Infinity; } else { if (this.#extAt === Infinity) this.#dirty = true; this.#extAt = this.#extAbove + after; }
-    }
+    // B2, the hard bound: every change of the other bytes counts at once. B1's grace (`shedAfter`) counted a rise
+    // only after it had lasted 1000 ms and so let the ledger pass the ceiling (3.0x in the verifier's case, 1.055x
+    // in the browser); its saving of thrown-away uploads came from that overshoot. `shedAfter` has no effect.
+    this.#extCounted = ext;
     const high = Math.max(0, cap - this.#extCounted), whole = Math.max(0, C - this.#extCounted);
     if (high !== this.#high) this.#dirty = true;
     this.#high = high; this.#low = high * (b.low / b.high);
-    if (whole > this.#whole) for (const u of [...this.#tooLarge]) if (u.est <= whole) { this.#tooLarge.delete(u); this.#refresh(u); }
+    if (whole > this.#whole) for (const u of [...this.#tooLarge]) if (this.#need(u) <= whole) { this.#tooLarge.delete(u); this.#refresh(u); }
     this.#whole = whole;
     return recovering;
+  }
+
+  /** what a load reserves: the bytes expected once it lands and what it holds only while it works */
+  #need(u: Unit): number { return u.est + (u.spec.transient ?? 0); }
+
+  get #uploadLimit(): number { return this.#o.uploads ?? Infinity; }
+  #uploading = 0;
+  readonly #uploadWait: ((release: () => void) => void)[] = [];
+  /** a slot for one load to work; the returned function gives it back (to the next waiting load, if any) */
+  #uploadSlot(): Promise<() => void> {
+    const release = (): void => { const next = this.#uploadWait.shift(); if (next) next(release); else this.#uploading--; };
+    if (this.#uploading < this.#uploadLimit) { this.#uploading++; return Promise.resolve(release); }
+    return new Promise((ok) => this.#uploadWait.push(ok));
+  }
+
+  /** the end (the engine's close): no more pumps, the timer is cancelled, every fetch is aborted; a load that is
+   *  working ends on its own (the engine frees what it made). */
+  close(): void {
+    this.#stale = true;
+    if (this.#timer !== null) this.#o.clock.cancel(this.#timer); this.#timer = null;
+    for (const j of this.#inflight.values()) j.ctl.abort();
+    this.#inflight.clear();
   }
 
   /** Start what the view wants, as far as the limits allow. Call after a change of needs; it calls itself when a unit is done. */
@@ -523,17 +543,16 @@ export class ResourceManager<H = unknown> {
     if (!this.#dirty && now < this.#timerAt) return;
     this.#dirty = false;
     const budgeted = this.#o.budget !== undefined;
-    next = Math.min(next, this.#extAt);
     if (budgeted && this.#used - this.#drainBytes > this.#high) this.#shed(now);
     if (budgeted) for (const g of [...this.#ladders]) this.#swapLadder(g, now, par);
     let blocked = false, holdWait = false, vAt = 0;
     this.#vBegin(now);
     while (this.#q.n > 0) {
       const u = this.#u[this.#q.top()]!;
-      if (budgeted && !u.spec.first && u.est > this.#whole) { this.#tooLarge.add(u); this.#refresh(u); continue; }
+      if (budgeted && !u.spec.first && this.#need(u) > this.#whole) { this.#tooLarge.add(u); this.#refresh(u); continue; }
       if (!this.#fits(u, par)) break;
       if (u.spec.first || !budgeted) { this.#start(u, false, false); continue; }
-      const r = this.#admit(u, u.est, this.#score[u.ix]!, vAt, now);
+      const r = this.#admit(u, this.#need(u), this.#score[u.ix]!, vAt, now);
       if (r.ok) { vAt = r.at; this.#start(u, false, false); continue; }
       if (r.hold < Infinity) next = Math.min(next, r.hold);
       const alt = this.#ladderStep(u, par, vAt, now);
@@ -556,8 +575,8 @@ export class ResourceManager<H = unknown> {
     while (this.#pt.n) { const ix = this.#pt.top(); if (now - this.#u[ix]!.owedSince < patience) break; this.#pt.remove(ix); this.#pb.push(ix); }
     while (this.#pb.n) {
       const u = this.#u[this.#pb.top()]!;
-      if (u.est > this.#whole) { this.#tooLarge.add(u); this.#refresh(u); continue; }
-      if (this.#used + u.est > this.#high || !this.#fits(u, par)) break;
+      if (this.#need(u) > this.#whole) { this.#tooLarge.add(u); this.#refresh(u); continue; }
+      if (this.#used + this.#need(u) > this.#high || !this.#fits(u, par)) break;
       this.#start(u, false, false);
     }
     return this.#pt.n ? this.#u[this.#pt.top()]!.owedSince + patience : Infinity;
@@ -573,7 +592,7 @@ export class ResourceManager<H = unknown> {
       const u = this.#u[this.#prefetchAt]!;
       if (u.state !== 'absent' || this.#score[u.ix]! > 0 || this.#spent(u) || (u.parent && u.parent.state !== 'resident') || (u.group && u.group.inflight)) continue;
       if (this.#slowUnits >= Math.max(1, par >> 1) || !this.#fits(u, par)) return;
-      if (this.#high < Infinity && this.#used + u.est > this.#low) return;
+      if (this.#high < Infinity && this.#used + this.#need(u) > this.#low) return;
       this.#start(u, true, false);
     }
   }
@@ -621,8 +640,8 @@ export class ResourceManager<H = unknown> {
       if (s.div <= u.div || s.div >= g.finest || s.spec.first) continue;
       if (!(s.state === 'absent' || s.state === 'evicted' || (s.state === 'waiting' && s.at <= now))) continue;
       if (s.parent && s.parent.state !== 'resident') continue;
-      if (s.est > this.#whole || !this.#fits(s, par)) continue;
-      const r = this.#admit(s, s.est, this.#score[u.ix]!, at, now);
+      if (this.#need(s) > this.#whole || !this.#fits(s, par)) continue;
+      const r = this.#admit(s, this.#need(s), this.#score[u.ix]!, at, now);
       if (r.ok) return { s, at: r.at };
     }
     return null;
@@ -635,7 +654,7 @@ export class ResourceManager<H = unknown> {
     const t = g.steps.find((s) => s.div === g.target);
     if (!t || t.spec.first || !(t.state === 'absent' || t.state === 'evicted' || (t.state === 'waiting' && t.at <= now))) return;
     if (t.parent && t.parent.state !== 'resident') return;
-    if (t.est > this.#whole || this.#used - p.bytes + t.est > this.#high) return;
+    if (this.#need(t) > this.#whole || this.#used - p.bytes + this.#need(t) > this.#high) return;
     this.#cancel(p);
     if (!g.inflight && this.#fits(t, par)) this.#start(t, false, false);
   }
@@ -713,7 +732,7 @@ export class ResourceManager<H = unknown> {
     // the cap: what is held and reserved now (the ledger's other bytes plus the streamed bytes the budget counts)
     this.#ceiling(now);
     this.#cap = Math.min(this.#cap, Math.max(0, this.#external + this.#used)); this.#refusedAt = now;
-    this.#extCounted = this.#external; this.#extAbove = -Infinity; this.#extAt = Infinity;   // a refusal ends the grace
+    this.#extCounted = this.#external;
     this.#ceiling(now); this.#dirty = true;
     this.trim(this.#low);
     if (this.#used - this.#drainBytes > this.#high) this.#shed(now);   // a refusal sheds at once (no grace)
@@ -725,7 +744,7 @@ export class ResourceManager<H = unknown> {
     const run = ++this.#runSeq;
     u.run = run; u.started = now;
     u.state = 'loading'; u.phase = 1; u.doomed = false; if (later) this.#slowUnits++;
-    u.bytes = u.spec.first ? 0 : u.est; if (!u.spec.first) this.#used += u.bytes;
+    u.bytes = u.spec.first ? 0 : this.#need(u); if (!u.spec.first) this.#used += u.bytes;
     this.#loading.add(u);
     if (u.parent) u.parent.live++;
     const g = u.group;
@@ -735,10 +754,16 @@ export class ResourceManager<H = unknown> {
     this.#most = Math.max(this.#most, this.#inflight.size);
     Promise.all(files).then(async (bytes) => {
       if (u.run !== run) return;                    // cancelled while its files came: nothing was made
-      u.phase = 2;
-      let h: H;
-      try { h = await this.#o.load(u.spec, bytes, run); } catch (e) { this.#loadFailed(u, e, run); return; }
-      this.#finish(u, h);
+      // B2: at most `uploads` loads work at once (the engine: 1), so the ledger passes the ceiling by at most
+      // one upload (its real bytes above its reservation, or a doomed run's bytes until it ends)
+      const slot = this.#uploadLimit === Infinity ? null : await this.#uploadSlot();
+      try {
+        if (u.run !== run || this.#stale) return;   // cancelled (or the manager closed) while it waited for the slot
+        u.phase = 2;
+        let h: H;
+        try { h = await this.#o.load(u.spec, bytes, run); } catch (e) { this.#loadFailed(u, e, run); return; }
+        this.#finish(u, h);
+      } finally { slot?.(); }
     }, (e: unknown) => { if (u.run === run && u.phase === 1 && u.state === 'loading') this.#failed(u, e); })
       .finally(() => { if (later) this.#slowUnits--; this.#dirty = true; this.pump(); });
   }
@@ -776,6 +801,7 @@ export class ResourceManager<H = unknown> {
   }
 
   #landed(u: Unit, h: H): void {
+    this.#poolNeed = 0;   // a load landed: whatever a refused pool asked for was found
     const now = this.#o.clock.now();
     if (!u.spec.first) { const d = now - u.started; this.#lat = this.#lat < 0 ? d : 0.75 * this.#lat + 0.25 * d; }
     u.handle = h;
@@ -856,6 +882,14 @@ export class ResourceManager<H = unknown> {
   #failed(u: Unit, e: unknown): void {
     this.#loading.delete(u); u.phase = 0;
     for (const f of u.spec.files) this.#inflight.get(f.url)?.waiting.delete(u);
+    if ((e as { poolFull?: boolean } | null)?.poolFull === true) {
+      // a pool could not grow under the ceiling: not the device's refusal (the cap stays) and not the files' fault.
+      // The bytes it asked for count against the budget until a load lands, so the budget rule evicts (or the
+      // unit waits behind the residents it does not outrank); the unit tries again soon.
+      this.#poolFull++; this.#poolNeed = Math.max(this.#poolNeed, (e as { bytes?: number }).bytes ?? 0);
+      u.at = this.#o.clock.now() + 250;
+      this.#release(u, 'waiting'); this.#refresh(u); return;
+    }
     if ((e as { oom?: boolean } | null)?.oom === true) {   // the device refused memory: not the files' fault
       u.at = this.#o.clock.now() + 1000;
       this.#release(u, 'waiting');

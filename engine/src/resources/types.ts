@@ -28,6 +28,9 @@ export interface UnitSpec {
    *  is not evicted while one of its children is resident or loading, and is wanted at least as much
    *  as its most wanted child */
   readonly parent?: string;
+  /** B2: the bytes its load holds only while it works (an image's encode scratch), above gpuBytes: reserved with
+   *  it while it loads, so the ledger stays inside the ceiling during the load; given back when it lands */
+  readonly transient?: number;
 }
 
 /** `spent`: a finer step of its group is resident; `evicted`: let go of by the budget (absent again) */
@@ -54,6 +57,9 @@ export interface ManagerOptions<H = unknown> {
   readonly par?: number;
   /** files in flight at most before the first picture (default 48) */
   readonly par0?: number;
+  /** loads that may work at once (B2; default no limit). The engine passes 1: the ledger then passes the ceiling
+   *  by at most one upload (the real bytes of the load that works above its reservation). */
+  readonly uploads?: number;
   /** The GPU memory ceiling. `high`: the bytes the device may hold for everything the ledger counts;
    *  the streamed units get `high` minus the ledger's other bytes (`ledgerTotal`, re-read each pump).
    *  Above it a unit is admitted only by evicting units of lower need; units no view wants are evicted
@@ -74,8 +80,8 @@ export interface ManagerOptions<H = unknown> {
   /** a return counts (rule F) when a leaver is named again within this many measured load times
    *  (fetch + load of a run), at least hold/4 and at most hold (default 4) */
   readonly holdLatencies?: number;
-  /** ms a rise of the ledger's other bytes must last before it counts against the streamed budget (rule D
-   *  grace; default 0: at once). A fall counts at once; an out-of-memory refusal ends the grace. */
+  /** no effect since B2 (the budget is a hard bound): B1's grace, the ms a rise of the ledger's other bytes had to
+   *  last before it counted against the streamed budget, let the ledger pass the ceiling */
   readonly shedAfter?: number;
   /** fetch every unit after the wanted ones (prefetch=1); default false: what no view wants is not fetched */
   readonly prefetch?: boolean;
@@ -134,6 +140,8 @@ export interface ManagerStats {
   readonly leaks: number;
   /** out-of-memory refusals met in loads */
   readonly refusals: number;
+  /** loads a pool refused (PoolFull: no new chunk under the ceiling; the budget rule evicts, the cap stays) */
+  readonly poolFull: number;
   readonly failed: readonly FailureRec[];
   readonly stale: boolean;
   /** the streamed budget in force (ceiling, after an out-of-memory drop and its recovery, less the ledger's other bytes) */

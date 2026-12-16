@@ -18,8 +18,9 @@ import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
 import { sceneUnits, FIRST } from '../units/catalog.ts';
-import { bitmapOf, prepPipelines, TexturePair, type EncodeStats } from '../units/ground.ts';
-import { MeshRaster, type MeshRun, type InstanceRun } from '../units/meshes.ts';
+import { bitmapOf, loadScratch, prepPipelines, TexturePair, type EncodeStats } from '../units/ground.ts';
+import type { PagePoolStats } from '../gpu/pool.ts';
+import { MeshRaster, POOL_SIZES, type MeshRun, type InstanceRun } from '../units/meshes.ts';
 import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
@@ -71,6 +72,12 @@ export interface EngineStats {
   readonly instances: readonly number[];
   readonly draws: readonly number[];
   readonly tier: { readonly name: string; readonly samples: number };
+  /** the budget (B2: a hard bound): the ceiling, the fixed bytes at open (everything held before streaming, the
+   *  targets and the canvas at the opening size), and the smallest budget open() accepts (fixed + one chunk of
+   *  each pool + the largest streamed unit), upload (the largest streamed unit: the bound passes the ceiling by at most this) */
+  readonly budget: { readonly ceiling: number; readonly fixed: number; readonly smallest: number; readonly upload: number };
+  /** the mesh pools (B2): chunks made and let go, bytes, slack; the instance slot pool's slots and resizes */
+  readonly pools: { readonly vertices: Readonly<PagePoolStats>; readonly indices: Readonly<PagePoolStats>; readonly instances: { readonly slots: number; readonly high: number; readonly bytes: number; readonly grown: number; readonly shrunk: number; readonly refusals: number } };
   readonly gpuErrors: readonly string[];
   /** the images' GPU format and the load-time encoder's numbers (null: rgba8, no encoder) */
   readonly textures: { readonly bc: boolean; readonly encoder: EncodeStats | null };
@@ -93,7 +100,9 @@ export interface Engine {
   read(): Promise<{ w: number; h: number; data: Uint8Array }>;
   /** n frames back to back, each waited for on the GPU: wall ms each, and the GPU ms the timestamps measured */
   bench(n: number): Promise<{ wall: number[]; gpu: number[] }>;
-  close(): void;
+  /** the end: the frame loop stops, every fetch is aborted, every GPU allocation is freed, the Device is disposed
+   *  and the WebGPU device destroyed; `stats().gpu.total` is then 0. A second call does nothing. */
+  close(): Promise<void>;
 }
 
 const json = <T>(b: Uint8Array): T => JSON.parse(new TextDecoder().decode(b)) as T;
@@ -110,14 +119,17 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href));
   const storeBad = checkAgainstStore(doc, cat as unknown as Parameters<typeof checkAgainstStore>[1]); if (storeBad.length) throw new Error(storeBad.join('; '));
   const { scene, inline } = toInternal(doc);
-  const man = tables(cat, scene), units = sceneUnits(man, scene, storeUrl, sceneUrl), info = modelInfo(man, scene, { imp: false });
+  // B2: with block compression an image holds at most 1 B a texel (BC1 0.5, BC3 and BC7 1), and its load holds the
+  // encode scratch for a while (ground.ts loadScratch): both go into the unit's figures
+  const bcOn = gpu.caps.bc && o.textures?.bc !== false;
+  const man = tables(cat, scene), units = sceneUnits(man, scene, storeUrl, sceneUrl, bcOn ? { texel: 1, scratch: (S, alpha) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S) => loadScratch(S, 'rgba8unorm') }), info = modelInfo(man, scene, { imp: false });
   const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean }; deviceMemory?: number };
   const tier = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' });
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep });
-  const prep = await prepPipelines(eg, { pack: raw.bcenc, on: gpu.caps.bc && o.textures?.bc !== false, measure: !!o.textures?.check });
+  const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check });
   let sun = { dir: doc.sun.dir as readonly number[], color: doc.sun.color as readonly number[] };
 
   // ---- the terrain's textures, the detail records, the shadow map, the shade cover
@@ -139,7 +151,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const gainsAt = (m: { again?: readonly number[] }, div: number) => m.again?.map((_, i) => m.again![Math.min(i + Math.log2(div), m.again!.length - 1)]!);
 
   // ---- meshes and instances (units/meshes.ts)
+  // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { format: gpu.format, samples: tier.samples, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
+    pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView() } });
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
   const matsOf = new Map<string, number[]>();
@@ -168,7 +182,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const records = [...man.files, scene.height.file, scene.mix?.map?.file ?? null, ...scene.plants.files.filter(Boolean)];
   const recOf = new Map<string, { z?: number }>(); for (const r of records) if (r) recOf.set(r.p, r);
   const fileIx = new Map<string, number>(); man.files.forEach((r, i) => fileIx.set('first:' + r.p, i));
+  let closed = false;   // close(): a load that ends after it makes nothing
   const load = async (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => {
+    if (closed) throw new Error('the engine is closed');
     const bytes = await Promise.all(rawBytes.map((b, i) => { const p = u.files[i]!.url, rec = [...recOf.entries()].find(([k]) => p.endsWith('/' + k))?.[1]; return rec?.z ? inflate(b) : Promise.resolve(b); }));
     if (u.id === 'first:height') {
       const n = scene.height.n, h = decodeHeight(bytes[0]!, n), k = (scene.height.max - scene.height.min) / 65535, m = new Float32Array(n * n);
@@ -230,7 +246,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     eg.freeOwner(u.id);
   };
   const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: browserFetch, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, ledgerTotal: () => eg.ledger.total, load, landed, unload, bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), shedAfter: 1000, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  const rm = new ResourceManager<H>({ fetch: browserFetch, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 1, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, ledgerTotal: () => eg.ledger.total, load, landed, unload, bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (!rm.firstLeft()) ok(); else setTimeout(wait, 20); }; wait(); });
   // the instances the document writes out or gives by a rule: resident from the start (placed on the height samples, here now)
@@ -333,9 +349,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     mesh.afterSubmit(frameNo, read);
     eg.sync();
   };
-  let closed = false;
+  let loopEnded: () => void = () => {};
+  const loopStopped = new Promise<void>((ok) => { loopEnded = ok; });
   const loop = async () => {
-    if (closed) return;
+    if (closed) { loopEnded(); return; }
     const t = performance.now(); track(t);
     if (t - lastPump > 250) {
       lastPump = t; pumpNeeds();
@@ -351,6 +368,21 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     else loopParked = true;
   };
   let benching = false, loopParked = false;
+  // B2: the smallest workable budget. Below it the first picture and one streamed unit do not fit together; open()
+  // refuses it with the figures rather than thrash or pass the ceiling.
+  const budgetInfo = (() => {
+    const [W0, H0] = size(), px = W0 * H0, colour = 4;
+    const targets = px * 4 * S + (S > 1 ? px * colour * S : 0), canvasB = px * 4 * 3;   // depth32 x S, MSAA colour; the canvas's 3 swap images (eg.sync's estimate)
+    const ps = POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, poolMin = mesh.vpool.chunkBytes + mesh.ipool.chunkBytes + ps.instanceStep * 56;
+    let big = 0; for (const u of units.specs) if (!u.first) big = Math.max(big, u.gpuBytes + (u.transient ?? 0));
+    const fixedB = eg.ledger.total + targets + canvasB;
+    return { ceiling: ceilingMB * 1e6, fixed: fixedB, smallest: fixedB + poolMin + big, upload: big, size: [W0, H0] as const };
+  })();
+  if (budgetInfo.ceiling < budgetInfo.smallest) {
+    const f = (b: number) => (b / 1e6).toFixed(1);
+    closed = true; rm.close(); await eg.dispose();
+    throw new Error(`budget ${f(budgetInfo.ceiling)} MB is below the smallest workable budget ${f(budgetInfo.smallest)} MB for scene "${doc.name}" at ${budgetInfo.size[0]}x${budgetInfo.size[1]} on tier ${tier.name}: fixed ${f(budgetInfo.fixed)} MB (targets, shadow map, culling, terrain, first units, canvas) + one chunk of each pool + the largest streamed unit`);
+  }
   void done(gpu);
   requestAnimationFrame(() => void loop().catch((e) => { error = String((e as Error)?.stack ?? e); }));
 
@@ -366,7 +398,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       return { ready, settled, settledAt, firstMs, network: { requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
-        tier: { name: tier.name, samples: S }, gpuErrors: gpu.errors, passes: passOrder, error, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null } };
+        tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null } };
     },
     async read() {
       const row = Math.ceil(canvas.width * 4 / 256) * 256, b = eg.readback(row * canvas.height, 'shot');
@@ -382,7 +415,14 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       } finally { benching = false; requestAnimationFrame(() => void loop()); }
       return { wall, gpu: gpuTimes };
     },
-    close() { closed = true; for (const u of units.specs) eg.freeOwner(u.id); },
+    async close() {
+      if (closed) return;
+      closed = true; rm.close();
+      // the loop ends at its next turn (it may be inside a frame now); a parked bench loop has no next turn
+      await Promise.race([loopStopped, new Promise((ok) => setTimeout(ok, 1000))]);
+      await done(gpu).catch(() => {});
+      pool.trim(new Set()); await eg.dispose();
+    },
   };
   return engine;
 }

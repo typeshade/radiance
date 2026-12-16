@@ -88,6 +88,8 @@ export class Ledger {
     if (was) this.remove(was);
     this.#external.set(key, this.add(category, key, bytes, 'external'));
   }
+  /** every external amount to 0 (the engine's close: the Device and the canvas are gone) */
+  clearExternal(): void { for (const [key, a] of [...this.#external]) { this.remove(a); this.#external.delete(key); } }
   /** the device refused an allocation (out of memory): the limit falls to what is held now */
   refused(): void { this.#refusals++; this.#limit = Math.min(this.#limit, this.#total); }
   /** let the limit rise again (after memory was freed and an allocation went through) */

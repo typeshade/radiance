@@ -12,6 +12,30 @@ async function main(): Promise<void> {
   const sw = readSwitches(location.search);
   const hk: Hooks | null = q.get('hooks') === '1' ? (await import('./hooks.ts')).hooks(q) : null;
   let e: Engine;
+  // test (hooks only): open and close the engine `cycle` times; the ledger after each close goes on window.__app.cycles
+  const cycles = hk ? Number(q.get('cycle') ?? 0) : 0;
+  if (hk && cycles > 0) {
+    const app = (globalThis as unknown as { __app: Record<string, unknown> }).__app, rows: { open: number; peak: number; afterClose: number; ms: number }[] = [];
+    try {
+      for (let i = 0; i < cycles; i++) {
+        const t = performance.now();
+        app['cycleAt'] = `${i} open`;
+        const x = await open(canvas, { scene: sw.scene, ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, ...(hk.size ? { size: hk.size } : {}) });
+        app['cycleAt'] = `${i} ready`;
+        while (!x.stats().ready && performance.now() - t < 30000) await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 1500));   // streaming under way: units load, others are in flight
+        const s = x.stats();
+        app['cycleAt'] = `${i} close`;
+        await x.close();
+        rows.push({ open: s.gpu.total, peak: s.gpu.peak, afterClose: x.stats().gpu.total, ms: Math.round(performance.now() - t) });
+        app['cycles'] = rows;
+        // with --js-flags=--expose-gc (tools/open_close.cjs, OC_GC=1): collect, so a closed engine's objects are gone
+        (globalThis as unknown as { gc?: () => void }).gc?.();
+        await new Promise((r) => setTimeout(r, Number(q.get('pause') ?? 0)));   // test: time for the browser's GPU process between cycles
+      }
+    } catch (err) { app['error'] = String((err as Error)?.stack ?? err); }
+    app['cycleDone'] = true; return;
+  }
   try {
     e = await open(canvas, { scene: sw.scene, ...(sw.store ? { store: sw.store } : {}), ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, par: sw.par, par0: sw.par0, ...(hk?.size ? { size: hk.size } : {}), readable: !!hk?.readable, textures: { bc: sw.bc !== 0, check: !!hk?.texCheck },
       render: { detail: sw.detail, adapt: sw.adapt, debug: hk?.debug || sw.debug } });

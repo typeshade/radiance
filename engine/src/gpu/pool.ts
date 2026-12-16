@@ -11,7 +11,18 @@ export class Ranges {
   #free: [number, number][];   // sorted [start, end) of free space
   #used = 0;
   #high = 0;
-  constructor(readonly size: number, readonly align = 4) { this.#free = size > 0 ? [[0, size]] : []; }
+  #size: number;
+  constructor(size: number, readonly align = 4) { this.#size = size; this.#free = size > 0 ? [[0, size]] : []; }
+  get size(): number { return this.#size; }
+  /** make the space `size` long (B2: a slot pool grows and shrinks in steps); a shrink keeps every range in use */
+  resize(size: number): void {
+    if (size === this.#size) return;
+    if (size < this.#high) throw new Error(`ranges: cannot shrink to ${size} below the high mark ${this.#high}`);
+    const last = this.#free[this.#free.length - 1];
+    if (size > this.#size) { if (last && last[1] === this.#size) last[1] = size; else this.#free.push([this.#size, size]); }
+    else if (last && last[1] === this.#size) { if (size > last[0]) last[1] = size; else this.#free.pop(); }
+    this.#size = size;
+  }
   get used(): number { return this.#used; }
   /** the end of the highest range in use (a kernel over the pool runs to here) */
   get high(): number { return this.#high; }
@@ -206,4 +217,112 @@ export class Pool {
   free(r: PoolRange): void { if (this.#live.has(r)) this.host.free(r.h); }
   has(r: PoolRange): boolean { return this.#live.has(r); }
   get live(): number { return this.#live.size; }
+}
+
+export interface SlotHost {
+  /** whether the slot buffers may take `bytes` more now (the ledger stays under the ceiling); absent: always */
+  canGrow?(bytes: number): boolean;
+  /** make the slot buffers `slots` long, keeping slots [0, keep) (a GPU copy) */
+  resize(slots: number, keep: number): void;
+  range(bytes: number, category: Category, owner: string, label?: string, onFree?: () => void): object;
+  free(h: object): void;
+  readonly ledger: { setExternal(key: string, category: Category, bytes: number): void };
+}
+export interface SlotRange { readonly at: number; readonly count: number; readonly bytes: number; readonly h: object; readonly owner: string }
+
+/** Slots of one buffer that a kernel indexes as a whole (the instances: the culling kernel and the draws read
+ *  `insts[slot]`), so its chunks cannot be separate buffers: the buffer is a whole number of `step` slots, made
+ *  `step` larger when a range does not fit (the slots in use are copied on the GPU) and `step` smaller when its
+ *  top two steps hold no slot in use (one empty step is kept, so a unit coming and going does not resize it each
+ *  time). Ranges are first fit from slot 0, so the top empties as units go; a range high in the buffer keeps it
+ *  long (no compaction: stated in README). A grow the ceiling refuses throws PoolFull. Each range is entered
+ *  under its owner (`bytesPer` a slot); the free slots are the pool's slack, category `pools`. */
+export class SlotPool {
+  readonly ranges: Ranges;
+  readonly stats = { grown: 0, shrunk: 0, refusals: 0, refusedWithRoom: 0 };
+  #live = new Set<SlotRange>();
+  constructor(private readonly host: SlotHost, readonly name: string, readonly step: number, readonly bytesPer: number, readonly category: Category) {
+    this.ranges = new Ranges(0, 1); this.#slack();
+  }
+  get slots(): number { return this.ranges.size; }
+  get bytes(): number { return this.ranges.size * this.bytesPer; }
+  get live(): number { return this.#live.size; }
+  /** the end of the highest slot in use (the culling kernel runs to here) */
+  get high(): number { return this.ranges.high; }
+  #slack(): void { this.host.ledger.setExternal('pool slack ' + this.name, 'pools', (this.ranges.size - this.ranges.used) * this.bytesPer); }
+  alloc(count: number, owner: string): SlotRange {
+    let at = this.ranges.alloc(count);
+    if (at === null) {
+      // grow by whole steps until the range fits at the top
+      const size = this.ranges.size, lastFree = Math.max(size - this.#topFree(), 0);
+      const want = Math.ceil((lastFree + count) / this.step) * this.step;
+      if (this.host.canGrow && !this.host.canGrow((want - size) * this.bytesPer)) {
+        this.stats.refusals++; const free = size - this.ranges.used; if (free >= count) this.stats.refusedWithRoom++;
+        throw new PoolFull(`pool ${this.name}: no room for ${count} slots (${size} slots, ${free} free in pieces) and no ${want - size} more under the ceiling`, this.name, count * this.bytesPer, free * this.bytesPer);
+      }
+      this.host.resize(want, this.ranges.high); this.ranges.resize(want); this.stats.grown++;
+      at = this.ranges.alloc(count)!;
+    }
+    const r: SlotRange = { at, count, bytes: count * this.bytesPer, owner, h: this.host.range(count * this.bytesPer, this.category, owner, this.name, () => this.#back(r)) };
+    this.#live.add(r); this.#slack(); return r;
+  }
+  /** the free slots at the top of the buffer */
+  #topFree(): number { return this.ranges.size - this.ranges.high; }
+  #back(r: SlotRange): void {
+    if (!this.#live.delete(r)) return;
+    this.ranges.free(r.at, r.count);
+    const keep = Math.ceil(this.ranges.high / this.step) * this.step + this.step;
+    // an empty pool lets its buffer go; else it keeps one empty step above the highest slot in use
+    const to = this.ranges.used === 0 ? 0 : keep + this.step <= this.ranges.size ? keep : -1;
+    if (to >= 0 && to < this.ranges.size) { this.host.resize(to, this.ranges.high); this.ranges.resize(to); this.stats.shrunk++; }
+    this.#slack();
+  }
+  free(r: SlotRange): void { if (this.#live.has(r)) this.host.free(r.h); }
+}
+
+/** Fixed-size chunks (`chunkBytes`) made on demand and let go when empty, each a first-fit range space (B1's
+ *  ranges, one per chunk; neighbours merged). A range never spans chunks; the chunks are tried in the order they
+ *  were made. Same host, owners, slack and PoolFull as PagePool; what differs is the layout inside a chunk:
+ *  ranges of any size side by side (no page rounding), so less is lost inside a chunk, and holes of odd size can
+ *  form between ranges (measured against PagePool in pool.test.ts). A 64 KiB cluster page is a range of 64 KiB. */
+export class ChunkPool {
+  readonly chunks: { readonly buf: GPUBuffer; readonly ranges: Ranges; live: number }[] = [];
+  readonly stats: PagePoolStats = { chunks: 0, bytes: 0, used: 0, slack: 0, smallPages: 0, largePages: 0, refusals: 0, refusedWithRoom: 0, grown: 0, released: 0 };
+  #live = new Map<object, { r: PageRange; c: ChunkPool['chunks'][number]; n: number }>();
+  #keyOf = new WeakMap<PageRange, object>();
+  #used = 0;
+  constructor(private readonly host: PageHost, readonly name: string, readonly chunkBytes: number, readonly usage: number, readonly category: Category, readonly align = 4, readonly o: { maxChunks?: number } = {}) { this.#slack(); }
+  get used(): number { return this.#used; }
+  get bytes(): number { return this.chunks.length * this.chunkBytes; }
+  get live(): number { return this.#live.size; }
+  #slack(): void {
+    const s = this.stats; s.chunks = this.chunks.length; s.bytes = this.bytes; s.used = this.#used; s.slack = this.bytes - this.#used;
+    this.host.ledger.setExternal('pool slack ' + this.name, 'pools', s.slack);
+  }
+  alloc(bytes: number, owner: string): PageRange {
+    const A = this.align, n = Math.max(Math.ceil(bytes / A) * A, A);
+    if (n > this.chunkBytes) throw new Error(`pool ${this.name}: a range of ${bytes} B does not fit a chunk of ${this.chunkBytes} B`);
+    let c: ChunkPool['chunks'][number] | null = null, at: number | null = null;
+    for (const ch of this.chunks) { if (ch.ranges.size - ch.ranges.used < n) continue; at = ch.ranges.alloc(n); if (at !== null) { c = ch; break; } }
+    if (!c && (this.o.maxChunks === undefined || this.chunks.length < this.o.maxChunks) && (!this.host.canGrow || this.host.canGrow(this.chunkBytes))) {
+      c = { buf: this.host.buffer(this.chunkBytes, this.usage, this.category, 'pool:' + this.name, `${this.name} chunk`, 0), ranges: new Ranges(this.chunkBytes - (this.chunkBytes % A), A), live: 0 };
+      this.chunks.push(c); this.stats.grown++; at = c.ranges.alloc(n);
+    }
+    if (!c || at === null) {
+      this.stats.refusals++; const free = this.bytes - this.#used; if (free >= n) this.stats.refusedWithRoom++;
+      throw new PoolFull(`pool ${this.name}: no room for ${bytes} B (${this.chunks.length} chunks of ${this.chunkBytes} B, ${free} B free in pieces) and no new chunk under the ceiling`, this.name, n, free);
+    }
+    const key = { range: this.name }, h = this.host.range(n, this.category, owner, this.name, () => this.#back(key));
+    const r: PageRange = { buffer: c.buf, at, bytes: n, h, owner };
+    this.#live.set(key, { r, c, n }); this.#keyOf.set(r, key); c.live++; this.#used += n; this.#slack();
+    return r;
+  }
+  #back(key: object): void {
+    const e = this.#live.get(key); if (!e) return;
+    this.#live.delete(key); e.c.ranges.free(e.r.at, e.n); e.c.live--; this.#used -= e.n;
+    if (e.c.live === 0) { const i = this.chunks.indexOf(e.c); if (i >= 0) { this.chunks.splice(i, 1); this.host.free(e.c.buf); this.stats.released++; } }
+    this.#slack();
+  }
+  free(r: PageRange): void { const k = this.#keyOf.get(r); if (k && this.#live.has(k)) this.host.free(r.h); }
+  has(r: PageRange): boolean { const k = this.#keyOf.get(r); return !!k && this.#live.has(k); }
 }

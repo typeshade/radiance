@@ -29,7 +29,7 @@ const url = (base: string, p: string) => new URL(p, base).href;
 const texBytesAt = (bpt: number) => (S: number, layers = 1) => Math.round(S * S * bpt * layers * 4 / 3);
 
 /** texel: GPU bytes a texel of an image takes (4: rgba8 as the live page; 1: a compressed variant, BC7/ASTC 4x4 at 8 bits a texel) */
-export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number } = {}): SceneUnits {
+export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number } = {}): SceneUnits {
   const texBytes = texBytesAt(o.texel ?? 4);
   const specs: UnitSpec[] = [], used = (mi: number) => (scene.perModel[mi] ?? 0) > 0;
   const sf = (f: number) => ({ url: url(storeUrl, man.files[f]!.p), n: man.files[f]!.n });
@@ -81,7 +81,7 @@ export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl
     const m = man.materials[t.mat]!;
     for (const div of divsOf(m)) {
       const st = stepOf(m, div), id = `img:${t.key}:${div}`; images.set(id, { pair: t, div });
-      specs.push({ id, kind: 'images', files: [sf(st.c), sf(st.n)], gpuBytes: 2 * texBytes(m.size / div), group: 'tex:' + t.key, div });
+      specs.push({ id, kind: 'images', files: [sf(st.c), sf(st.n)], gpuBytes: 2 * texBytes(m.size / div), ...(o.scratch ? { transient: o.scratch(m.size / div, t.cards) } : {}), group: 'tex:' + t.key, div });
     }
   }
   // the ground's four pairs in one piece, at the steps all four have

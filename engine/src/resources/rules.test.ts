@@ -122,17 +122,24 @@ async function swing(o: Partial<ManagerOptions<{ b: number }>>): Promise<Swing> 
   return { thrown: st.drained / loads, loads, drained: st.drained, evictions: st.evictions, worstLedger, overMs, violations };
 }
 
-test('rule D: a 350 ms swing of the budget: uploads thrown away without and with the shed grace (shedAfter)', async () => {
+// B2 changed this case. B1 asserted that the grace (`shedAfter: 1000`) cut thrown-away uploads 43.6 % -> 0.8 %;
+// that saving came from letting the ledger pass the ceiling (3,200 B against 2,000 B for 15 of 30 s), which the
+// budget as a hard bound forbids (stage B2, step 2). The grace is gone (`shedAfter` has no effect): both runs
+// must now keep the ledger within the ceiling at every sample, and they behave the same.
+test('rule D: a 350 ms swing of the budget: the ledger stays within the ceiling, shedAfter has no effect (B2)', async () => {
   const a = await swing({}), b = await swing({ shedAfter: 1000 });
   const f = (s: Swing) => `thrown away ${(100 * s.thrown).toFixed(1)} % of ${s.loads} uploads (drained ${s.drained}), evictions ${s.evictions}, worst ledger total ${s.worstLedger} B of the 2000 B ceiling, time above the ceiling ${s.overMs} of 30000 ms`;
   console.log(`rule D swing, shedAfter 0   : ${f(a)}`);
   console.log(`rule D swing, shedAfter 1000: ${f(b)}`);
   expect(a.violations).toBe(0); expect(b.violations).toBe(0);
-  expect(a.worstLedger).toBeLessThanOrEqual(2000);
-  expect(b.thrown).toBeLessThan(a.thrown / 4);
+  expect(a.worstLedger).toBeLessThanOrEqual(2000); expect(b.worstLedger).toBeLessThanOrEqual(2000);
+  expect(a.overMs).toBe(0); expect(b.overMs).toBe(0);
+  expect(b.thrown).toBe(a.thrown);
 }, 60000);
 
-test('rule D: a budget that stays low is shed after the grace', async () => {
+// B2: was "a budget that stays low is shed after the grace" (B1 kept 800 B resident beside 500 B of other bytes
+// under a 1000 B ceiling for 1 s). The bound forbids that: the fall of the budget is shed at once.
+test('rule D: a budget that falls is shed at once (B2: no grace)', async () => {
   const clock = new FakeClock(), net = slowNet(clock, 10);
   let ext = 0, held = 0;
   const m = new ResourceManager<void>({ fetch: net.fetch, clock, par: 6, budget: { high: 1000, low: 900 }, ledgerTotal: () => ext + held, shedAfter: 1000, load: (u) => { held += u.gpuBytes; }, unload: (u) => { held -= u.gpuBytes; } });
@@ -141,12 +148,11 @@ test('rule D: a budget that stays low is shed after the grace', async () => {
   m.setNeeds(new Map([...Array(8).keys()].map((i) => ['a' + i, 10 - i]))); m.pump(); await clock.advance(100);
   expect(m.stats().gpuBytes).toBe(800);
   ext = 500; m.pump();
-  expect(m.stats().gpuBytes).toBe(800);              // inside the grace: kept
-  expect(m.stats().externalGraceBytes).toBe(500);
-  await clock.advance(500); m.pump(); expect(m.stats().gpuBytes).toBe(800);
-  await clock.advance(600);
+  expect(m.stats().externalGraceBytes).toBe(0);      // nothing waits: the 500 B count at once
+  expect(m.stats().gpuBytes + ext).toBeLessThanOrEqual(1000);
+  await clock.advance(1100);
   const st = m.stats();
-  console.log(`budget low for 1.1 s (grace 1 s): resident ${st.gpuBytes} B, high ${m.high}, evictions ${st.evictions}`);
+  console.log(`budget low at once (shedAfter 1000 has no effect): resident ${st.gpuBytes} B, high ${m.high}, evictions ${st.evictions}`);
   expect(st.budgetBytes).toBeLessThanOrEqual(m.high); expect(m.state('a0')).toBe('resident'); expect(m.state('a7')).toBe('evicted');
 });
 

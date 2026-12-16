@@ -55,6 +55,10 @@ export const nativeDevice = (g: Gpu): GPUDevice => native.get(g)!.device;
 export class NoGpu extends Error {}
 
 /** gap G1, G2: adapter choice, features and limits up to the adapter's, adapter info, uncaptured errors and loss as a typed value (#639); canvas configuration (#1263) */
+/** the end of the engine: destroy the WebGPU device openGpu requested (everything on it goes with it) */
+/** and let go of the canvas: a configured context holds the device's swap images until it is unconfigured */
+export function closeGpu(g: Gpu): void { const n = native.get(g); if (!n) return; n.context.unconfigure(); n.device.destroy(); native.delete(g); }
+
 export async function openGpu(canvas: HTMLCanvasElement, o: { copySrc?: boolean } = {}): Promise<Gpu> {
   if (!navigator.gpu) throw new NoGpu('WebGPU is not available in this browser');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
