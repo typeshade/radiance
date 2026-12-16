@@ -88,9 +88,26 @@ Instance sets:
 | weight map texels a side | 2 to 8192 | the same |
 | list and scatter places | \|x\|, \|z\| <= size / 2 | an instance off the terrain has no ground under it |
 
+`checkAgainstStore` (and so `open()`) refuses a scene whose store units pass these sizes (`LIMITS.meshFileBytes`,
+`LIMITS.imageSide`). One unit is streamed at a time, so the largest unit and its load scratch are the slack of
+the budget bound. The store's figures (2026-12-16) are the mesh LOD files' GPU bytes (max 1,207,224, p99
+1,196,688, median 147,792) and the images' sides (max, p99 and median 1024).
+
+| limit | value | reason |
+|---|---|---|
+| GPU bytes of one mesh LOD file (vertices 12 B and indices 4 B of every LOD in the file, the scene's models) | 2,097,152 (2 MiB) | 1.7 x the store's largest. A mesh chunk then needs at most 2 MiB and a page, and the unit adds 2.1 MB of slack |
+| image texels a side, desktop | 2048 | one step over the store's largest. Slack: 117.5 MB with block compression, 179.0 MB without (the four ground layers, 2 x 2048^2 x 4/3 texels each at 4 B) |
+| image texels a side, laptop | 1024 | the store's largest. Slack: 29.4 MB with block compression, 44.7 MB without |
+| image texels a side, phone | 1024 | the store's largest. Slack: 29.4 MB with block compression, 44.7 MB without |
+
+An image holds 2 x S^2 x 4/3 texels on the GPU (colour and normal with their mips), 4 B a texel, or 1 B with block
+compression. Its load holds `ground.ts` `loadScratch(S)` too. The ground unit holds four layers and no scratch. A
+message names the unit, its figure, the limit and the tiers. With no tier given, the check applies every tier, so
+the scene opens on all of them. `bun tools/check_scene.ts --tier <name>` applies one.
+
 `tools/check_scene.ts` reports the schema's faults and the rules' faults together, so a fault of the shape does
 not hide a fault of the rules. The store check (`checkAgainstStore`: the store's format, its grounds, one image
-size for all grounds, its models) and the files on disk run when both hold.
+size for all grounds, its models, the size limits) and the files on disk run when both hold.
 
 ## What the engine does with it
 

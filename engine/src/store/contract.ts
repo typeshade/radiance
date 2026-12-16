@@ -69,7 +69,19 @@ export const LIMITS = {
   heightN: 8192,
   /** weight map texels a side */
   mapN: 8192,
+  /** GPU bytes of one mesh LOD file: the vertices (12 B) and indices (4 B) of every LOD the file holds for the
+   *  scene's models, as the mesh pools hold them (units/meshes.ts). One file is one streamed unit, and the largest
+   *  unit is the budget bound's slack. The store's largest is 1,207,224 B (p99 1,196,688 B, median 147,792 B). */
+  meshFileBytes: 2 << 20,
+  /** texels a side of one image (a material's full image, colour and normal) by tier. The store's images are 1024
+   *  (39 materials), 512 (11) and 256 (27): max, p99 and median 1024. An image of side S holds 2 x S^2 x 4/3 texels
+   *  on the GPU (4 B a texel, or 1 B with block compression) and its load holds ground.ts loadScratch(S) for a while */
+  imageSide: { desktop: 2048, laptop: 1024, phone: 1024 },
 } as const;
+
+/** the device tiers the limits name (frame/graph.ts TIERS) */
+export type TierName = keyof typeof LIMITS.imageSide;
+export const TIER_NAMES: readonly TierName[] = ['desktop', 'laptop', 'phone'];
 
 export interface SceneDoc {
   readonly format: typeof SCENE_FORMAT;
@@ -195,8 +207,20 @@ export function checkScene(d: unknown): string[] {
   return bad;
 }
 
-/** Faults of a scene against its store: the assets and models it names must be there. */
-export function checkAgainstStore(d: SceneDoc, cat: { format: number; assets: Record<string, { kind: string; models?: readonly { name: string }[] }> }): string[] {
+/** the parts of a store catalog the store check reads (store/types.ts Catalog has them all) */
+export interface CatalogView {
+  readonly format: number;
+  readonly assets: Record<string, {
+    readonly kind: string;
+    readonly files?: readonly { readonly p: string }[];
+    readonly materials?: readonly { readonly name?: string; readonly size: number }[];
+    readonly models?: readonly { readonly name: string; readonly parts?: readonly { readonly mat: number; readonly lods: readonly ({ readonly nv: number; readonly ni: number; readonly f: number } | null)[] }[] }[];
+  }>;
+}
+
+/** Faults of a scene against its store: the assets and models it names must be there, and no unit may pass the
+ *  size limits (LIMITS.meshFileBytes, LIMITS.imageSide of `tier`; no tier: every tier, so the scene opens on all). */
+export function checkAgainstStore(d: SceneDoc, cat: CatalogView, tier?: TierName): string[] {
   const bad: string[] = [];
   if (cat.format !== STORE_FORMAT) bad.push(`the store is of format ${cat.format}; this engine reads ${STORE_FORMAT}`);
   d.terrain.grounds.forEach((g) => { if (cat.assets[g]?.kind !== 'ground') bad.push(`terrain.grounds: the store has no ground ${g}`); });
@@ -205,11 +229,42 @@ export function checkAgainstStore(d: SceneDoc, cat: { format: number; assets: Re
   const sig = (m: NonNullable<(typeof gs)[number]>) => `${m.size}/${m.first.size}/${(m.steps ?? []).map((s) => s.div).sort((a, b) => a - b).join(',')}`;
   if (gs.length > 1 && gs.some((m) => sig(m!) !== sig(gs[0]!))) bad.push(`terrain.grounds: the grounds' images differ in size or steps (${gs.map((m) => sig(m!)).join(' | ')}); a terrain's grounds share one size`);
   d.meshes.forEach((m, i) => { const [a, n] = m.id.split('/'); const found = cat.assets[a!]?.models?.filter((x) => x.name === n).length ?? 0; if (found !== 1) bad.push(`meshes[${i}]: the store has ${found ? 'more than one' : 'no'} model ${m.id}`); });
+  bad.push(...checkUnitSizes(d, cat, tier));
+  return bad;
+}
+
+/** GPU bytes of a mesh LOD file for the scene's models (units/catalog.ts pieceBytes: vertices 12 B, indices 4 B) */
+export const lodFileBytes = (nv: number, ni: number): number => nv * 12 + ni * 4;
+
+/** Faults of the scene's units against the size limits: each mesh LOD file's GPU bytes (LIMITS.meshFileBytes) and
+ *  each image's side (LIMITS.imageSide) for `tier`, or for every tier when none is given. A message names the
+ *  unit, its figure, the limit and the tiers. */
+export function checkUnitSizes(d: SceneDoc, cat: CatalogView, tier?: TierName): string[] {
+  const bad: string[] = [], tiers = tier ? [tier] : TIER_NAMES, fmt = (v: number) => v.toLocaleString('en-US');
+  // mesh LOD files: the LODs of every model of the scene, summed per file of an asset (a file can serve several)
+  const perFile = new Map<string, { bytes: number; mesh: number; asset: string; f: number }>(), seen = new Set<string>();
+  const imgs: { at: string; side: number; name: string }[] = [];
+  d.meshes.forEach((m, i) => {
+    if (seen.has(m.id)) return; seen.add(m.id);
+    const [a, n] = m.id.split('/'), A = cat.assets[a!], model = A?.models?.filter((x) => x.name === n);
+    if (!A || model?.length !== 1) return;
+    for (const p of model[0]!.parts ?? []) {
+      for (const l of p.lods) if (l) { const key = a + '#' + l.f, e = perFile.get(key) ?? { bytes: 0, mesh: i, asset: a!, f: l.f }; e.bytes += lodFileBytes(l.nv, l.ni); perFile.set(key, e); }
+      const mat = A.materials?.[p.mat]; if (mat && !imgs.some((x) => x.name === a + '/' + (mat.name ?? p.mat))) imgs.push({ at: `meshes[${i}] (${m.id})`, side: mat.size, name: a + '/' + (mat.name ?? p.mat) });
+    }
+  });
+  for (const e of perFile.values()) if (e.bytes > LIMITS.meshFileBytes)
+    bad.push(`meshes[${e.mesh}] (${d.meshes[e.mesh]!.id}): the LOD file ${cat.assets[e.asset]!.files?.[e.f]?.p ?? e.asset + ' file ' + e.f} holds ${fmt(e.bytes)} GPU bytes (vertices 12 B, indices 4 B); a mesh LOD file holds at most ${fmt(LIMITS.meshFileBytes)} B`);
+  d.terrain.grounds.forEach((g, k) => { const mat = cat.assets[g]?.materials?.[0]; if (mat) imgs.push({ at: `terrain.grounds[${k}] (${g})`, side: mat.size, name: g + '/' + (mat.name ?? 0) }); });
+  for (const x of imgs) {
+    const over = tiers.filter((t) => x.side > LIMITS.imageSide[t]);
+    if (over.length) bad.push(`${x.at}: the image ${x.name} is ${fmt(x.side)} texels a side; ${over.map((t) => `${t} takes at most ${fmt(LIMITS.imageSide[t])}`).join(', ')}`);
+  }
   return bad;
 }
 
 /** The bounds of a decoded height field that is ground, not noise (checkHeightField). Measured (2026-12-16): the
- *  forest's field (513 x 513, 420 m, range 12.7 m) has a mean step of 0.32 % of its range and a second-difference
+ *  large scene's field (513 x 513, 420 m, range 12.7 m) has a mean step of 0.32 % of its range and a second-difference
  *  ratio of 0.13; the third scene's (64 x 64, 256 m, range 12 m) 1.0 % and 0.11; the third scene's plain
  *  little-endian file, decoded as the contract says, 33.5 % and 1.75 (a field of independent random values: 33 % and
  *  about 1.7). A rough natural surface (fractional Brownian, Hurst exponent 0.8) has a ratio of about 1.0. */

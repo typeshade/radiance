@@ -3,12 +3,14 @@
 // store the document names (checkAgainstStore: its catalog's format, the grounds and the mesh models, and the
 // scene's own files on disk with their stored bytes), then the height file decoded (checkHeightField: a file in
 // another encoding decodes to random jumps).
-// usage: bun tools/check_scene.ts <scene.json> [...]   exit 1 when a document fails
+// The size limits (LIMITS.meshFileBytes, LIMITS.imageSide) apply to every tier, or to the one --tier names.
+// usage: bun tools/check_scene.ts [--tier desktop|laptop|phone] <scene.json> [...]   exit 1 when a document fails
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import { checkScene, checkAgainstStore, checkHeightField, type SceneDoc } from '../src/store/contract.ts';
+import { checkScene, checkAgainstStore, checkHeightField, LIMITS, TIER_NAMES, type SceneDoc, type TierName } from '../src/store/contract.ts';
+import { loadScratch } from '../src/units/ground.ts';
 import { decodeHeight } from '../src/store/plants.ts';
 
 type Schema = Record<string, unknown>;
@@ -60,18 +62,28 @@ export function schemaFaults(v: unknown, s: Schema = SCHEMA, at = '$', root: Sch
 
 /** every fault of the document at `file`: schema and contract rules (both, so a rule fault shows beside a schema
  *  fault), then, when both hold, the store and the scene's own files */
-export function checkFile(file: string): string[] {
+export function checkFile(file: string, tier?: TierName): string[] {
   const doc = JSON.parse(readFileSync(file, 'utf8')) as unknown;
   const shape = schemaFaults(doc);
   let rules: string[]; try { rules = checkScene(doc); } catch (e) { rules = [`the rules could not be read past a fault of the shape (${(e as Error).message})`]; }
   if (shape.length || rules.length) return [...shape.map((f) => 'schema ' + f), ...rules.map((f) => 'contract ' + f)];
   const d = doc as SceneDoc, base = dirname(resolve(file)), catFile = join(base, d.store, 'catalog.json'), out: string[] = [];
   if (!existsSync(catFile)) return [`store: no catalog at ${catFile}`];
-  out.push(...checkAgainstStore(d, JSON.parse(readFileSync(catFile, 'utf8'))).map((f) => 'store ' + f));
+  out.push(...checkAgainstStore(d, JSON.parse(readFileSync(catFile, 'utf8')), tier).map((f) => 'store ' + f));
   const own = [d.terrain.height.file, ...(d.terrain.mix?.map ? [d.terrain.mix.map.file] : []), ...d.instances.flatMap((s) => (s.kind === 'packed' ? s.files.filter((f) => f !== null) : []))];
   for (const f of own) { const p = join(base, f!.p); if (!existsSync(p)) out.push(`file ${f!.p}: missing`); else if (statSync(p).size !== f!.n) out.push(`file ${f!.p}: ${statSync(p).size} B on disk, the document says ${f!.n}`); }
   if (!out.some((f) => f.startsWith(`file ${d.terrain.height.file.p}:`))) out.push(...checkHeightFile(d, base));
   return out;
+}
+
+/** The slack the size limits allow on `tier` (the budget bound's one upload): the largest unit the limits admit
+ *  and its load scratch (units/ground.ts loadScratch), by units/catalog.ts's figures. An image pair holds
+ *  2 x S^2 x 4/3 texels; the ground unit holds four layers of pairs and no scratch. `bpt`: 4 (rgba8) or 1 (block
+ *  compression, the scratch of a BC3 colour image). */
+export function limitSlack(tier: TierName, bpt: 1 | 4): { side: number; image: number; ground: number; mesh: number; slack: number } {
+  const S = LIMITS.imageSide[tier], tex = (layers: number) => Math.round(S * S * bpt * layers * 4 / 3);
+  const image = 2 * tex(1) + loadScratch(S, bpt === 4 ? 'rgba8unorm' : 'bc3-rgba-unorm'), ground = 2 * tex(4), mesh = LIMITS.meshFileBytes;
+  return { side: S, image, ground, mesh, slack: Math.max(image, ground, mesh) };
 }
 
 /** the faults of the scene's height file, read from `base` (the document's folder), inflated when `file.z` is set,
@@ -87,7 +99,9 @@ export function checkHeightFile(d: SceneDoc, base: string): string[] {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let bad = 0;
-  for (const f of process.argv.slice(2)) { const r = checkFile(f); if (r.length) { bad++; console.log(`${f}: ${r.length} faults`); for (const x of r.slice(0, 20)) console.log('  ' + x); } else console.log(`${f}: holds (engine-scene/1)`); }
-  if (!process.argv[2]) { console.log('usage: bun tools/check_scene.ts <scene.json> [...]'); bad = 1; }
+  const args = process.argv.slice(2), ti = args.indexOf('--tier'), tier = ti >= 0 ? args[ti + 1] as TierName : undefined;
+  if (ti >= 0) { args.splice(ti, 2); if (!tier || !TIER_NAMES.includes(tier)) { console.log(`--tier: one of ${TIER_NAMES.join(', ')}`); process.exit(1); } }
+  for (const f of args) { const r = checkFile(f, tier); if (r.length) { bad++; console.log(`${f}: ${r.length} faults`); for (const x of r.slice(0, 20)) console.log('  ' + x); } else console.log(`${f}: holds (engine-scene/1)`); }
+  if (!args.length) { console.log('usage: bun tools/check_scene.ts [--tier desktop|laptop|phone] <scene.json> [...]'); bad = 1; }
   process.exit(bad ? 1 : 0);
 }

@@ -4,8 +4,8 @@
 import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkFile, checkHeightFile, schemaFaults } from '../../tools/check_scene.ts';
-import { checkAgainstStore, checkHeightField, checkScene, LIMITS, type SceneDoc } from './contract.ts';
+import { checkFile, checkHeightFile, limitSlack, schemaFaults } from '../../tools/check_scene.ts';
+import { checkAgainstStore, checkHeightField, checkScene, LIMITS, lodFileBytes, TIER_NAMES, type SceneDoc } from './contract.ts';
 import { decodeHeight, encodeHeight } from './plants.ts';
 
 const FIX = join(import.meta.dir, 'fixtures');
@@ -66,6 +66,40 @@ test('more limits: grounds, the weight map, the height samples', () => {
   const odd = sizes.find(([, a]) => a.materials[0]!.size !== sizes[0]![1].materials[0]!.size);
   if (odd) expect(checkAgainstStore({ ...d, terrain: { ...d.terrain, grounds: [sizes[0]![0], odd[0]] } }, CAT).join(' ')).toContain('a terrain\'s grounds share one size');
   else expect(checkAgainstStore({ ...d, terrain: { ...d.terrain, grounds: sizes.slice(0, 2).map(([k]) => k) } }, CAT)).toEqual([]);
+});
+
+// B2.1 item 5: the size limits of a unit (LIMITS.meshFileBytes, LIMITS.imageSide by tier). The store's figures, the
+// limits, and the slack each tier's limits allow: the largest allowed unit and its load scratch (ground.ts
+// loadScratch), the bound's "one upload" (README "Resource model", Budget).
+test('size limits: the store holds on every tier, a mesh file or an image over the limit is refused with the figures', () => {
+  type Cat = { assets: Record<string, { kind: string; files: { p: string }[]; materials?: { size: number }[]; models?: { name: string; parts: { mat: number; lods: ({ nv: number; ni: number; f: number } | null)[] }[] }[] }> };
+  const cat = CAT as Cat, files: number[] = [], sides: number[] = [];
+  for (const a of Object.values(cat.assets)) {
+    const per = new Map<number, number>();
+    for (const m of a.models ?? []) for (const p of m.parts) for (const l of p.lods) if (l) per.set(l.f, (per.get(l.f) ?? 0) + lodFileBytes(l.nv, l.ni));
+    files.push(...per.values()); for (const m of a.materials ?? []) sides.push(m.size);
+  }
+  const q = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.floor(p * (a.length - 1))]!;
+  console.log(`store: mesh LOD files ${files.length}, GPU bytes max ${Math.max(...files)} p99 ${q(files, 0.99)} median ${q(files, 0.5)}; images ${sides.length}, side max ${Math.max(...sides)} p99 ${q(sides, 0.99)} median ${q(sides, 0.5)}`);
+  expect(Math.max(...files)).toBeLessThanOrEqual(LIMITS.meshFileBytes);
+  for (const t of TIER_NAMES) expect(Math.max(...sides)).toBeLessThanOrEqual(LIMITS.imageSide[t]);
+  // the slack the limits allow, per tier (tools/check_scene.ts limitSlack): 4 B a texel (rgba8) or 1 B (block compression)
+  const mb = (b: number) => (b / 1e6).toFixed(1);
+  for (const t of TIER_NAMES) {
+    const rgba = limitSlack(t, 4), bc = limitSlack(t, 1);
+    console.log(`tier ${t}: image side <= ${rgba.side}; slack (largest unit + its scratch): rgba8 ${mb(rgba.slack)} MB (image ${mb(rgba.image)}, ground ${mb(rgba.ground)}), block compressed ${mb(bc.slack)} MB (image ${mb(bc.image)}, ground ${mb(bc.ground)}); mesh file ${mb(rgba.mesh)} MB`);
+    expect(bc.slack).toBeLessThanOrEqual(rgba.slack); expect(rgba.slack).toBeGreaterThanOrEqual(LIMITS.meshFileBytes);
+  }
+  // the third scene holds on every tier; a store with a mesh file over the limit and a 2048 image is refused
+  const d = doc('third.scene');
+  for (const t of TIER_NAMES) expect(checkAgainstStore(d, CAT, t)).toEqual([]);
+  const [a0, n0] = d.meshes[0]!.id.split('/'), big = JSON.parse(JSON.stringify(CAT)) as Cat, A = big.assets[a0!]!, model = A.models!.find((m) => m.name === n0)!;
+  const l0 = model.parts[0]!.lods[0]!; l0.nv = 200000; A.materials![model.parts[0]!.mat]!.size = 2048;
+  const file = A.files[l0.f]!.p, all3 = checkAgainstStore(d, big as never);
+  expect(all3.find((f) => f.includes('the LOD file'))).toMatch(new RegExp(`^meshes\\[0\\] \\(${d.meshes[0]!.id}\\): the LOD file ${file.replace(/\./g, '\\.')} holds [0-9,]+ GPU bytes \\(vertices 12 B, indices 4 B\\); a mesh LOD file holds at most 2,097,152 B$`));
+  expect(all3.find((f) => f.includes('texels a side'))).toMatch(/^meshes\[0\] \(.+\): the image .+ is 2,048 texels a side; laptop takes at most 1,024, phone takes at most 1,024$/);
+  expect(checkAgainstStore(d, big as never, 'desktop').filter((f) => f.includes('texels a side'))).toEqual([]);
+  expect(checkAgainstStore(d, big as never, 'phone').filter((f) => f.includes('texels a side'))).toHaveLength(1);
 });
 }
 
