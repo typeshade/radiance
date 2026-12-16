@@ -20,10 +20,10 @@ async function main(): Promise<void> {
       for (let i = 0; i < cycles; i++) {
         const t = performance.now();
         app['cycleAt'] = `${i} open`;
-        const x = await open(canvas, { scene: sw.scene, ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, ...(hk.size ? { size: hk.size } : {}) });
+        const x = await open(canvas, { scene: sw.scene, ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, ...(hk.size ? { size: hk.size } : {}), textures: { bc: sw.bc !== 0 } });
         app['cycleAt'] = `${i} ready`;
         while (!x.stats().ready && performance.now() - t < 30000) await new Promise((r) => setTimeout(r, 50));
-        await new Promise((r) => setTimeout(r, 1500));   // streaming under way: units load, others are in flight
+        await new Promise((r) => setTimeout(r, Number(q.get('hold') ?? 1500)));   // streaming under way (test: `hold` ms): units load, others are in flight
         const s = x.stats();
         app['cycleAt'] = `${i} close`;
         await x.close();

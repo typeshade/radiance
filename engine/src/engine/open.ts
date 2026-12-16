@@ -186,10 +186,17 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const records = [...man.files, scene.height.file, scene.mix?.map?.file ?? null, ...scene.plants.files.filter(Boolean)];
   const recOf = new Map<string, { z?: number }>(); for (const r of records) if (r) recOf.set(r.p, r);
   const fileIx = new Map<string, number>(); man.files.forEach((r, i) => fileIx.set('first:' + r.p, i));
-  let closed = false;   // close(): a load that ends after it makes nothing
-  const load = async (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => {
-    if (closed) throw new Error('the engine is closed');
+  // close(): every load, frame, read and bench in progress is held in `work`; close() waits for all of them before
+  // it closes the device, and each of them stops at its next step once `closed` is set (B2.1 item 1)
+  let closed = false;
+  const work = new Set<Promise<unknown>>();
+  const held = <T>(p: Promise<T>): Promise<T> => { work.add(p); const end = () => { work.delete(p); }; p.then(end, end); return p; };
+  const alive = () => { if (closed) throw new Error('the engine is closed'); };
+  const load = (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => held(loadUnit(u, rawBytes));
+  const loadUnit = async (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => {
+    alive();
     const bytes = await Promise.all(rawBytes.map((b, i) => { const p = u.files[i]!.url, rec = [...recOf.entries()].find(([k]) => p.endsWith('/' + k))?.[1]; return rec?.z ? inflate(b) : Promise.resolve(b); }));
+    alive();
     if (u.id === 'first:height') {
       const n = scene.height.n, h = decodeHeight(bytes[0]!, n), k = (scene.height.max - scene.height.min) / 65535, m = new Float32Array(n * n);
       for (let i = 0; i < n * n; i++) m[i] = h[i]! * k + scene.height.min;
@@ -203,6 +210,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     }
     const far = units.far.find((p) => u.id === 'first:' + p.file.p);
     if (far || units.tiles.has(u.id)) await heightReady;
+    alive();
     if (far) { const d = decodePlants(bytes[0]!, far.from, far.span, far.file.p); farWords.push(d.words); addCells(cellSets, d.words); return mesh.putInstances(d.words, d.runs, u.id, far.file.p); }
     const tile = units.tiles.get(u.id);
     if (tile) { const d = decodePlants(bytes[0]!, tile.from, tile.span, tile.file.p); return mesh.putInstances(d.words, d.runs, u.id, tile.file.p); }
@@ -353,10 +361,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     mesh.afterSubmit(frameNo, read);
     eg.sync();
   };
-  let loopEnded: () => void = () => {};
-  const loopStopped = new Promise<void>((ok) => { loopEnded = ok; });
   const loop = async () => {
-    if (closed) { loopEnded(); return; }
+    if (closed) return;
     const t = performance.now(); track(t);
     if (t - lastPump > 250) {
       lastPump = t; pumpNeeds();
@@ -370,12 +376,23 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     if (settled && !was) settledAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
     caughtUp = catchUp.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, streamFrame });
     if (caughtUp && !caughtUpAt) caughtUpAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
-    if (!benching) requestAnimationFrame(() => void loop().catch((e) => { error = String((e as Error)?.stack ?? e); }));
+    if (!benching) nextFrame();
     else loopParked = true;
   };
+  // the frame loop: each turn is held in `work` (close() waits for it); a turn that comes after close() does nothing
+  const nextFrame = () => requestAnimationFrame(() => { if (!closed) void held(loop()).catch((e) => { if (!closed) error = String((e as Error)?.stack ?? e); }); });
   let benching = false, loopParked = false;
   // B2: the smallest workable budget. Below it the first picture and one streamed unit do not fit together; open()
   // refuses it with the figures rather than thrash or pass the ceiling.
+  // the end: every load, frame turn, read and bench in progress ends (each stops at its next step); a load the manager
+  // starts meanwhile throws at once. Then the queue's work, then the allocations, the Device and the device.
+  let ending: Promise<void> | null = null;
+  const shutdown = (): Promise<void> => (ending ??= (async () => {
+    closed = true; rm.close();
+    while (work.size) { await Promise.allSettled([...work]); await new Promise((ok) => setTimeout(ok, 0)); }
+    await done(gpu).catch(() => {});
+    pool.trim(new Set()); await eg.dispose();
+  })());
   const budgetInfo = (() => {
     const [W0, H0] = size(), px = W0 * H0, colour = 4;
     const targets = px * 4 * S + (S > 1 ? px * colour * S : 0), canvasB = px * 4 * 3;   // depth32 x S, MSAA colour; the canvas's 3 swap images (eg.sync's estimate)
@@ -386,11 +403,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   })();
   if (budgetInfo.ceiling < budgetInfo.smallest) {
     const f = (b: number) => (b / 1e6).toFixed(1);
-    closed = true; rm.close(); await eg.dispose();
+    await shutdown();
     throw new Error(`budget ${f(budgetInfo.ceiling)} MB is below the smallest workable budget ${f(budgetInfo.smallest)} MB for scene "${doc.name}" at ${budgetInfo.size[0]}x${budgetInfo.size[1]} on tier ${tier.name}: fixed ${f(budgetInfo.fixed)} MB (targets, shadow map, culling, terrain, first units, canvas) + one chunk of each pool + the largest streamed unit`);
   }
   void done(gpu);
-  requestAnimationFrame(() => void loop().catch((e) => { error = String((e as Error)?.stack ?? e); }));
+  nextFrame();
 
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
@@ -407,28 +424,24 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
         pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null } };
     },
-    async read() {
-      const row = Math.ceil(canvas.width * 4 / 256) * 256, b = eg.readback(row * canvas.height, 'shot');
-      try { return await readCanvasInto(gpu, b, row, async (copy) => { await render(copy); }); } finally { eg.free(b); }
-    },
-    async bench(n) {
-      benching = true; loopParked = false;
-      while (!loopParked) await new Promise((r) => setTimeout(r, 5));
-      const wall: number[] = [], gpuTimes: number[] = [];
-      try {
-        await done(gpu);
-        for (let i = 0; i < n; i++) { const g0 = mesh.gpuCount, t = performance.now(); await render(); await done(gpu); wall.push(performance.now() - t); await new Promise((r) => setTimeout(r, 0)); if (mesh.gpuCount > g0) gpuTimes.push(mesh.gpuMs[mesh.gpuMs.length - 1]!); }
-      } finally { benching = false; requestAnimationFrame(() => void loop()); }
-      return { wall, gpu: gpuTimes };
-    },
-    async close() {
-      if (closed) return;
-      closed = true; rm.close();
-      // the loop ends at its next turn (it may be inside a frame now); a parked bench loop has no next turn
-      await Promise.race([loopStopped, new Promise((ok) => setTimeout(ok, 1000))]);
-      await done(gpu).catch(() => {});
-      pool.trim(new Set()); await eg.dispose();
-    },
+    read() { alive(); return held(readOnce()); },
+    bench(n) { alive(); return held(benchRun(n)); },
+    close: () => shutdown(),
   };
+  async function readOnce(): Promise<{ w: number; h: number; data: Uint8Array }> {
+    const row = Math.ceil(canvas.width * 4 / 256) * 256, b = eg.readback(row * canvas.height, 'shot');
+    try { return await readCanvasInto(gpu, b, row, async (copy) => { await render(copy); }); } finally { eg.free(b); }
+  }
+  async function benchRun(n: number): Promise<{ wall: number[]; gpu: number[] }> {
+    benching = true; loopParked = false;
+    // the loop parks at the end of its turn; a closed engine's loop has no next turn
+    while (!loopParked && !closed) await new Promise((r) => setTimeout(r, 5));
+    const wall: number[] = [], gpuTimes: number[] = [];
+    try {
+      await done(gpu);
+      for (let i = 0; i < n && !closed; i++) { const g0 = mesh.gpuCount, t = performance.now(); await render(); await done(gpu); wall.push(performance.now() - t); await new Promise((r) => setTimeout(r, 0)); if (mesh.gpuCount > g0) gpuTimes.push(mesh.gpuMs[mesh.gpuMs.length - 1]!); }
+    } finally { benching = false; nextFrame(); }
+    return { wall, gpu: gpuTimes };
+  }
   return engine;
 }

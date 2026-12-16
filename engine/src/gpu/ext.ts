@@ -49,8 +49,12 @@ export interface Gpu {
   readonly lost: Promise<string>;
 }
 const native = new WeakMap<Gpu, { device: GPUDevice; context: GPUCanvasContext }>();
+/** thrown by every call that needs the device after `closeGpu` (a call after the engine's close is a defect of the
+ *  caller: close() waits for every load, frame, read and bench before it closes the device) */
+export class GpuClosed extends Error {}
+const nativeOf = (g: Gpu): { device: GPUDevice; context: GPUCanvasContext } => { const n = native.get(g); if (!n) throw new GpuClosed('the GPU device is closed'); return n; };
 /** the native device: for gpu/device.ts (the allocator) only */
-export const nativeDevice = (g: Gpu): GPUDevice => native.get(g)!.device;
+export const nativeDevice = (g: Gpu): GPUDevice => nativeOf(g).device;
 
 export class NoGpu extends Error {}
 
@@ -80,9 +84,9 @@ export async function openGpu(canvas: HTMLCanvasElement, o: { copySrc?: boolean 
 
 /** gap G3 (partial): the Device takes a canvas context as a pass target (runtime.ts:119), but a resolve
  *  target (G4) needs a view of this frame's canvas texture. */
-export const canvasView = (g: Gpu): GPUTextureView => native.get(g)!.context.getCurrentTexture().createView();
+export const canvasView = (g: Gpu): GPUTextureView => nativeOf(g).context.getCurrentTexture().createView();
 /** the canvas texture's size now (for the ledger's canvas entry) */
-export const canvasSize = (g: Gpu): [number, number] => { const t = native.get(g)!.context.getCurrentTexture(); return [t.width, t.height]; };
+export const canvasSize = (g: Gpu): [number, number] => { const t = nativeOf(g).context.getCurrentTexture(); return [t.width, t.height]; };
 
 /** gap G4: resolve of a multisampled target into another (PassTargets has no resolveTarget): an empty
  *  pass that loads the samples and resolves them. `encoder` is the frame's (Frame.encoder). */
@@ -122,7 +126,7 @@ export const done = (g: Gpu): Promise<void> => nativeDevice(g).queue.onSubmitted
 
 /** gap G10: copy this frame's canvas into a read-back buffer the allocator made (`buffer`, `row` bytes a row) and read it */
 export async function readCanvasInto(g: Gpu, buffer: GPUBuffer, row: number, encoderOf: (copy: (e: object) => void) => Promise<void>): Promise<{ w: number; h: number; data: Uint8Array }> {
-  const t = native.get(g)!.context.getCurrentTexture(), w = t.width, h = t.height;
+  const t = nativeOf(g).context.getCurrentTexture(), w = t.width, h = t.height;
   await encoderOf((e) => (e as GPUCommandEncoder).copyTextureToBuffer({ texture: t }, { buffer, bytesPerRow: row }, [w, h]));
   await buffer.mapAsync(GPUMapMode.READ);
   const src = new Uint8Array(buffer.getMappedRange()), out = new Uint8Array(w * h * 4);
