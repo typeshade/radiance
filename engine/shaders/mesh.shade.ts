@@ -37,13 +37,20 @@ declare const part: uniform<Part>;
 declare const insts: storage<array<Inst>>;
 declare const visible: storage<array<u32>>;
 declare const colorTex: texture_2d<f32>;      // rgb gamma-encoded colour, a opacity
-declare const nraTex: texture_2d<f32>;        // normal x, normal y, roughness, ambient occlusion
+declare const nraTex: texture_2d<f32>;        // normal x, normal y (BC5); or all four planes (roTex 1 x 1)
+declare const roTex: texture_2d<f32>;         // roughness, ambient occlusion (BC5); 1 x 1 when nraTex holds all four
 declare const smp: sampler;                   // trilinear, anisotropic, repeat
 declare const gainTex: texture_2d_array<f32>;
 declare const tileTex: texture_2d_array<f32>;
 declare const smpTile: sampler;               // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
+// the four planes (normal x, normal y, roughness, occlusion) from a sample of nraTex and one of roTex at the same
+// place: with block compression the normal is one BC5 image and roughness and occlusion another (units/ground.ts);
+// a 1 x 1 roTex says that nraTex holds all four (rgba8, or BC7 for all four)
+function planes(n: vec4, r: vec4): vec4 {
+  return select(vec4(n.xy, r.xy), n, textureDimensions(roTex, 0).x < 2);
+}
 // Leaf cards, 16 bytes a row. A record: x = centre x | y << 16; y = centre z | half width << 16 | half height << 24 (square roots);
 // z = orientation (index of the largest quaternion component << 30, the other three in 10 bits each);
 // w = normal (octahedral, two bytes) | texture rectangle << 16 | v flipped << 31. A texture rectangle: u0, v0, u1, v1 in
@@ -322,7 +329,7 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
   const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001)));
   const foot = max(length(dpdx(tl)), length(dpdy(tl)));   // rectangles per pixel
   const c0 = textureSampleGrad(colorTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
-  const n0 = textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
+  const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
   const aw = fwidth(c0.a);
 
   let alpha = 1.;
@@ -554,7 +561,7 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
   const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001)));
   const foot = max(length(dpdx(tl)), length(dpdy(tl)));
   const c0 = textureSampleGrad(colorTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
-  const n0 = textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
+  const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
   const aw = fwidth(c0.a);
   // the foot of the trunk is under the ground (frame.ground.w: how deep the model stands in it); the quad is not
   if (f.world.y < frame.ground.w || (part.mat.x > 0. && cutout(c0.a, aw, f, tl, foot) <= hash21(floor(f.clip.xy) + vec2(f.tile.w * 91., 7.)))) {

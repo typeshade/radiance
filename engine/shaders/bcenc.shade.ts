@@ -9,6 +9,9 @@
 //   eight values), then the colour as in bc1.
 // - bc7: four unrelated channels (normal x, y, roughness, occlusion) as BC7 mode 6 (16 bytes): two RGBA end points of
 //   7 bits and a shared low bit each, 4-bit indices; one line through the 4-D points, its axis the principal one.
+// - bc5 / bc5ba: two unrelated channels as BC5 (16 bytes, 1 B a texel): each channel its own BC4 block. bc5 takes the
+//   image's red and green (the normal's x and y), bc5ba its blue and alpha (roughness and occlusion), so one rgba8 image
+//   of the four planes gives the two BC5 images.
 // Texels outside a level smaller than a block repeat the edge.
 
 class Enc {
@@ -200,25 +203,16 @@ export function bc1(gid: builtin<"global_invocation_id">): void {
   out[at + 1] = c.y;
 }
 
-@compute([64, 1, 1])
-export function bc3(gid: builtin<"global_invocation_id">): void {
-  if (gid.x >= enc.p.x * enc.p.y) {
-    return;
-  }
-  const org = blockOrigin(gid);
-  let amin: f32 = 1.;
-  let amax: f32 = 0.;
-  for (let k: u32 = 0; k < 16; k++) {
-    const ta = texel(org, k).a;
-    amin = min(amin, ta);
-    amax = max(amax, ta);
-  }
-  const a0 = u32(round(amax * 255.));
-  const a1 = u32(round(amin * 255.));
+// one channel of a block as a BC4 block (8 bytes: two 8-bit ends, 3-bit indices to the nearest of eight values): the
+// ends start at the channel's extremes; then once, the ends that fit the chosen indices best (least squares), kept
+// when the error falls. ch: the channel (0 red .. 3 alpha)
+function bc4Indices(org: vec2i, ch: u32, a0: u32, a1: u32): vec4u {
+  // x, y: the block's two words, z: the squared error (in 1/255 steps)
   let w = vec4u(a0 | (a1 << 8), 0, 0, 0);
+  let err: f32 = 0.;
   if (a0 > a1) {
     for (let k: u32 = 0; k < 16; k++) {
-      const t = texel(org, k).a * 255.;
+      const t = texel(org, k)[ch] * 255.;
       // the eight values: a0, a1, then (6 a0 + a1) / 7 .. (a0 + 6 a1) / 7
       let best: u32 = 0;
       let bd: f32 = abs(t - f32(a0));
@@ -234,14 +228,114 @@ export function bc3(gid: builtin<"global_invocation_id">): void {
         }
       }
       w = putBits(w, 16 + 3 * k, 3, best);
+      err = err + bd * bd;
+    }
+  } else {
+    for (let k: u32 = 0; k < 16; k++) {
+      const d = texel(org, k)[ch] * 255. - f32(a0);
+      err = err + d * d;
     }
   }
+  return vec4u(w.x, w.y, u32(err), 0);
+}
+
+// the share of the second end in each of the eight values of a BC4 block with a0 > a1
+const T8: array<f32, 8> = [0., 1., 0.14285714, 0.28571429, 0.42857143, 0.57142857, 0.71428571, 0.85714286];
+
+// refine: try the least-squares ends (the planes' BC5); the colour's alpha (bc3) keeps the extremes, so the cut-out at
+// 0.5 does not move
+function bc4Block(org: vec2i, ch: u32, refine: bool): vec2u {
+  let amin: f32 = 1.;
+  let amax: f32 = 0.;
+  for (let k: u32 = 0; k < 16; k++) {
+    const ta = texel(org, k)[ch];
+    amin = min(amin, ta);
+    amax = max(amax, ta);
+  }
+  const a0 = u32(round(amax * 255.));
+  const a1 = u32(round(amin * 255.));
+  let best = bc4Indices(org, ch, a0, a1);
+  if (refine && a0 > a1) {
+    let sa: f32 = 0.;
+    let sb: f32 = 0.;
+    let sc: f32 = 0.;
+    let v0: f32 = 0.;
+    let v1: f32 = 0.;
+    for (let k: u32 = 0; k < 16; k++) {
+      const bit = 16 + 3 * k;
+      let ix: u32 = 0;
+      if (bit < 32) {
+        ix = best.x >> bit;
+        if (bit > 29) {
+          ix = ix | (best.y << (32 - bit));
+        }
+      } else {
+        ix = best.y >> (bit - 32);
+      }
+      const wt = T8[ix & 7];
+      const x = texel(org, k)[ch] * 255.;
+      sa = sa + (1. - wt) * (1. - wt);
+      sb = sb + (1. - wt) * wt;
+      sc = sc + wt * wt;
+      v0 = v0 + x * (1. - wt);
+      v1 = v1 + x * wt;
+    }
+    const det = sa * sc - sb * sb;
+    if (abs(det) > 1e-6) {
+      const f0 = u32(clamp(round((v0 * sc - v1 * sb) / det), 0., 255.));
+      const f1 = u32(clamp(round((v1 * sa - v0 * sb) / det), 0., 255.));
+      if (f0 > f1) {
+        const r = bc4Indices(org, ch, f0, f1);
+        if (r.z < best.z) {
+          best = r;
+        }
+      }
+    }
+  }
+  return vec2u(best.x, best.y);
+}
+
+@compute([64, 1, 1])
+export function bc3(gid: builtin<"global_invocation_id">): void {
+  if (gid.x >= enc.p.x * enc.p.y) {
+    return;
+  }
+  const org = blockOrigin(gid);
+  const a = bc4Block(org, 3, false);
   const c = colourBlock(org);
   const at = wordAt(gid, 4);
-  out[at] = w.x;
-  out[at + 1] = w.y;
+  out[at] = a.x;
+  out[at + 1] = a.y;
   out[at + 2] = c.x;
   out[at + 3] = c.y;
+}
+
+// a BC5 block of channels ch and ch + 1: the first channel's BC4 block, then the second's
+function bc5Of(gid: vec3u, ch: u32): void {
+  const org = blockOrigin(gid);
+  const r = bc4Block(org, ch, true);
+  const g = bc4Block(org, ch + 1, true);
+  const at = wordAt(gid, 4);
+  out[at] = r.x;
+  out[at + 1] = r.y;
+  out[at + 2] = g.x;
+  out[at + 3] = g.y;
+}
+
+@compute([64, 1, 1])
+export function bc5(gid: builtin<"global_invocation_id">): void {
+  if (gid.x >= enc.p.x * enc.p.y) {
+    return;
+  }
+  bc5Of(gid, 0);
+}
+
+@compute([64, 1, 1])
+export function bc5ba(gid: builtin<"global_invocation_id">): void {
+  if (gid.x >= enc.p.x * enc.p.y) {
+    return;
+  }
+  bc5Of(gid, 2);
 }
 
 const W7: array<f32, 16> = [0., 4., 9., 13., 17., 21., 26., 30., 34., 38., 43., 47., 51., 55., 60., 64.];

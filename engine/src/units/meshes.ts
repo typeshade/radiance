@@ -111,8 +111,8 @@ export class MeshRaster {
   #stale = true;
   #modelsDirty = true;
   #frameNo = 0;
-  /** per material: the colour and nra views the draws sample (the pair shown now) */
-  readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView }>();
+  /** per material: the colour, nra and ro views the draws sample (the pair shown now: units/ground.ts TexturePair) */
+  readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
     readonly o: { format: GPUTextureFormat; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number }) {
@@ -326,7 +326,7 @@ export class MeshRaster {
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView): void { this.tex.set(mat, { color, nra }); this.#stale = true; }
+  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView): void { this.tex.set(mat, { color, nra, ro }); this.#stale = true; }
 
   #bind(): void {
     const sh = this.o.shared, man = this.man;
@@ -335,7 +335,7 @@ export class MeshRaster {
       const m = man.materials[d.mat]!, pipe = this.#pipeOf(d), sp = d.card ? this.#p.shadowCard : m.alpha ? this.#p.shadowLeaf : this.#p.shadow;
       const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
       const vsE = d.card ? 'vsCard' : 'vs';
-      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, smp: sh.smp, gainTex: sh.gain, tileTex: sh.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover }, 'draw ' + i);
+      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: sh.gain, tileTex: sh.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover }, 'draw ' + i);
       for (const c of [0, 1]) this.#bgShadow[c]![i] = this.#mesh.group(sp, [vsE, 'fsShadow'], { frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
     });
     this.#stale = false;

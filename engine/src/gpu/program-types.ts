@@ -12,17 +12,17 @@ export interface ProgramBindings {
   };
   readonly terrain: {
     readonly vs: { readonly frame: StructValue; readonly heightTex: TextureValue; };
-    readonly fs: { readonly frame: StructValue; readonly ground: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; readonly heightTex: TextureValue; readonly mixTex: TextureValue; };
+    readonly fs: { readonly frame: StructValue; readonly ground: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; readonly heightTex: TextureValue; readonly mixTex: TextureValue; };
   };
   readonly mesh: {
     readonly vs: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; };
     readonly vsCard: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly cards: ArrayValue; };
-    readonly fs: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
+    readonly fs: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsShadow: { readonly part: StructValue; readonly colorTex: TextureValue; readonly smp: SamplerValue; };
     readonly vsImp: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; };
     readonly fsImp: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly smp: SamplerValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsImpShadow: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly smp: SamplerValue; };
-    readonly fsCapture: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly smp: SamplerValue; };
+    readonly fsCapture: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; };
   };
   readonly cull: {
     readonly cull: { readonly view: StructValue; readonly insts: ArrayValue; readonly models: ArrayValue; readonly batchBase: ArrayValue; readonly counts: ArrayValue; readonly visible: ArrayValue; readonly hzb: TextureValue; readonly needs: ArrayValue; };
@@ -45,6 +45,8 @@ export interface ProgramBindings {
   readonly bcenc: {
     readonly bc1: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
     readonly bc3: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
+    readonly bc5: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
+    readonly bc5ba: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
     readonly bc7: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
     readonly texels: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
   };

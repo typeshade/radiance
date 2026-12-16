@@ -24,7 +24,8 @@ class Ground {
 declare const frame: uniform<Frame>;
 declare const ground: uniform<Ground>;
 declare const colorTex: texture_2d_array<f32>;
-declare const nraTex: texture_2d_array<f32>;
+declare const nraTex: texture_2d_array<f32>;  // normal x, normal y (BC5); or all four planes (roTex 1 x 1)
+declare const roTex: texture_2d_array<f32>;   // roughness, occlusion (BC5); 1 x 1 when nraTex holds all four
 declare const smp: sampler;
 declare const gainTex: texture_2d_array<f32>;
 declare const tileTex: texture_2d_array<f32>;
@@ -104,6 +105,8 @@ export function fs(f: VOut): vec4 {
   let nra = vec4(0.);
   // far away the repeat of a ground texture shows as a pattern: mix in the same texture at a larger, turned scale
   const farMix = smoothstep(25., 130., distance(f.world, frame.eye.xyz)) * 0.75;
+  // a 1 x 1 roTex: nraTex holds all four planes (rgba8, or BC7); else the normal and the roughness, occlusion are two BC5
+  const all4 = textureDimensions(roTex, 0).x < 2;
   for (let i = 0; i < nl; i++) {
     const uv = p / ground.scale[i];
     const dx = dpx / ground.scale[i];
@@ -112,7 +115,9 @@ export function fs(f: VOut): vec4 {
     const wide = textureSampleGrad(colorTex, smp, vec2(uv.x * 0.23 - uv.y * 0.11, uv.y * 0.23 + uv.x * 0.11), i,
                                    vec2(dx.x * 0.23 - dx.y * 0.11, dx.y * 0.23 + dx.x * 0.11), vec2(dy.x * 0.23 - dy.y * 0.11, dy.y * 0.23 + dy.x * 0.11)).rgb;
     col = col + mix(near, wide, farMix) * w[i];
-    nra = nra + textureSampleGrad(nraTex, smp, uv, i, dx, dy) * w[i];
+    const ns = textureSampleGrad(nraTex, smp, uv, i, dx, dy);
+    const rs = textureSampleGrad(roTex, smp, uv, i, dx, dy);
+    nra = nra + select(vec4(ns.xy, rs.xy), ns, all4) * w[i];
   }
   let nxy = (nra.xy * 255. - 128.) / 127.5;
 
