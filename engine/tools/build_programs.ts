@@ -4,10 +4,13 @@
 // format (shaders.json), which the engine does not read.
 // usage: bun tools/build_programs.ts [module ...]
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SITE, TYPESHADE_SRC, compilerAbsent } from './env.ts';
 
 const why = compilerAbsent();
 if (why) { console.log(`programs NOT BUILT: ${why}`); process.exit(1); }
+// resolved before the compiler loads: the compiler's module changes the working folder
+const OUTP = resolve(process.env.SITE_OUT ?? SITE);
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 process.chdir('..');   // the compiler resolves imports from the working folder
 const dir = 'engine/shaders', mods = process.argv.slice(2).length ? process.argv.slice(2) : ['sky', 'terrain', 'mesh', 'cull', 'place', 'hzb', 'texprep', 'bcenc'];
@@ -20,7 +23,6 @@ for (const name of mods) {
   try { out[name] = packModule(r.module); console.log(`ok ${name}: ${r.wgsl.length} chars WGSL`); }
   catch (e) { bad++; console.log(`FAIL pack ${name}: ${(e as Error).message}`); }
 }
-const OUTP = process.env.SITE_OUT ?? SITE;
 try { mkdirSync(OUTP, { recursive: true }); } catch { /* there */ }
 writeFileSync(OUTP + '/programs.json', JSON.stringify(out));
 process.exit(bad ? 1 : 0);

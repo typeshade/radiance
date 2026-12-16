@@ -49,7 +49,7 @@ Changes from stage A, with reasons:
 
 The engine is its own folder: run `bun install --frozen-lockfile` once in `engine/` (typescript 7.0.2 and
 @webgpu/types 0.1.74, `engine/bun.lock`), then `cd engine && bun run check && bun test src`. The root
-`bun run check` does not run them. Two folders stay outside git, each named by one environment variable
+`bun run check` does not run them. One folder stays outside git, named by one environment variable
 (`tools/env.ts`, `tools/env.cjs`):
 
 - `ENGINE_STORE` (default `D:/poc/forest/site`): the scene store, `assets/catalog.json`, `assets/<asset>/...`,
@@ -57,15 +57,16 @@ The engine is its own folder: run `bun install --frozen-lockfile` once in `engin
   run behind `tools/store_guard.ts` `withStore`: without the store each file shows one passing case
   "store absent (<file>): cases not run" and prints the reason. `bun run build` copies the store into
   `engine/out/site` once and writes the scene documents there (`tools/make_scenes.ts`).
-- `TYPESHADE_SRC` (default `D:/poc/forest/vendor/typeshade/src`, commit 49404d93 of 2026-12-15): the
-  compiler's sources. The root pin (`package.json`, commit 6d6a979b of 2026-11-11) is older and lacks what the
-  engine calls (tsc against it, 2026-12-16): `Device.load`, `Device.sampler`, `Device.frame`, `Texture.write`,
-  the `TextureView` export, `SamplerOptions.mipmapFilter`, 3D texture sizes, `Device.array` typed as
-  `Buffer`, and the `compiler.ts` entry (`compile`, `packModule`). The root pin is not moved.
-  `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to
-  `TYPESHADE_SRC`. When that folder is absent the check prints "engine check NOT RUN" and the reason and
-  exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the runtime from
-  `TYPESHADE_SRC` (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
+- The compiler is the root dependency `typeshade` (`package.json`, pin 49404d93 of 2026-12-15, moved from
+  6d6a979b on 2026-12-16 by the owner's leave), installed by `bun install` at the repository root.
+  `tools/env.ts` names its sources `TYPESHADE_SRC` = `../node_modules/typeshade/src`. No environment
+  variable overrides it. The old pin 6d6a979b lacked what the engine calls: `Device.load`, `Device.sampler`,
+  `Device.frame`, `Texture.write`, the `TextureView` export, `SamplerOptions.mipmapFilter`, 3D texture sizes,
+  `Device.array` typed as `Buffer`, and the `compiler.ts` entry (`compile`, `packModule`).
+  `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to those
+  sources. When the root `node_modules/typeshade` is absent the check prints "engine check NOT RUN" and the
+  reason and exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the
+  runtime from the same folder (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
 - Outputs: `engine/out/` (git-ignored): `site/` (shipped build, store, scene documents, `programs.json`),
   `site_test/` (test build), `report/` (measurements). `PLAYWRIGHT_CORE` names playwright-core for the browser
   tools (default `D:/poc/vtex/node_modules/playwright-core`).
@@ -77,7 +78,7 @@ Commands (run in `engine/`): `bun run check` (tsc), `bun test src`, `bun run pro
 <views|walk> [--bench]`, `node tools/run_orbit.cjs <out dir>`, `node tools/debug_shots.cjs <out dir> <view> <list>`,
 `python tools/picdiff.py a.png b.png [diff.png]`, `node tools/serve.cjs <port> <root>...`. GPU tools run through
 the lane wrapper; frame time only through the quiet lane. Every browser tool measures the shipped build
-(`out/site_engine`); `?hooks=1` makes the page import `src/app/hooks.ts` as its own chunk (720 B), which a
+(`out/site`); `?hooks=1` makes the page import `src/app/hooks.ts` as its own chunk (720 B), which a
 visitor never fetches.
 
 ## Scene contract (docs/scene.md, docs/scene.schema.json, src/store/contract.ts)
