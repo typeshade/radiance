@@ -13,7 +13,7 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, ViewRec } from '../store/types.ts';
-import { checkAgainstStore, toInternal, type SceneDoc } from '../store/contract.ts';
+import { checkAgainstStore, checkHeightField, toInternal, TIER_NAMES, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
@@ -25,7 +25,7 @@ import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
-import { openGpu, canvasView, resolve, arrayView, depthLayer, done, readCanvasInto, type Gpu } from '../gpu/ext.ts';
+import { openGpu, closeGpu, canvasView, resolve, arrayView, depthLayer, done, readCanvasInto, type Gpu } from '../gpu/ext.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
@@ -121,14 +121,15 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
   const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href));
-  const storeBad = checkAgainstStore(doc, cat as unknown as Parameters<typeof checkAgainstStore>[1]); if (storeBad.length) throw new Error(storeBad.join('; '));
+  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean }; deviceMemory?: number };
+  const tier = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' });
+  // the store check with the device's tier: the contract's size limits of a mesh file and an image (B2.1 item 5)
+  const storeBad = checkAgainstStore(doc, cat as unknown as Parameters<typeof checkAgainstStore>[1], TIER_NAMES.find((t) => t === tier.name)); if (storeBad.length) { closeGpu(gpu); throw new Error(storeBad.join('; ')); }
   const { scene, inline } = toInternal(doc);
   // B2: with block compression an image holds at most 1 B a texel (BC1 0.5, BC3 and BC7 1), and its load holds the
   // encode scratch for a while (ground.ts loadScratch): both go into the unit's figures
   const bcOn = gpu.caps.bc && o.textures?.bc !== false;
   const man = tables(cat, scene), units = sceneUnits(man, scene, storeUrl, sceneUrl, bcOn ? { texel: 1, scratch: (S, alpha) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S) => loadScratch(S, 'rgba8unorm') }), info = modelInfo(man, scene, { imp: false });
-  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean }; deviceMemory?: number };
-  const tier = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' });
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc', RasterPack>;
@@ -198,7 +199,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const bytes = await Promise.all(rawBytes.map((b, i) => { const p = u.files[i]!.url, rec = [...recOf.entries()].find(([k]) => p.endsWith('/' + k))?.[1]; return rec?.z ? inflate(b) : Promise.resolve(b); }));
     alive();
     if (u.id === 'first:height') {
-      const n = scene.height.n, h = decodeHeight(bytes[0]!, n), k = (scene.height.max - scene.height.min) / 65535, m = new Float32Array(n * n);
+      const n = scene.height.n, h = decodeHeight(bytes[0]!, n);
+      // a height file in another encoding decodes to random jumps: the scene is refused with the figures (B2.1 item 6)
+      const bad = checkHeightField(h, n, scene.size, scene.height.min, scene.height.max, 'terrain.height.file ' + scene.height.file.p); if (bad.length) { error = bad.join('; '); throw new Error(error); }
+      const k = (scene.height.max - scene.height.min) / 65535, m = new Float32Array(n * n);
       for (let i = 0; i < n * n; i++) m[i] = h[i]! * k + scene.height.min;
       const t = eg.texture({ size: [n, n], format: 'r32float' }, 'terrain', u.id); t.write(new Uint8Array(m.buffer));
       heights = h; heightTex = t; mesh.heightView = eg.raster.nativeTexture(t.texture).createView(); heightLanded(); return null;
@@ -346,7 +350,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const W = canvas.width, Hh = canvas.height, now = performance.now(), time = heldTime ?? (now - t1) / 1000;
     const camera: Camera = { ...cam, aspect: W / Hh, height: Hh };
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
-    const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: 0, sun: sun.dir, sunColor: sun.color });
+    const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color });
     const s0 = fv.sets[0]!, values = { ...s0, viewProj: Array.from(s0['viewProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog: [doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)] };
     const sets = fv.sets.map((s) => ({ ...s, fog: [doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)] }));
     const viewPl = planesOf(fv.vp);
