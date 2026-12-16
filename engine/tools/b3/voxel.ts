@@ -174,7 +174,7 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
     const word = ((Math.round(rgb[0]! / 255 * 31) << 11) | (Math.round(rgb[1]! / 255 * 63) << 5) | Math.round(rgb[2]! / 255 * 31)) | (ox << 16) | (oy << 22) | (c4 << 28);
     const bk = ((vx >> 2) * K + (vy >> 2)) * K + (vz >> 2);
     let b = bricks.get(bk); if (!b) bricks.set(bk, b = { bx: vx >> 2, by: vy >> 2, bz: vz >> 2, vox: [], smp: [] });
-    b.vox.push({ bit: (vx & 3) + 4 * (vy & 3) + 16 * (vz & 3), word: word >>> 0 }); b.smp.push(...e.smp);
+    b.vox.push({ bit: (vx & 3) + 4 * (vy & 3) + 16 * (vz & 3), word: word >>> 0 }); for (const k of e.smp) b.smp.push(k);
   }
   const list = [...bricks.values()]; if (!list.length) return [];
   const mx = Math.max(1, ...list.map((b) => Math.max(b.bx, b.by, b.bz)));
@@ -194,7 +194,7 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
       dv.setUint32(j * 16, o[0]! | (o[1]! << 16), true); dv.setUint32(j * 16 + 4, o[2]! | (first << 16), true); dv.setUint32(j * 16 + 8, m0 >>> 0, true); dv.setUint32(j * 16 + 12, m1 >>> 0, true);
       b.vox.forEach((x, i) => dv.setUint32(bs.length * 16 + (first + i) * 4, x.word, true)); first += b.vox.length;
       for (let a = 0; a < 3; a++) { lo3[a] = Math.min(lo3[a]!, lo[a]! + o[a]! * M.step); hi3[a] = Math.max(hi3[a]!, lo[a]! + (o[a]! + 4 * 2 ** s) * M.step); }
-      smp.push(...b.smp);
+      for (const k of b.smp) smp.push(k);
     });
     if (first > 65535) throw new Error('a voxel cluster with more than 65535 voxels');
     const c = [0, 1, 2].map((a) => (lo3[a]! + hi3[a]!) / 2), r = Math.hypot(hi3[0]! - lo3[0]!, hi3[1]! - lo3[1]!, hi3[2]! - lo3[2]!) / 2;

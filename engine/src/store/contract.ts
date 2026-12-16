@@ -346,13 +346,68 @@ export function toInternal(d: SceneDoc): { scene: Scene; inline: Uint32Array; in
 }
 
 // ---- B3: cluster geometry (docs/scene.md "Cluster geometry")
-export const GEO_FORMAT = 'engine-geo/1';
+/** engine-geo/2 (hero step) adds assemblies: library parts drawn through a table of part instances, and aggregate voxel
+ *  levels over the instances. An engine-geo/1 index is an engine-geo/2 index without them. */
+export const GEO_FORMAT = 'engine-geo/2';
+export const GEO_FORMATS: readonly string[] = ['engine-geo/1', 'engine-geo/2'];
 /** "B3P1": the first word of a cluster page; a page is at most 65,536 bytes (one PagePool slot) */
 export const PAGE_MAGIC = 0x31503342;
 export const PAGE_BYTES = 65536;
-export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[] }
+/** "HIN1": the first word of a part-instance file (engine-geo/2) */
+export const INST_MAGIC = 0x314e4948;
+/** cluster flag (record word 13, bits 24..31) of a voxel cluster whose children are part instances (an aggregate's first
+ *  level): its children are always usable and it asks for no page */
+export const FLAG_INST_KIDS = 16;
+/** cluster flag of a voxel cluster whose error is one voxel edge (the hero builder), not four (the B3 builder: a brick);
+ *  the cut's brick-splat test uses the brick's projected size, so it multiplies the projected error by 4 */
+export const FLAG_EDGE_ERR = 32;
+/** a part of an asset. `lib` (engine-geo/2): a library part, drawn only through an assembly's part instances; its
+ *  `model` is empty, and the draw takes the material of the assembly's `part` of each model. */
+export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number }
 export interface GeoPageRec { readonly p: string; readonly n: number; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
-export interface GeoAssetRec { readonly id: string; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number }
+/** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
+ *  library parts take; `inst`: the instance file (relative to the index), its bytes, instance and cell counts. */
+export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly n: number; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
+export interface GeoAssetRec { readonly id: string; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number; readonly assembly?: { readonly models: readonly GeoAssemblyModelRec[] } }
+
+/** one part instance, decoded (model space): position, uniform scale, rotation (x, y, z, w), asset part, its cell */
+export interface PartInstance { p: [number, number, number]; s: number; q: [number, number, number, number]; part: number; cell: number }
+/** one cell of an assembly: the sphere and error of the aggregate group that stands for its instances (model space) */
+export interface InstCell { sphere: [number, number, number, number]; err: number }
+
+/** smallest-three quaternion, 32 bits: largest component's index << 30, three 10-bit components (x / 1023 - 0.5) * sqrt 2 */
+export function quatDecode(w: number): [number, number, number, number] {
+  const v = [w & 1023, (w >>> 10) & 1023, (w >>> 20) & 1023].map((x) => (x / 1023 - 0.5) * Math.SQRT2), big = Math.sqrt(Math.max(1 - v[0]! ** 2 - v[1]! ** 2 - v[2]! ** 2, 0)), i = (w >>> 30) & 3;
+  return i === 0 ? [big, v[0]!, v[1]!, v[2]!] : i === 1 ? [v[0]!, big, v[1]!, v[2]!] : i === 2 ? [v[0]!, v[1]!, big, v[2]!] : [v[0]!, v[1]!, v[2]!, big];
+}
+export function quatEncode(q: readonly number[]): number {
+  let i = 0; for (let k = 1; k < 4; k++) if (Math.abs(q[k]!) > Math.abs(q[i]!)) i = k;
+  const sg = q[i]! < 0 ? -1 : 1, rest = [0, 1, 2, 3].filter((k) => k !== i).map((k) => Math.min(1023, Math.max(0, Math.round((sg * q[k]! / Math.SQRT2 + 0.5) * 1023))));
+  return ((i << 30) | rest[0]! | (rest[1]! << 10) | (rest[2]! << 20)) >>> 0;
+}
+/** scale code: 16 bits over log2 scale in [-4, 4] */
+export const scaleDecode = (c: number): number => 2 ** ((c / 65535) * 8 - 4);
+export const scaleEncode = (s: number): number => Math.min(65535, Math.max(0, Math.round((Math.log2(s) + 4) / 8 * 65535)));
+
+/** The part-instance file (engine-geo/2): 16 B header (u32 magic "HIN1", count, cells, 0), then `count` records of 16 B
+ *  (w0 qx | qy << 16, w1 qz | scale << 16, w2 quaternion, w3 cell | part << 24; position = lo + q / 65535 * size, cell
+ *  0xFFFFFF: none), then `cells` records of 32 B (f32 x, y, z, r, err, 0, 0, 0). Throws with the fault. */
+export function decodeInstances(b: Uint8Array, rec: GeoAssemblyModelRec['inst'], parts: number): { inst: PartInstance[]; cells: InstCell[] } {
+  const name = rec.p, want = 16 + rec.count * 16 + rec.cells * 32;
+  if (b.length !== rec.n || b.length !== want) throw new Error(`${name}: the file holds ${b.length} B, the index names ${rec.n} B, its counts ${want} B`);
+  const dv = new DataView(b.buffer, b.byteOffset, b.length);
+  if (dv.getUint32(0, true) !== INST_MAGIC || dv.getUint32(4, true) !== rec.count || dv.getUint32(8, true) !== rec.cells) throw new Error(`${name}: no instance magic, or counts other than the index's`);
+  const inst: PartInstance[] = [], cells: InstCell[] = [];
+  for (let i = 0; i < rec.count; i++) {
+    const o = 16 + i * 16, w0 = dv.getUint32(o, true), w1 = dv.getUint32(o + 4, true), w2 = dv.getUint32(o + 8, true), w3 = dv.getUint32(o + 12, true);
+    const q = [w0 & 0xffff, w0 >>> 16, w1 & 0xffff], cell = w3 & 0xffffff, part = w3 >>> 24;
+    if (part >= parts) throw new Error(`${name}: instance ${i} names part ${part}, the asset has ${parts}`);
+    if (cell !== 0xffffff && cell >= rec.cells) throw new Error(`${name}: instance ${i} names cell ${cell}, the file has ${rec.cells}`);
+    inst.push({ p: [0, 1, 2].map((a) => rec.lo[a]! + q[a]! / 65535 * rec.size[a]!) as [number, number, number], s: scaleDecode(w1 >>> 16), q: quatDecode(w2), part, cell });
+  }
+  for (let c = 0; c < rec.cells; c++) { const o = 16 + rec.count * 16 + c * 32, f = (k: number) => dv.getFloat32(o + k * 4, true); cells.push({ sphere: [f(0), f(1), f(2), f(3)], err: f(4) }); }
+  return { inst, cells };
+}
 export interface GeoIndexDoc { readonly format: string; readonly assets: readonly GeoAssetRec[] | Readonly<Record<string, GeoAssetRec>> }
 /** the assets of an index as a list (the index may hold them as a list or by id) */
 export const geoAssetList = (g: GeoIndexDoc): GeoAssetRec[] => Array.isArray(g.assets) ? [...g.assets] : Object.entries(g.assets as Record<string, GeoAssetRec>).map(([id, a]) => ({ ...a, id: a.id ?? id }));
@@ -389,10 +444,17 @@ export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages 
  *  are not required, but none may be the page itself or past the list, and page 0 has none) and its bytes. */
 export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | null): string[] {
   const bad: string[] = [];
-  if (g.format !== GEO_FORMAT) return [`format: ${JSON.stringify(g.format)}, not ${GEO_FORMAT}`];
+  if (!GEO_FORMATS.includes(g.format)) return [`format: ${JSON.stringify(g.format)}, not one of ${GEO_FORMATS.join(', ')}`];
   for (const a of geoAssetList(g)) {
     if (!(a.step > 0) || a.lo?.length !== 3) bad.push(`${a.id}: a grid step > 0 and a corner lo [x, y, z]`);
     if (!a.parts?.length) bad.push(`${a.id}: no parts`);
+    if ((a.assembly || a.parts?.some((p) => p.lib)) && g.format !== 'engine-geo/2') bad.push(`${a.id}: an assembly or a library part needs engine-geo/2`);
+    for (const m of a.assembly?.models ?? []) {
+      if (!a.parts.some((p) => p.model === m.model)) bad.push(`${a.id} assembly ${m.model}: no part of that model`);
+      if (!a.parts.some((p) => p.lib)) bad.push(`${a.id} assembly ${m.model}: the asset has no library part`);
+      const b = read(m.inst.p); if (!b) { bad.push(`${a.id} assembly ${m.model}: ${m.inst.p} missing`); continue; }
+      try { decodeInstances(b, m.inst, a.parts.length); } catch (e) { bad.push(`${a.id} assembly ${m.model}: ${(e as Error).message}`); }
+    }
     a.pages.forEach((p, k) => {
       if (k === 0 && p.deps.length) bad.push(`${a.id} page 0: the root page depends on nothing`);
       for (const d of p.deps) if (!(d >= 0 && d < a.pages.length) || d === k) bad.push(`${a.id} page ${k}: dependency ${d} is not another page of the asset`);

@@ -491,6 +491,22 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
     if (mparts.length) modelsOut.push({ name: m.name, index: mi, sphere: m.sphere, lo: m.lo, size: m.size, parts: mparts });
   }
   if (!C.length) return null;
+  const pk = packAsset(id, C, G, meshes, lo, step);
+  const ms = performance.now() - t0;
+  return {
+    id,
+    json: { id, step, lo, parts: flat, models: modelsOut, pages: pk.pagesJson, root: pk.rootPage, roots: pk.rootPages },
+    figures: { id, step_mm: step * 1000, parts: partFig, clusters: C.length, voxelClusters: C.filter((c) => c.voxel).length, groups: G.length, pages: pk.slots, bytes: pk.raw, gzip9: pk.gz, fill: pk.raw / (pk.slots * PAGE_BYTES), deps: pk.depHist, ms: Math.round(ms) },
+  };
+}
+
+
+// ---------------------------------------------------------------- packing (shared with tools/hero/build.ts)
+/** extra record flags of a cluster (hero builder): ORed into the flags byte of word 13 */
+export const extraFlags = new WeakMap<Cluster, number>();
+/** Units (a group's members; the roots of each part in units of at most 8), pages packed level by level, and the page
+ *  files written to OUT/<id>/p<k>.bin. Returns the index's page records and the figures. */
+export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], lo: number[], step: number, outDir = OUT) {
   // units: each group's members (a group is never split), and the roots of each part in units of at most 8
   const units: Unit[] = [], unitOfCluster = new Int32Array(C.length).fill(-1);
   const gridKey = (s: Sphere) => morton3(...([0, 1, 2].map((a) => Math.min(1023, Math.max(0, Math.floor((s[a]! - lo[a]!) / (step * 65535) * 1023)))) as [number, number, number]));
@@ -545,7 +561,7 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
     if (PAGE_BYTES - P.bytes < 600) open = open.filter((p) => p !== best);
   }
   // write the pages
-  const dir = `${OUT}/${id}`; if (existsSync(dir)) rmSync(dir, { recursive: true }); mkdirSync(dir, { recursive: true });
+  const dir = `${outDir}/${id}`; if (existsSync(dir)) rmSync(dir, { recursive: true }); mkdirSync(dir, { recursive: true });
   const pageOfCluster = (c: number) => pageOfUnit[unitOfCluster[c]!]!;
   const pagesJson: Record<string, unknown>[] = []; let raw = 0, gz = 0;
   pages.forEach((P, pi) => {
@@ -570,7 +586,7 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
         u(11, poolAt + w.off * VERTEX); u(12, at); for (const x of w.idx) buf[at++] = x; at = (at + 3) & ~3; nv = w.nv; nt = c.tris.length / 3;
       }
       if (nv > 255 || nt > 255) throw new Error(`${id}: a cluster of ${nv} vertices or bricks, ${nt} triangles`);
-      u(13, nv | (nt << 8) | (c.part << 16) | (((c.voxel ? 1 : 0) | (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how === 'voxel' ? 2 : 0) | (c.voxel && c.src >= 0 && G[c.src]!.members.some((m) => !C[m]!.voxel) ? 4 : 0) | (c.cards ? 8 : 0)) << 24)); u(14, c.level); u(15, units[unitOfCluster[ci]!]!.gid);
+      u(13, nv | (nt << 8) | (c.part << 16) | (((c.voxel ? 1 : 0) | (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how === 'voxel' ? 2 : 0) | (c.voxel && c.src >= 0 && G[c.src]!.members.some((m) => !C[m]!.voxel) ? 4 : 0) | (c.cards ? 8 : 0) | (extraFlags.get(c) ?? 0)) << 24)); u(14, c.level); u(15, units[unitOfCluster[ci]!]!.gid);
     });
     if (at !== P.bytes) throw new Error(`${id} page ${pi}: wrote ${at} B, planned ${P.bytes}`);
     writeFileSync(`${dir}/p${pi}.bin`, buf); raw += buf.length; gz += gzipSync(buf, { level: 9 }).length;
@@ -580,12 +596,7 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
   const slots = pages.length, depHist: Record<string, number> = {}; for (const P of pages) depHist[P.deps.size] = (depHist[P.deps.size] ?? 0) + 1;
   const rootPage = 0, rootPages = [...new Set(C.map((c, i) => (c.memberOf < 0 ? pageOfCluster(i) : -1)).filter((p) => p >= 0))].sort((a, b) => a - b);
   if (rootPages[0] !== 0 || pages[0]!.deps.size) throw new Error(`${id}: page 0 is not a root page without dependencies`);
-  const ms = performance.now() - t0;
-  return {
-    id,
-    json: { id, step, lo, parts: flat, models: modelsOut, pages: pagesJson, root: rootPage, roots: rootPages },
-    figures: { id, step_mm: step * 1000, parts: partFig, clusters: C.length, voxelClusters: C.filter((c) => c.voxel).length, groups: G.length, pages: slots, bytes: raw, gzip9: gz, fill: raw / (slots * PAGE_BYTES), deps: depHist, ms: Math.round(ms) },
-  };
+  return { pagesJson, rootPage, rootPages, slots, raw, gz, depHist };
 }
 
 // ---------------------------------------------------------------- entry

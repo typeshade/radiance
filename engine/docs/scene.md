@@ -150,6 +150,38 @@ What the engine does with it:
 - Stage B3's mesh path draws no voxel cluster. A triangle cluster whose parent group became voxels is a root in this
   path.
 
+## Assemblies (`engine-geo/2`, hero step)
+
+Format `engine-geo/2` holds everything `engine-geo/1` holds, and assemblies. The engine reads both formats
+(`GEO_FORMATS`). `tools/hero/build.ts` writes one (`out/store_hero/geo.json`).
+
+An assembly is a tree built from parts. The skeleton (trunk, branches, dead branches) is ordinary parts of the asset.
+The twigs are library parts. Each unique twig is stored once, with its own cluster hierarchy and voxel levels, and the
+model holds a table of part instances. All models of an asset share its library parts.
+
+- A part with `lib: 1` is a library part. Its `model` is empty. Its clusters are in the asset's pages, on the asset's
+  grid, in the part's own frame. No plant draws them directly.
+- `assembly.models[]`: `{ model, part, inst }`. `part` is the model's part (scene model part index) whose material
+  the library parts take. `inst` names the instance file: `{ p, n, count, cells, lo, size }`.
+- Instance file (`decodeInstances` in `src/store/contract.ts`): a 16 B header (u32 magic `HIN1` 0x314E4948, count,
+  cells, 0), then `count` records of 16 B, then `cells` records of 32 B.
+  - Instance record: w0 `qx | qy << 16`, w1 `qz | scale << 16`, w2 the rotation, w3 `cell | part << 24`. The position
+    is `lo + q / 65535 * size` in model space. The scale is `2^(scale / 65535 * 8 - 4)`. The rotation is a
+    smallest-three quaternion: the largest component's index `<< 30`, then three 10-bit components
+    `(c / 1023 - 0.5) * sqrt 2`. `part` is the asset part. `cell` 0xFFFFFF: the instance has no aggregate.
+  - A model-space point of the instance is `p + rotate(q, s * x)`, where x is the point in the part's frame.
+  - Cell record: f32 sphere x, y, z, r, then f32 error, then three zero words. It is the sphere and the error of the
+    aggregate group that stands for the cell's instances (model space).
+- Aggregate voxel levels: clusters of the model's assembly `part`, in the asset's pages. Each level halves the voxel
+  edge of the level above. The first level has flag bit 4 (16): its children are the part instances of its cell, always
+  usable, and the cut asks for no page for them.
+- The cut, per plant: an instance is drawn when its cell's error projects over `tau` pixels (the first aggregate
+  level's own sphere and error are the cell's, so exactly one of the two is drawn). Inside an instance, its part's
+  clusters go through the same rule as a plant's, with the instance's transform after the plant's.
+- Voxel error of the hero builder: one voxel edge (a voxel is one pixel where its level is selected), not the B3
+  builder's four (a brick). Such a voxel cluster has flag bit 5 (32). The cut's brick-splat test (a brick of at most
+  two pixels) multiplies its projected error by 4.
+
 ## Sizes
 
 The forest's document (`out/site_engine/scenes/forest.scene.json`) is 32,836 B, against the live scene file

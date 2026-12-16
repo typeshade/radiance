@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkGeoIndex, geoAssetList, pageFaults, PAGE_MAGIC, GEO_FORMAT, type GeoIndexDoc } from './contract.ts';
+import { checkGeoIndex, geoAssetList, pageFaults, PAGE_MAGIC, GEO_FORMAT, INST_MAGIC, decodeInstances, quatEncode, scaleEncode, type GeoIndexDoc } from './contract.ts';
 
 /** a page of n triangle clusters, each with 3 vertices and 1 triangle, packed after the records */
 function page(n: number, o: { child?: number; part?: number; nt?: number; voxel?: boolean; magic?: number } = {}): Uint8Array {
@@ -50,6 +50,30 @@ describe('checkGeoIndex', () => {
     expect(checkGeoIndex(g, (p) => (p === 'a/p1.bin' ? null : b))).toEqual(['rock page 0: the root page depends on nothing', 'rock page 1: dependency 1 is not another page of the asset', 'rock page 1: a/p1.bin missing']);
   });
   test('refuses another format', () => {
-    expect(checkGeoIndex({ format: 'x', assets: [] }, () => null)).toEqual(['format: "x", not engine-geo/1']);
+    expect(checkGeoIndex({ format: 'x', assets: [] }, () => null)).toEqual(['format: "x", not one of engine-geo/1, engine-geo/2']);
+  });
+});
+
+describe('part instances (engine-geo/2)', () => {
+  const file = (count: number, cells: number, part = 1, cell = 0) => {
+    const b = new Uint8Array(16 + count * 16 + cells * 32), dv = new DataView(b.buffer);
+    dv.setUint32(0, INST_MAGIC, true); dv.setUint32(4, count, true); dv.setUint32(8, cells, true);
+    const q = [0.2, -0.5, 0.3, 0.7835], l = Math.hypot(...q), qn = q.map((x) => x / l);
+    for (let i = 0; i < count; i++) { const o = 16 + i * 16; dv.setUint32(o, 65535 | (32768 << 16), true); dv.setUint32(o + 4, (0 | (scaleEncode(1.37) << 16)) >>> 0, true); dv.setUint32(o + 8, quatEncode(qn), true); dv.setUint32(o + 12, (cell | (part << 24)) >>> 0, true); }
+    for (let c = 0; c < cells; c++) { const o = 16 + count * 16 + c * 32; [1, 2, 3, 0.5, 0.074].forEach((v, k) => dv.setFloat32(o + k * 4, v, true)); }
+    return { b, qn, rec: { p: 'x.inst', n: b.length, count, cells, lo: [-1, 0, -2], size: [2, 4, 4] } };
+  };
+  test('decodes position, scale, rotation, part and cell within the quantisation', () => {
+    const { b, qn, rec } = file(3, 1); const { inst, cells } = decodeInstances(b, rec, 4);
+    expect(inst.length).toBe(3);
+    expect(inst[0]!.p[0]).toBeCloseTo(1, 5); expect(inst[0]!.p[1]).toBeCloseTo(2, 3); expect(inst[0]!.p[2]).toBeCloseTo(-2, 5);
+    expect(Math.abs(inst[0]!.s - 1.37)).toBeLessThan(1.37 * 1e-4);
+    const d = Math.abs(inst[0]!.q.reduce((s, x, k) => s + x * qn[k]!, 0)); expect(d).toBeGreaterThan(0.99999);
+    expect(inst[0]!.part).toBe(1); expect(inst[0]!.cell).toBe(0); expect(cells[0]!.err).toBeCloseTo(0.074, 6);
+  });
+  test('refuses a part past the asset, a cell past the file and a length other than the counts', () => {
+    const a = file(1, 1, 9); expect(() => decodeInstances(a.b, a.rec, 4)).toThrow('x.inst: instance 0 names part 9, the asset has 4');
+    const c = file(1, 1, 1, 5); expect(() => decodeInstances(c.b, c.rec, 4)).toThrow('x.inst: instance 0 names cell 5, the file has 1');
+    const n = file(2, 0); expect(() => decodeInstances(n.b, { ...n.rec, n: n.b.length + 16, count: 3 }, 4)).toThrow('x.inst: the file holds 48 B, the index names 64 B, its counts 64 B');
   });
 });
