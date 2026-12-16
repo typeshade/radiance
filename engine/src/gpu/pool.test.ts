@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { Pool, Ranges, PagePool, ChunkPool, SlotPool, PoolFull, PAGE, type PageRange, type SlotRange } from './pool.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pool, Ranges, PagePool, ChunkPool, SlotPool, PoolFull, PAGE, type PageRange, type PageSlotRange, type SlotRange } from './pool.ts';
 import { Allocator } from './allocator.ts';
 import { Ledger } from './ledger.ts';
 
@@ -56,33 +58,127 @@ const pageHost = (ceiling: number) => {
   };
 };
 
-test('page pool: chunks on demand, ranges under owners, slack external, an empty chunk goes, pool-full is not out-of-memory', () => {
-  const host = pageHost(2 * 4 * PAGE), p = new PagePool(host, 'v', 4 * PAGE, 0, 'geometry', 12);
+test('page pool: a full page takes one slot, chunks on demand, ranges under owners, slack external, an empty chunk goes, pool-full is not out-of-memory', () => {
+  const host = pageHost(2 * 4 * PAGE), p = new PagePool(host, 'v', 4 * PAGE, 0, 'geometry', 12, { sub: 0 });
   expect(host.L.total).toBe(0); expect(p.chunks.length).toBe(0);
-  const a = p.alloc(100, 'u:a');
-  expect(p.chunks.length).toBe(1); expect(host.L.total).toBe(4 * PAGE); expect(host.alloc.bytesOf('u:a')).toBe(108);
-  expect(a.at % 12).toBe(0);
-  const b = p.alloc(3 * PAGE, 'u:b');     // 3 pages + alignment: 4 pages do not fit beside the shared page: a second chunk
-  expect(b.at % 12).toBe(0); expect(p.chunks.length).toBe(2);
-  const c = p.alloc(2 * PAGE, 'u:c'); expect(p.chunks.length).toBe(2);   // 3 pages: the free pages of the first chunk
-  let err: unknown = null; try { p.alloc(3 * PAGE, 'u:d'); } catch (e) { err = e; }
+  const a = p.alloc(65532, 'u:a');
+  expect(p.chunks.length).toBe(1); expect(host.L.total).toBe(4 * PAGE); expect(host.alloc.bytesOf('u:a')).toBe(65532);
+  expect([a.slot, a.off, a.at]).toEqual([0, 0, 0]);
+  const more = [p.alloc(PAGE, 'u:b'), p.alloc(PAGE, 'u:b'), p.alloc(PAGE, 'u:b')];     // four full pages: one chunk, 100 % used
+  expect(more.map((r) => r.at)).toEqual([PAGE, 2 * PAGE, 3 * PAGE]); expect(p.chunks.length).toBe(1);
+  const c = p.alloc(100, 'u:c'); expect(p.chunks.length).toBe(2);   // no sub-allocation: a small page takes a whole slot
+  expect(() => p.alloc(PAGE + 1, 'u:x')).toThrow(/more than one 65536 B slot/);
+  for (let i = 0; i < 3; i++) p.alloc(PAGE, 'u:d');
+  let err: unknown = null; try { p.alloc(PAGE, 'u:e'); } catch (e) { err = e; }
   expect(err).toBeInstanceOf(PoolFull); expect((err as { oom?: boolean }).oom).toBeUndefined();
   expect(host.L.total).toBe(2 * 4 * PAGE); expect(p.stats.refusals).toBe(1); expect(p.stats.refusedWithRoom).toBe(0);
-  host.alloc.freeOwner('u:b'); expect(p.chunks.length).toBe(1); expect(host.L.total).toBe(4 * PAGE);
-  p.free(a); p.free(c); expect(p.chunks.length).toBe(0); expect(host.L.total).toBe(0); expect(host.bufs).toBe(0);
-  expect(p.live).toBe(0);
+  host.alloc.freeOwner('u:d'); expect(p.chunks.length).toBe(2);
+  p.free(c); expect(p.chunks.length).toBe(1); expect(host.L.total).toBe(4 * PAGE);
+  host.alloc.freeOwner('u:b'); p.free(a); expect(p.chunks.length).toBe(0); expect(host.L.total).toBe(0); expect(host.bufs).toBe(0);
+  expect(p.live).toBe(0); expect(p.stats.largePages).toBe(0);
 });
 
-// The churn test: 10^5 allocations and frees of mixed sizes (the store's LOD sizes: median 5 kB, 90 % under 64 kB,
-// largest 465 kB) under a ceiling. Wasted fraction: the chunks' bytes no range holds over the chunks' bytes, sampled
-// while the pool is more than half full. A refusal with enough free space: the chunks held >= the request free, in
-// pieces, and the pool may not grow (fragmentation). Against B1's one buffer of first-fit ranges of the same size.
-test('page pool churn: 10^5 alloc/free of mixed sizes, waste and refusals with room', () => {
+test('page pool with sub-allocation: small pages share a slot by class, offsets aligned inside the slot', () => {
+  const host = pageHost(Infinity), p = new PagePool(host, 'v', 4 * PAGE, 0, 'geometry', 12, { sub: 5 });
+  expect(p.small).toBe(32760);   // 32 KiB rounded down to 12
+  const r = Array.from({ length: 32 }, () => p.alloc(1000, 'u:s'));   // class 5: 2040 B pieces, 32 a slot
+  expect(new Set(r.map((x) => x.slot)).size).toBe(1); expect(p.stats.smallPages).toBe(1);
+  expect(r.map((x) => x.off).sort((x, y) => x - y)).toEqual(Array.from({ length: 32 }, (_, i) => i * 2040));
+  for (const x of r) expect(x.off % 12).toBe(0);
+  const h = p.alloc(32760, 'u:h'), h2 = p.alloc(32760, 'u:h');   // class 1: two halves of one slot
+  expect(h.slot).toBe(h2.slot); expect(h.slot).not.toBe(r[0]!.slot); expect(p.stats.smallPages).toBe(2);
+  const w = p.alloc(32772, 'u:w'); expect(w.off).toBe(0); expect(p.stats.largePages).toBe(1);   // more than half: a whole slot
+  p.free(r[5]!); const again = p.alloc(10, 'u:t'); expect([again.slot, again.off]).toEqual([r[5]!.slot, r[5]!.off]);   // the freed piece is reused
+  host.alloc.freeOwner('u:s'); host.alloc.freeOwner('u:t'); host.alloc.freeOwner('u:h'); p.free(w);
+  expect(p.chunks.length).toBe(0); expect(host.L.total).toBe(0); expect(p.stats.smallPages).toBe(0);
+});
+
+test('page pool: random alloc/free keeps the books (no two ranges meet, used and slack add up)', () => {
+  for (const sub of [0, 5]) {
+    const host = pageHost(16 * 4 * PAGE), p = new PagePool(host, 'v', 4 * PAGE, 0, 'geometry', 12, { sub });
+    let seed = 5; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const live: PageSlotRange[] = [];
+    for (let i = 0; i < 20000; i++) {
+      if (live.length && rnd() < 0.45) { const j = Math.floor(rnd() * live.length), x = live[j]!; live[j] = live[live.length - 1]!; live.pop(); p.free(x); }
+      else { try { live.push(p.alloc(1 + Math.floor(rnd() * PAGE), 'u' + i)); } catch (e) { if (!(e instanceof PoolFull)) throw e; } }
+      if (i % 500 === 0) {
+        const by = new Map<GPUBuffer, PageSlotRange[]>(); for (const x of live) by.set(x.buffer, [...(by.get(x.buffer) ?? []), x]);
+        for (const xs of by.values()) { xs.sort((a, b) => a.at - b.at); for (let k = 1; k < xs.length; k++) expect(xs[k - 1]!.at + xs[k - 1]!.bytes).toBeLessThanOrEqual(xs[k]!.at); }
+        for (const x of live) { expect(x.off % 12).toBe(0); expect(x.off + x.bytes).toBeLessThanOrEqual(PAGE); expect(x.at).toBe(x.slot * PAGE + x.off); }
+      }
+      expect(p.used).toBe(live.reduce((s, x) => s + x.bytes, 0)); expect(host.L.total).toBe(p.bytes);
+    }
+    for (const x of live) p.free(x);
+    expect(p.chunks.length).toBe(0); expect(host.L.total).toBe(0);
+  }
+});
+
+// Item B2.1-4: the pool for B3's cluster pages. The size distribution is the store's: each mesh LOD file's GPU bytes
+// (vertices 12 B + indices 4 B; src/store/fixtures/lod_bytes.json, 193 files, from D:/poc/forest/site's catalog) cut
+// into 64 KiB cluster pages: 759 pages, 566 full (74.6 %), 193 tails, 89 of them <= 32 KiB. A page is drawn at
+// random from that list. 10^5 operations under a 48 MiB ceiling, 4 MiB chunks: alloc 60 %, free 40 % (and always
+// free above 85 % of the ceiling). Waste: the chunks' bytes no range holds over the chunks' bytes, sampled while
+// the ranges hold more than half the ceiling. Cost: the clock (performance.now, in ns) around each alloc and free (a host that only
+// keeps the callback, so the pool's own work is timed).
+const PAGES = (() => {
+  const files = (JSON.parse(readFileSync(join(import.meta.dir, '../store/fixtures/lod_bytes.json'), 'utf8')) as { files: number[] }).files, out: number[] = [];
+  for (const b of files) { for (let i = 0; i < Math.floor(b / PAGE); i++) out.push(PAGE); if (b % PAGE) out.push(b % PAGE); }
+  return out;
+})();
+/** a clock in nanoseconds (performance.now is fractional in Bun) */
+const nowNs = (): number => Math.round(performance.now() * 1e6);
+const pct = (a: number[], q: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]!; };
+function pageChurn(kind: 'slots' | 'chunks', sub: number) {
   const CEIL = 48 << 20, CHUNK = 4 << 20;
-  const run = (kind: 'pages' | 'ranges' | 'chunks') => {
+  let seed = 11; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  let pool: PagePool | ChunkPool | null = null;
+  const host = {
+    ledger: { setExternal() {} }, canGrow: (b: number) => pool!.bytes + b <= CEIL,
+    buffer: () => ({}) as GPUBuffer, range: (_n: number, _c: unknown, _o: string, _l?: string, onFree?: () => void) => ({ onFree }), free: (h: object) => { (h as { onFree?: () => void }).onFree?.(); },
+  };
+  pool = kind === 'slots' ? new PagePool(host, 'v', CHUNK, 0, 'geometry', 4, { sub }) : new ChunkPool(host, 'v', CHUNK, 0, 'geometry', 4);
+  const live: PageRange[] = [], tAlloc: number[] = [], tFree: number[] = [];
+  let refused = 0, withRoom = 0, wasteSum = 0, wasteN = 0, worst = 0, maxBytes = 0, ops = 0;
+  for (let i = 0; i < 100000; i++) {
+    if (live.length && (rnd() < 0.4 || pool.used > CEIL * 0.85)) {
+      const j = Math.floor(rnd() * live.length), x = live[j]!; live[j] = live[live.length - 1]!; live.pop();
+      const t0 = nowNs(); pool.free(x); tFree.push(nowNs() - t0);
+    } else {
+      const n = PAGES[Math.floor(rnd() * PAGES.length)]!; ops++;
+      const t0 = nowNs();
+      try { const r = pool.alloc(n, 'u'); tAlloc.push(nowNs() - t0); live.push(r); } catch (e) { if (!(e instanceof PoolFull)) throw e; refused++; if (e.free >= e.bytes) withRoom++; }
+    }
+    maxBytes = Math.max(maxBytes, pool.bytes);
+    if (pool.used > CEIL / 2) { const w = (pool.bytes - pool.used) / pool.bytes; wasteSum += w; wasteN++; worst = Math.max(worst, w); }
+  }
+  for (const x of live) pool.free(x);
+  const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / Math.max(a.length, 1);
+  return { ops, refused, withRoom, mean: wasteSum / Math.max(wasteN, 1), worst, maxBytes, left: pool.bytes, grown: pool.stats.grown, released: pool.stats.released,
+    allocNs: mean(tAlloc), allocP99: pct(tAlloc, 0.99), freeNs: mean(tFree), freeP99: pct(tFree, 0.99) };
+}
+
+test('page pool churn on the store\'s cluster pages: whole slots against sub-allocation and the chunk pool', () => {
+  const full = PAGES.filter((n) => n === PAGE).length;
+  console.log(`cluster pages of the store: ${PAGES.length} (${full} full, ${PAGES.length - full} tails; tails <= 32 KiB ${PAGES.filter((n) => n <= 32768).length}, median tail ${pct(PAGES.filter((n) => n < PAGE), 0.5)} B)`);
+  const R: Record<string, ReturnType<typeof pageChurn>> = { 'slots, no sub-allocation': pageChurn('slots', 0), 'slots + sub-allocation 1 class (32 KiB)': pageChurn('slots', 1), 'slots + sub-allocation 3 classes (to 8 KiB)': pageChurn('slots', 3), 'slots + sub-allocation 5 classes (to 2 KiB)': pageChurn('slots', 5), 'chunk pool (first fit)': pageChurn('chunks', 0) };
+  for (const [k, r] of Object.entries(R)) console.log(`${k}: ${r.ops} allocs, refused ${r.refused} (${r.withRoom} with room), waste while > half full mean ${(100 * r.mean).toFixed(1)} % worst ${(100 * r.worst).toFixed(1)} %, chunks max ${(r.maxBytes / 1048576).toFixed(0)} MiB made ${r.grown} let go ${r.released}; alloc ${r.allocNs.toFixed(0)} ns mean, p99 ${r.allocP99} ns; free ${r.freeNs.toFixed(0)} ns mean, p99 ${r.freeP99} ns`);
+  for (const r of Object.values(R)) { expect(r.left).toBe(0); expect(r.released).toBe(r.grown); expect(r.maxBytes).toBeLessThanOrEqual(48 << 20); }
+  const whole = R['slots, no sub-allocation']!, sub = R['slots + sub-allocation 5 classes (to 2 KiB)']!;
+  // whole slots: the waste is the tails' rounding up to a slot, and no refusal with room beyond what that rounding holds
+  expect(whole.mean).toBeLessThan(0.2); expect(sub.mean).toBeLessThanOrEqual(whole.mean);
+}, 120000);
+
+// The B2 churn of the chunk pool (the layout the meshes use): 10^5 allocations and frees of mixed sizes (the store's
+// LOD sizes: median 5 kB, 90 % under 64 kB, largest 465 kB) under a ceiling. Wasted fraction: the chunks' bytes no
+// range holds over the chunks' bytes, sampled while the pool is more than half full. A refusal with enough free
+// space: the chunks held >= the request free, in pieces, and the pool may not grow (fragmentation). Against B1's
+// one buffer of first-fit ranges of the same size.
+test('chunk pool churn: 10^5 alloc/free of mixed sizes, waste and refusals with room', () => {
+  const CEIL = 48 << 20, CHUNK = 4 << 20;
+  const run = (kind: 'ranges' | 'chunks') => {
     let seed = 7; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
     const size = () => { const k = rnd(); return k < 0.6 ? 256 + Math.floor(rnd() * 16000) : k < 0.9 ? 16000 + Math.floor(rnd() * 48000) : 64000 + Math.floor(rnd() * 420000); };
-    const host = pageHost(CEIL), pool = kind === 'chunks' ? new ChunkPool(host, 'v', CHUNK, 0, 'geometry', 12) : new PagePool(host, 'v', CHUNK, 0, 'geometry', 12), flat = new Ranges(CEIL, 12);
+    const host = pageHost(CEIL), pool = new ChunkPool(host, 'v', CHUNK, 0, 'geometry', 12), flat = new Ranges(CEIL, 12);
     const live: { r?: PageRange; at?: number; n: number }[] = [];
     let refused = 0, withRoom = 0, wasteSum = 0, wasteN = 0, worst = 0, ops = 0, maxTotal = 0;
     for (let i = 0; i < 100000; i++) {
@@ -103,18 +199,14 @@ test('page pool churn: 10^5 alloc/free of mixed sizes, waste and refusals with r
     for (const x of live) if (x.r) pool.free(x.r);
     return { refused, withRoom, ops, mean: wasteSum / Math.max(wasteN, 1), worst, maxTotal, left: host.L.total, chunks: pool.stats.grown, released: pool.stats.released };
   };
-  const P = run('pages'), F = run('ranges'), K = run('chunks');
-  console.log(`chunk pool (first fit inside each 4 MiB chunk), same sequence: ${K.ops} allocs, refused ${K.refused} (${K.withRoom} with enough free space), waste while > half full mean ${(100 * K.mean).toFixed(1)} % worst ${(100 * K.worst).toFixed(1)} %, ledger max ${(K.maxTotal / 1048576).toFixed(1)} MiB, chunks made ${K.chunks} let go ${K.released}, ledger after all freed ${K.left} B`);
-  console.log(`page pool churn (10^5 ops, ceiling 48 MiB, chunk 4 MiB, page 64 KiB): ${P.ops} allocs, refused ${P.refused} (${P.withRoom} with enough free space), waste while > half full mean ${(100 * P.mean).toFixed(1)} % worst ${(100 * P.worst).toFixed(1)} %, ledger max ${(P.maxTotal / 1048576).toFixed(1)} MiB, chunks made ${P.chunks} let go ${P.released}, ledger after all freed ${P.left} B`);
+  const F = run('ranges'), K = run('chunks');
+  console.log(`chunk pool (first fit inside each 4 MiB chunk): ${K.ops} allocs, refused ${K.refused} (${K.withRoom} with enough free space), waste while > half full mean ${(100 * K.mean).toFixed(1)} % worst ${(100 * K.worst).toFixed(1)} %, ledger max ${(K.maxTotal / 1048576).toFixed(1)} MiB, chunks made ${K.chunks} let go ${K.released}, ledger after all freed ${K.left} B`);
   console.log(`B1 first-fit ranges in one 48 MiB buffer, same sequence of sizes: ${F.ops} allocs, refused ${F.refused} (${F.withRoom} with enough free space), holes below the high mark mean ${(100 * F.mean).toFixed(1)} % worst ${(100 * F.worst).toFixed(1)} %`);
-  expect(P.maxTotal).toBeLessThanOrEqual(CEIL);
-  expect(P.left).toBe(0);
-  expect(P.released).toBe(P.chunks);
-  expect(P.mean).toBeLessThan(0.25);
-  // the layout the meshes use (B2): first fit inside fixed chunks; refusals with room within 2x of one buffer's
+  // first fit inside fixed chunks; refusals with room within 2x of one buffer's
   expect(K.maxTotal).toBeLessThanOrEqual(CEIL); expect(K.left).toBe(0); expect(K.released).toBe(K.chunks);
   expect(K.withRoom).toBeLessThanOrEqual(2 * F.withRoom); expect(K.mean).toBeLessThan(0.25);
 }, 120000);
+
 
 // The instance slot pool (B2): one buffer the kernels index, grown and shrunk in steps. Churn of 10^5 runs of
 // placement squares' sizes (50 to 3,000 instances) under a ceiling; the slots in use are never moved.
@@ -140,4 +232,27 @@ test('slot pool churn: 10^5 alloc/free of instance runs, resizes, waste, refusal
   for (const r of live) pool.free(r);
   expect(pool.slots).toBe(0); expect(bufBytes).toBe(0); expect(L.total).toBe(0);
   expect(maxTotal).toBeLessThanOrEqual(CEIL + STEP * PER);
+}, 120000);
+
+// The page pool at B3's scale: 10^5 cluster pages live (6.1 GiB of slots, no GPU memory: the host makes no buffer),
+// then 10^5 operations of churn at that size. Alloc and free stay O(1): the cost per operation does not grow with the
+// pages held (against the 48 MiB churn above).
+test('page pool at 10^5 live cluster pages: the cost per operation stays flat', () => {
+  let pool: PagePool | null = null;
+  const host = { ledger: { setExternal() {} }, buffer: () => ({}) as GPUBuffer, range: (_n: number, _c: unknown, _o: string, _l?: string, onFree?: () => void) => ({ onFree }), free: (h: object) => { (h as { onFree?: () => void }).onFree?.(); } };
+  pool = new PagePool(host, 'clusters', 4 << 20, 0, 'geometry', 4);
+  let seed = 13; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const live: PageRange[] = [], t: number[] = [];
+  for (let i = 0; i < 100000; i++) live.push(pool.alloc(PAGES[Math.floor(rnd() * PAGES.length)]!, 'u'));
+  for (let i = 0; i < 100000; i++) {
+    const t0 = nowNs();
+    if (rnd() < 0.5) { const j = Math.floor(rnd() * live.length), x = live[j]!; live[j] = live[live.length - 1]!; live.pop(); pool.free(x); }
+    else live.push(pool.alloc(PAGES[Math.floor(rnd() * PAGES.length)]!, 'u'));
+    t.push(nowNs() - t0);
+  }
+  const mean = t.reduce((s, v) => s + v, 0) / t.length;
+  console.log(`page pool, ${live.length} pages live in ${pool.chunks.length} chunks of 4 MiB: an operation ${mean.toFixed(0)} ns mean, p99 ${pct(t, 0.99)} ns; waste ${(100 * (pool.bytes - pool.used) / pool.bytes).toFixed(1)} %`);
+  expect(mean).toBeLessThan(20000);
+  for (const x of live) pool.free(x);
+  expect(pool.chunks.length).toBe(0);
 }, 120000);

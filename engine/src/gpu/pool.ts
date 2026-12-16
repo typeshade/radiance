@@ -1,4 +1,5 @@
-// Pools: one large GPU buffer each, sub-allocated in ranges (stage B1: geometry and instances). A range is
+// Pools: one large GPU buffer each, sub-allocated in ranges (stage B1: geometry and instances), and chunked pools made
+// on demand (B2: ChunkPool, SlotPool; the fixed 64 KiB slots of PagePool for B3 cluster pages). A range is
 // entered in the ledger under the unit that holds it (its owner), so a unit's bytes are its ranges; the part of
 // the buffer no range holds is the pool's slack, an external amount of category `pools`. The ledger's total
 // is the buffer's size either way. A freed range is reused (first fit, neighbours merged). A pool that has
@@ -66,45 +67,83 @@ export class PoolFull extends Error {
   constructor(message: string, readonly pool: string, readonly bytes: number, readonly free: number) { super(message); }
 }
 
-/** the page of the page pools: 64 KiB, the size of a B3 cluster page */
+/** the slot of the page pool: 64 KiB, the size of a cluster page (stage B3) */
 export const PAGE = 65536;
 
-interface Chunk {
+/** the most sub-slot classes: class k cuts a slot into pieces of PAGE >> k bytes (k = 1..5: 32 KiB down to 2 KiB);
+ *  a slot of class 5 holds at most 32 pieces, so one 32-bit mask says which are free */
+export const PAGE_CLASSES = 5;
+/** the sub-slot classes by default: three (32, 16 and 8 KiB pieces). Measured on the store's cluster pages
+ *  (pool.test.ts): waste 15.3 % with whole slots only, 8.4 % with three classes, 8.6 % with five. */
+export const PAGE_SUB = 3;
+
+interface PageChunk {
   readonly buf: GPUBuffer;
-  /** per page: 0 free, 1 part of a large range, 2 a page shared by small ranges */
-  readonly pages: Uint8Array;
-  /** the small pages: their ranges (offsets inside the page) */
-  readonly small: Map<number, Ranges>;
-  freePages: number;
-  live: number;
+  /** the free slots of the chunk, a stack (slot 0 on top when the chunk is new) */
+  readonly free: Int32Array;
+  nFree: number;
+  /** the chunk's place in `chunks` and in its bucket (the chunks with the same number of free slots) */
+  ci: number;
+  bi: number;
 }
+/** a slot cut into pieces of one class */
+interface SharedSlot { readonly c: PageChunk; readonly slot: number; readonly k: number; mask: number; used: number; li: number }
 export interface PageRange { readonly buffer: GPUBuffer; readonly at: number; readonly bytes: number; readonly h: object; readonly owner: string }
+/** a range of the page pool: `at` = slot x PAGE + off; `off` is a multiple of the pool's `align` inside the slot */
+export interface PageSlotRange extends PageRange { readonly slot: number; readonly off: number }
 export interface PageHost extends PoolHost {
   /** whether a new chunk of `bytes` may be made now (the ledger stays under the ceiling); absent: always */
   canGrow?(bytes: number): boolean;
 }
 export interface PagePoolStats { chunks: number; bytes: number; used: number; slack: number; smallPages: number; largePages: number; refusals: number; refusedWithRoom: number; grown: number; released: number }
 
-/** Fixed-size chunks (`chunkBytes`, a whole number of 64 KiB pages), made on demand and let go when empty.
- *  A range of at most `small` bytes shares a page with other small ranges (first fit inside the page); a larger
- *  one takes whole contiguous pages of one chunk. So a freed range leaves whole pages or room in a shared page,
- *  never a hole of odd size between pages, and a chunk holds B3's cluster pages unchanged. The chunks are tried
- *  in the order they were made (the first ones fill, the last ones empty and go). A range never spans chunks:
- *  a draw binds its chunk's buffer. Each range is entered under its owner; the rest of the chunks is the pool's
- *  slack, an external amount of category `pools` set as it changes. */
+/** Fixed slots of 64 KiB (B3's cluster pages) in chunks of `chunkBytes` (a whole number of slots), made on demand
+ *  and let go when empty. A range is at most one slot. A range of more than half a slot takes a whole slot at offset
+ *  0, so a full 65,536 B page takes exactly one slot (100 % used). With `o.sub` > 0 (default PAGE_SUB), a range of at most
+ *  (PAGE >> k) bytes, rounded down to `align`, takes a piece of a slot of class k (k = 1..o.sub): the slot is cut
+ *  into pieces of one size, and a 32-bit mask says which are free. Alignment holds inside the slot: `off` is a
+ *  multiple of `align`, and the slot starts at a multiple of 64 KiB (a multiple of every storage and vertex offset
+ *  alignment), so a reader binds the slot at `slot x PAGE` and indexes from `off`. `at` is `slot x PAGE + off`.
+ *
+ *  Cost: alloc and free are O(1). A whole slot comes from the fullest chunk that has a free slot (buckets of
+ *  chunks by their free slots: a scan of at most slots-a-chunk buckets, then a pop), so the last chunks empty and
+ *  go. A piece comes from the last slot of its class with a free piece (a list, a mask, Math.clz32). No search
+ *  over ranges and no run of pages: a freed slot is a whole slot again, never a hole of odd size. A range never
+ *  spans chunks: a draw binds its chunk's buffer. Each range is entered under its owner. The rest of the chunks
+ *  is the pool's slack, an external amount of category `pools`, set as it changes. */
 export class PagePool {
-  readonly chunks: Chunk[] = [];
-  readonly pagesPer: number;
-  #live = new Map<object, { r: PageRange; c: Chunk; page: number; pages: number; small: boolean; off: number; n: number }>();
+  readonly chunks: PageChunk[] = [];
+  readonly slotsPer: number;
+  /** buckets[f]: the chunks with f free slots (f = 0..slotsPer) */
+  readonly #buckets: PageChunk[][];
+  /** per class k (1..sub): the shared slots of class k with a free piece */
+  readonly #open: SharedSlot[][];
+  /** per class k: the bytes a piece holds (PAGE >> k rounded down to align), and the pieces a slot holds */
+  readonly #piece: number[] = [0];
+  readonly #count: number[] = [0];
+  #live = new Map<object, { r: PageSlotRange; c: PageChunk; slot: number; s: SharedSlot | null; bit: number; n: number }>();
+  #keyOf = new WeakMap<PageRange, object>();
   #used = 0;
   readonly stats: PagePoolStats = { chunks: 0, bytes: 0, used: 0, slack: 0, smallPages: 0, largePages: 0, refusals: 0, refusedWithRoom: 0, grown: 0, released: 0 };
   constructor(private readonly host: PageHost, readonly name: string, readonly chunkBytes: number, readonly usage: number, readonly category: Category,
-    readonly align = 4, readonly o: { maxChunks?: number; small?: number } = {}) {
-    if (chunkBytes % PAGE) throw new Error(`pool ${name}: a chunk is a whole number of ${PAGE} B pages`);
-    this.pagesPer = chunkBytes / PAGE;
+    readonly align = 4, readonly o: { maxChunks?: number; sub?: number } = {}) {
+    if (chunkBytes <= 0 || chunkBytes % PAGE) throw new Error(`pool ${name}: a chunk is a whole number of ${PAGE} B slots`);
+    if (!Number.isInteger(align) || align < 1 || align > PAGE / 2) throw new Error(`pool ${name}: align ${align} is not 1..${PAGE / 2}`);
+    const sub = o.sub ?? PAGE_SUB;
+    if (!Number.isInteger(sub) || sub < 0 || sub > PAGE_CLASSES) throw new Error(`pool ${name}: sub ${sub} is not 0..${PAGE_CLASSES}`);
+    this.slotsPer = chunkBytes / PAGE;
+    this.#buckets = Array.from({ length: this.slotsPer + 1 }, () => []);
+    this.#open = Array.from({ length: sub + 1 }, () => []);
+    for (let k = 1; k <= sub; k++) {
+      const piece = Math.floor((PAGE >> k) / align) * align;
+      this.#piece.push(piece); this.#count.push(Math.min(32, piece > 0 ? Math.floor(PAGE / piece) : 0));
+    }
     this.#slack();
   }
-  get small(): number { return this.o.small ?? PAGE - this.align; }
+  /** the sub-slot classes in use (0: none, every range takes a whole slot) */
+  get sub(): number { return this.#piece.length - 1; }
+  /** the largest range a piece of a slot takes (0: no sub-allocation) */
+  get small(): number { return this.#piece[1] ?? 0; }
   get used(): number { return this.#used; }
   get bytes(): number { return this.chunks.length * this.chunkBytes; }
   get live(): number { return this.#live.size; }
@@ -112,82 +151,94 @@ export class PagePool {
     const s = this.stats; s.chunks = this.chunks.length; s.bytes = this.bytes; s.used = this.#used; s.slack = this.bytes - this.#used;
     this.host.ledger.setExternal('pool slack ' + this.name, 'pools', s.slack);
   }
-  #grow(): Chunk | null {
+  #unbucket(c: PageChunk): void {
+    const b = this.#buckets[c.nFree]!, last = b.pop()!;
+    if (last !== c) { b[c.bi] = last; last.bi = c.bi; }
+  }
+  #bucket(c: PageChunk): void { const b = this.#buckets[c.nFree]!; c.bi = b.length; b.push(c); }
+  #grow(): PageChunk | null {
     if (this.o.maxChunks !== undefined && this.chunks.length >= this.o.maxChunks) return null;
     if (this.host.canGrow && !this.host.canGrow(this.chunkBytes)) return null;
     const buf = this.host.buffer(this.chunkBytes, this.usage, this.category, 'pool:' + this.name, `${this.name} chunk`, 0);
-    const c: Chunk = { buf, pages: new Uint8Array(this.pagesPer), small: new Map(), freePages: this.pagesPer, live: 0 };
-    this.chunks.push(c); this.stats.grown++;
+    const free = new Int32Array(this.slotsPer); for (let i = 0; i < this.slotsPer; i++) free[i] = this.slotsPer - 1 - i;
+    const c: PageChunk = { buf, free, nFree: this.slotsPer, ci: this.chunks.length, bi: 0 };
+    this.chunks.push(c); this.#bucket(c); this.stats.grown++;
     return c;
   }
-  #release(c: Chunk): void {
-    const i = this.chunks.indexOf(c); if (i < 0) return;
-    this.chunks.splice(i, 1); this.host.free(c.buf); this.stats.released++;
+  /** a free slot: from the fullest chunk with one, else a new chunk; null when the pool may not grow */
+  #take(): { c: PageChunk; slot: number } | null {
+    let c: PageChunk | null = null;
+    for (let f = 1; f <= this.slotsPer && !c; f++) { const b = this.#buckets[f]!; if (b.length) c = b[b.length - 1]!; }
+    if (!c) c = this.#grow();
+    if (!c) return null;
+    this.#unbucket(c); const slot = c.free[--c.nFree]!; this.#bucket(c);
+    return { c, slot };
   }
-  /** contiguous free pages of a chunk, first fit */
-  #run(c: Chunk, k: number): number {
-    if (c.freePages < k) return -1;
-    for (let p = 0, run = 0; p < this.pagesPer; p++) { run = c.pages[p] === 0 ? run + 1 : 0; if (run === k) return p - k + 1; }
-    return -1;
+  /** a slot back to its chunk; an empty chunk goes */
+  #give(c: PageChunk, slot: number): void {
+    this.#unbucket(c); c.free[c.nFree++] = slot;
+    if (c.nFree < this.slotsPer) { this.#bucket(c); return; }
+    const last = this.chunks.pop()!; if (last !== c) { this.chunks[c.ci] = last; last.ci = c.ci; }
+    this.host.free(c.buf); this.stats.released++;
   }
-  /** a free page for sharing, from the top of the chunk down (shared pages gather at the top, runs of whole pages stay free below) */
-  #top(c: Chunk): number {
-    if (!c.freePages) return -1;
-    for (let p = this.pagesPer - 1; p >= 0; p--) if (c.pages[p] === 0) return p;
-    return -1;
+  #close(s: SharedSlot): void {
+    const l = this.#open[s.k]!, last = l.pop()!;
+    if (last !== s) { l[s.li] = last; last.li = s.li; }
+    s.li = -1;
   }
-  /** a range of `bytes` for `owner`; throws PoolFull when the pool has no room and may not grow */
-  alloc(bytes: number, owner: string): PageRange {
-    const A = this.align, n = Math.max(Math.ceil(bytes / A) * A, A);
-    if (n > this.chunkBytes - A) throw new Error(`pool ${this.name}: a range of ${bytes} B does not fit a chunk of ${this.chunkBytes} B`);
-    let c: Chunk | null = null, page = -1, pages = 0, off = 0; const small = n <= this.small;
-    if (small) {
-      // a shared page with room, else a free page made shared
-      for (const ch of this.chunks) {
-        for (const [p, r] of ch.small) { if (r.size - r.used < n) continue; const at = r.alloc(n); if (at !== null) { c = ch; page = p; off = at; break; } }
-        if (c) break;
+  /** the class of a range of `n` bytes: the smallest piece that holds it, 0 for a whole slot */
+  #classOf(n: number): number {
+    let k = 0; for (let j = 1; j < this.#piece.length; j++) if (n <= this.#piece[j]!) k = j; else break;
+    return k;
+  }
+  /** a range of `bytes` (at most PAGE) for `owner`; throws PoolFull when the pool has no room and may not grow */
+  alloc(bytes: number, owner: string): PageSlotRange {
+    // alignment governs where a range starts: a range of a whole slot starts at 0 and holds up to PAGE bytes
+    const A = this.align, n = Math.min(Math.max(Math.ceil(bytes / A) * A, A), PAGE);
+    if (!(bytes <= PAGE)) throw new Error(`pool ${this.name}: a range of ${bytes} B is more than one ${PAGE} B slot`);
+    const k = this.#classOf(n);
+    let c: PageChunk, slot: number, s: SharedSlot | null = null, bit = 0;
+    if (k > 0) {
+      const l = this.#open[k]!;
+      s = l.length ? l[l.length - 1]! : null;
+      if (!s) {
+        const t = this.#take(); if (!t) this.#refuse(bytes, n);
+        const cnt = this.#count[k]!;
+        s = { c: t!.c, slot: t!.slot, k, mask: cnt === 32 ? 0xffffffff : (1 << cnt) - 1, used: 0, li: l.length }; l.push(s); this.stats.smallPages++;
       }
-      if (!c) {
-        for (const ch of this.chunks) { const p = this.#top(ch); if (p >= 0) { c = ch; page = p; break; } }
-        if (!c) { c = this.#grow(); page = this.pagesPer - 1; }
-        if (c) {
-          const base = page * PAGE, pad = (A - (base % A)) % A, r = new Ranges(PAGE - pad - ((PAGE - pad) % A), A);
-          c.pages[page] = 2; c.freePages--; c.small.set(page, r); this.stats.smallPages++;
-          off = r.alloc(n)!;
-        }
-      }
-      pages = 1;
+      bit = 31 - Math.clz32(s.mask & -s.mask);
+      s.mask = (s.mask & ~(1 << bit)) >>> 0; s.used++;
+      if (s.mask === 0) this.#close(s);
+      c = s.c; slot = s.slot;
     } else {
-      // whole pages: room for the range after its start is aligned
-      for (const ch of this.chunks) { const k = Math.ceil((n + A) / PAGE), p = this.#run(ch, k); if (p >= 0) { c = ch; page = p; pages = k; break; } }
-      if (!c) { pages = Math.ceil((n + A) / PAGE); c = this.#grow(); page = 0; }
-      if (c) { for (let p = page; p < page + pages; p++) c.pages[p] = 1; c.freePages -= pages; this.stats.largePages += pages; }
+      const t = this.#take(); if (!t) this.#refuse(bytes, n);
+      c = t!.c; slot = t!.slot; this.stats.largePages++;
     }
-    if (!c) {
-      this.stats.refusals++; const free = this.bytes - this.#used; if (free >= n) this.stats.refusedWithRoom++;
-      throw new PoolFull(`pool ${this.name}: no room for ${bytes} B (${this.chunks.length} chunks of ${this.chunkBytes} B, ${free} B free in pieces) and no new chunk under the ceiling`, this.name, n, free);
-    }
-    const base = page * PAGE, pad = (A - (base % A)) % A, at = base + pad + (small ? off : 0);
+    const off = s ? bit * this.#piece[k]! : 0, at = slot * PAGE + off;
     const key = { range: this.name };
     // the range goes back to the pool however its entry leaves the ledger: free(), the owner's unload (freeOwner),
     // or the manager freeing a failed run's allocations
     const h = this.host.range(n, this.category, owner, this.name, () => this.#back(key));
-    const r: PageRange = { buffer: c.buf, at, bytes: n, h, owner };
-    this.#live.set(key, { r, c, page, pages, small, off, n }); this.#keyOf.set(r, key);
-    c.live++; this.#used += n; this.#slack();
+    const r: PageSlotRange = { buffer: c.buf, at, slot, off, bytes: n, h, owner };
+    this.#live.set(key, { r, c, slot, s, bit, n }); this.#keyOf.set(r, key);
+    this.#used += n; this.#slack();
     return r;
   }
-  #keyOf = new WeakMap<PageRange, object>();
+  #refuse(bytes: number, n: number): never {
+    this.stats.refusals++; const free = this.bytes - this.#used; if (free >= n) this.stats.refusedWithRoom++;
+    throw new PoolFull(`pool ${this.name}: no room for ${bytes} B (${this.chunks.length} chunks of ${this.chunkBytes} B, ${free} B free in pieces) and no new chunk under the ceiling`, this.name, n, free);
+  }
   #back(key: object): void {
     const e = this.#live.get(key); if (!e) return;
     this.#live.delete(key);
-    const c = e.c;
-    if (e.small) {
-      const r = c.small.get(e.page)!; r.free(e.off, e.n);
-      if (r.used === 0) { c.small.delete(e.page); c.pages[e.page] = 0; c.freePages++; this.stats.smallPages--; }
-    } else { for (let p = e.page; p < e.page + e.pages; p++) c.pages[p] = 0; c.freePages += e.pages; this.stats.largePages -= e.pages; }
-    c.live--; this.#used -= e.n;
-    if (c.live === 0) this.#release(c);
+    const s = e.s;
+    if (s) {
+      const wasFull = s.mask === 0;
+      s.mask = (s.mask | (1 << e.bit)) >>> 0; s.used--;
+      if (s.used === 0) { if (!wasFull) this.#close(s); this.stats.smallPages--; this.#give(e.c, e.slot); }
+      else if (wasFull) { const l = this.#open[s.k]!; s.li = l.length; l.push(s); }
+    } else { this.stats.largePages--; this.#give(e.c, e.slot); }
+    this.#used -= e.n;
     this.#slack();
   }
   free(r: PageRange): void { const k = this.#keyOf.get(r); if (k && this.#live.has(k)) this.host.free(r.h); }
