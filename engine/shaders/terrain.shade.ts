@@ -3,7 +3,7 @@
 // The ground of a scene: a grid with no vertex buffer (position from the vertex index), lifted by the scene's height samples
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
-import { Frame, terrainHeight, terrainNormal, vnoise, applyFog, tonemap, shadeLight } from "./lib-common.shade.ts";
+import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, tonemap, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 
 class Ground {
@@ -198,6 +198,26 @@ export function fs(f: VOut): vec4 {
   }
   if (frame.opts.y > 10.5 && frame.opts.y < 11.5) { outc = vec3(fract(p / ground.scale[top]), 0.); }
   if (frame.opts.y > 11.5 && frame.opts.y < 12.5) { outc = textureSampleLevel(colorTex, smp, p / ground.scale[top], top, 0.).rgb; }
+  // the repeat test (debug=16): the heaviest layer's albedo with each repeat of its texture shifted by a random offset
+  // (seams at the repeat's edges); a pattern that the repeat makes does not line up from one repeat to the next
+  if (frame.opts.y > 15.5 && frame.opts.y < 16.5) {
+    const ut = p / ground.scale[top];
+    const cell = floor(ut);
+    const sh = vec2(hash21(cell), hash21(cell + vec2(17., 31.)));
+    outc = textureSampleGrad(colorTex, smp, ut + sh, top, dpx / ground.scale[top], dpy / ground.scale[top]).rgb;
+  }
+  // the heaviest layer's texture as it is on the GPU (debug=17): finest resident level, laid flat on the screen, one
+  // texel 4 x 4 pixels of the picture's corner (a texture of 128 texels repeats every 512 pixels)
+  // debug=18 + L: level L the same way, one texel 4 x 2^L pixels (the texture still repeats every 512 pixels)
+  if (frame.opts.y > 16.5 && frame.opts.y < 17.5) {
+    const tn = f32(textureDimensions(colorTex, 0).x);
+    outc = textureSampleLevel(colorTex, smp, (floor(f.clip.xy / 4.) + 0.5) / tn, top, 0.).rgb;
+  }
+  if (frame.opts.y > 17.5 && frame.opts.y < 26.5) {
+    const lv = floor(frame.opts.y + 0.5) - 18.;
+    const tl = f32(textureDimensions(colorTex, 0).x) / exp2(lv);
+    outc = textureSampleLevel(colorTex, smp, (floor(f.clip.xy / (4. * exp2(lv))) + 0.5) / tl, top, lv).rgb;
+  }
   // the drawn ground's position, for a read-back against the CPU's groundAt (debug=13 x, 14 z, 15 y): a value v in 0..1
   // in 16 bits, r = b = floor(v * 255) / 255, g = fract(v * 255); x and z as x / size + 0.5, y as (y + 512) / 1024
   if (frame.opts.y > 12.5 && frame.opts.y < 15.5) {
