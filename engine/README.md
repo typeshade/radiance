@@ -104,10 +104,17 @@ setCamera, setTime, setSun, resize, stats(), read(), bench(n), close()}`. Unit k
 terrain, mesh, instances, images, sky. Needs go to the manager as change lists (`applyNeeds`) every 250 ms.
 `freeRun` frees a failed run's bytes by owner. `close()` frees every allocation (`Allocator.freeAll`), clears the
 external amounts, disposes the Device, unconfigures the canvas and destroys the WebGPU device, and aborts the
-fetches in flight. After `close()` the ledger total is 0 B. `stats().settled` is the still camera's settle.
+fetches in flight. B2.1: `close()` first waits for every load, frame turn, read and bench in progress (each stops at
+its next step), so no engine call reaches the device after it; a device call after close throws `GpuClosed`.
+After `close()` the ledger total is 0 B. `stats().settled` is the still camera's settle.
 `stats().caughtUp` (B2, `metrics.ts` `CaughtUp`) is the settle of a moving camera: nothing owed for the camera of
 this moment and nothing in flight for more than three frames, after the need was ranked for the last change of
 the stream. `caughtUpAt` is the first time.
+
+## Ground (B2.1 item 7)
+
+The ground between the height samples is a Catmull-Rom (bicubic) surface with its analytic slope, the same function
+on the CPU (`groundAt`, `groundGrad`) and the GPU (`terrainHeightGrad`). Plants lean with that slope.
 
 ## Mesh pipeline (src/units/meshes.ts)
 
@@ -118,9 +125,11 @@ the stream. `caughtUpAt` is the first time.
   in steps (32,768 slots of 56 B on desktop) by a GPU copy. A refusal is `PoolFull`: the manager keeps the
   unit waiting, counts the need against the budget and evicts by its normal rule. A refusal is never the
   device's out-of-memory. Each range is in the ledger under its unit's owner. The slack is the external amount
-  `pools`. `PagePool` (64 KiB pages) is kept and tested for cluster pages.
+  `pools`. `PagePool` (fixed 64 KiB slots, O(1) alloc and free, pages of at most half a slot share a slot in 32,
+  16 and 8 KiB pieces) is for B3's cluster pages. The meshes do not use it yet (B2.1 item 4: churn 10^5 ops on the
+  store's pages, waste 8.4 % mean, 19.8 % worst, alloc 0.4-0.5 us mean).
 - Measured (`pool.test.ts`, 10^5 alloc/free, 48 MiB ceiling, 4 MiB chunks): chunk pool 504 refusals with
-  enough free space, waste mean 15.6 % (worst 23.1 %), ledger 0 B after all are freed. Page pool 9,663, the B1
+  enough free space, waste mean 15.6 % (worst 23.1 %), ledger 0 B after all are freed. The B1
   flat buffer 398. Slot pool 0 refusals.
 - Place kernel (placement words to instances), cull kernel per view set (camera, 2 shadow cascades): frustum,
   distance, LOD choice, need words read back; finish kernel writes indirect args. Draws are
@@ -159,9 +168,12 @@ Budget (rule D). `budget.high` is a ceiling on everything the ledger holds (the 
 streamed units get `min(ceiling, cap) - external`, re-read at every pump: `external` = the ledger's total less the
 streamed resident bytes and the bytes loading runs hold. Out of memory: the cap falls to what is held and
 reserved. It stays `GRACE` (2 s), then climbs back to the ceiling over `RECOVER` (16 s). B2: a change of the
-external bytes counts at once (no grace, `shedAfter` has no effect). At most `uploads` loads work at once (the
-engine: 1). A unit's `transient` bytes (an image's encode scratch, `ground.ts` `loadScratch`) are reserved with
-it while it loads. Bound: the ledger total <= the ceiling + one upload (the largest unit and its scratch). The
+external bytes counts at once (no grace, `shedAfter` has no effect). At most `uploads` loads work at once. B2.1
+(`uploadBytes`, the engine passes 4): more than one load works only while the worst case of the loads that work
+(each reservation times the largest real/expected ratio seen for its kind; a kind not seen land works alone) fits
+the largest streamed unit's need, and the first picture's units take no slot (src/resources/bound5.test.ts). A unit's `transient` bytes (an image's encode scratch, `ground.ts` `loadScratch`) are reserved with
+it while it loads. Bound: the ledger total <= the ceiling + one upload (the largest unit and its scratch). The contract caps that
+upload (docs/scene.md Limits: a mesh LOD file 2 MiB, an image 2048 texels a side on desktop, 1024 on laptop and phone). The
 smallest workable budget is the fixed bytes + one chunk of each pool + one upload. `open()` refuses a smaller
 budget with the figures. When the budget falls below the held bytes, the pump sheds: residents the least kept first, then fetching
 runs, then runs whose load works (doomed, `drainingBytes`). Bound: after a pump, budgetBytes - drainingBytes <=
@@ -221,6 +233,9 @@ stayed). Detail records write into the shared detail arrays (owner `detail`, cou
 
 ## Tiers and capabilities
 
+The phone tier draws with one sample and no alpha to coverage (WebGPU refuses it with one sample). There (B2.1
+item 8) a cut-out's sharp edge is tested at 0.5, and a far card's mean opacity is tested against the card's own
+random number, as the shadow pass does. The store's per-level opacity gains keep the leaf share of each mip level.
 `openGpu` requests the limits in `ext.ts` `WANTED_LIMITS` (maxBufferSize, maxStorageBufferBindingSize, texture
 size and layers, storage buffers per stage, workgroup storage and size, ...) up to the adapter's, and the
 optional features when present, exposed as `Gpu.caps`: `atomicVec2u` (`atomic-vec2u-min-max`), `bc`, `astc`,

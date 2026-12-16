@@ -65,9 +65,10 @@ Instance sets:
   the mean step. A field fails when the mean step is more than 5 % of the range and the ratio is more than 1.2. A
   field of random values is at 33 % and 1.7. The forest is at 0.32 % and 0.13, and the third scene at 1.0 % and
   0.11. A field of fewer than 8 samples a side, or with max = min, is not judged.
-- The ground between samples is bilinear (`groundAt` on the CPU, `terrainHeight` in the shaders: the terrain
-  grid, the placement kernel and the normals read the same height texture). The terrain grid puts a vertex at
-  each sample and more between them when n < 257, so that the drawn ground follows the bilinear ground.
+- The ground between samples is a Catmull-Rom (bicubic) surface through the samples, with samples past the map's
+  edge clamped to it (`groundAt`/`groundGrad` on the CPU, `terrainHeightGrad` in the shaders: the terrain grid, the
+  placement kernel and the normals read the same height texture). The terrain grid has a vertex at each sample,
+  and more between samples when n < 257. Its flat triangles stay within 4 mm (p99) of that surface.
 - Weight map (`terrain.mix.map`): n x n texels of `channels` bytes, 0..255 for a coverage of 0..1. Texel (i, j)
   stands at the place of height sample (i, j) of a map of the same n. The file is the texels row by row, the
   channels of one texel together.
