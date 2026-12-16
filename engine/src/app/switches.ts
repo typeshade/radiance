@@ -4,6 +4,9 @@ declare const TEST_BUILD: boolean;
 
 export interface Switch<T> { readonly name: string; readonly def: T; readonly test: boolean; readonly what: string }
 
+/** the debug views with a name (B3: the cluster draws by cluster, by page slot, by level) */
+const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9 };
+
 export const SWITCHES = {
   view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
   store: { name: 'store', def: '', test: false, what: 'the store folder, in place of the scene document\'s (may be on another site)' },
@@ -21,7 +24,7 @@ export const SWITCHES = {
   shot: { name: 'shot', def: 0, test: true, what: 'keep the canvas readable for a picture test' },
   detail: { name: 'detail', def: 1, test: true, what: 'the ground detail tiles on (1) or off (0)' },
   adapt: { name: 'adapt', def: -1, test: true, what: 'the eye\'s adaptation to the shade: 0 off, 1 on (-1: on, the meshes cast shade)' },
-  debug: { name: 'debug', def: 0, test: true, what: 'a debug view of the terrain shader (opts.y): see terrain.shade.ts' },
+  debug: { name: 'debug', def: 0, test: true, what: 'a debug view (opts.y): see terrain.shade.ts and mesh.shade.ts fs; clusters (7), pages (8) and levels (9) colour the cluster draws' },
 } as const satisfies Record<string, Switch<string | number>>;
 
 export type Switches = { -readonly [K in keyof typeof SWITCHES]: (typeof SWITCHES)[K]['def'] extends number ? number : string };
@@ -30,7 +33,7 @@ export function readSwitches(query: string, testBuild: boolean = typeof TEST_BUI
   const q = new URLSearchParams(query), out: Record<string, string | number> = {};
   for (const [k, s] of Object.entries(SWITCHES) as [string, Switch<string | number>][]) {
     const raw = testBuild || !s.test ? q.get(s.name) : null;
-    out[k] = raw === null ? s.def : typeof s.def === 'number' ? Number(raw) : raw;
+    out[k] = raw === null ? s.def : typeof s.def === 'number' ? Number(DEBUG_NAMES[k === 'debug' ? raw : ''] ?? raw) : raw;
   }
   return out as Switches;
 }

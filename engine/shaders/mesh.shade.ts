@@ -134,7 +134,14 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
   const local = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
   const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
   const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
-  return place(it, local, n, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  let o = place(it, local, n, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
+  if (frame.opts.y > 6.5) {
+    const lv = f32(pages[r + 14]);
+    const key = select(select(e.y, e.y >> 8, frame.opts.y > 7.5), u32(lv), frame.opts.y > 8.5);
+    o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
 }
 
 // A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
@@ -429,6 +436,13 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
   // cards only: the ground and the far pictures show their lit picture there.
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = albedo ** vec3(1. / 2.2); }
   if (frame.opts.y > 5.5 && frame.opts.y < 6.5) { outc = vec3(n0.w * f.misc.x, n0.w, f.misc.x); }
+  // 7, 8, 9: the cluster draws by cluster, page slot or level (vsCluster); every other mesh grey
+  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
+    const lit = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 0.8, 0.3))), 0.);
+    const hue = select(f.misc.y, f.misc.z, frame.opts.y > 8.5);
+    const c = clamp(abs(fract(vec3(hue) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
+    outc = select(vec3(0.3), mix(vec3(0.2), c, 0.9), f.misc.x < -0.5) * lit;
+  }
   return vec4(outc, alpha);
 }
 
