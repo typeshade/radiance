@@ -58,3 +58,15 @@ export class Settle {
     this.settled = this.#calm > 3; return this.settled;
   }
 }
+
+/** B2: settled under a moving camera ("caught up"): nothing owed for the camera of this moment and nothing in
+ *  flight for more than three frames in a row, after the need was ranked for the last change of the stream
+ *  (a request or a load), whatever the camera does. A still camera that is settled is also caught up. */
+export class CaughtUp {
+  #calm = 0;
+  caught = false;
+  frame(o: { owed: number; pending: number; rankedFrame: number; streamFrame: number }): boolean {
+    this.#calm = o.owed || o.pending || o.rankedFrame < o.streamFrame ? 0 : this.#calm + 1;
+    this.caught = this.#calm > 3; return this.caught;
+  }
+}

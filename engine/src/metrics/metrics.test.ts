@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { hudLine, Settle, viewNumbers, Window } from './metrics.ts';
+import { CaughtUp, hudLine, Settle, viewNumbers, Window } from './metrics.ts';
 
 describe('metrics', () => {
   test('the settle rule: more than three calm frames after the last change was ranked', () => {
@@ -19,5 +19,22 @@ describe('metrics', () => {
     });
     expect(hudLine(n)).toBe('deep  net 216 req 36.5 MB  GPU 649.0 MB (images 330.0, targets 87.0, far 68.0, geometry 57.5)  frame 2.0 ms GPU 15.0 ms  2 units to come, 1 over budget');
     const w = new Window(3); [5, 1, 9, 7].forEach((x) => w.push(x)); expect(w.median).toBe(7);
+  });
+  test('caught up under a moving camera: the camera does not reset it, the stream does', () => {
+    const c = new CaughtUp(), s = new Settle();
+    // a camera that moves every frame: changeFrame is always this frame, so Settle never settles
+    for (let f = 10; f < 20; f++) { c.frame({ owed: 0, pending: 0, rankedFrame: f, streamFrame: 5 }); s.frame({ owed: 0, pending: 0, rankedFrame: f - 1, changeFrame: f }); }
+    expect(c.caught).toBe(true);
+    expect(s.settled).toBe(false);
+    // a unit owed, or in flight, or a stream change not yet ranked: not caught up
+    expect(c.frame({ owed: 1, pending: 0, rankedFrame: 20, streamFrame: 5 })).toBe(false);
+    for (let f = 21; f < 30; f++) c.frame({ owed: 0, pending: 1, rankedFrame: f, streamFrame: 5 });
+    expect(c.caught).toBe(false);
+    for (let f = 30; f < 40; f++) c.frame({ owed: 0, pending: 0, rankedFrame: 29, streamFrame: 30 });
+    expect(c.caught).toBe(false);
+    // three calm frames are not enough, four are
+    for (let f = 40; f < 43; f++) c.frame({ owed: 0, pending: 0, rankedFrame: f, streamFrame: 30 });
+    expect(c.caught).toBe(false);
+    expect(c.frame({ owed: 0, pending: 0, rankedFrame: 43, streamFrame: 30 })).toBe(true);
   });
 });

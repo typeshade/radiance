@@ -102,13 +102,26 @@ visitor never fetches.
 `open(canvas, {scene, store?, budget?, tier?, ...})` returns `Engine {name, views, firstView, groundAt,
 setCamera, setTime, setSun, resize, stats(), read(), bench(n), close()}`. Unit kinds (`store/kinds.ts`):
 terrain, mesh, instances, images, sky. Needs go to the manager as change lists (`applyNeeds`) every 250 ms.
-`freeRun` frees a failed run's bytes by owner; `shedAfter` 1000 ms.
+`freeRun` frees a failed run's bytes by owner. `close()` frees every allocation (`Allocator.freeAll`), clears the
+external amounts, disposes the Device, unconfigures the canvas and destroys the WebGPU device, and aborts the
+fetches in flight. After `close()` the ledger total is 0 B. `stats().settled` is the still camera's settle.
+`stats().caughtUp` (B2, `metrics.ts` `CaughtUp`) is the settle of a moving camera: nothing owed for the camera of
+this moment and nothing in flight for more than three frames, after the need was ranked for the last change of
+the stream. `caughtUpAt` is the first time.
 
 ## Mesh pipeline (src/units/meshes.ts)
 
-- Pools: vertex (align 12) and index (align 4) buffers with first-fit ranges (`gpu/pool.ts`), an instance slot
-  range per placement unit. Each range is entered in the ledger under its unit's owner; the slack is the
-  external amount `pools`. A freed owner returns its ranges.
+- Pools (B2, `gpu/pool.ts`). Vertices and indices are in `ChunkPool`s. A chunk has a fixed size by tier
+  (`POOL_SIZES`: 4 MiB desktop, 2 MiB laptop, 1 MiB phone), and at least the store's largest LOD rounded up to
+  64 KiB pages. A range is first fit inside one chunk. A new chunk is made only when `canGrow` says the ledger
+  stays inside the ceiling. An empty chunk is let go. Instances are in one `SlotPool` buffer, grown and shrunk
+  in steps (32,768 slots of 56 B on desktop) by a GPU copy. A refusal is `PoolFull`: the manager keeps the
+  unit waiting, counts the need against the budget and evicts by its normal rule. A refusal is never the
+  device's out-of-memory. Each range is in the ledger under its unit's owner. The slack is the external amount
+  `pools`. `PagePool` (64 KiB pages) is kept and tested for cluster pages.
+- Measured (`pool.test.ts`, 10^5 alloc/free, 48 MiB ceiling, 4 MiB chunks): chunk pool 504 refusals with
+  enough free space, waste mean 15.6 % (worst 23.1 %), ledger 0 B after all are freed. Page pool 9,663, the B1
+  flat buffer 398. Slot pool 0 refusals.
 - Place kernel (placement words to instances), cull kernel per view set (camera, 2 shadow cascades): frustum,
   distance, LOD choice, need words read back; finish kernel writes indirect args. Draws are
   `drawIndexedIndirect`, one per model part and LOD.
@@ -145,11 +158,12 @@ what makes pool sub-allocation fit: `unload` frees the ranges the handle names, 
 Budget (rule D). `budget.high` is a ceiling on everything the ledger holds (the app: the tier's GPU memory). The
 streamed units get `min(ceiling, cap) - external`, re-read at every pump: `external` = the ledger's total less the
 streamed resident bytes and the bytes loading runs hold. Out of memory: the cap falls to what is held and
-reserved; it stays `GRACE` (2 s), then climbs back to the ceiling over `RECOVER` (16 s). Grace (`shedAfter`,
-default 0, the forest page 1000 ms): a rise of the external bytes counts against the budget once it has lasted
-`shedAfter` ms (a fall counts at once; a refusal ends the grace). Cost, measured (rules.test.ts "rule D swing"):
-thrown-away uploads 43.6 % -> 0.8 %, but the ledger total reached 3,200 B against a 2,000 B ceiling for 15 of
-30 s. When the budget falls below the held bytes, the pump sheds: residents the least kept first, then fetching
+reserved. It stays `GRACE` (2 s), then climbs back to the ceiling over `RECOVER` (16 s). B2: a change of the
+external bytes counts at once (no grace, `shedAfter` has no effect). At most `uploads` loads work at once (the
+engine: 1). A unit's `transient` bytes (an image's encode scratch, `ground.ts` `loadScratch`) are reserved with
+it while it loads. Bound: the ledger total <= the ceiling + one upload (the largest unit and its scratch). The
+smallest workable budget is the fixed bytes + one chunk of each pool + one upload. `open()` refuses a smaller
+budget with the figures. When the budget falls below the held bytes, the pump sheds: residents the least kept first, then fetching
 runs, then runs whose load works (doomed, `drainingBytes`). Bound: after a pump, budgetBytes - drainingBytes <=
 the budget in force. A doomed run is revived only if its reservation fits.
 
@@ -280,7 +294,7 @@ Changed on purpose: an image step's need is measured from the first image (div 8
 The old rule made a held step look unwanted and caused thrash under a budget (replay test).
 
 
-## Gaps of the Device (vendor/typeshade at 49404d93)
+## Gaps of the Device (typeshade at 49404d93)
 
 | # | gap | status | where it belongs | issue | engine now |
 |---|---|---|---|---|---|
@@ -306,14 +320,61 @@ pooledBytes of its arrays) is entered in the ledger each frame.
 
 ## Script bytes
 
-Measured 2026-12-16, Bun 1.4.2, minify, gzip -9, the files the page fetched in the parity run of view deep:
-- Engine page: index.html 559 B, main.js 4,128 B, the engine chunk 357,725 B, programs.json 141,549 B:
-  503,961 B raw, 143,406 B gzip (the hooks chunk, 720 B, is fetched only with `?hooks=1`). All chunks of the
-  build: 802,401 B; reached from index.html by imports (`bun run audit`): 801,944 B, 262,187 B gzip.
-- Live page (site/): index.html, main.js, meshopt_decoder.mjs, util.js, store.js, diag.js, shaders.json:
-  314,448 B raw, 85,031 B gzip. The engine fetches 189,513 B (58,375 B gzip) more: TypeShade's runtime.
-- Earlier figures (stage A): `createDevice` alone 658,320 B, 212,842 B gzip; the narrower imports and what only a
-  TypeShade change removes: out/engine_report/bytes.
+Measured 2026-12-16 (B2), Bun 1.4.2, minify, gzip -9, the files the page fetched in the parity run of view
+deep (commit 159d820 plus the step 8 tools):
+
+| file | raw B | gzip B |
+|---|---|---|
+| index.html | 573 | 402 |
+| main.js | 5,023 | 2,330 |
+| the engine chunk | 375,758 | 124,776 |
+| a shared chunk | 753 | 462 |
+| programs.json | 163,572 | 26,892 |
+| total | 545,679 | 154,862 |
+
+The hooks chunk is fetched only with `?hooks=1`. B1 total: 503,961 B raw, 143,406 B gzip. The live page (site/):
+314,448 B raw, 85,031 B gzip.
+
+## Measurement (B2, 2026-12-16)
+
+Configuration: commit 159d820 (root compiler pin 49404d93) plus the step 8 tools, this machine, Chrome
+(playwright-core `channel: 'chrome'`, headless, `--use-angle=d3d11`), 1920x1080, clock 7.5 s, both pages served
+by `tools/serve.cjs` from 127.0.0.1. Frame time: `gpu_quiet.sh` printed `quiet=yes` for each bench. Data:
+`out/report/s8`.
+
+Far pictures are not ported. The engine draws meshes where the live page draws far pictures. This costs frame
+time at glade and aerial, and it is most of the picture difference at aerial. The live page's far pictures cost
+it 2.06 / 4.12 / 9.28 MB of extra fetches at deep / glade / aerial, plus 71.3 MB of textures (figures given
+with the task, not measured here).
+
+| view | requests eng / live | bytes eng / live | frame wall median / p95 ms eng | live | engine GPU ms median / p95 | main tris eng / live | MAD |
+|---|---|---|---|---|---|---|---|
+| deep | 208 / 216 | 35,318,825 / 36,922,858 | 24.7 / 29.7 | 23.6 / 27.2 | 16.78 / 21.56 | 14.99 M / 13.58 M | 3.80 |
+| glade | 202 / 209 | 31,298,367 / 34,962,009 | 29.9 / 35.1 | 18.9 / 22.8 | 22.27 / 27.62 | 13.44 M / 5.92 M | 6.10 |
+| aerial | 113 / 123 | 17,252,593 / 24,567,184 | 41.0 / 46.5 | 11.8 / 14.6 | 33.77 / 39.58 | 12.16 M / 1.88 M | 10.10 |
+| walk (from deep) | +115 / +105 | +12,545,043 / +11,386,794 | - | - | - | - | - |
+
+- No GPU errors and no requests at rest (8 s) in any run. Settled: engine 7.1 / 6.6 / 5.0 s, live 3.5 / 3.1 /
+  2.5 s. One load works at a time and images are block-encoded, so the engine settles later.
+- Ledger at deep, total / peak 284.6 / 302.1 MB (B1 599.5 / 637.3). By category (MB): images 67.6 (B1 334.4),
+  targets 66.4, geometry 36.7, shadow 33.6, culling 29.0, canvas 24.9, pools 14.8 (B1 64.2), terrain 7.7,
+  instances 3.9. Glade 277.0 / 302.8, aerial 245.2 / 271.0, after the walk 308.3 / 334.2.
+- MAD: the engine with `bc=0` gives 3.64 / 5.75 / 10.08, so block compression is not the cause. The engine at
+  commit 7ba3642 (step 0) also gives 3.80 at deep, and today's live picture equals B1's (MAD 0.0). B1's 0.13 was
+  measured on a build of 00:53. Inference, not verified: the shaders that came with the move (lib-common, the
+  terrain from the height data, 01:25-01:29) make the difference.
+- Budget walk (`tools/budget_walk.cjs`, 125 ms samples): 240 / 300 / 350 MB, 168 samples each, 0 samples over the
+  ceiling + one upload (28.7 MB). Worst excess over the ceiling 16.4 MB at 300 MB. B1 at 300 MB: 40 samples over,
+  1,886 requests. Now 129-142 requests.
+- Stress scene (`tools/make_stress_scene.ts`: 142 meshes x 200 instances by rules over the whole terrain), 1280x720,
+  flight of 16 s at 12 m/s: smallest budget 171.9 MB, flown at 182 MB. The store's geometry (41.9 MB) is 4.1x the
+  10.1 MB above the smallest. 216 samples, 0 over the ceiling + one upload, 379 pool refusals, no GPU errors.
+- Open and close 20 times in one page (`tools/open_close.cjs`): the ledger is 0 B after each close. With no pause
+  between cycles, Chrome's `requestDevice` failed at cycle 10-12 (D3D12 `CreateDescriptorHeap` out of memory)
+  while the page held no GPU object. With 5 s between cycles all 20 open.
+- Orbit host (`orbit.html`, 1280x720, a camera that never stops): patch caught up at 3.25 s (52 requests,
+  9.27 MB), forest at 7.76 s (327 requests, 47.9 MB), third at 2.51 s (30 requests, 6.85 MB). No GPU errors.
+  `settled` stays false while the camera moves, as defined.
 
 ## Parity with the live page (B1, 2026-12-16)
 

@@ -31,7 +31,7 @@ const LEGS = [{ seconds: 3 }, { seconds: 6, speed: 3.2 }, { seconds: 3, turn: 0.
       p.on('requestfinished', async (rq) => { let n = 0; try { n = (await rq.sizes()).responseBodySize; } catch {} reqs.push({ url: rq.url().replace(`http://127.0.0.1:${port}/`, ''), n, t: Date.now() }); });
       p.on('requestfailed', (rq) => msgs.push('[requestfailed] ' + rq.url()));
       const v0 = view === 'walk' ? 'deep' : view;
-      const query = kind === 'live' ? `test=1&view=${v0}&res=${W}x${H}&time=7.5` : `hooks=1&shot=1&view=${v0}&res=${W}x${H}&time=7.5`;
+      const query = kind === 'live' ? `test=1&view=${v0}&res=${W}x${H}&time=7.5` : `hooks=1&shot=1&view=${v0}&res=${W}x${H}&time=7.5${process.env.PARITY_EXTRA ? '&' + process.env.PARITY_EXTRA : ''}`;   // PARITY_EXTRA: engine switches (e.g. bc=0)
       const t0 = Date.now();
       await p.goto(`http://127.0.0.1:${port}/index.html?${query}`);
       await p.waitForFunction('window.__app && (window.__app.settled || window.__app.error)', null, { timeout: 300000, polling: 100 });

@@ -31,7 +31,7 @@ import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
 import { Adapt, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
 import { runFrame, targetSize, tierOf, TargetPool, type PassDecl, type TargetDesc } from '../frame/graph.ts';
-import { Settle, Window } from '../metrics/metrics.ts';
+import { Settle, CaughtUp, Window } from '../metrics/metrics.ts';
 import type { Category } from '../gpu/ledger.ts';
 
 export interface Pose { readonly pos: readonly [number, number, number]; readonly yaw: number; readonly pitch: number; readonly fov?: number }
@@ -61,6 +61,10 @@ export interface EngineStats {
   readonly ready: boolean;
   readonly settled: boolean;
   readonly settledAt: { readonly ms: number; readonly requests: number; readonly bytes: number } | null;
+  /** B2: the defined settle of a moving camera (metrics.ts CaughtUp): nothing owed for the camera of this moment and
+   *  nothing in flight, ranked after the last change of the stream; caughtUpAt is the first time */
+  readonly caughtUp: boolean;
+  readonly caughtUpAt: { readonly ms: number; readonly requests: number; readonly bytes: number } | null;
   readonly firstMs: number | null;
   readonly network: { readonly requests: number; readonly bytes: number; readonly firstRequests: number; readonly firstBytes: number; readonly byKind: Readonly<Record<string, number>> };
   readonly gpu: { readonly total: number; readonly peak: number; readonly byCategory: Readonly<Record<Category, number>>; readonly refusals: number };
@@ -301,8 +305,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const off = new Set(S > 1 ? [] : ['resolve']);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
   const opts = { ...FRAME_DEFAULTS, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
-  const adapt = new Adapt(), frameMs = new Window(60), settle = new Settle();
-  let frameNo = 0, rankedFrame = -1, lastPump = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null;
+  const adapt = new Adapt(), frameMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
+  let frameNo = 0, rankedFrame = -1, lastPump = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
   const lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
   const track = (now: number) => {
     const f = basis(cam.yaw, cam.pitch).f, L = lead.last;
@@ -361,9 +365,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     await render(undefined, frameNo % 15 === 0); frameMs.push(performance.now() - t); frameNo++;
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; }
-    const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; }
+    const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; streamFrame = frameNo; }
     const was = settled; settled = settle.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, changeFrame });
     if (settled && !was) settledAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
+    caughtUp = catchUp.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, streamFrame });
+    if (caughtUp && !caughtUpAt) caughtUpAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
     if (!benching) requestAnimationFrame(() => void loop().catch((e) => { error = String((e as Error)?.stack ?? e); }));
     else loopParked = true;
   };
@@ -395,7 +401,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
-      return { ready, settled, settledAt, firstMs, network: { requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
+      return { ready, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
