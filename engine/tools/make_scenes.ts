@@ -1,4 +1,4 @@
-// Write the scene documents of the contract (store/contract.ts, docs/scene.md) into out/site_engine/scenes:
+// Write the scene documents of the contract (store/contract.ts, docs/scene.md) into engine/out/site/scenes:
 // - forest.scene.json wraps the live page's scene (site/scenes/forest.json): the same packed placement files,
 //   the same height file, the same store. No payload is re-encoded or copied: the document names the files
 //   the live store already has. Its bytes are the catalog growth (stated by this tool).
@@ -9,11 +9,12 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { checkAgainstStore, checkScene, SCENE_FORMAT, type MeshUse, type SceneDoc } from '../src/store/contract.ts';
 import type { Scene } from '../src/store/types.ts';
+import { SITE, STORE } from './env.ts';
 
-const OUT = '../out/site_engine/scenes';
+const OUT = SITE + '/scenes';
 if (!existsSync(OUT)) mkdirSync(OUT, { recursive: true });
-const live = JSON.parse(readFileSync('../site/scenes/forest.json', 'utf8')) as Scene;
-const cat = JSON.parse(readFileSync('../site/assets/catalog.json', 'utf8'));
+const live = JSON.parse(readFileSync(STORE + '/scenes/forest.json', 'utf8')) as Scene;
+const cat = JSON.parse(readFileSync(STORE + '/assets/catalog.json', 'utf8'));
 const norm = (v: number[]) => { const l = Math.hypot(...v); return v.map((x) => x / l) as [number, number, number]; };
 // the live scene names its crowns by class; the contract says it by `cover` (the live page's weights: main.js makeCover)
 const coverOf = (cls: string) => (cls === 'canopy' ? 0.9 : cls === 'mid' ? 0.5 : 0);
@@ -77,4 +78,4 @@ for (const d of [forest, patch]) {
   writeFileSync(`${OUT}/${d.name}.scene.json`, text);
   console.log(`${d.name}.scene.json ${text.length} B`);
 }
-console.log(`live scene file site/scenes/forest.json ${readFileSync('../site/scenes/forest.json').length} B; catalog.json unchanged ${readFileSync('../site/assets/catalog.json').length} B`);
+console.log(`live scene file site/scenes/forest.json ${readFileSync(STORE + '/scenes/forest.json').length} B; catalog.json unchanged ${readFileSync(STORE + '/assets/catalog.json').length} B`);

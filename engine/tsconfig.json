@@ -16,10 +16,7 @@
     "noUnusedParameters": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "skipLibCheck": true,
-    "paths": {
-      "typeshade/runtime": ["./../vendor/typeshade/src/runtime.ts"]
-    }
+    "skipLibCheck": true
   },
   "include": ["src/**/*.ts", "tools/**/*.ts", "types/**/*.d.ts"]
 }

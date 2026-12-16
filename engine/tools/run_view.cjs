@@ -1,4 +1,4 @@
-// The view harness: serve the SHIPPED build (out/site_engine, with its store) and open a view in headless
+// The view harness: serve the SHIPPED build (engine/out/site, with its store) and open a view in headless
 // Chrome on the real GPU with `hooks=1`: the page then imports its test hooks module (src/app/hooks.ts, a chunk
 // a visitor never fetches; its request is listed and left out of the page's numbers). Wait until settled, hold
 // 8 s (no request may go out at rest), then bench 300 frames (each waited for on the GPU: wall ms; GPU ms from
@@ -6,11 +6,12 @@
 // and the canvas read back (raw RGBA in <view>.rgba for the picture diff).
 // usage (from engine/): node tools/run_view.cjs <view> <WxH> <out dir> [port 8970] [extra query] [page index.html]
 // Run GPU jobs through the lane's wrapper (gpu_par.sh). Needs playwright-core (D:/poc/vtex/node_modules).
-const { chromium } = require('D:/poc/vtex/node_modules/playwright-core');
+const { STORE, SITE, REPORT, PLAYWRIGHT_CORE, siteRoots } = require('./env.cjs');
+const { chromium } = require(PLAYWRIGHT_CORE);
 const fs = require('fs'), path = require('path');
 const { serve } = require('./serve.cjs');
-const [view = 'deep', res = '1920x1080', outDir = '../out/engine_report/run', port = '8970', extra = '', page = 'index.html'] = process.argv.slice(2);
-const ROOTS = (process.env.SITE_ROOTS ? process.env.SITE_ROOTS.split(';').map((r) => path.resolve(r)) : [path.resolve('../out/site_engine')]);
+const [view = 'deep', res = '1920x1080', outDir = REPORT + '/run', port = '8970', extra = '', page = 'index.html'] = process.argv.slice(2);
+const ROOTS = siteRoots();
 const q = (a) => { const s = a.slice().sort((x, y) => x - y); return { n: s.length, median: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)] }; };
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
@@ -18,7 +19,7 @@ const q = (a) => { const s = a.slice().sort((x, y) => x - y); return { n: s.leng
   const [W, H] = res.split('x').map(Number);
   const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--use-angle=d3d11'] });
   const pid = b.process && b.process() ? b.process().pid : null;
-  console.log('browser pid', pid, 'measured: shipped build out/site_engine');
+  console.log('browser pid', pid, 'measured: shipped build engine/out/site');
   try {
     const p = await b.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
     const msgs = [], reqs = [];
@@ -37,7 +38,7 @@ const q = (a) => { const s = a.slice().sort((x, y) => x - y); return { n: s.leng
     fs.writeFileSync(path.join(outDir, `${view}.rgba`), Buffer.from(rgba));
     const bench = await p.evaluate(async () => window.__app.bench(300));
     const hooksReq = reqs.filter((r) => /hooks/.test(r.url));
-    const out = { view, res, measured: 'shipped build out/site_engine (hooks=1)', settledMs: tS - t0, requestsAtSettle: nS, requestsAfter8s: reqs.length, restRequests: reqs.slice(nS), totalBodyBytes: reqs.reduce((s, r) => s + r.n, 0), pixels: pix, frameWall: q(bench.wall), frameGpu: bench.gpu.length ? q(bench.gpu) : null, ...st, msgs, urls: reqs.map((r) => `${r.url} ${r.n}`), hooksRequests: hooksReq };
+    const out = { view, res, measured: 'shipped build engine/out/site (hooks=1)', settledMs: tS - t0, requestsAtSettle: nS, requestsAfter8s: reqs.length, restRequests: reqs.slice(nS), totalBodyBytes: reqs.reduce((s, r) => s + r.n, 0), pixels: pix, frameWall: q(bench.wall), frameGpu: bench.gpu.length ? q(bench.gpu) : null, ...st, msgs, urls: reqs.map((r) => `${r.url} ${r.n}`), hooksRequests: hooksReq };
     fs.writeFileSync(path.join(outDir, `${view}.json`), JSON.stringify(out, null, 1));
     const s = st.stats || {};
     console.log(JSON.stringify({ settledMs: out.settledMs, requestsAtSettle: nS, after8s: reqs.length, rest: out.restRequests.length, network: s.network && { requests: s.network.requests, bytes: s.network.bytes, firstRequests: s.network.firstRequests, firstBytes: s.network.firstBytes }, gpu: s.gpu, triangles: s.triangles, instances: s.instances, draws: s.draws, tier: s.tier, gpuErrors: s.gpuErrors, error: st.error, frameWall: out.frameWall, frameGpu: out.frameGpu, pixels: pix, evictions: s.manager && s.manager.evictions, leaks: s.manager && s.manager.leaks }, null, 1));

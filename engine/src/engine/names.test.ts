@@ -8,16 +8,18 @@
 import { test, expect } from 'bun:test';
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { STORE } from '../../tools/env.ts';
+import { withStore } from '../../tools/store_guard.ts';
 
 const ROOT = join(import.meta.dir, '..');
-const CATALOG = join(import.meta.dir, '..', '..', '..', 'site', 'assets', 'catalog.json');
+const CATALOG = STORE + '/assets/catalog.json';
 const files: string[] = [];
 const walk = (d: string): void => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) { if (n !== 'app') walk(p); } else if (p.endsWith('.ts') && !p.endsWith('.test.ts')) files.push(p); } };
 walk(ROOT);
 const SHADERS = join(import.meta.dir, '..', '..', 'shaders');
 for (const n of readdirSync(SHADERS)) if (n.endsWith('.ts')) files.push(join(SHADERS, n));
 
-test('the engine layers name no forest asset, model or scene word', () => {
+if (withStore('names.test')) test('the engine layers name no forest asset, model or scene word', () => {
   expect(existsSync(CATALOG)).toBe(true);
   const cat = JSON.parse(readFileSync(CATALOG, 'utf8')) as { assets: Record<string, { models?: readonly { name?: string }[] }> };
   const words = new Set<string>(['forest', 'glade', 'aerial', 'canopy', 'stream bed']);

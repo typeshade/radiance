@@ -3,8 +3,9 @@
 // usage: bun tools/audit_site.ts <site dir>   exit 1 on an error finding
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { auditSite } from '../src/store/audit.ts';
+import { SITE } from './env.ts';
 
-const root = (process.argv[2] ?? '../out/site_engine').replace(/\\/g, '/').replace(/\/$/, '');
+const root = (process.argv[2] ?? SITE).replace(/\\/g, '/').replace(/\/$/, '');
 const site = new Map<string, Uint8Array>();
 const walk = (dir: string): void => {
   for (const name of readdirSync(dir)) {

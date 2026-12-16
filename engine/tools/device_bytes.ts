@@ -1,17 +1,18 @@
 // Script bytes TypeShade's runtime brings into a page, per entry and build variant; per-module bytes from Bun's metafile.
-// Run from engine/: bun tools/device_bytes.ts  ->  ../out/engine_report/bytes/{sizes.json,modules-*.tsv}
+// Run from engine/: bun tools/device_bytes.ts  ->  engine/out/report/bytes/{sizes.json,modules-*.tsv}
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-const out = '../out/engine_report/bytes';
+import { REPORT, TYPESHADE_SRC } from './env.ts';
+const out = REPORT + '/bytes';
 if (!existsSync(out)) mkdirSync(out, { recursive: true });
-writeFileSync(out + '/bare_entry.ts', "import { createDevice } from '../../../vendor/typeshade/src/runtime.ts';\n(globalThis as never as { d: unknown }).d = createDevice;\n");
+writeFileSync(out + '/bare_entry.ts', `import { createDevice } from '${TYPESHADE_SRC}/runtime.ts';\n` + "(globalThis as never as { d: unknown }).d = createDevice;\n");
 const entries: Record<string, string> = {
   'createDevice bare': out + '/bare_entry.ts',
   'createDevice, engine calls': 'tools/device_entry.ts',
   'createRuntime, engine calls': 'tools/runtime_entry.ts',
-  'RuntimeImpl+webgpuDevice, engine calls': out + '/impl_entry.ts',
 };
-const base = { minify: true, target: 'browser', format: 'esm', metafile: true } as const;
+const typeshadeRuntime = { name: 'typeshade-runtime', setup(b: { onResolve(o: { filter: RegExp }, f: () => { path: string }): void }) { b.onResolve({ filter: /^typeshade\/runtime$/ }, () => ({ path: TYPESHADE_SRC + '/runtime.ts' })); } };
+const base = { minify: true, target: 'browser', format: 'esm', metafile: true, plugins: [typeshadeRuntime] } as const;
 const variants: Record<string, object> = {
   'minify': {},
   'minify+NODE_ENV=production': { define: { 'process.env.NODE_ENV': '"production"' } },
@@ -42,7 +43,7 @@ for (const [ename, entry] of Object.entries(entries))
       const per = new Map<string, number>();
       for (const o of Object.values(m.outputs)) for (const [p, i] of Object.entries(o.inputs)) per.set(p, (per.get(p) ?? 0) + i.bytesInOutput);
       const sorted = [...per].sort((a, b) => b[1] - a[1]);
-      writeFileSync(`${out}/modules-${ename.replace(/[^a-z]+/gi, '_')}.tsv`, sorted.map(([p, n]) => `${n}\t${p.replace(/^.*vendor\/typeshade\//, '')}`).join('\n') + '\n');
+      writeFileSync(`${out}/modules-${ename.replace(/[^a-z]+/gi, '_')}.tsv`, sorted.map(([p, n]) => `${n}\t${p.replace(/^.*typeshade\//, '')}`).join('\n') + '\n');
     }
   }
 writeFileSync(out + '/sizes.json', JSON.stringify(rows, null, 1));

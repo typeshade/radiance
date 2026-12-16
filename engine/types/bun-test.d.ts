@@ -16,6 +16,7 @@ declare module 'bun:test' {
     toBeDefined(): void;
     toBeUndefined(): void;
     toBeNull(): void;
+    toBeInstanceOf(c: abstract new (...a: never[]) => unknown): void;
     toMatch(r: RegExp | string): void;
     readonly not: Matchers;
     readonly rejects: { toThrow(m?: string | RegExp): Promise<void> };
@@ -23,6 +24,7 @@ declare module 'bun:test' {
   export function expect(v: unknown): Matchers;
   export function test(name: string, fn: () => void | Promise<void>, timeout?: number): void;
   export function describe(name: string, fn: () => void): void;
+  export function setDefaultTimeout(ms: number): void;
 }
 declare module 'node:zlib' {
   export function gzipSync(b: Uint8Array, o?: { level?: number }): Uint8Array;
@@ -38,9 +40,9 @@ declare module 'node:fs' {
   export function cpSync(a: string, b: string, o?: { recursive?: boolean }): void;
   export function rmSync(p: string, o?: { recursive?: boolean; force?: boolean }): void;
 }
-declare const process: { argv: string[]; exit(code?: number): never; chdir(d: string): void; cwd(): string; env: Record<string, string | undefined> };
+declare const process: { argv: string[]; execPath: string; pid: number; exit(code?: number): never; chdir(d: string): void; cwd(): string; env: Record<string, string | undefined> };
 declare const Buffer: { from(b: ArrayBufferLike | Uint8Array): { equals(o: unknown): boolean } };
-declare const Bun: { build(o: unknown): Promise<{ success: boolean; logs: unknown[]; outputs: { path: string; size: number; kind: string; arrayBuffer(): Promise<ArrayBuffer> }[] }> };
+declare const Bun: { spawnSync(cmd: string[], o?: { cwd?: string; stdout?: 'pipe' | 'inherit'; stderr?: 'pipe' | 'inherit'; env?: Record<string, string | undefined> }): { exitCode: number; stdout: { toString(): string }; stderr: { toString(): string } }; build(o: unknown): Promise<{ success: boolean; logs: unknown[]; outputs: { path: string; size: number; kind: string; arrayBuffer(): Promise<ArrayBuffer> }[] }> };
 declare module 'node:zlib' {
   export function inflateRawSync(b: Uint8Array): Uint8Array;
 }

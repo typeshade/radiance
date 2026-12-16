@@ -45,6 +45,31 @@ Changes from stage A, with reasons:
   `requestDevice`); the native `GPUDevice` is no field of `Gpu` (a module-private map), and `EngineGpu` has no
   `device`. Only `gpu/device.ts` takes it (`nativeDevice`). `layers.test.ts` checks both by source scan.
 
+## In this repository (B2 step 0, 2026-12-16)
+
+The engine is its own folder: run `bun install --frozen-lockfile` once in `engine/` (typescript 7.0.2 and
+@webgpu/types 0.1.74, `engine/bun.lock`), then `cd engine && bun run check && bun test src`. The root
+`bun run check` does not run them. Two folders stay outside git, each named by one environment variable
+(`tools/env.ts`, `tools/env.cjs`):
+
+- `ENGINE_STORE` (default `D:/poc/forest/site`): the scene store, `assets/catalog.json`, `assets/<asset>/...`,
+  `scenes/<scene>/...` (57 MB). The tests that read it (`names`, `contract`, `fixtures`, `store`, `replay`)
+  run behind `tools/store_guard.ts` `withStore`: without the store each file shows one passing case
+  "store absent (<file>): cases not run" and prints the reason. `bun run build` copies the store into
+  `engine/out/site` once and writes the scene documents there (`tools/make_scenes.ts`).
+- `TYPESHADE_SRC` (default `D:/poc/forest/vendor/typeshade/src`, commit 49404d93 of 2026-12-15): the
+  compiler's sources. The root pin (`package.json`, commit 6d6a979b of 2026-11-11) is older and lacks what the
+  engine calls (tsc against it, 2026-12-16): `Device.load`, `Device.sampler`, `Device.frame`, `Texture.write`,
+  the `TextureView` export, `SamplerOptions.mipmapFilter`, 3D texture sizes, `Device.array` typed as
+  `Buffer`, and the `compiler.ts` entry (`compile`, `packModule`). The root pin is not moved.
+  `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to
+  `TYPESHADE_SRC`. When that folder is absent the check prints "engine check NOT RUN" and the reason and
+  exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the runtime from
+  `TYPESHADE_SRC` (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
+- Outputs: `engine/out/` (git-ignored): `site/` (shipped build, store, scene documents, `programs.json`),
+  `site_test/` (test build), `report/` (measurements). `PLAYWRIGHT_CORE` names playwright-core for the browser
+  tools (default `D:/poc/vtex/node_modules/playwright-core`).
+
 Commands (run in `engine/`): `bun run check` (tsc), `bun test src`, `bun run programs` then
 `bun tools/gen_program_types.ts`, `bun run build`, `bun run audit`, `bun tools/device_bytes.ts`,
 `bun tools/make_scenes.ts` (writes the two scene documents), `bun tools/check_scene.ts <scene.json>...`,

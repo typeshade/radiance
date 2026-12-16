@@ -1,6 +1,6 @@
 // The replay test: the live scene and store, a camera path from the view deep, the needs of each pose
 // (scene/need.ts) fed to the resource manager with a network and a clock a test drives. No GPU.
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { tables } from '../store/catalog.ts';
@@ -14,7 +14,14 @@ import { walk, type Pose } from '../scene/path.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { FakeClock, FakeNet, settle } from '../resources/testing.ts';
 
-const SITE = '../site/';
+import { STORE as STORE_DIR } from '../../tools/env.ts';
+import { withStore } from '../../tools/store_guard.ts';
+
+// a case takes 7-12 s on a slow or busy machine (2026-12-16, after a reboot); a hang still fails after 120 s
+setDefaultTimeout(120000);
+
+if (withStore('replay.test')) {
+const SITE = STORE_DIR + '/';
 const cat = JSON.parse(readFileSync(SITE + 'assets/catalog.json', 'utf8')) as Catalog;
 // the live scene names its crowns by class; the contract says it by `cover` (tools/make_scenes.ts gives the same)
 const live = JSON.parse(readFileSync(SITE + 'scenes/forest.json', 'utf8')) as Scene;
@@ -104,3 +111,4 @@ describe('replay', () => {
     }
   });
 });
+}

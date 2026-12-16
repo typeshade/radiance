@@ -1,13 +1,14 @@
 // The second host (orbit.html, shipped build, no hooks module): open it on a scene, wait until the engine says
 // settled (or 60 s), then write the engine's numbers, the requests and a screenshot.
 // usage (from engine/): node tools/run_orbit.cjs <out dir> [scene scenes/patch.scene.json] [port 8973]
-const { chromium } = require('D:/poc/vtex/node_modules/playwright-core');
+const { STORE, SITE, REPORT, PLAYWRIGHT_CORE, siteRoots } = require('./env.cjs');
+const { chromium } = require(PLAYWRIGHT_CORE);
 const fs = require('fs'), path = require('path');
 const { serve } = require('./serve.cjs');
 const [outDir, scene = 'scenes/patch.scene.json', port = '8973'] = process.argv.slice(2);
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
-  const srv = await serve(Number(port), (process.env.SITE_ROOTS ? process.env.SITE_ROOTS.split(';').map((r) => path.resolve(r)) : [path.resolve('../out/site_engine')]));
+  const srv = await serve(Number(port), siteRoots());
   const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 } }), msgs = [], reqs = [];

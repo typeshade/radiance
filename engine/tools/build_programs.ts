@@ -1,11 +1,14 @@
 // Compile the engine's copy of the live page's TypeShade shaders (engine/shaders, copied from out/lane_mob/src/shaders) into the runtime's
 // manifests (packModule: WGSL, bindings, layouts, entries) that the Device loads, written to
-// out/site_engine/programs.json. The live page's tools/build_shaders.ts writes its own reflection
+// engine/out/site/programs.json (the compiler: TYPESHADE_SRC, tools/env.ts). The live page's tools/build_shaders.ts writes its own reflection
 // format (shaders.json), which the engine does not read.
 // usage: bun tools/build_programs.ts [module ...]
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { compile, packModule } from '../../vendor/typeshade/src/compiler.ts';
+import { SITE, TYPESHADE_SRC, compilerAbsent } from './env.ts';
 
+const why = compilerAbsent();
+if (why) { console.log(`programs NOT BUILT: ${why}`); process.exit(1); }
+const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 process.chdir('..');   // the compiler resolves imports from the working folder
 const dir = 'engine/shaders', mods = process.argv.slice(2).length ? process.argv.slice(2) : ['sky', 'terrain', 'mesh', 'cull', 'place', 'hzb', 'texprep', 'bcenc'];
 const out: Record<string, unknown> = {}; let bad = 0;
@@ -17,7 +20,7 @@ for (const name of mods) {
   try { out[name] = packModule(r.module); console.log(`ok ${name}: ${r.wgsl.length} chars WGSL`); }
   catch (e) { bad++; console.log(`FAIL pack ${name}: ${(e as Error).message}`); }
 }
-const OUTP = process.env.SITE_OUT ? process.env.SITE_OUT.replace(/^\.\.\//, '') : 'out/site_engine';
+const OUTP = process.env.SITE_OUT ?? SITE;
 try { mkdirSync(OUTP, { recursive: true }); } catch { /* there */ }
 writeFileSync(OUTP + '/programs.json', JSON.stringify(out));
 process.exit(bad ? 1 : 0);

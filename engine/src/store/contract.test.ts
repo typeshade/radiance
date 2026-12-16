@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { checkFile, schemaFaults } from '../../tools/check_scene.ts';
 import { checkScene } from './contract.ts';
 
-const SCENES = join(import.meta.dir, '..', '..', '..', 'out', 'site_engine', 'scenes');
+import { siteScenes } from '../../tools/env.ts';
+import { withStore } from '../../tools/store_guard.ts';
+
+// the scene documents tools/make_scenes.ts writes into engine/out/site/scenes (made here when not there)
+if (withStore('contract.test')) {
+const s = siteScenes(), SCENES = 'dir' in s ? s.dir : '';
 
 test('the forest and the patch scene hold', () => {
   expect(checkFile(join(SCENES, 'forest.scene.json'))).toEqual([]);
@@ -22,3 +27,4 @@ test('broken documents are caught', () => {
   expect(checkScene({ ...d, firstView: 'nowhere' })).toContain('firstView: "nowhere" is not the name of a view (patch, above)');
   expect(checkScene({ ...d, instances: [{ kind: 'list', items: [[9, 0, 0, 0, 0, 0]] }] }).length).toBeGreaterThan(0);
 });
+}

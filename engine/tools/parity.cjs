@@ -1,4 +1,4 @@
-// Parity of the engine's shipped page (out/site_engine, hooks=1) and the live page (site/, test=1) on this machine:
+// Parity of the engine's shipped page (engine/out/site, hooks=1) and the live page (site/, test=1) on this machine:
 // the same server (tools/serve.cjs), the same browser flags, the same views at the same size and clock.
 // usage (from engine/): node tools/parity.cjs <engine|live> <out dir> <views comma list | walk> [--bench] [port]
 //  without --bench (run it through gpu_par.sh): per view a fresh page; requests and body bytes at settle (from the
@@ -8,17 +8,18 @@
 //    0.8 rad/s, 4 s still) driven in real time, a pose every 250 ms; then wait to settle; requests and bytes of the walk.
 //  --bench (run it through gpu_quiet.sh): settle, then 300 frames each waited for on the GPU: wall ms per frame, and
 //    for the engine GPU ms from timestamp-query (cull pass start to the frame's end).
-const { chromium } = require('D:/poc/vtex/node_modules/playwright-core');
+const { STORE, SITE, REPORT, PLAYWRIGHT_CORE, siteRoots } = require('./env.cjs');
+const { chromium } = require(PLAYWRIGHT_CORE);
 const fs = require('fs'), path = require('path');
 const { serve } = require('./serve.cjs');
 const argv = process.argv.slice(2), bench = argv.includes('--bench'), [kind, outDir, viewArg, port = kind === 'live' ? '8972' : '8971'] = argv.filter((a) => a !== '--bench');
-const ROOT = path.resolve(kind === 'live' ? '../site' : '../out/site_engine');
+const ROOT = path.resolve(kind === 'live' ? STORE : SITE);
 const W = 1920, H = 1080;
 const q = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? { n: s.length, median: +s[s.length >> 1].toFixed(2), p95: +s[Math.floor(s.length * 0.95)].toFixed(2) } : null; };
 const LEGS = [{ seconds: 3 }, { seconds: 6, speed: 3.2 }, { seconds: 3, turn: 0.8 }, { seconds: 4 }];
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
-  const srv = await serve(Number(port), kind === 'live' ? [ROOT] : (process.env.SITE_ROOTS ? process.env.SITE_ROOTS.split(';').map((r) => path.resolve(r)) : [path.resolve('../out/site_engine')]));
+  const srv = await serve(Number(port), kind === 'live' ? [ROOT] : siteRoots());
   const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--use-angle=d3d11'] });
   const results = {};
   try {
@@ -35,7 +36,7 @@ const LEGS = [{ seconds: 3 }, { seconds: 6, speed: 3.2 }, { seconds: 3, turn: 0.
       await p.goto(`http://127.0.0.1:${port}/index.html?${query}`);
       await p.waitForFunction('window.__app && (window.__app.settled || window.__app.error)', null, { timeout: 300000, polling: 100 });
       const tS = Date.now(), nS = reqs.length, bS = reqs.reduce((s, r) => s + r.n, 0);
-      const r = { kind, view, measured: kind === 'live' ? 'site/ (live page, test=1)' : 'out/site_engine shipped build (hooks=1 loads src/app/hooks.ts as its own chunk)', settledMs: tS - t0, requests: nS, bytes: bS };
+      const r = { kind, view, measured: kind === 'live' ? 'site/ (live page, test=1)' : 'engine/out/site shipped build (hooks=1 loads src/app/hooks.ts as its own chunk)', settledMs: tS - t0, requests: nS, bytes: bS };
       if (bench) {
         await p.waitForTimeout(3000);
         if (kind === 'live') {

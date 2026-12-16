@@ -1,4 +1,5 @@
-// The store layer against the live page's own code (out/lane_mob/src/app/store.js) on the live store (site/).
+// The store layer against the live page's own code (store.js in the store folder, ENGINE_STORE: the live page's
+// copy, the same file as out/lane_mob/src/app/store.js) on the live store. Runs only with the store (tools/store_guard.ts).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
@@ -7,13 +8,16 @@ import { decodeHeight, decodePlants, groundAt, plantFiles } from './plants.ts';
 import { groundCells, nearestBound } from './ground.ts';
 import { fileKind, isHashed, type KindRule } from './kinds.ts';
 import type { Catalog, Scene } from './types.ts';
-// @ts-expect-error the live page's store.js has no types
-import * as OLD from '../../../out/lane_mob/src/app/store.js';
+import { STORE } from '../../tools/env.ts';
+import { withStore } from '../../tools/store_guard.ts';
 
-const SITE = '../site/';
+if (withStore('store.test')) {
+const SITE = STORE + '/';
+// the live page's store.js has no types: a module of functions
+const OLD = (await import(SITE + 'store.js')) as Record<string, unknown>;
 const cat = JSON.parse(readFileSync(SITE + 'assets/catalog.json', 'utf8')) as Catalog;
 const scene = JSON.parse(readFileSync(SITE + 'scenes/forest.json', 'utf8')) as Scene;
-const old = OLD as { tables: Function; plantFiles: Function; decodePlants: Function; decodeHeight: Function; groundCells: Function; nearestBound: Function };
+const old = OLD as unknown as { tables: Function; plantFiles: Function; decodePlants: Function; decodeHeight: Function; groundCells: Function; nearestBound: Function };
 const sceneBytes = (p: string, z?: number) => { const b = readFileSync(SITE + 'scenes/' + p); return z ? inflateRawSync(b) : b; };
 
 describe('tables', () => {
@@ -59,6 +63,8 @@ describe('scene files', () => {
     expect(nearestBound(cyl, P, cells, a, 32, scene.size, eye)).toBe(old.nearestBound(cyl, P, cells, o, 32, scene.size, eye));
   });
 });
+
+}
 
 describe('kinds', () => {
   test('file kinds as the HUD counts them, and hashed names', () => {

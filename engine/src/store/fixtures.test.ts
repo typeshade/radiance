@@ -8,7 +8,11 @@ import { schemaFaults } from '../../tools/check_scene.ts';
 import { checkAgainstStore, checkScene, LIMITS, type SceneDoc } from './contract.ts';
 
 const FIX = join(import.meta.dir, 'fixtures');
-const CAT = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', '..', 'site', 'assets', 'catalog.json'), 'utf8'));
+import { STORE } from '../../tools/env.ts';
+import { withStore } from '../../tools/store_guard.ts';
+
+if (withStore('fixtures.test')) {
+const CAT = JSON.parse(readFileSync(STORE + '/assets/catalog.json', 'utf8'));
 const doc = (n: string) => JSON.parse(readFileSync(join(FIX, n + '.json'), 'utf8')) as SceneDoc;
 const all = (n: string) => { const d = doc(n), r = checkScene(d); return [...schemaFaults(d).map((f) => 'schema ' + f), ...r.map((f) => 'contract ' + f), ...(r.length ? [] : checkAgainstStore(d, CAT).map((f) => 'store ' + f))]; };
 
@@ -48,3 +52,4 @@ test('more limits: grounds, the weight map, the height samples', () => {
   if (odd) expect(checkAgainstStore({ ...d, terrain: { ...d.terrain, grounds: [sizes[0]![0], odd[0]] } }, CAT).join(' ')).toContain('a terrain\'s grounds share one size');
   else expect(checkAgainstStore({ ...d, terrain: { ...d.terrain, grounds: sizes.slice(0, 2).map(([k]) => k) } }, CAT)).toEqual([]);
 });
+}
