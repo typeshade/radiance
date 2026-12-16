@@ -29,9 +29,10 @@ const url = (base: string, p: string) => new URL(p, base).href;
 const texBytesAt = (bpt: number) => (S: number, layers = 1) => Math.round(S * S * bpt * layers * 4 / 3);
 
 /** texel: GPU bytes a texel of an image takes (4: rgba8 as the live page; 1: a compressed variant, BC7/ASTC 4x4 at 8 bits a texel) */
-export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number } = {}): SceneUnits {
+export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number; clustered?: ReadonlySet<number> } = {}): SceneUnits {
   const texBytes = texBytesAt(o.texel ?? 4);
-  const specs: UnitSpec[] = [], used = (mi: number) => (scene.perModel[mi] ?? 0) > 0;
+  // B3: a model drawn from cluster pages (units/clusters.ts) has no LOD file units; its images are as before
+  const specs: UnitSpec[] = [], used = (mi: number) => (scene.perModel[mi] ?? 0) > 0 && !o.clustered?.has(mi);
   const sf = (f: number) => ({ url: url(storeUrl, man.files[f]!.p), n: man.files[f]!.n });
   const pieceBytes = (f: number) => man.pieces[f]!.reduce((s, pc) => s + ('lod' in pc ? pc.lod.nv * 12 + pc.lod.ni * 4 : 'pal' in pc ? pc.pal.npal * 16 : pc.tier.n * 16), 0);
   // first picture: every material's first image, every used model's coarsest LOD, the height map, the far plants
@@ -47,7 +48,7 @@ export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl
   // texture pairs: materials with the same two images share one pair
   const pairsBy = new Map<string, { key: string; mat: number; models: Set<number>; cards: boolean }>();
   man.models.forEach((m, mi) => {
-    if (!used(mi)) return;
+    if (!((scene.perModel[mi] ?? 0) > 0)) return;
     for (const p of m.parts) {
       const mat = man.materials[p.mat]!, key = mat.tex + '|' + (mat.again ?? []).join(',');
       const t = pairsBy.get(key) ?? { key, mat: p.mat, models: new Set<number>(), cards: false }; pairsBy.set(key, t);

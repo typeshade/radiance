@@ -98,7 +98,12 @@
         "properties": { "pos": { "$ref": "#/$defs/vec3" }, "yaw": { "type": "number" }, "pitch": { "type": "number" } }
       }
     },
-    "firstView": { "type": "string" }
+    "firstView": { "type": "string" },
+    "geometry": {
+      "description": "B3: cluster geometry. index: the cluster store's index (engine-geo/1), relative to the document; checkGeoIndex in src/store/contract.ts validates it and its pages.",
+      "type": "object", "required": ["index"], "additionalProperties": false,
+      "properties": { "index": { "type": "string", "minLength": 1 } }
+    }
   },
   "$defs": {
     "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },

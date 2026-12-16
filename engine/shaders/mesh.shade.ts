@@ -105,6 +105,38 @@ export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
   return place(it, local, n, vec4(part.uvo.xy + v.uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., stay));
 }
 
+// Stage B3: a cluster of a cluster page (clusters.shade.ts chose it). The draw has no vertex buffer: 384 vertices, three a
+// triangle of the cluster's at most 128; a triangle past the cluster's count is one point (no area). A page is 64 KiB
+// (16384 words) of `pages`: cluster records of 16 words from word 4 (word 11: byte offset of the vertices, 12: of the
+// triangles, 13: vertex count | triangle count << 8 | part << 16), vertices of 12 bytes (x | y << 16; z | normal << 16,
+// octahedral, a byte each; u | v << 16) on the asset's grid (part.qmin, part.qstep), triangles of 3 bytes.
+declare const clist: storage<array<vec2u>>;   // per drawn cluster: x plant, y page slot << 8 | cluster index; each draw's run
+declare const cstart: storage<array<u32>>;    // per cluster draw: the first entry of its run (part.info.w is the draw)
+declare const pages: storage<array<u32>>;
+
+@vertex
+export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = clist[cstart[part.info.w] + ii];
+  const it = insts[e.x];
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  const nt = (pages[r + 13] >> 8) & 255;
+  const t0 = vi / 3;
+  const none = t0 >= nt;
+  const t = select(t0, 0, none);
+  const corner = select(vi % 3, 0, none);
+  const ib = pages[r + 12] + t * 3 + corner;
+  const idx = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
+  const vw = base + (pages[r + 11] + idx * 12) / 4;
+  const w0 = pages[vw];
+  const w1 = pages[vw + 1];
+  const w2 = pages[vw + 2];
+  const local = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
+  const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
+  const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
+  return place(it, local, n, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+}
+
 // A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
 function hashU(x: u32): f32 {
   let h: u32 = x * 747796405 + 2891336453;

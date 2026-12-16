@@ -119,6 +119,37 @@ size for all grounds, its models, the size limits) and the files on disk run whe
   List and scatter instances are placed when the scene opens (owner `scene:inline`).
 - No asset name and no scene word lives in the engine's layers (`src/engine/names.test.ts`).
 
+## Cluster geometry
+
+Stage B3 adds one optional field: `geometry: { "index": "<path>" }`. The path is relative to the scene file. It
+names a cluster index, format `engine-geo/1`, that `tools/b3/build.ts` writes (`out/store_b3/geo.json`). The
+`geoindex=<path>` switch gives an index without a scene field.
+
+The index holds, for each asset: the grid (`step`, `lo`), its parts (scene model name, part, `uvo`) and its pages.
+Each page record holds the file `p`, its bytes `n`, its cluster count and its dependencies `deps`. Page 0 of an asset
+depends on nothing. A page is one file of at most 65,536 B (one page-pool slot): magic `B3P1`, a 16 B header, 64 B
+records, then the vertices (12 B), triangles (3 B) or voxel bricks. The index's `page` field describes each word.
+
+`checkGeoIndex` (`src/store/contract.ts`) checks the format, each asset's grid and parts, the dependencies and each
+page's bytes (`pageFaults`: length, magic, cluster count, each cluster's data inside the page, child page and part
+in range). `tools/check_scene.ts` runs it when the scene names an index. The engine runs `pageFaults` on each page
+before the upload and refuses a page with a fault.
+
+What the engine does with it:
+
+- A scene model whose parts are all in the index, and that has no leaf cards, is drawn from cluster pages. Its LOD
+  files get no units. Its images are as before.
+- Each page is a unit of kind `mesh`, 65,536 B on the GPU. Its parent is its first dependency. A page without
+  dependencies is a first unit.
+- A page is usable when it and all its dependencies are resident. The GPU cut (`shaders/clusters.shade.ts`) draws a
+  cluster when its parent's error projects over `tau` pixels and its own error does not, or when its children's page
+  is not usable. A missing page falls back to its resident ancestor.
+- The cut writes, for each page, the largest projected error that wants it. The CPU reads this back every 8 frames.
+  A wanted page whose dependencies are not usable passes its score to them. A page keeps its score for 3 s after the
+  cut last asked for it.
+- Stage B3's mesh path draws no voxel cluster. A triangle cluster whose parent group became voxels is a root in this
+  path.
+
 ## Sizes
 
 The forest's document (`out/site_engine/scenes/forest.scene.json`) is 32,836 B, against the live scene file

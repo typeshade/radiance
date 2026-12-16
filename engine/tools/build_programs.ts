@@ -13,7 +13,7 @@ if (why) { console.log(`programs NOT BUILT: ${why}`); process.exit(1); }
 const OUTP = resolve(process.env.SITE_OUT ?? SITE);
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 process.chdir('..');   // the compiler resolves imports from the working folder
-const dir = 'engine/shaders', mods = process.argv.slice(2).length ? process.argv.slice(2) : ['sky', 'terrain', 'mesh', 'cull', 'place', 'hzb', 'texprep', 'bcenc'];
+const dir = 'engine/shaders', mods = process.argv.slice(2).length ? process.argv.slice(2) : ['sky', 'terrain', 'mesh', 'cull', 'place', 'hzb', 'texprep', 'bcenc', 'clusters'];
 const out: Record<string, unknown> = {}; let bad = 0;
 for (const name of mods) {
   const file = `${dir}/${name}.shade.ts`;

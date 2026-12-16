@@ -128,6 +128,10 @@ export class MeshRaster {
   /** the pipelines are made (B3 item 0c: frames before that draw the terrain and the sky only) */
   #live = false;
   #placePipe: GPUComputePipeline;
+  /** B3: the LODs of the models drawn from cluster pages (their pieces in a shared file are not put in the pools) */
+  readonly #clusteredLods = new Set<Lod>();
+  /** B3: bumped when the culling's buffers change (the cluster raster binds them too) */
+  version = 0;
   #bgMain: (GPUBindGroup | null)[] = [];
   #bgShadow: (GPUBindGroup | null)[][] = [[], []];
   #stale = true;
@@ -137,8 +141,9 @@ export class MeshRaster {
   readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
-    readonly o: { format: GPUTextureFormat; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number }) {
+    readonly o: { format: GPUTextureFormat; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
     const ops = eg.raster, models = man.models; this.NM = models.length;
+    for (const mi of o.clustered ?? []) for (const p of models[mi]!.parts) for (const l of p.lods) if (l) this.#clusteredLods.add(l);
     // ---- tables: batches (model x LOD) and draws (model x LOD x part: a mesh, leaf cards or both)
     let slots = 0;
     models.forEach((m, mi) => {
@@ -236,6 +241,7 @@ export class MeshRaster {
       const r: Record<string, GPUBindingResource> = { view: { buffer: this.#view[s]! }, insts: { buffer: this.inst.insts }, models: { buffer: this.#modelsBuf }, batchBase: { buffer: this.#batchBaseBuf }, counts: { buffer: st.counts }, visible: { buffer: st.visible }, partBatch: { buffer: this.#partBatchBuf }, args: { buffer: st.args }, hzb: this.o.shared.hzb, needs: { buffer: st.needs } };
       st.bg = this.#cull.group(this.#cullPipe, ['cull'], r, 'cull ' + s); st.bgF = this.#cull.group(this.#finishPipe, ['finish'], r, 'finish ' + s);
     });
+    this.version++;
   }
 
   // ---- the model table (cull.shade.ts Model): LOD distances, draw distance, the finest LOD here
@@ -247,14 +253,19 @@ export class MeshRaster {
       mv.put('info', [this.modelFirst[mi]!, m.nlod, 0, 0], mi);   // no far picture (stage B2)
       mv.put('place', [P.smin, P.smax, P.lean, P.sink], mi); mv.put('cyl', [I.cyl[0], I.cyl[1], I.cyl[2], 0], mi);
       mv.put('boxC', [m.lo[0] + m.size[0] / 2, m.lo[1] + m.size[1] / 2, m.lo[2] + m.size[2] / 2, I.reach], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, this.have[mi]!], mi);
+      // B3: a clustered model has one batch (its LOD 0's): the culling kernel lists its visible plants there and the
+      // cluster cut (units/clusters.ts) chooses the detail; its LOD draws have no data and draw nothing
+      if (this.o.clustered?.has(mi)) { mv.put('lodA', [1e9, 1e9, 1e9, 1e9], mi); mv.put('lodB', [1e9, P.far, P.shadow, P.thin], mi); mv.put('info', [this.modelFirst[mi]!, 1, 0, 0], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, 0], mi); }
     });
     this.eg.raster.queue.writeBuffer(this.#modelsBuf, 0, mv.bytes); this.#modelsDirty = false;
   }
 
   // ---- parts (mesh.shade.ts Part), main.js fillParts without far pictures
-  #fillParts(): void {
-    const pv = this.#pv, man = this.man;
-    this.draws.forEach((d, i) => {
+  #fillParts(): void { this.draws.forEach((d, i) => this.partValues(this.#pv, i, d)); }
+  /** the part record (mesh.shade.ts Part) of a draw into record i of pv (B3: the cluster draws start from it) */
+  partValues(pv: StructData, i: number, d: Pick<Draw, 'mi' | 'pi' | 'mat' | 'k' | 'card' | 'b'>): void {
+    const man = this.man;
+    {
       const m = man.models[d.mi]!, P = this.scene.modelParams[d.mi]!, I = this.info[d.mi]!, p = m.parts[d.pi]!, mat = man.materials[d.mat]!, dt = mat.det, c = d.card;
       pv.put('qmin', [m.lo[0], m.lo[1], m.lo[2], 0], i); pv.put('qstep', [m.size[0] / m.pmax, m.size[1] / m.pmax, m.size[2] / m.pmax, P.flutter], i);
       pv.put('uvo', c ? [p.uvo[0]!, p.uvo[1]!, p.uvo[2]! / 65520, p.uvo[3]! / 65520] : [p.uvo[0]!, p.uvo[1]!, p.uvo[2]! * 65535 / p.umax, p.uvo[3]! * 65535 / p.umax], i);
@@ -270,7 +281,12 @@ export class MeshRaster {
       pv.put('dt', dt ? [dt.tile, dt.cell, dt.span, 0] : [128, 32, 62, 0], i);
       pv.put('shape', [1 / Math.max(m.height, 1e-3), 1 / Math.max(m.radius, 1e-3), p.sway, c ? I.cardCap : 0], i);
       pv.put('info', [this.batchBase[d.b]!, c ? c.base + c.npal : 0, c ? c.base : 0, 0], i);
-    });
+    }
+  }
+  /** B3: what the cluster raster binds of the culling: per view set its plant counts and lists, the batches' first
+   *  slots, the instances, the frame uniforms, the mesh program, and each model's batch */
+  get cullOut(): { sets: readonly { counts: GPUBuffer; visible: GPUBuffer }[]; batchBase: GPUBuffer; insts: GPUBuffer; frame: readonly GPUBuffer[]; program: RasterProgram; partLayout: StructLayout } {
+    return { sets: this.#sets, batchBase: this.#batchBaseBuf, insts: this.inst.insts, frame: this.#frame, program: this.#mesh, partLayout: this.#pv.layout };
   }
 
   /** the finest LOD of a model whose files and every coarser LOD's are here */
@@ -288,6 +304,7 @@ export class MeshRaster {
     try {
       for (const pc of this.man.pieces[f]!) {
         if ('lod' in pc) {
+          if (this.#clusteredLods.has(pc.lod)) continue;   // B3: a clustered model draws from its cluster pages
           const l = pc.lod, v = this.vpool.alloc(l.nv * 12, owner); run.ranges.push(v);
           const ix = this.ipool.alloc(l.ni * 4, owner); run.ranges.push(ix);
           const vb = new Uint8Array(l.nv * 12), ib = new Uint8Array(l.ni * 4);
@@ -356,7 +373,10 @@ export class MeshRaster {
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView): void { this.tex.set(mat, { color, nra, ro }); this.#stale = true; }
+  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView): void { this.tex.set(mat, { color, nra, ro }); this.#stale = true; this.texVersion++; }
+  /** B3: bumped when a material's textures change (the cluster raster's bind groups follow) */
+  texVersion = 0;
+  get cards(): GPUBuffer { return this.#cards; }
 
   #bind(): void {
     const sh = this.o.shared, man = this.man;

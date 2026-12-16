@@ -1,0 +1,286 @@
+// Stage B3: plants drawn from cluster pages (a cluster hierarchy of each mesh part, Nanite's construction; the store
+// is written offline by tools/b3/build.ts, its index `engine-geo/1`, docs/scene.md "Cluster geometry").
+// - A page (at most 64 KiB) is the unit of fetch, of GPU residency and of eviction: one manager unit each, one fixed
+//   64 KiB slot of a PagePool (gpu/pool.ts) whose one buffer the kernels and the vertex stage read. The file is the
+//   GPU data: no decode on the CPU, the bytes go to the slot as they come.
+// - A page depends on the pages that hold the products (coarser clusters) of its groups. Its unit's parent is the
+//   first of them; it is wanted only when all are usable. A page is usable when it and every page it depends on are
+//   resident: only clusters of usable pages are chosen, and a cluster whose children's page is not usable is drawn
+//   in their place. So a missing or evicted page falls back to its resident ancestor: never a hole, never a stall.
+// - The culling kernel lists the visible plants of each clustered model in the model's one batch (meshes.ts); the cut
+//   runs per plant on the GPU (shaders/clusters.shade.ts) for the camera and both shadow cascades, and the clusters it
+//   chooses are drawn with the mesh program's vsCluster, one indirect draw per model part and view.
+// - The CPU learns which pages are wanted from a read-back of one word per page (the camera's cut: the largest
+//   projected error that asks for it), every few frames.
+// Pure names: nothing here knows a scene or a store's assets.
+import type { EngineGpu } from '../gpu/device.ts';
+import { PagePool, PAGE, type PageRange } from '../gpu/pool.ts';
+import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import type { Tables } from '../store/catalog.ts';
+import type { MeshRaster } from './meshes.ts';
+import { GEO_FORMAT, geoAssetList, pageFaults, type GeoAssetRec, type GeoIndexDoc } from '../store/contract.ts';
+
+const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
+const REC = 16, HEAD = 4;
+/** the part mark of a voxel cluster (no draw takes it) and the bits of the root's parent error (3.4e38) */
+/** how long a page keeps its score after the camera's cut last asked for it (ms) */
+const HOLD_MS = 3000;
+const VOXEL = 255, ROOT_ERR_BITS = new Uint32Array(new Float32Array([3.4e38]).buffer)[0]!;
+
+export type GeoAsset = GeoAssetRec;
+export type GeoIndex = GeoIndexDoc;
+export const geoAssets = geoAssetList;
+
+/** a page's unit id */
+export const pageId = (asset: string, k: number): string => `page:${asset}:${k}`;
+
+export interface PageRun { readonly g: number; readonly range: PageRange }
+
+interface ModelOf { readonly mi: number; readonly asset: number; readonly parts: readonly number[]; readonly drawBase: number }
+
+export class ClusterRaster {
+  readonly assets: GeoAsset[];
+  /** global page index of page 0 of each asset */
+  readonly base: number[] = [];
+  readonly G: number;
+  readonly pool: PagePool;
+  /** per global page: its slot (or -1), its dependencies (global), its clusters' parts */
+  readonly slot: Int32Array;
+  readonly deps: number[][] = [];
+  readonly partsOf: (Uint8Array | null)[];
+  readonly usable: Uint32Array;
+  readonly models: ModelOf[] = [];
+  /** the cluster draws: model, its asset part index, catalog material */
+  readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean }[] = [];
+  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelParents: 0, bound: 0, debug: [] as number[] };
+  #prog: RasterProgram;
+  #pipes!: { prep: GPUComputePipeline; choose: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline };
+  #live = false;
+  readonly ready: Promise<void>;
+  #sel: StructData;
+  #pv: StructData;
+  #stride: number;
+  #partBuf: GPUBuffer;
+  #selBuf: GPUBuffer[];
+  #sets: { work: GPUBuffer; disp: GPUBuffer; found: GPUBuffer; nfound: GPUBuffer; dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; list: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[] }[];
+  #cmodel: GPUBuffer; #cpage: GPUBuffer; #ctable: GPUBuffer; #ctableN = 0; #usableBuf: GPUBuffer; #want: GPUBuffer; #wantBack: GPUBuffer[]; #wantBusy = [false, false]; #wantAt = 0; #wantPending = -1;
+  #tableDirty = true;
+  #asked = new Float64Array(0); #score = new Float32Array(0);
+  /** per asset: the own spheres (word bits) of its voxel clusters seen so far */
+  #voxSpheres: Set<string>[] = [];
+  /** clusters in the table (of usable pages, all clustered models) */
+  tableSize = 0;
+  /** the pipelines could not be made (the message) */
+  failed: string | null = null;
+  #bound = -1;
+  #stale = true;
+  /** the camera's cut: per global page the largest projected error that wants it (read back) */
+  readonly wanted: Float32Array;
+  readonly #cap: number;
+
+  constructor(readonly eg: EngineGpu<'texprep'>, packs: { clusters: RasterPack; mesh: RasterPack }, index: GeoIndex, readonly man: Tables, readonly mesh: MeshRaster, clustered: ReadonlyMap<number, number>,
+    readonly o: { format: GPUTextureFormat; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean }) {
+    if (index.format !== GEO_FORMAT) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMAT}`);
+    this.assets = geoAssets(index);
+    let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
+    this.G = g; this.slot = new Int32Array(g).fill(-1); this.partsOf = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g); this.#asked = new Float64Array(g).fill(-1e9); this.#score = new Float32Array(g);
+    this.assets.forEach((a, ai) => a.pages.forEach((p) => this.deps.push(p.deps.map((d) => this.base[ai]! + d))));
+    // the clustered models (scene model -> asset) and their draws (one per asset part of the model)
+    for (const [mi, ai] of clustered) {
+      if (!this.assets[ai]) continue;
+      const A = this.assets[ai]!, name = man.models[mi]!.name, parts: number[] = [], drawBase = this.draws.length;
+      A.parts.forEach((p, k) => { if (p.model === name) parts.push(k); });
+      // a part index is the draw's offset: every asset part of the asset gets a draw slot (parts of other models stay empty)
+      // the material is the scene model's (the index's `mat` counts the store catalog's materials, not the scene's)
+      A.parts.forEach((p, k) => { const sp = man.models[mi]!.parts[Math.min(p.part, man.models[mi]!.parts.length - 1)]!, mat = p.model === name ? sp.mat : -1, m = man.materials[Math.max(mat, 0)]!; this.draws.push({ mi, ap: k, mat, alpha: !!m.alpha, double: !!m.double }); });
+      this.models.push({ mi, asset: ai, parts, drawBase });
+    }
+    const ops = eg.raster, ND = Math.max(this.draws.length, 1), NC = Math.max(this.models.length, 1);
+    this.#cap = o.capacity ?? 1 << 18;
+    const pageHost = { ledger: eg.ledger, buffer: eg.buffer.bind(eg), range: eg.range.bind(eg), free: eg.free.bind(eg), ...(o.canGrow ? { canGrow: o.canGrow } : {}) };
+    this.pool = new PagePool(pageHost, 'pages', o.slots * PAGE, B.STORAGE | B.COPY_DST, 'geometry', 4, { maxChunks: 1, sub: 0 });
+    this.#prog = new RasterProgram(ops, packs.clusters, 'clusters');
+    const out = mesh.cullOut;
+    this.#pv = new StructData(out.partLayout, ND, (this.#stride = Math.ceil(out.partLayout.size / 256) * 256));
+    this.draws.forEach((d, i) => {
+      const M = this.models.find((x) => x.mi === d.mi)!, A = this.assets[M.asset]!, P = A.parts[d.ap]!;
+      mesh.partValues(this.#pv, i, { mi: d.mi, pi: Math.min(P.part, man.models[d.mi]!.parts.length - 1), mat: Math.max(d.mat, 0), k: 0, b: mesh.modelFirst[d.mi]! });
+      this.#pv.put('qmin', [A.lo[0]!, A.lo[1]!, A.lo[2]!, 0], i);
+      const qs = new Float32Array(this.#pv.bytes, (i * this.#stride + out.partLayout.fields.find((f) => f.name === 'qstep')!.offset), 4);
+      this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
+      this.#pv.put('uvo', P.uvo, i); this.#pv.put('info', [0, 0, 0, i], i);
+    });
+    this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
+    this.#sel = new StructData(structOf(packs.clusters, 'sel'));
+    this.#selBuf = [0, 1, 2].map((s) => eg.buffer(this.#sel.layout.size, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cut ' + s));
+    this.#sets = [0, 1, 2].map((s) => ({
+      work: eg.buffer((16 + NC) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'cut work ' + s),
+      disp: eg.buffer(32, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'cut dispatch ' + s),
+      found: eg.buffer(this.#cap * 16, B.STORAGE, 'culling', 'clusters', 'found ' + s),
+      nfound: eg.buffer(16, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'found count ' + s),
+      dcount: eg.buffer(ND * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'draw counts ' + s),
+      dstart: eg.buffer(ND * 4, B.STORAGE, 'culling', 'clusters', 'draw starts ' + s),
+      dargs: eg.buffer(ND * 16, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'draw args ' + s),
+      list: eg.buffer(this.#cap * 8, B.STORAGE, 'culling', 'clusters', 'cluster list ' + s), draw: [] }));
+    this.#cmodel = eg.buffer(NC * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'clustered models');
+    this.#cpage = eg.buffer(NC * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'asset pages');
+    this.#ctable = eg.buffer(4096 * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#ctableN = 4096;
+    this.#usableBuf = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'usable pages');
+    this.#want = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'wanted pages');
+    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 64, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
+    const M = out.program.module, S = o.samples;
+    const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } });
+    const main = (cull: GPUCullMode, a2c: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: 'fs', targets: [{ format: o.format }] },
+      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S, alphaToCoverageEnabled: a2c && S > 1 } });
+    const shadow = ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: 'fsShadow', targets: [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
+    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', false), main('none', false), main('none', true), shadow]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh]) => {
+      this.#pipes = { prep, choose, sort, scatter, opaque, double, leaf, shadow: sh }; this.#live = true;
+    });
+    this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
+  }
+
+  /** a page's bytes into a slot of the pool (the run's handle); a refusal of the pool is PoolFull (the manager evicts) */
+  putPage(g: number, bytes: Uint8Array, owner: string): PageRun {
+    const ai = this.#assetOf(g), A = this.assets[ai]!, k = g - this.base[ai]!, bad = pageFaults(A.pages[k]!.p, bytes, A.pages[k]!, A.pages.length, A.parts.length); if (bad) throw new Error(bad);
+    const range = this.pool.alloc(bytes.length, owner);
+    // The mesh path draws no voxel cluster (their draw is not in this stage). A triangle cluster whose parent group
+    // went on as voxels becomes a root here (its parent error the root's), so the triangles stay drawn at any distance
+    // and no hole opens where the voxels would take over. A voxel cluster's own sphere is its group's sphere, which is
+    // the parent sphere of that group's members; a page's dependencies (its ancestors) land first.
+    const w = new Uint32Array(bytes.slice().buffer), n = w[1]!, parts = new Uint8Array(n), vs = (this.#voxSpheres[ai] ??= new Set<string>());
+    const key = (r: number) => `${w[r]},${w[r + 1]},${w[r + 2]},${w[r + 3]}`;
+    for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) vs.add(key(r)); }
+    for (let c = 0; c < n; c++) {
+      const r = HEAD + c * REC, vox = (w[r + 13]! >>> 24) & 1;
+      parts[c] = vox ? VOXEL : (w[r + 13]! >> 16) & 255;
+      if (!vox && vs.has(key(r + 5))) { w[r + 9] = ROOT_ERR_BITS; this.stats.voxelParents++; }
+    }
+    this.eg.raster.queue.writeBuffer(range.buffer, range.at, w);
+    this.slot[g] = range.at / PAGE; this.partsOf[g] = parts; this.stats.pages++; this.#tableDirty = true;
+    return { g, range };
+  }
+  dropPage(r: PageRun): void {
+    if ((this.slot[r.g] ?? -1) < 0) return;
+    this.slot[r.g] = -1; this.partsOf[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.#tableDirty = true;
+  }
+  #assetOf(g: number): number { let ai = 0; while (ai + 1 < this.base.length && this.base[ai + 1]! <= g) ai++; return ai; }
+  /** whether a page is wanted now: all its dependencies usable */
+  canWant(g: number): boolean { return this.deps[g]!.every((d) => this.usable[d] === 1); }
+
+  /** usable pages and the table of their clusters per clustered model */
+  #table(): void {
+    const G = this.G, u = this.usable;
+    // dependencies point to coarser pages; resolve in a fixed point (the chains are short)
+    for (let g = 0; g < G; g++) u[g] = this.slot[g]! >= 0 ? 1 : 0;
+    for (let changed = true; changed;) { changed = false; for (let g = 0; g < G; g++) if (u[g] && this.deps[g]!.some((d) => !u[d])) { u[g] = 0; changed = true; } }
+    const cm = new Uint32Array(Math.max(this.models.length, 1) * 4), cp = new Uint32Array(Math.max(this.models.length, 1)), entries: number[] = [];
+    this.models.forEach((M, j) => {
+      const at = entries.length, want = new Set(M.parts), b = this.base[M.asset]!, A = this.assets[M.asset]!;
+      for (let k = 0; k < A.pages.length; k++) { const g = b + k, parts = this.partsOf[g]; if (!u[g] || !parts) continue; for (let c = 0; c < parts.length; c++) if (want.has(parts[c]!)) entries.push((this.slot[g]! << 8) | c); }
+      cm.set([this.mesh.modelFirst[M.mi]!, at, entries.length - at, M.drawBase], j * 4); cp[j] = b;
+    });
+    const ops = this.eg.raster, q = ops.queue;
+    if (entries.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(entries.length, this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
+    if (entries.length) q.writeBuffer(this.#ctable, 0, new Uint32Array(entries));
+    this.tableSize = entries.length;
+    q.writeBuffer(this.#cmodel, 0, cm); q.writeBuffer(this.#cpage, 0, cp); q.writeBuffer(this.#usableBuf, 0, u);
+    this.#tableDirty = false;
+  }
+
+  #bind(): void {
+    const out = this.mesh.cullOut, sh = this.mesh.o.shared, pool = this.pool.chunks[0]?.buf;
+    if (!pool) return;
+    this.#sets.forEach((st, s) => {
+      const r: Record<string, GPUBindingResource> = { sel: { buffer: this.#selBuf[s]! }, insts: { buffer: out.insts }, counts: { buffer: out.sets[s]!.counts }, visible: { buffer: out.sets[s]!.visible }, batchBase: { buffer: out.batchBase },
+        cmodel: { buffer: this.#cmodel }, cpage: { buffer: this.#cpage }, ctable: { buffer: this.#ctable }, usable: { buffer: this.#usableBuf }, pages: { buffer: pool }, work: { buffer: st.work }, disp: { buffer: st.disp }, found: { buffer: st.found }, nfound: { buffer: st.nfound },
+        dcount: { buffer: st.dcount }, dstart: { buffer: st.dstart }, dargs: { buffer: st.dargs }, list: { buffer: st.list }, want: { buffer: this.#want } };
+      const P = this.#pipes; st.bg = { prep: this.#prog.group(P.prep, ['prep'], r), choose: this.#prog.group(P.choose, ['choose'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) };
+      st.draw = this.draws.map((d, i) => {
+        const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
+        const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
+        const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cstart: { buffer: st.dstart }, pages: { buffer: pool } };
+        if (s) return out.program.group(P.shadow, ['vsCluster', 'fsShadow'], { ...common, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
+        return out.program.group(this.#pipeOf(d), ['vsCluster', 'fs'], { ...common, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: sh.gain, tileTex: sh.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover }, 'cluster draw ' + i);
+      });
+    });
+    this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
+    this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
+  }
+  #texVersion = -1;
+  #pipeOf(d: { alpha: boolean; double: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.double ? this.#pipes.double : this.#pipes.opaque; }
+
+  /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
+  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[] }, shadows: boolean): void {
+    if (!this.#live || !this.models.length) return;
+    const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
+    if (this.#tableDirty) this.#table();
+    if (this.#stale || this.#bound !== this.mesh.version || this.#texVersion !== this.mesh.texVersion) this.#bind();
+    if (this.#stale) return;
+    const nsets = shadows ? 3 : 1, sel = this.#sel;
+    [f.planes, f.cascades[0]!, f.cascades[1]!].forEach((pl, s) => {
+      pl.forEach((p, i) => sel.put('planes', p, 0, i));
+      sel.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.pixelsAtOne / f.tau[s]!]); sel.put('opts', [this.models.length, this.#cap, this.draws.length, s === 0 ? 1 : 0]);
+      q.writeBuffer(this.#selBuf[s]!, 0, sel.bytes);
+    });
+    const wk = this.#wantBusy[this.#wantAt] ? -1 : this.#wantAt;
+    if (wk >= 0) enc.clearBuffer(this.#want);
+    for (let s = 0; s < nsets; s++) { const st = this.#sets[s]!; enc.clearBuffer(st.nfound); enc.clearBuffer(st.dcount); }
+    const cp = enc.beginComputePass();
+    for (let s = 0; s < nsets; s++) {
+      const st = this.#sets[s]!, bg = st.bg!, P = this.#pipes;
+      cp.setPipeline(P.prep); cp.setBindGroup(0, bg['prep']!); cp.dispatchWorkgroups(1);
+      cp.setPipeline(P.choose); cp.setBindGroup(0, bg['choose']!); cp.dispatchWorkgroupsIndirect(st.disp, 0);
+      cp.setPipeline(P.sort); cp.setBindGroup(0, bg['sort']!); cp.dispatchWorkgroups(1);
+      cp.setPipeline(P.scatter); cp.setBindGroup(0, bg['scatter']!); cp.dispatchWorkgroupsIndirect(st.disp, 12);
+    }
+    cp.end();
+    if (wk >= 0 && this.stats.frames % 8 === 0) {
+      const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
+      for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
+      const m0 = this.models[0]; if (m0) enc.copyBufferToBuffer(this.mesh.cullOut.sets[0]!.counts, this.mesh.modelFirst[m0.mi]! * 4, this.#wantBack[wk]!, G4 + 48, 4);
+      enc.copyBufferToBuffer(this.#sets[0]!.disp, 0, this.#wantBack[wk]!, G4 + 64, 32); enc.copyBufferToBuffer(this.#sets[0]!.work, 0, this.#wantBack[wk]!, G4 + 96, 32);
+      this.#wantPending = wk; this.#wantAt ^= 1;
+    }
+    else this.#wantPending = -1;
+    this.stats.frames++;
+  }
+  /** after the frame's submit: read the wanted pages (one buffer in flight at a time each) */
+  afterSubmit(): void {
+    const k = this.#wantPending; this.#wantPending = -1; if (k < 0) return;
+    const b = this.#wantBack[k]!; this.#wantBusy[k] = true;
+    b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
+  }
+
+  /** the clusters of view set s (0 camera, 1 and 2 the cascades) into a pass: opaque, or cut-out (alpha-tested) */
+  draw(pass: object, s: number, which: 'opaque' | 'cutout' | 'shadow'): void {
+    if (!this.#live || this.#stale) return;
+    const e = this.eg.raster.nativePass(pass), st = this.#sets[s]!;
+    this.draws.forEach((d, i) => {
+      const bg = st.draw[i]; if (!bg) return;
+      if (which === 'opaque' && d.alpha) return;
+      if (which === 'cutout' && !d.alpha) return;
+      e.setPipeline(which === 'shadow' ? this.#pipes.shadow : this.#pipeOf(d)); e.setBindGroup(0, bg); e.drawIndirect(st.dargs, i * 16);
+    });
+  }
+
+  /** the pages the view wants (scores > 0). A page the camera's cut asks for is wanted when its dependencies are
+   *  usable; otherwise its missing dependencies are wanted in its place (they are coarser, so they come first). The cut
+   *  asks for resident pages it uses too, so they keep their scores. A page keeps its score for HOLD_MS after the cut
+   *  last asked for it (the read-back runs every 8 frames). */
+  needs(out: Map<string, number>, now = performance.now()): void {
+    const seen = new Set<number>();
+    const ask = (g: number, w: number): void => {
+      if (seen.has(g)) return; seen.add(g);
+      if (this.usable[g] === 1 || this.canWant(g)) { this.#asked[g] = now; this.#score[g] = Math.max(this.#score[g]!, w); return; }
+      for (const d of this.deps[g]!) if (this.usable[d] !== 1) ask(d, w);
+    };
+    for (let g = 0; g < this.G; g++) { const w = this.wanted[g]!; if (w > 0) { this.#score[g] = 0; ask(g, Math.min(Math.max(w, 1), 1e3)); } }
+    this.assets.forEach((A, ai) => {
+      for (let k = 0; k < A.pages.length; k++) {
+        const g = this.base[ai]! + k, id = pageId(A.id, k);
+        if (now - this.#asked[g]! < HOLD_MS && this.#score[g]! > 0) out.set(id, this.#score[g]!); else out.delete(id);
+      }
+    });
+  }
+}

@@ -106,6 +106,10 @@ export interface SceneDoc {
   readonly views: Readonly<Record<string, ViewRec>>;
   /** the view of the first picture (a hint: the engine fetches for it first) */
   readonly firstView: string;
+  /** B3 (optional): cluster geometry. `index`: the cluster store's index (format engine-geo/1, docs/scene.md "Cluster
+   *  geometry"), relative to the document. The models it holds are drawn from its cluster pages in place of their LOD
+   *  files. Absent: every model from its LOD files. */
+  readonly geometry?: { readonly index: string };
 }
 
 export class SceneError extends Error {}
@@ -339,4 +343,59 @@ export function toInternal(d: SceneDoc): { scene: Scene; inline: Uint32Array; in
     views: d.views,
   };
   return { scene, inline, inlinePerMesh };
+}
+
+// ---- B3: cluster geometry (docs/scene.md "Cluster geometry")
+export const GEO_FORMAT = 'engine-geo/1';
+/** "B3P1": the first word of a cluster page; a page is at most 65,536 bytes (one PagePool slot) */
+export const PAGE_MAGIC = 0x31503342;
+export const PAGE_BYTES = 65536;
+export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[] }
+export interface GeoPageRec { readonly p: string; readonly n: number; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
+export interface GeoAssetRec { readonly id: string; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number }
+export interface GeoIndexDoc { readonly format: string; readonly assets: readonly GeoAssetRec[] | Readonly<Record<string, GeoAssetRec>> }
+/** the assets of an index as a list (the index may hold them as a list or by id) */
+export const geoAssetList = (g: GeoIndexDoc): GeoAssetRec[] => Array.isArray(g.assets) ? [...g.assets] : Object.entries(g.assets as Record<string, GeoAssetRec>).map(([id, a]) => ({ ...a, id: a.id ?? id }));
+
+/** The faults of a cluster page's bytes against its index record: length, magic, cluster count, each record's
+ *  vertices and triangles inside the page, its child page and its part inside the asset's lists. null: none. */
+export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages = Infinity, parts = 256): string | null {
+  if (b.length !== want.n) return `${name}: the page holds ${b.length} B, the index names ${want.n} B`;
+  if (b.length > PAGE_BYTES || b.length < 16 || b.length % 4) return `${name}: a page is 16 to ${PAGE_BYTES} B in whole words, this one ${b.length} B`;
+  const w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  if (w[0] !== PAGE_MAGIC) return `${name}: no page magic (0x${(w[0] ?? 0).toString(16)})`;
+  const n = w[1]!; if (n !== want.clusters || n > 255) return `${name}: ${n} clusters, the index names ${want.clusters} (at most 255)`;
+  if ((4 + n * 16) * 4 > b.length) return `${name}: ${n} cluster records pass the page's ${b.length} B`;
+  for (let c = 0; c < n; c++) {
+    const r = 4 + c * 16, nv = w[r + 13]! & 255, nt = (w[r + 13]! >> 8) & 255, part = (w[r + 13]! >> 16) & 255, child = w[r + 10]!;
+    if (w[r + 13]! >>> 24 & 1) {
+      // a voxel cluster: nv bricks of 16 B, then its voxels (4 B each) up to the triangle offset's block
+      if (w[r + 11]! + nv * 16 > b.length || w[r + 12]! > b.length || w[r + 12]! < w[r + 11]! + nv * 16) return `${name}: voxel cluster ${c}'s bricks or voxels pass the page`;
+    } else {
+      if (nt > 128) return `${name}: cluster ${c} has ${nt} triangles (at most 128)`;
+      if (w[r + 11]! + nv * 12 > b.length || w[r + 12]! + nt * 3 > b.length) return `${name}: cluster ${c}'s vertices or triangles pass the page`;
+    }
+    if (child !== 0xffffffff && child >= pages) return `${name}: cluster ${c} names child page ${child}, the asset has ${pages}`;
+    if (part >= parts) return `${name}: cluster ${c} names part ${part}, the asset has ${parts}`;
+  }
+  return null;
+}
+
+/** The faults of a cluster index and its pages (read: a page file's bytes by its path relative to the index, or null
+ *  when it is missing): the format, each asset's grid and parts, each page's dependencies (earlier pages of the asset
+ *  are not required, but none may be the page itself or past the list, and page 0 has none) and its bytes. */
+export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | null): string[] {
+  const bad: string[] = [];
+  if (g.format !== GEO_FORMAT) return [`format: ${JSON.stringify(g.format)}, not ${GEO_FORMAT}`];
+  for (const a of geoAssetList(g)) {
+    if (!(a.step > 0) || a.lo?.length !== 3) bad.push(`${a.id}: a grid step > 0 and a corner lo [x, y, z]`);
+    if (!a.parts?.length) bad.push(`${a.id}: no parts`);
+    a.pages.forEach((p, k) => {
+      if (k === 0 && p.deps.length) bad.push(`${a.id} page 0: the root page depends on nothing`);
+      for (const d of p.deps) if (!(d >= 0 && d < a.pages.length) || d === k) bad.push(`${a.id} page ${k}: dependency ${d} is not another page of the asset`);
+      const b = read(p.p); if (!b) { bad.push(`${a.id} page ${k}: ${p.p} missing`); return; }
+      const f = pageFaults(p.p, b, p, a.pages.length, a.parts.length); if (f) bad.push(f);
+    });
+  }
+  return bad;
 }

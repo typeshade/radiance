@@ -9,7 +9,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import { checkScene, checkAgainstStore, checkHeightField, LIMITS, TIER_NAMES, type SceneDoc, type TierName } from '../src/store/contract.ts';
+import { checkScene, checkAgainstStore, checkHeightField, checkGeoIndex, LIMITS, TIER_NAMES, type GeoIndexDoc, type SceneDoc, type TierName } from '../src/store/contract.ts';
 import { loadScratch } from '../src/units/ground.ts';
 import { decodeHeight } from '../src/store/plants.ts';
 
@@ -73,6 +73,12 @@ export function checkFile(file: string, tier?: TierName): string[] {
   const own = [d.terrain.height.file, ...(d.terrain.mix?.map ? [d.terrain.mix.map.file] : []), ...d.instances.flatMap((s) => (s.kind === 'packed' ? s.files.filter((f) => f !== null) : []))];
   for (const f of own) { const p = join(base, f!.p); if (!existsSync(p)) out.push(`file ${f!.p}: missing`); else if (statSync(p).size !== f!.n) out.push(`file ${f!.p}: ${statSync(p).size} B on disk, the document says ${f!.n}`); }
   if (!out.some((f) => f.startsWith(`file ${d.terrain.height.file.p}:`))) out.push(...checkHeightFile(d, base));
+  // B3: the cluster store's index and every page it names (checkGeoIndex)
+  if (d.geometry) {
+    const at = join(base, d.geometry.index), dir = dirname(at);
+    if (!existsSync(at)) out.push(`geometry.index ${d.geometry.index}: missing`);
+    else out.push(...checkGeoIndex(JSON.parse(readFileSync(at, 'utf8')) as GeoIndexDoc, (p) => { const f = join(dir, p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; }).map((f) => 'geometry ' + f));
+  }
   return out;
 }
 
