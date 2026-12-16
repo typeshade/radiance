@@ -1,0 +1,69 @@
+// The layer map of README.md, held: each file imports only its own layer and the layers under it, and
+// only gpu/ext.ts calls the WebGPU device to allocate (createTexture, createBuffer, createSampler,
+// requestDevice); gpu/device.ts is the one place that takes the native device from it.
+import { expect, test } from 'bun:test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+
+/** top first; a layer may import the layers after it */
+export const LAYERS = ['app', 'engine', 'metrics', 'units', 'frame', 'scene', 'resources', 'gpu', 'store'] as const;
+const ROOT = 'src';   // bun test runs in engine/
+const all: string[] = [];
+const walk = (d: string): void => { for (const n of readdirSync(d)) { const p = `${d}/${n}`; if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.ts')) all.push(p.replace(/\\/g, '/')); } };
+walk(ROOT);
+/** the engine's own files (not tests): the allocation and cast scans */
+const files = all.filter((p) => !p.endsWith('.test.ts'));
+const layerOf = (p: string) => p.slice(ROOT.length + 1).split('/')[0]!;
+/** every module a file names: static imports and re-exports (single or double quotes, `import type`,
+ *  side-effect imports), dynamic `import()`, and `require()` */
+export function specifiers(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/(?:^|[\s;}])(?:import|export)\s[^'";]*?\bfrom\s*(['"])([^'"]+)\1/g)) out.push(m[2]!);
+  for (const m of src.matchAll(/(?:^|[\s;])import\s*(['"])([^'"]+)\1/g)) out.push(m[2]!);
+  for (const m of src.matchAll(/\b(?:import|require)\s*\(\s*(['"`])([^'"`]+)\1\s*\)/g)) out.push(m[2]!);
+  return out;
+}
+/** the layer a relative specifier of `file` lands in (null: outside src/ layers, or not relative) */
+const targetLayer = (file: string, spec: string): string | null => {
+  if (!spec.startsWith('.')) return null;
+  const parts = file.split('/').slice(0, -1);
+  for (const seg of spec.split('/')) { if (seg === '..') parts.pop(); else if (seg !== '.') parts.push(seg); }
+  const p = parts.join('/');
+  return p.startsWith(ROOT + '/') && p.split('/').length > 2 ? p.split('/')[1]! : null;
+};
+
+test('the import scan sees every form', () => {
+  const src = `import a from '../a/x.ts';\nimport { b } from "../b/y.ts";\nimport type { C } from '../c/z.ts';\nexport { d } from '../d/w.ts';\nimport '../e/side.ts';\nconst f = await import('../f/dyn.ts');\nconst g = await import("../g/dyn.ts");\nconst h = require('../h/r.ts');\nimport {\n  i,\n} from '../i/multi.ts';`;
+  expect(specifiers(src).sort()).toEqual(['../a/x.ts', '../b/y.ts', '../c/z.ts', '../d/w.ts', '../e/side.ts', '../f/dyn.ts', '../g/dyn.ts', '../h/r.ts', '../i/multi.ts']);
+});
+
+test('every import goes down the layer map (or stays in its layer), test files included', () => {
+  const bad: string[] = [];
+  let scanned = 0;
+  for (const f of all) {
+    if (f === `${ROOT}/layers.test.ts`) continue;   // the map itself, at the root
+    const from = layerOf(f), rank = LAYERS.indexOf(from as never);
+    expect(rank).toBeGreaterThanOrEqual(0);
+    scanned++;
+    for (const spec of specifiers(readFileSync(f, 'utf8'))) {
+      const to = targetLayer(f, spec); if (to === null) continue;
+      const r = LAYERS.indexOf(to as never);
+      if (r < 0) bad.push(`${f.slice(ROOT.length + 1)} imports ${spec}: no layer ${to}`);
+      else if (r < rank) bad.push(`${f.slice(ROOT.length + 1)} imports ${to} (${spec})`);
+    }
+  }
+  expect(scanned).toBeGreaterThan(40);
+  expect(bad).toEqual([]);
+});
+
+test('only gpu/ext.ts allocates on the WebGPU device; only gpu/device.ts takes the native device', () => {
+  const alloc = /\.(createTexture|createBuffer|createSampler|requestDevice|requestAdapter)\(|getContext\('webgpu'\)/;
+  const users = files.filter((f) => alloc.test(readFileSync(f, 'utf8'))).map((f) => f.slice(ROOT.length + 1).replace(/\\/g, '/'));
+  expect(users).toEqual(['gpu/ext.ts']);
+  const native = files.filter((f) => /nativeDevice\(/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(ROOT.length + 1).replace(/\\/g, '/')).sort();
+  expect(native).toEqual(['gpu/device.ts', 'gpu/ext.ts']);
+});
+
+test('no binding cast: draws and pipelines are typed by the generated program types', () => {
+  const casts = files.filter((f) => / as never/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(ROOT.length + 1).replace(/\\/g, '/'));
+  expect(casts).toEqual([]);
+});

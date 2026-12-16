@@ -6,12 +6,12 @@
   "license": "Apache-2.0",
   "description": "TypeShade Radiance: a game engine written in TypeShade, made for development by a coding agent.",
   "scripts": {
-    "prepare": "bun --bun tshc sync && bun bin/radiance.ts sync examples/dungeon examples/factory",
+    "prepare": "bun --bun tshc sync src test examples && bun bin/radiance.ts sync examples/dungeon examples/factory",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:prose": "node scripts/check-prose.mjs",
     "check:ste": "node scripts/check-ste.mjs",
-    "typecheck": "tshc sync --check && bun bin/radiance.ts sync --check examples/dungeon examples/factory && tshc check test examples && tsc -p tsconfig.json",
+    "typecheck": "tshc sync --check src test examples && bun bin/radiance.ts sync --check examples/dungeon examples/factory && tshc check test examples && tsc -p tsconfig.json",
     "test": "vitest run",
     "check": "bun run format:check && bun run check:prose && bun run check:ste && bun run typecheck && bun run test",
     "build:factory": "bun bin/radiance.ts build examples/factory",
@@ -26,7 +26,7 @@
     "./page": "./src/page.ts"
   },
   "dependencies": {
-    "typeshade": "https://github.com/typeshade/typeshade/archive/6d6a979bbf9859c364d483f002a688401796021c.tar.gz",
+    "typeshade": "https://github.com/typeshade/typeshade/archive/49404d93bd99261f58e1091a7fabca1d0162ab80.tar.gz",
     "typescript": "5.6.3",
     "vite": "7.3.7"
   },

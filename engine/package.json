@@ -1,0 +1,16 @@
+{
+  "name": "forest-engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "bun tools/check.ts",
+    "test": "bun test src",
+    "programs": "bun tools/build_programs.ts",
+    "build": "bun tools/build_site.ts",
+    "audit": "bun tools/audit_site.ts out/site"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,189 @@
+# Scene contract, format `engine-scene/1`
+
+A scene document says what to draw and where. It names assets of a store and holds no asset payload.
+The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
+
+- Types: `src/store/contract.ts` (`SceneDoc`, `MeshUse`, `InstanceSet`). They are the one source.
+- JSON schema: `docs/scene.schema.json` (the shape, kept by hand to match the types).
+- Rules the schema cannot say: `checkScene` (sums, index ranges, view names) and `checkAgainstStore`
+  (the store's format, its grounds and models) in `contract.ts`.
+- Validator: `bun tools/check_scene.ts <scene.json>...` runs the schema, the rules, the store check and the
+  stored bytes of the scene's own files, then decodes the height file (`checkHeightField`, below). Exit 1 on a fault.
+- Versions: `format` is `engine-scene/1`. A change that an older engine cannot read takes a new number.
+  The store's catalog is format 2 (`STORE_FORMAT`).
+
+## Fields
+
+| field | meaning |
+|---|---|
+| `format` | `"engine-scene/1"` |
+| `name` | the scene's name (shown by hosts) |
+| `store` | the folder that holds the store's `catalog.json`, relative to the document |
+| `terrain.size` | metres across; square, centred on the origin |
+| `terrain.height` | `{ file: { p, n, z? }, n, min, max }`: n x n samples of 16 bits, the file's path relative to the document, its stored bytes `n` and its inflated bytes `z` |
+| `terrain.grounds` | one to four ground asset ids of the store (kind `ground`, images of one size), the layers of the terrain's mix |
+| `terrain.mix` | where each ground lies: one rule per ground (`noise`, `slope`, `map`), an optional weight map and moss (below). Absent: the first ground everywhere |
+| `meshes[]` | `{ id: "asset/model", params }`; `params`: `smin`, `smax` (scale), `lean` (0..1 with the ground), `sink` (m), `far` (draw distance, m), `shadow` (shadow distance, m), `thin` (share of `far` where thinning starts), `sway`, `flutter` (wind, m), `through` (light through leaves, 0..1), `cls` (a free label; shade cover counts `canopy` and `mid`) |
+| `instances[]` | sets, each of one kind (below); an instance names a mesh by its index in `meshes` |
+| `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |
+| `sky.fog` | fog density, >= 0 |
+| `views` | named camera poses `{ pos: [x, y, z], yaw, pitch }` (metres and radians, see "Axes and camera") |
+| `firstView` | the view the engine fetches for first |
+
+Instance sets:
+
+- `packed`: the store's placement files. `tiles` (a power of two), `near` (m), `files` (the far layer, then
+  tiles x tiles squares, each `{ p, n, z?, count }` or null), `perMesh` (instances of each mesh; adds up to the
+  files' counts). Squares stream with the view.
+- `list`: `items` of `[mesh, x, z, turn, size, tint]`; x and z in metres, the last three in 0..1.
+- `scatter`: `count` instances of `meshes`, spread at random over `area` `[x0, z0, x1, z1]` with `seed`
+  (mulberry32). The engine expands lists and scatters when the scene opens.
+
+## Axes and camera
+
+- World axes: y is up. x and z span the ground. The terrain is a square of `terrain.size` metres with its centre
+  at x = 0, z = 0. Lengths are metres.
+- A view's `pos` is the eye. `yaw` 0 looks along -z. A positive `yaw` turns the view toward +x. `pitch` 0 is
+  level, and a positive `pitch` looks up. Both are radians.
+- The field of view is vertical: pi / 3 (60 degrees) unless a host gives another (`setCamera({ fov })`). The
+  near plane is 0.15 m and the far plane 3000 m.
+- `sun.dir` points from the ground toward the sun. The engine normalises it (frame/uniforms.ts).
+
+## Terrain data
+
+- Height samples: `terrain.height.n` x `n` values of 16 bits. Sample (i, j) stands at
+  x = (i / (n - 1) - 0.5) x size and z = (j / (n - 1) - 0.5) x size. Rows run along +x, and row j + 1 is the
+  next row along +z. A value v (0..65535) is the height min + v / 65535 x (max - min) metres.
+- Encoding of the height file (store/plants.ts `decodeHeight`, its inverse `encodeHeight`): each value is
+  stored as its change from the value before it in its row, and that change as its change from the one at the
+  same place in the row before, modulo 65536. The file holds the low bytes of all n x n stored values, then
+  their high bytes: 2 x n x n bytes. `file.z` set: the file is raw deflate of those bytes (`DecompressionStream
+  ('deflate-raw')`), and `z` is the inflated size. A plain little-endian array of heights is not this
+  encoding. It decodes to a field of random jumps.
+- The decoded field must be ground (`contract.ts` `checkHeightField`, `HEIGHT_FIELD`). Two figures over the
+  neighbour steps of both axes judge it: the mean step as a share of max - min, and the mean second difference over
+  the mean step. A field fails when the mean step is more than 5 % of the range and the ratio is more than 1.2. A
+  field of random values is at 33 % and 1.7. The forest is at 0.32 % and 0.13, and the third scene at 1.0 % and
+  0.11. A field of fewer than 8 samples a side, or with max = min, is not judged.
+- The ground between samples is a Catmull-Rom (bicubic) surface through the samples, with samples past the map's
+  edge clamped to it (`groundAt`/`groundGrad` on the CPU, `terrainHeightGrad` in the shaders: the terrain grid, the
+  placement kernel and the normals read the same height texture). The terrain grid has a vertex at each sample,
+  and more between samples when n < 257. Its flat triangles stay within 4 mm (p99) of that surface.
+- Weight map (`terrain.mix.map`): n x n texels of `channels` bytes, 0..255 for a coverage of 0..1. Texel (i, j)
+  stands at the place of height sample (i, j) of a map of the same n. The file is the texels row by row, the
+  channels of one texel together.
+- Mix rules: each ground k > 0 covers the grounds before it by the largest of its terms (`noise`: value noise
+  through smoothstep, `slope`: 1 - smoothstep of the normal's up part, `map`: a channel of the weight map).
+  Ground 0 lies under everything, and its own terms are not read.
+
+## Limits
+
+`checkScene` refuses a document past these (`contract.ts` `LIMITS`), each with a message that names the field:
+
+| limit | value | reason |
+|---|---|---|
+| grounds | 1 to 4 | the layers are one array texture and one vec4 of weights |
+| meshes | 1024 | a placement word holds the mesh index in 10 bits |
+| instances written out or given by rules | 1,048,576 in all sets | resident from the start, 56 GPU bytes each |
+| height samples a side | 2 to 8192 | one 2D texture (maxTextureDimension2D is at least 8192) |
+| weight map texels a side | 2 to 8192 | the same |
+| list and scatter places | \|x\|, \|z\| <= size / 2 | an instance off the terrain has no ground under it |
+
+`checkAgainstStore` (and so `open()`) refuses a scene whose store units pass these sizes (`LIMITS.meshFileBytes`,
+`LIMITS.imageSide`). One unit is streamed at a time, so the largest unit and its load scratch are the slack of
+the budget bound. The store's figures (2026-12-16) are the mesh LOD files' GPU bytes (max 1,207,224, p99
+1,196,688, median 147,792) and the images' sides (max, p99 and median 1024).
+
+| limit | value | reason |
+|---|---|---|
+| GPU bytes of one mesh LOD file (vertices 12 B and indices 4 B of every LOD in the file, the scene's models) | 2,097,152 (2 MiB) | 1.7 x the store's largest. A mesh chunk then needs at most 2 MiB and a page, and the unit adds 2.1 MB of slack |
+| image texels a side, desktop | 2048 | one step over the store's largest. Slack: 117.5 MB with block compression, 179.0 MB without (the four ground layers, 2 x 2048^2 x 4/3 texels each at 4 B) |
+| image texels a side, laptop | 1024 | the store's largest. Slack: 29.4 MB with block compression, 44.7 MB without |
+| image texels a side, phone | 1024 | the store's largest. Slack: 29.4 MB with block compression, 44.7 MB without |
+
+An image holds 2 x S^2 x 4/3 texels on the GPU (colour and normal with their mips), 4 B a texel, or 1 B with block
+compression. Its load holds `ground.ts` `loadScratch(S)` too. The ground unit holds four layers and no scratch. A
+message names the unit, its figure, the limit and the tiers. With no tier given, the check applies every tier, so
+the scene opens on all of them. `bun tools/check_scene.ts --tier <name>` applies one.
+
+`tools/check_scene.ts` reports the schema's faults and the rules' faults together, so a fault of the shape does
+not hide a fault of the rules. The store check (`checkAgainstStore`: the store's format, its grounds, one image
+size for all grounds, its models, the size limits) and the files on disk run when both hold.
+
+## What the engine does with it
+
+- Each mesh asset becomes one unit per LOD file; a finer LOD's unit has the next coarser one as its parent,
+  so a ladder streams coarse first and keeps the coarse LODs far instances still draw.
+- Each material's images become an image ladder (steps of one group). The first picture's units: every
+  material's first image, every used mesh's coarsest LOD, the height file and the far placement layer.
+  List and scatter instances are placed when the scene opens (owner `scene:inline`).
+- No asset name and no scene word lives in the engine's layers (`src/engine/names.test.ts`).
+
+## Cluster geometry
+
+Stage B3 adds one optional field: `geometry: { "index": "<path>" }`. The path is relative to the scene file. It
+names a cluster index, format `engine-geo/1`, that `tools/b3/build.ts` writes (`out/store_b3/geo.json`). The
+`geoindex=<path>` switch gives an index without a scene field.
+
+The index holds, for each asset: the grid (`step`, `lo`), its parts (scene model name, part, `uvo`) and its pages.
+Each page record holds the file `p`, its bytes `n`, its cluster count and its dependencies `deps`. Page 0 of an asset
+depends on nothing. A page is one file of at most 65,536 B (one page-pool slot): magic `B3P1`, a 16 B header, 64 B
+records, then the vertices (12 B), triangles (3 B) or voxel bricks. The index's `page` field describes each word.
+
+`checkGeoIndex` (`src/store/contract.ts`) checks the format, each asset's grid and parts, the dependencies and each
+page's bytes (`pageFaults`: length, magic, cluster count, each cluster's data inside the page, child page and part
+in range). `tools/check_scene.ts` runs it when the scene names an index. The engine runs `pageFaults` on each page
+before the upload and refuses a page with a fault.
+
+What the engine does with it:
+
+- A scene model whose parts are all in the index, and that has no leaf cards, is drawn from cluster pages. Its LOD
+  files get no units. Its images are as before.
+- Each page is a unit of kind `mesh`, 65,536 B on the GPU. Its parent is its first dependency. A page without
+  dependencies is a first unit.
+- A page is usable when it and all its dependencies are resident. The GPU cut (`shaders/clusters.shade.ts`) draws a
+  cluster when its parent's error projects over `tau` pixels and its own error does not, or when its children's page
+  is not usable. A missing page falls back to its resident ancestor.
+- The cut writes, for each page, the largest projected error that wants it. The CPU reads this back every 2 frames.
+  A wanted page whose dependencies are not usable passes its score to them. A page keeps its score for 10 s after the
+  cut last asked for it.
+- Stage B3's mesh path draws no voxel cluster. A triangle cluster whose parent group became voxels is a root in this
+  path.
+
+## Assemblies (`engine-geo/2`, hero step)
+
+Format `engine-geo/2` holds everything `engine-geo/1` holds, and assemblies. The engine reads both formats
+(`GEO_FORMATS`). `tools/hero/build.ts` writes one (`out/store_hero/geo.json`).
+
+An assembly is a tree built from parts. The skeleton (trunk, branches, dead branches) is ordinary parts of the asset.
+The twigs are library parts. Each unique twig is stored once, with its own cluster hierarchy and voxel levels, and the
+model holds a table of part instances. All models of an asset share its library parts.
+
+- A part with `lib: 1` is a library part. Its `model` is empty. Its clusters are in the asset's pages, on the asset's
+  grid, in the part's own frame. No plant draws them directly.
+- `assembly.models[]`: `{ model, part, inst }`. `part` is the model's part (scene model part index) whose material
+  the library parts take. `inst` names the instance file: `{ p, n, count, cells, lo, size }`.
+- Instance file (`decodeInstances` in `src/store/contract.ts`): a 16 B header (u32 magic `HIN1` 0x314E4948, count,
+  cells, 0), then `count` records of 16 B, then `cells` records of 32 B.
+  - Instance record: w0 `qx | qy << 16`, w1 `qz | scale << 16`, w2 the rotation, w3 `cell | part << 24`. The position
+    is `lo + q / 65535 * size` in model space. The scale is `2^(scale / 65535 * 8 - 4)`. The rotation is a
+    smallest-three quaternion: the largest component's index `<< 30`, then three 10-bit components
+    `(c / 1023 - 0.5) * sqrt 2`. `part` is the asset part. `cell` 0xFFFFFF: the instance has no aggregate.
+  - A model-space point of the instance is `p + rotate(q, s * x)`, where x is the point in the part's frame.
+  - Cell record: f32 sphere x, y, z, r, then f32 error, then three zero words. It is the sphere and the error of the
+    aggregate group that stands for the cell's instances (model space).
+- Aggregate voxel levels: clusters of the model's assembly `part`, in the asset's pages. Each level halves the voxel
+  edge of the level above. The first level has flag bit 4 (16): its children are the part instances of its cell, always
+  usable, and the cut asks for no page for them.
+- The cut, per plant: an instance is drawn when its cell's error projects over `tau` pixels (the first aggregate
+  level's own sphere and error are the cell's, so exactly one of the two is drawn). Inside an instance, its part's
+  clusters go through the same rule as a plant's, with the instance's transform after the plant's.
+- Voxel error of the hero builder: one voxel edge (a voxel is one pixel where its level is selected), not the B3
+  builder's four (a brick). Such a voxel cluster has flag bit 5 (32). The cut's brick-splat test (a brick of at most
+  two pixels) multiplies its projected error by 4.
+
+## Sizes
+
+The forest's document (`out/site_engine/scenes/forest.scene.json`) is 32,836 B, against the live scene file
+`forest.json` 30,573 B (+2,263 B). The catalog is unchanged (203,161 B, 0 B growth). The patch scene
+(`patch.scene.json`, 1,826 B) uses six store meshes, two scatter rules and a list.

@@ -1,0 +1,40 @@
+// Every URL switch of the page in one table. A switch marked `test` exists only in a test build: the
+// shipped build replaces TEST_BUILD with false, and the bundler drops the branch and its code.
+declare const TEST_BUILD: boolean;
+
+export interface Switch<T> { readonly name: string; readonly def: T; readonly test: boolean; readonly what: string }
+
+/** the debug views with a name (B3: the cluster draws by cluster, by page slot, by level) */
+const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9 };
+
+export const SWITCHES = {
+  view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
+  store: { name: 'store', def: '', test: false, what: 'the store folder, in place of the scene document\'s (may be on another site)' },
+  scene: { name: 'scene', def: 'scenes/forest.scene.json', test: false, what: 'the scene document (docs/scene.md)' },
+  par: { name: 'par', def: 6, test: false, what: 'files in flight after the first picture' },
+  par0: { name: 'par0', def: 48, test: false, what: 'files in flight before the first picture' },
+  budget: { name: 'budget', def: 0, test: false, what: 'GPU megabytes the streamed units may hold (0: the tier\'s)' },
+  bc: { name: 'bc', def: 1, test: false, what: 'block-compress the images on the GPU at load when the adapter can (1), or keep them rgba8 (0)' },
+  tier: { name: 'tier', def: '', test: false, what: 'the device tier: desktop, laptop or phone (\'\': detected)' },
+  geo: { name: 'geo', def: 'auto', test: false, what: 'B3 geometry: auto (the models the cluster index holds from cluster pages: mesh clusters near, voxels far), mesh (cluster pages, no voxel drawn), voxel (cluster pages, the finest voxel level at any distance), lod (every model from its LOD files)' },
+  geoindex: { name: 'geoindex', def: '', test: false, what: 'B3: the cluster index (engine-geo/1), relative to the page, in place of the scene document\'s' },
+  geocards: { name: 'geocards', def: 0, test: false, what: 'B3b: models with leaf cards from cluster pages too (1): card clusters near, voxels far' },
+  tau: { name: 'tau', def: 1, test: false, what: 'B3: the cluster cut\'s error bound, pixels' },
+  res: { name: 'res', def: '', test: true, what: 'a fixed picture size WxH' },
+  time: { name: 'time', def: -1, test: true, what: 'a held clock (the wind), seconds' },
+  shot: { name: 'shot', def: 0, test: true, what: 'keep the canvas readable for a picture test' },
+  detail: { name: 'detail', def: 1, test: true, what: 'the ground detail tiles on (1) or off (0)' },
+  adapt: { name: 'adapt', def: -1, test: true, what: 'the eye\'s adaptation to the shade: 0 off, 1 on (-1: on, the meshes cast shade)' },
+  debug: { name: 'debug', def: 0, test: true, what: 'a debug view (opts.y): see terrain.shade.ts and mesh.shade.ts fs; clusters (7), pages (8) and levels (9) colour the cluster draws' },
+} as const satisfies Record<string, Switch<string | number>>;
+
+export type Switches = { -readonly [K in keyof typeof SWITCHES]: (typeof SWITCHES)[K]['def'] extends number ? number : string };
+
+export function readSwitches(query: string, testBuild: boolean = typeof TEST_BUILD !== 'undefined' && TEST_BUILD): Switches {
+  const q = new URLSearchParams(query), out: Record<string, string | number> = {};
+  for (const [k, s] of Object.entries(SWITCHES) as [string, Switch<string | number>][]) {
+    const raw = testBuild || !s.test ? q.get(s.name) : null;
+    out[k] = raw === null ? s.def : typeof s.def === 'number' ? Number(DEBUG_NAMES[k === 'debug' ? raw : ''] ?? raw) : raw;
+  }
+  return out as Switches;
+}

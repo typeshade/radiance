@@ -1,0 +1,830 @@
+"use typeshade";
+
+// Every plant, rock and log of a scene: one instanced draw per (model, LOD, material). The instance list of the draw
+// comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
+// The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
+import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
+import { triGrid, tileUV } from "./lib-detail.shade.ts";
+
+class Inst {
+  p: vec4;   // xyz position, w scale
+  q: vec4;   // rotation quaternion
+  m: vec4;   // x model index, y random 0..1, z tint, w unused
+}
+class Part {
+  qmin: vec4;    // xyz: corner of the model's box, w: unused
+  qstep: vec4;   // xyz: metres per position step, w: how much the small parts flutter in the wind (m)
+  uvo: vec4;     // xy: uv offset, zw: uv range
+  mat: vec4;     // x: alpha cutoff (0 = opaque), y: light that passes through (leaves), z: sway of the top in the wind (m), w: stored texture size
+  det: vec4;     // x: colour gain scale, y: normal gain scale, z: layer of the detail record (-1: none), w: seed
+  mix0: vec4;    // rows that turn the four tile channels into r, g, b, normal x, normal y
+  mix1: vec4;
+  mix2: vec4;
+  mix3: vec4;
+  mix4: vec4;
+  dt: vec4;      // x: tile size, y: grid cell, z: hash span, w: unused
+  shape: vec4;   // x: 1 / height of the model, y: 1 / radius of its footprint, z: 0 rigid (rock, wood), 1 leaf, 2 stem, w: cards: largest half size drawn (m)
+  cyl: vec4;     // the cylinder round the model, as the culling kernel has it (lib-common.shade.ts, plantDistance);
+                 // w: the distance at which the far picture takes over (0: the model has none)
+  clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for
+  csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
+  lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD
+  info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
+}
+
+declare const frame: uniform<Frame>;
+declare const part: uniform<Part>;
+declare const insts: storage<array<Inst>>;
+declare const visible: storage<array<u32>>;
+declare const colorTex: texture_2d<f32>;      // rgb gamma-encoded colour, a opacity
+declare const nraTex: texture_2d<f32>;        // normal x, normal y (BC5); or all four planes (roTex 1 x 1)
+declare const roTex: texture_2d<f32>;         // roughness, ambient occlusion (BC5); 1 x 1 when nraTex holds all four
+declare const smp: sampler;                   // trilinear, anisotropic, repeat
+declare const gainTex: texture_2d_array<f32>;
+declare const tileTex: texture_2d_array<f32>;
+declare const smpTile: sampler;               // trilinear, repeat
+declare const shadowMap: texture_depth_2d_array;
+declare const shadowSmp: sampler_comparison;
+// the four planes (normal x, normal y, roughness, occlusion) from a sample of nraTex and one of roTex at the same
+// place: with block compression the normal is one BC5 image and roughness and occlusion another (units/ground.ts);
+// a 1 x 1 roTex says that nraTex holds all four (rgba8, or BC7 for all four)
+function planes(n: vec4, r: vec4): vec4 {
+  return select(vec4(n.xy, r.xy), n, textureDimensions(roTex, 0).x < 2);
+}
+// Leaf cards, 16 bytes a row. A record: x = centre x | y << 16; y = centre z | half width << 16 | half height << 24 (square roots);
+// z = orientation (index of the largest quaternion component << 30, the other three in 10 bits each);
+// w = normal (octahedral, two bytes) | texture rectangle << 16 | v flipped << 31. A texture rectangle: u0, v0, u1, v1 in
+// steps of 16; the low four bits of u0 are the mean opacity of the rectangle.
+declare const cards: storage<array<vec4u>>;
+declare const coverTex: texture_2d<f32>;      // how much of the sky the crowns above a place hide, over the whole map
+
+interface VIn {
+  pos: vec4u;   // u16 x, y, z; low byte of w: octahedral normal x, high byte: y (128 is zero)
+  uv: vec2;
+}
+interface VOut {
+  clip: builtin<"position">;
+  world: vec3;
+  nrm: vec3;
+  tile: vec4;   // xy: where the fragment is in the texture rectangle, in rectangles: a mesh has one rectangle (the whole texture) and its uv here;
+                // z: the mean opacity of the rectangle (leaf cards; 0 for a mesh); w: a random number of the card
+  rect: vec4;   // xy corner and zw size of the rectangle in the texture. A leaf card drawn large repeats its rectangle (vsCard)
+  misc: vec4;   // x occlusion of the vertex, y random of the plant, z tint, w how far under the crowns the vertex is (1 at the ground, 0 above them)
+  card: vec4;   // leaf cards: xy where the fragment is on the card, -1..1 from side to side; z: 0 for a card of its own size,
+                // toward 1 for a card that stands for many, and below 0 the same for a card that shows its rectangle once
+                // (all 0 for a mesh). w: how much of the surface is there, where a tree is drawn both as a mesh and as its
+                // far picture (1: all of it)
+}
+
+// What a vertex gets once its place in the model is known: the wind, the sky it sees, the varyings.
+function place(it: Inst, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card: vec4): VOut {
+  // how free the vertex is to move in the wind, and how much sky it sees: both from where it sits in the plant
+  const hrel = clamp(local.y * part.shape.x, 0., 1.);
+  const rad = clamp(length(local.xz) * part.shape.y, 0., 1.);
+  let free = 0.;
+  let occ = clamp(0.55 + 1.35 * hrel, 0., 1.);
+  if (part.shape.z > 1.5) {
+    free = hrel ** 1.6 * (0.5 + 0.5 * rad);
+    occ = 0.6 + 0.4 * rad;
+  } else if (part.shape.z > 0.5) {
+    free = hrel ** 1.3 * (0.55 + 0.45 * rad);
+    occ = clamp(0.42 + 0.58 * clamp(rad * 1.25, 0., 1.) ** 0.8 + 0.15 * (hrel - 0.5), 0.3, 1.);
+  }
+  let world = it.p.xyz + quatRotate(it.q, local * it.p.w);
+  world = world + windOffset(world, free, it.m.y, part.qstep.w, frame.eye.w, part.mat.z) * frame.opts.z;
+  return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: quatRotate(it.q, nLocal), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card };
+}
+
+@vertex
+export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
+  const it = insts[visible[part.info.x + ii]];
+  const local = part.qmin.xyz + vec3(v.pos.xyz) * part.qstep.xyz;
+  const n = octDecode((vec2(f32(v.pos.w & 255), f32(v.pos.w >> 8)) - 128.) / 127.);
+  // the last part of the way to the far picture: the picture is there (vsImp), and the mesh goes (fs)
+  const stay = 1. - select(0., smoothstep(0.91, 1., plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w), part.cyl.w > 0.);
+  return place(it, local, n, vec4(part.uvo.xy + v.uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., stay));
+}
+
+// Stage B3: a cluster of a cluster page (clusters.shade.ts chose it). The draw has no vertex buffer: 384 vertices, three a
+// triangle of the cluster's at most 128; a triangle past the cluster's count is one point (no area). A page is 64 KiB
+// (16384 words) of `pages`: cluster records of 16 words from word 4 (word 11: byte offset of the vertices, 12: of the
+// triangles, 13: vertex count | triangle count << 8 | part << 16), vertices of 12 bytes (x | y << 16; z | normal << 16,
+// octahedral, a byte each; u | v << 16) on the asset's grid (part.qmin, part.qstep), triangles of 3 bytes.
+declare const clist: storage<array<vec2u>>;   // per drawn cluster: x plant, y page slot << 8 | cluster index; each draw's run
+declare const cstart: storage<array<u32>>;    // per cluster draw: the first entry of its run (part.info.w is the draw)
+declare const pages: storage<array<u32>>;
+
+@vertex
+export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = clist[cstart[part.info.w] + ii];
+  const it = insts[e.x & 0xFFFFFF];
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  if (((pages[r + 13] >> 24) & 8) != 0) {
+    return clusterCard(it, base, r, vi);
+  }
+  const nt = (pages[r + 13] >> 8) & 255;
+  const t0 = vi / 3;
+  const none = t0 >= nt;
+  const t = select(t0, 0, none);
+  const corner = select(vi % 3, 0, none);
+  const ib = pages[r + 12] + t * 3 + corner;
+  const idx = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
+  const vw = base + (pages[r + 11] + idx * 12) / 4;
+  const w0 = pages[vw];
+  const w1 = pages[vw + 1];
+  const w2 = pages[vw + 2];
+  const local = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
+  const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
+  const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
+  let o = place(it, local, n, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
+  if (frame.opts.y > 6.5) {
+    const lv = f32(pages[r + 14]);
+    const key = select(select(e.y, e.y >> 8, frame.opts.y > 7.5), u32(lv), frame.opts.y > 8.5);
+    o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// B3b: a card cluster (leaf cards at their own size, 64 at most): six vertices a card (corners 0 1 2, 0 2 3), from a
+// 24-byte record (tools/b3/build.ts `page.card`): the centre on the asset grid, the half sizes (square roots, the record's
+// [12] the half size that 255 stands for), the orientation, the normal, the texture rectangle in the part's uv units.
+function clusterCard(it: Inst, base: u32, r: u32, vi: u32): VOut {
+  const n = pages[r + 13] & 255;
+  const ci = vi / 6;
+  const k6 = vi % 6;
+  const none = ci >= n;
+  const c = select(ci, 0, none);
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  const cw = base + pages[r + 11] / 4 + c * 6;
+  const w0 = pages[cw];
+  const w1 = pages[cw + 1];
+  const w2 = pages[cw + 2];
+  const w3 = pages[cw + 3];
+  const w4 = pages[cw + 4];
+  const w5 = pages[cw + 5];
+  const centre = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
+  const hq = vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) / 255.;
+  const half: vec2 = hq * hq * bitcast<f32>(pages[r + 12]);
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const tv = select(sv, -sv, (w3 >> 31) != 0);
+  const off = quatRotate(quatUnpack(w2), vec3(su * half.x, sv * half.y, 0.));
+  const nrm = octDecode((vec2(f32(w3 & 255), f32((w3 >> 8) & 255)) - 128.) / 127.);
+  const u0 = vec2(f32(w4 & 65535), f32(w4 >> 16)) / 65535.;
+  const u1 = vec2(f32(w5 & 65535), f32(w5 >> 16)) / 65535.;
+  const uv = mix(u0, u1, vec2(su * 0.5 + 0.5, tv * 0.5 + 0.5));
+  let o = place(it, centre + select(off, vec3(0.), none), nrm, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  if (frame.opts.y > 6.5) {
+    o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// B3b: the voxels of one brick of a voxel cluster (an instance is a brick: the list entry's x holds the brick << 24).
+// Six vertices a voxel slot (64 slots, 384 vertices); an empty slot is one point. A voxel is a square that faces the eye
+// (the sun in a shadow view) and covers the cube's outline; fsVoxel keeps the fragments whose ray meets the cube, so a
+// large voxel shows as its cube and a voxel of a pixel as a point. Reads per voxel: the record, the brick (mask and first),
+// the voxel word: three. The fragment stage reads no cluster data (the varyings carry colour, coverage and the cube).
+// Varyings: tile rgb the colour (gamma, as stored), a the coverage; rect xyz the place on the square from the cube's
+// centre, w the half edge (model units); card xyz the eye from the cube's centre, w a random number of the voxel.
+@vertex
+export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = clist[cstart[part.info.z] + ii];
+  const it = insts[e.x & 0xFFFFFF];
+  const brick = e.x >> 24;
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  const sh = (pages[r + 13] >> 8) & 255;
+  const bw = base + pages[r + 11] / 4 + brick * 4;
+  const b0 = pages[bw];
+  const b1 = pages[bw + 1];
+  const m0 = pages[bw + 2];
+  const m1 = pages[bw + 3];
+  const bit = vi / 6;
+  const k6 = vi % 6;
+  const bb = bit & 31;
+  const below = (u32(1) << bb) - u32(1);
+  const on = ((select(m1, m0, bit < 32) >> bb) & 1) != 0;
+  const ix = select(countOneBits(m0) + countOneBits(m1 & below), countOneBits(m0 & below), bit < 32);
+  const vw = pages[base + pages[r + 12] / 4 + (b1 >> 16) + select(u32(0), ix, on)];
+  const edge = f32(u32(1) << sh);
+  const cq = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * edge;
+  const centre = part.qmin.xyz + cq * part.qstep.xyz;
+  const half = 0.5 * edge * part.qstep.x;
+  const inv = vec4(-it.q.xyz, it.q.w);
+  const shadowView = frame.camRight.w > 0.;
+  const eyeL = select(quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w, centre + quatRotate(inv, frame.sun.xyz) * (half * 10000.), shadowView);
+  const toE = normalize(eyeL - centre);
+  const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
+  const up = cross(toE, right);
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const R = half * 1.75;
+  const rel = select(vec3(0.), (right * su + up * sv) * R + toE * half, on);
+  const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+  const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+  const cov = f32(vw >> 28) / 15.;
+  let o = place(it, centre + rel, n, vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick * 64 + bit)));
+  if (frame.opts.y > 6.5) {
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// B3b: a brick of a voxel cluster as one splat (the cut sends a voxel cluster here when its brick projects to two pixels
+// or less): the brick's cube, the colour of its first voxel, the coverage of its occupied share. Six vertices; reads: the
+// record, the brick, one voxel.
+@vertex
+export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = clist[cstart[part.info.y] + ii];
+  const it = insts[e.x & 0xFFFFFF];
+  const brick = e.x >> 24;
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  const sh = (pages[r + 13] >> 8) & 255;
+  const bw = base + pages[r + 11] / 4 + brick * 4;
+  const b0 = pages[bw];
+  const b1 = pages[bw + 1];
+  const occ = f32(countOneBits(pages[bw + 2]) + countOneBits(pages[bw + 3])) / 64.;
+  const vw = pages[base + pages[r + 12] / 4 + (b1 >> 16)];
+  const edge = f32(u32(4) << sh);
+  const centre = part.qmin.xyz + (vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge) * part.qstep.xyz;
+  const half = 0.5 * edge * part.qstep.x;
+  const inv = vec4(-it.q.xyz, it.q.w);
+  const eyeL = select(quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w, centre + quatRotate(inv, frame.sun.xyz) * (half * 10000.), frame.camRight.w > 0.);
+  const toE = normalize(eyeL - centre);
+  const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
+  const up = cross(toE, right);
+  const k6 = vi % 6;
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const rel = (right * su + up * sv) * (half * 1.75) + toE * half;
+  const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+  const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+  const cov = min(f32(vw >> 28) / 15. * occ ** 0.6667 * 1.5, 1.);
+  let o = place(it, centre + rel, n, vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick)));
+  if (frame.opts.y > 6.5) {
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// whether the ray from the eye (card.xyz, from the cube's centre) through the fragment (rect.xyz) meets the cube of half
+// edge rect.w
+function voxelHit(f: VOut): bool {
+  const o = f.card.xyz;
+  let d = f.rect.xyz - o;
+  d = select(d, vec3(0.0000001), abs(d) < vec3(0.0000001));
+  const h = vec3(f.rect.w);
+  const t1 = (-h - o) / d;
+  const t2 = (h - o) / d;
+  const tn = min(t1, t2);
+  const tf = max(t1, t2);
+  const a = max(max(tn.x, tn.y), tn.z);
+  const b = min(min(tf.x, tf.y), tf.z);
+  return b >= max(a, 0.);
+}
+
+@fragment
+export function fsVoxel(f: VOut): vec4 {
+  if (!voxelHit(f)) {
+    discard;
+  }
+  const cov = f.tile.w;
+  // one sample: the voxel is there or not, by its own random number against its coverage (no alpha to coverage there)
+  if (frame.ground.z > 0.5 && cov < f.card.w) {
+    discard;
+  }
+  let n = normalize(f.nrm);
+  // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
+  if (dot(n, frame.eye.xyz - f.world) < 0.) {
+    n = -n;
+  }
+  const albedo = f.tile.rgb ** vec3(2.2) * mix(0.82, 1.12, f.misc.z);
+  const l = lightOf(albedo, n, n, f.world, 1., 0.7, part.mat.y, f.misc.w, 1., 1., 0.3, 0.5 * min(part.shape.z, 1.), f.misc.x);
+  let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
+  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
+  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
+  // 7, 8, 9: the voxel draws in magenta tones (the cluster draws in their hues)
+  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) { outc = vec3(0.75 + 0.25 * f.misc.y, 0.1, 0.75); }
+  return vec4(outc, cov);
+}
+
+@fragment
+export function fsVoxelShadow(f: VOut): vec4 {
+  if (!voxelHit(f) || f.tile.w < f.card.w) {
+    discard;
+  }
+  return vec4(0.);
+}
+
+// A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
+function hashU(x: u32): f32 {
+  let h: u32 = x * 747796405 + 2891336453;
+  h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737;
+  h = (h >> 22) ^ h;
+  return f32(h >> 8) / 16777216.;
+}
+
+function quatUnpack(w: u32): vec4 {
+  const v = (vec3(f32(w & 1023), f32((w >> 10) & 1023), f32((w >> 20) & 1023)) / 1023. - 0.5) * 1.41421356;
+  const big = sqrt(max(1. - dot(v, v), 0.));
+  const i = (w >> 30) & 3;
+  let q = vec4(v.x, v.y, v.z, big);
+  if (i == 0) {
+    q = vec4(big, v.x, v.y, v.z);
+  } else if (i == 1) {
+    q = vec4(v.x, big, v.y, v.z);
+  } else if (i == 2) {
+    q = vec4(v.x, v.y, big, v.z);
+  }
+  return q;
+}
+
+// A leaf card: four vertices from one record. The draw has no vertex buffer; the index buffer is 0 1 2, 0 2 3 for each card.
+// An LOD draws the first cards of the list. Through the range of an LOD the cards that the next LOD drops shrink to nothing
+// and the others grow, so that the area of the crown stays and the step to the next LOD shows nothing.
+@vertex
+export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const it = insts[visible[part.info.x + ii]];
+  const ci = vi >> 2;
+  const rec = cards[part.info.y + ci];
+  const k = vi & 3;
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  // the distance the culling kernel chose the LOD with
+  const d0 = plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w;
+  const d = max(d0, frame.camFwd.w);
+  const t = clamp((d - part.lod.x) * part.lod.y, 0., 1.);
+  const area = select(part.csz.w * (1. - t), mix(part.csz.w, part.lod.w, t), f32(ci) < part.lod.z);
+  const c = part.clo.xyz + vec3(f32(rec.x & 0xFFFF), f32((rec.x >> 16) & 0xFFFF), f32(rec.y & 0xFFFF)) * part.csz.xyz;
+  const hq: vec2 = vec2(f32((rec.y >> 16) & 255), f32((rec.y >> 24) & 255)) / 255.;
+  const half0: vec2 = hq * hq * part.clo.w;   // the type is written out: without it TypeShade 4746202 refuses max() of the components (TS8003)
+  // A card that stands for many (area > 1) grows toward a square of that area and repeats its rectangle of the texture, so
+  // that a leaf keeps a size near its own. A source that models every needle has cards of 1 cm by 7 cm: one of them scaled
+  // thirty times would be a board in the crown.
+  const own = 1. / (1. + 0.5 * max(area - 1., 0.));           // how much of its own shape the card keeps
+  const side = sqrt(half0.x * half0.y * area);
+  const asp = (half0.x / half0.y) ** (0.5 * own);
+  let half = vec2(side * asp, side / asp);
+  half = half * min(1., max(part.shape.w, max(half0.x, half0.y)) / max(max(half.x, half.y), 0.000001));   // a card the next LOD drops ends at no size
+  // the last part of the way to the far picture: the picture is there (vsImp), and the cards go. Not in a shadow map: it
+  // has the tree whole up to that distance, and the picture after it (cull.shade.ts).
+  half = half * sqrt(1. - select(0., smoothstep(0.91, 1., d0 / part.cyl.w), part.cyl.w > 0. && frame.camRight.w <= 0.));
+  // Every card goes from one copy of its rectangle to two, and on, at a size of its own: all the cards of a tree at one
+  // distance would be a change of the whole crown in one step.
+  const rnd = hashU(ci + u32(it.m.y * 4095.) * 80021);
+  const reps: vec2 = max(round(half / (half0 * 1.6) + vec2(rnd - 0.5)), vec2(1.));
+  const r = cards[part.info.z + ((rec.w >> 16) & 0x7FFF)];
+  const mean = (f32(r.x & 15) + 0.5) / 16.;
+  // A shadow map where a texel holds many copies of the rectangle: the card is there as a whole or not at all (fsShadow).
+  // A card that is not there ends here, at no size, and costs no fragments. `per`: rectangles per metre along the two sides;
+  // seen at a slant a texel holds more of them, never fewer.
+  const per = reps / (half * 2.);
+  if (frame.camUp.w * sqrt(0.5 * dot(per, per)) > 0.7 && rnd >= mean) {
+    half = vec2(0.);
+  }
+  const local = c + quatRotate(quatUnpack(rec.z), vec3(su * half.x, sv * half.y, 0.));
+  const tv = select(sv, -sv, ((rec.w >> 31) & 1) == 1);
+  const r0 = vec2(f32(r.x & 0xFFF0), f32(r.y)) * part.uvo.zw;
+  const r1 = vec2(r.zw) * part.uvo.zw;
+  const n = octDecode((vec2(f32(rec.w & 255), f32((rec.w >> 8) & 255)) - 128.) / 127.);
+  const wide = (1. - own) * select(-1., 1., reps.x * reps.y > 1.5);
+  return place(it, local, n, vec4((vec2(su, tv) * 0.5 + 0.5) * reps, mean, rnd), vec4(part.uvo.xy + r0, r1 - r0), vec4(su, sv, wide, 1.));
+}
+
+// Share of the sun that reaches the point: two cascades, four comparison taps each.
+function sunShadow(world: vec3, n: vec3): f32 {
+  const far = distance(world, frame.eye.xyz) > frame.shadowInfo.x;
+  const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
+  const wp = vec4(world + n * (texel * 1.8), 1.);
+  const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
+  const uv = c.xy * vec2(0.5, -0.5) + 0.5;
+  const layer: i32 = select(0, 1, far);
+  const o = 0.6 / frame.shadowInfo.w;
+  const ref = c.z - frame.fog.w;
+  let s = textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(-o, -o), layer, ref);
+  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(o, -o), layer, ref);
+  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(-o, o), layer, ref);
+  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(o, o), layer, ref);
+  const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
+  return mix(1., select(1., s * 0.25, inside), frame.sun.w);
+}
+
+// Where a fragment is among the rectangles of its card. A card that stands for many repeats its rectangle, and rows and
+// columns that are straight and all alike show as a pattern. The lattice of such a card bends: the rows wave and the cells
+// differ in size, with a phase of the card's own. It is one smooth map of the whole card, so no cell has a break in it.
+function latticeOf(f: VOut): vec2 {
+  const a = 0.28 * max(f.card.z, 0.);
+  const ph = f.tile.w * 6.2831853;
+  const t = f.tile.xy;
+  return t + a * vec2(sin(t.y * 2.4 + ph) + 0.6 * sin(t.x * 2.9 + ph * 3.), sin(t.x * 2.1 + ph * 5.) + 0.6 * sin(t.y * 3.3 + ph * 7.));
+}
+
+// The same place with every row after the first moved along by its own amount, so the copies do not line up. The whole
+// part of the result is the cell, the fraction is the place in the rectangle.
+function cellOf(f: VOut, tl: vec2): vec2 {
+  const row = floor(tl.y);
+  const shift = select(0., hash21(vec2(row, f.misc.y * 91.)), row >= 1. && part.shape.w > 0.);
+  return vec2(tl.x + shift, tl.y);
+}
+
+// Where a fragment reads the texture.
+function cardUV(f: VOut, tl: vec2): vec2 {
+  return f.rect.xy + fract(cellOf(f, tl)) * f.rect.zw;
+}
+
+// A random number that is fixed on the surface of a leaf card and changes about once a pixel: `foot` is how many rectangles
+// a pixel spans, and the cells of the card double in size with it (two sizes blended, so nothing jumps). Every card of every
+// plant has its own. It does not move with the camera, so the far crowns do not sparkle.
+function cardRnd(f: VOut, tl: vec2, foot: f32): f32 {
+  const lvl = log2(max(foot * 2., 1.));
+  const l0 = floor(lvl);
+  const s0 = 2. ** l0;
+  const seed = vec2(f.misc.y * 57. + f.tile.w * 31., f.misc.z * 113. + f.tile.w * 71.);
+  const cells = tl * 2.;
+  const h0 = hash21(floor(cells / s0) + seed + l0 * 17.);
+  const h1 = hash21(floor(cells / (s0 * 2.)) + seed + (l0 + 1.) * 17.);
+  return mix(h0, h1, lvl - l0);
+}
+
+// The opacity of a fragment of a cut-out part, for alpha to coverage. a: the opacity the texture gives, aw: how much it
+// changes over a pixel, tl: the fragment's place among the rectangles (latticeOf), foot: rectangles of the texture per pixel.
+function cutout(a: f32, aw: f32, f: VOut, tl: vec2, foot: f32): f32 {
+  // the edge of the cut-out one pixel wide whatever the distance
+  const alpha = clamp((a - part.mat.x) / max(aw, 0.0001) + 0.5, 0., 1.);
+  // far away a pixel holds many copies of the rectangle: the card shows the rectangle's mean opacity. One value for every
+  // pixel would give every card the same coverage mask, and cards behind each other would never close the crown: the
+  // value moves around the mean with cardRnd. The range stays inside 0..1, so the mean stays.
+  let far = f.tile.z + (cardRnd(f, tl, foot) - 0.5) * 2. * min(f.tile.z, 1. - f.tile.z);
+  // A card that stands for many is a square many pixels wide, and the squares show at the rim of the crown. Such a card
+  // is cut to a shape with three lobes, turned its own way; what is left is that much denser (the shape is 0.66 of the square).
+  const e = max(length(f.card.xy), 0.0001);
+  const s = f.card.y / e;
+  const c = f.card.x / e;
+  const ph = f.tile.w * 6.2831853;
+  const rim = 0.92 + 0.22 * ((3. * s - 4. * s * s * s) * cos(ph) + (4. * c * c * c - 3. * c) * sin(ph));
+  far = far * mix(1., (1. - smoothstep(rim - 0.12, rim + 0.12, e)) / 0.66, min(abs(f.card.z) * 2., 1.));
+  return mix(alpha, min(far, 1.), smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
+}
+
+// The one-sample path (frame.ground.z > 0.5: the tier draws with one sample, and WebGPU refuses alpha to coverage there).
+// A fragment is there or it is not, so the opacity becomes a test: true when a fragment of opacity a is dropped. Where a
+// is the sharp edge of the cut-out (sharp 1) the test is at 0.5: the edge falls where the texture crosses the cut-off,
+// with no fringe (alpha to coverage would draw that pixel half covered). Where a is a share (sharp 0: the far card's mean
+// opacity, the fade of a card) the threshold is the card's own random number r (0..1), as in the shadow pass (fsShadow):
+// a card is there as a whole or not, and the share of the cards that are there is a. A threshold per pixel (an ordered
+// noise) gives the same share, but with one sample and no blend over frames it shows as speckle (B2.1 item 8).
+function dropOneSample(a: f32, sharp: f32, r: f32): bool {
+  return a < mix(r, 0.5, sharp);
+}
+
+// The normal of the surface with the normal map on it, in the frame the screen derivatives of the place and of the uv give
+// (GL convention: +y is up in the image, v grows downward).
+function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2): vec3 {
+  const p2 = cross(dp2, ng);
+  const p1 = cross(ng, dp1);
+  const sg = select(-1., 1., dot(dp1, p2) >= 0.);
+  const tT = (p2 * du1.x + p1 * du2.x) * sg;
+  const tB = (p2 * du1.y + p1 * du2.y) * sg;
+  const inv = inverseSqrt(max(max(dot(tT, tT), dot(tB, tB)), 1e-30));
+  const nz = sqrt(max(1. - dot(nxy, nxy), 0.05));
+  return normalize((tT * nxy.x - tB * nxy.y) * inv + ng * nz);
+}
+
+// Sun, sky and fog on a surface. rgb: the light toward the eye, before the tone curve; a: the share of the light that
+// reaches the surface. ng: the normal the shadow test moves the point along; thr: light that passes through (leaves);
+// under: how far under the crowns the point is (1 at the ground, 0 above them); geo: 1 where the shadow maps hold the
+// shadow on the point, 0 where the crowns above stand in for it at any distance (a far tree is a flat picture, and flat
+// pictures shade each other along straight lines); own: the share of the sun the object lets through to the point itself,
+// where the shadow maps do not say (1 for a mesh); wrap: how far round the surface the sun reaches (0: a plain surface;
+// more for a point that stands for many leaves, which do not all face one way); many: 0 for one surface, toward 1 for a
+// leaf card that stands for many leaves: they face every way, so the sun on them is the mean over every way, whatever
+// way the card faces. occ: how open the surface's small shapes leave it (the texture's occlusion); open: how open the
+// plant's own shape leaves the point to the light around (the occlusion of the vertex; shadeLight).
+function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: f32, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32): vec4 {
+  const L = frame.sun.xyz;
+  const toEye = frame.eye.xyz - world;
+  const V = normalize(toEye);
+  const ndl = dot(n, L);
+  // the crowns above hide the sky, and beyond the shadow maps they stand in for the shadow
+  const cover = textureSampleLevel(coverTex, smpTile, world.xz / frame.ground.x + 0.5, 0.).r * under;
+  const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
+  const lit = mix(1., sunShadow(world, ng), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
+  const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
+  // light through thin leaves: the far side glows when the sun is behind it
+  const through = thr * max(-ndl, 0.) * (0.55 + 0.9 * max(dot(V, -L), 0.) ** 3.);
+  const h = normalize(L + V);
+  const a2 = rough * rough * rough * rough;
+  const ndh = max(dot(n, h), 0.);
+  const dd = ndh * ndh * (a2 - 1.) + 1.;
+  const spec = 0.04 * a2 / (3.14159 * dd * dd) * max(ndl, 0.) * min(occ * open * 2., 1.);
+  const amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ;
+  const rgb = albedo * (frame.sunCol.rgb * ((dif + through * vec3(0.9, 1., 0.5)) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
+  // the air on the way: under the crowns as far as the eye is, less where the point is in the open
+  return vec4(applyFog(rgb, world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)), lit * occ * open);
+}
+
+@fragment
+export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
+  // every screen derivative first
+  const dp1 = dpdx(f.world);
+  const dp2 = dpdy(f.world);
+  const size = part.mat.w;
+  const tl = latticeOf(f);
+  const uvu = f.rect.xy + tl * f.rect.zw;              // not wrapped: the detail tiles differ from one repeat of the texture to the next
+  const uv = cardUV(f, tl);
+  const uvt = uvu * size;
+  const du1 = dpdx(uvt);
+  const du2 = dpdy(uvt);
+  // a rectangle of a few texels (one needle) must keep its shape: no level of the texture coarser than a third of it. Past
+  // that the samples are too few, and the card shows the mean opacity of its rectangle (below).
+  const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001)));
+  const foot = max(length(dpdx(tl)), length(dpdy(tl)));   // rectangles per pixel
+  const c0 = textureSampleGrad(colorTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
+  const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
+  const aw = fwidth(c0.a);
+
+  let alpha = 1.;
+  if (part.mat.x > 0.) {
+    alpha = cutout(c0.a, aw, f, tl, foot) * f.card.w;
+    // how much of alpha is the sharp edge of the cut-out (cutout's near part, one pixel wide); the rest is a share (the
+    // far card's mean opacity, the fade of a card)
+    const sharp = select(0., 1., f.card.w > 0.999) * (1. - smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
+    if (alpha < 0.004 || (frame.ground.z > 0.5 && dropOneSample(alpha, sharp, f.tile.w))) {
+      discard;
+    }
+  } else if (f.card.w <= hash21(floor(f.clip.xy))) {
+    discard;   // a surface with no cut-out goes pixel by pixel
+  }
+
+  let col = c0.rgb;                       // gamma-encoded, as stored
+  let nxy = (n0.xy * 255. - 128.) / 127.5;
+  const rho = log2(max(max(length(du1), length(du2)), 0.00000001));   // stored texels per pixel as a power of two
+  const wgt = clamp(-rho, 0., 1.);        // how much of the source's own level a mip chain would show here
+  let shown = vec3(0.);
+  if (part.det.z >= 0. && frame.opts.x > 0.5 && wgt > 0.) {
+    // magnified: sharpen the stored level (two times the tap minus the mean of four taps a quarter texel out) and add the
+    // missing octave from the gain map and the tile
+    const q = 0.25 / size;
+    const ca = (textureSampleLevel(colorTex, smp, uv + vec2(-q, -q), 0.).rgb + textureSampleLevel(colorTex, smp, uv + vec2(q, -q), 0.).rgb
+              + textureSampleLevel(colorTex, smp, uv + vec2(-q, q), 0.).rgb + textureSampleLevel(colorTex, smp, uv + vec2(q, q), 0.).rgb) * 0.25;
+    const na = (textureSampleLevel(nraTex, smp, uv + vec2(-q, -q), 0.).xy + textureSampleLevel(nraTex, smp, uv + vec2(q, -q), 0.).xy
+              + textureSampleLevel(nraTex, smp, uv + vec2(-q, q), 0.).xy + textureSampleLevel(nraTex, smp, uv + vec2(q, q), 0.).xy) * 0.25;
+    const layer = i32(part.det.z);
+    const seed = u32(part.det.w);
+    const pc = uvt * 2.;                  // source texel coordinates
+    const g = triGrid(pc, part.dt.y);
+    const lv = clamp(rho + 1., 0., 1.);
+    const span = u32(part.dt.z);
+    const t = g.w.x * textureSampleLevel(tileTex, smpTile, tileUV(pc, g.v0, seed, part.dt.y, part.dt.x, span), layer, lv)
+            + g.w.y * textureSampleLevel(tileTex, smpTile, tileUV(pc, g.v1, seed, part.dt.y, part.dt.x, span), layer, lv)
+            + g.w.z * textureSampleLevel(tileTex, smpTile, tileUV(pc, g.v2, seed, part.dt.y, part.dt.x, span), layer, lv);
+    const nf = (t * 255. - 128. * (g.w.x + g.w.y + g.w.z)) * ((8. / 255.) / sqrt(dot(g.w, g.w)));
+    const gain = textureSampleLevel(gainTex, smp, uv, layer, 0.).rg * part.det.xy;
+    const dc = vec3(dot(part.mix0, nf), dot(part.mix1, nf), dot(part.mix2, nf)) * gain.x;
+    const dn = vec2(dot(part.mix3, nf), dot(part.mix4, nf)) * gain.y;
+    shown = dc;
+    col = clamp(col + wgt * (col - ca + dc), vec3(0.), vec3(1.));
+    nxy = nxy + wgt * ((n0.xy - na) * 2. + dn);
+  }
+  let albedo = col ** vec3(2.2);
+  albedo = albedo * mix(0.82, 1.12, f.misc.z);
+
+  let ng = normalize(f.nrm);
+  if (!front) {
+    ng = -ng;
+  }
+  // A card that stands for many leaves is not one flat board in the sun (lightOf, many), and every copy of the rectangle
+  // on it is turned its own way while a pixel still tells the copies apart.
+  const wide = abs(f.card.z);
+  const cell = floor(cellOf(f, tl)) + vec2(f.tile.w * 131., f.misc.y * 57.);
+  nxy = nxy + (vec2(hash21(cell), hash21(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
+  const n = bumped(ng, dp1, dp2, du1, du2, nxy);
+  const l = lightOf(albedo, n, ng, f.world, n0.w, max(n0.z, 0.08), part.mat.y, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x);
+  let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
+  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
+  if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
+  if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(l.a); }
+  // 5: the albedo; 6: the occlusion (red: as used, green: the texture's, blue: the vertex's). Of the meshes and the leaf
+  // cards only: the ground and the far pictures show their lit picture there.
+  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = albedo ** vec3(1. / 2.2); }
+  if (frame.opts.y > 5.5 && frame.opts.y < 6.5) { outc = vec3(n0.w * f.misc.x, n0.w, f.misc.x); }
+  // 7, 8, 9: the cluster draws by cluster, page slot or level (vsCluster); every other mesh grey
+  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
+    const lit = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 0.8, 0.3))), 0.);
+    const hue = select(f.misc.y, f.misc.z, frame.opts.y > 8.5);
+    const c = clamp(abs(fract(vec3(hue) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
+    outc = select(vec3(0.3), mix(vec3(0.2), c, 0.9), f.misc.x < -0.5) * lit;
+  }
+  return vec4(outc, alpha);
+}
+
+// Shadow pass of the cut-out parts: only the opacity matters. Opaque parts draw with no fragment stage at all.
+@fragment
+export function fsShadow(f: VOut): vec4 {
+  const tl = latticeOf(f);
+  const tx = dpdx(tl);
+  const ty = dpdy(tl);
+  const gx = tx * f.rect.zw;
+  const gy = ty * f.rect.zw;
+  const gs = min(1., min(f.rect.z, f.rect.w) / (3. * max(max(length(gx), length(gy)), 0.00000001)));
+  const foot = max(length(tx), length(ty));
+  const a = textureSampleGrad(colorTex, smp, cardUV(f, tl), gx * gs, gy * gs).a;
+  // The opacity of the main pass before its cut of large cards and its fade to the far picture, for a pass with no coverage. Near: the cut-out of the texture. Far, where a texel of
+  // the shadow map holds many copies of the rectangle: the card as a whole is there or not, and the share of the cards that
+  // are there is the rectangle's mean opacity. (A random value for every texel gives the same share at the same cost, and a
+  // depth map that is noise from texel to texel.)
+  const far = smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z) > 0.5;
+  if (part.mat.x > 0. && select(a < part.mat.x, f.tile.w >= f.tile.z, far)) {
+    discard;
+  }
+  return vec4(0.);
+}
+
+// ---- the far trees
+// A far tree is one picture on a quad that faces the viewer. The page draws every tree model from a ring of directions at
+// two heights (fsCapture), when it loads and again when finer meshes or images of the model have come, so the pictures
+// cost no bytes of the store; the quad shows the picture that was
+// drawn from nearest the direction the tree is seen from. Between the two heights it shows both pictures, one over the
+// other, more of the one and less of the other as the viewer goes up: the side of a tree and its top are not alike, and a
+// change from one to the other in one step would show. For a shadow map the viewer is the sun.
+// The Part of such a draw: clo.xyz the middle of the pictures in the model, clo.w their half width (m); cyl as every draw
+// has it; csz.x, csz.y the half height of the low and of the high ring, csz.z the pictures in a ring, csz.w the sine of the
+// height that divides the rings; lod: sine and cosine of the low ring's height, then of the high ring's; uvo.xy the size of
+// a picture in the texture.
+@vertex
+export function vsImp(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const it = insts[visible[part.info.x + ii]];
+  const k = vi & 3;
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const centre = it.p.xyz + quatRotate(it.q, part.clo.xyz * it.p.w);
+  const toW = select(normalize(frame.eye.xyz - centre), frame.sun.xyz, frame.camRight.w > 0.);
+  const to = quatRotate(vec4(-it.q.xyz, it.q.w), toW);   // toward the viewer, in the model's frame
+  const na = part.csz.z;
+  let ai = floor(fract(atan2(to.x, to.z) / 6.2831853 + 1.) * na + 0.5);
+  ai = select(ai, 0., ai >= na);
+  const phi = ai * 6.2831853 / na;
+  // how much of the high ring's picture: all of the low one below 0.72 of the dividing height, all of the high one above 1.28 of it
+  const high = smoothstep(0.72 * part.csz.w, 1.28 * part.csz.w, to.y);
+  // the quad faces the viewer, and is as high as the higher of the two pictures
+  const right = normalize(vec3(to.z + 0.0001, 0., -to.x));
+  const up = cross(to, right);
+  const hy = max(part.csz.x, part.csz.y);
+  const local = part.clo.xyz + right * (su * part.clo.w) + up * (sv * hy);
+  // the picture comes in over the first part of the way on which the tree is drawn both ways (cull.shade.ts)
+  const come = smoothstep(0.85, 0.94, plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w);
+  // nrm: the tree's up, as long as the quad's half height (m); tile: the right of the pictures in the world (the same for
+  // both rings), and the quad's half width (m); rect: which picture of a ring, how much of the high ring, and where on the
+  // quad (-1..1); card.w: how much of the picture is there
+  return place(it, local, vec3(0., hy * it.p.w, 0.), vec4(quatRotate(it.q, vec3(cos(phi), 0., -sin(phi))), part.clo.w * it.p.w), vec4(ai, high, su, sv), vec4(0., 0., 0., come));
+}
+
+// Where the fragment of a far tree is in the picture of a ring (ring: 0 low, 1 high). xy: the place in the texture;
+// z: 1 inside the picture, 0 above or below it (the quad is as high as the higher picture).
+function impUV(f: VOut, ring: f32): vec3 {
+  const v = f.rect.w * max(part.csz.x, part.csz.y) / select(part.csz.x, part.csz.y, ring > 0.5);
+  return vec3((vec2(f.rect.x, ring) + vec2(f.rect.z, -v) * 0.5 + 0.5) * part.uvo.xy, step(abs(v), 1.));
+}
+
+// The normal a picture holds, in the world. cdir: the direction the picture was drawn from, cright: its right.
+function impNormal(b: vec4, inv: f32, cdir: vec3, cright: vec3): vec3 {
+  const nv = b.xy * inv * 2. - 1.;
+  return cright * nv.x + cross(cdir, cright) * nv.y + cdir * sqrt(max(1. - dot(nv, nv), 0.05));
+}
+
+@fragment
+export function fsImp(f: VOut): vec4 {
+  const u0 = impUV(f, 0.);
+  const u1 = impUV(f, 1.);
+  const k0 = (1. - f.rect.y) * u0.z;
+  const k1 = f.rect.y * u1.z;
+  // colour in linear light and coverage; normal x, y in the picture's frame, occlusion, light that passes through. Every
+  // channel is times the coverage, so the two pictures add.
+  const al = textureSample(colorTex, smp, u0.xy) * k0;
+  const ah = textureSample(colorTex, smp, u1.xy) * k1;
+  const bl = textureSample(nraTex, smp, u0.xy) * k0;
+  const bh = textureSample(nraTex, smp, u1.xy) * k1;
+  const a0 = al + ah;
+  const b0 = bl + bh;
+  if (a0.a < 0.02) {
+    discard;
+  }
+  const inv = 1. / a0.a;
+  const upW = normalize(f.nrm);
+  const cright = normalize(f.tile.xyz);
+  const fw = cross(cright, upW);
+  const n = normalize(impNormal(bl, 1. / max(al.a, 0.0001), fw * part.lod.y + upW * part.lod.x, cright) * al.a
+                    + impNormal(bh, 1. / max(ah.a, 0.0001), fw * part.lod.w + upW * part.lod.z, cright) * ah.a);
+  // The crown is round, the quad is flat. The light is worked out for the near half of an ellipsoid that fills the quad:
+  // its side toward the sun is lit and its other side is in its own shade (`own`). The shade of the other trees comes
+  // from the crowns above the place, not from the shadow maps (lightOf, geo).
+  const L = frame.sun.xyz;
+  const toEye = normalize(frame.eye.xyz - f.world);
+  const rb = normalize(cross(vec3(0., 1., 0.), toEye) + vec3(0.0001, 0., 0.));
+  const ub = cross(toEye, rb);
+  const hx = f.tile.w;
+  const bulge = sqrt(max(1. - dot(f.rect.zw, f.rect.zw), 0.));
+  const ne = normalize(rb * f.rect.z + ub * (f.rect.w * hx / length(f.nrm)) + toEye * max(bulge, 0.2));
+  const own = smoothstep(-0.45, 0.35, dot(ne, L));
+  const world = f.world + toEye * (bulge * 0.7 * hx);
+  const leaf = clamp(b0.w * inv * 2., 0., 1.);
+  // The picture holds one occlusion: the texture's times the shape's (fsCapture). The light through the crowns is cut by
+  // the two in different measure (shadeLight), so they are taken apart again the way the meshes have them: the textures'
+  // is near 0.85, and what is under that is the shape's. The product stays what the picture holds.
+  const both = b0.z * inv;
+  const fine = max(both, 0.85);
+  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, b0.w * inv, f.misc.w, 0., own, 0.6 * leaf, 0., both / fine);
+  let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
+  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
+  if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(l.a); }
+  if (frame.opts.y > 3.5) { outc = mix(outc, vec3(1., 0., 1.), 0.5); }
+  return vec4(outc, a0.a * f.card.w);
+}
+
+interface Depth {
+  depth: builtin<"frag_depth">;
+}
+
+// The far tree in a shadow map: its picture from the sun's side. The crown is round, so the depth stands out of the flat
+// picture toward the sun like half an ellipsoid; a flat one would cut the trees beside it along a straight line.
+@fragment
+export function fsImpShadow(f: VOut): Depth {
+  const u0 = impUV(f, 0.);
+  const u1 = impUV(f, 1.);
+  if (textureSample(colorTex, smp, u0.xy).a * (1. - f.rect.y) * u0.z + textureSample(colorTex, smp, u1.xy).a * f.rect.y * u1.z < 0.35) {
+    discard;
+  }
+  const bulge = sqrt(max(1. - dot(f.rect.zw, f.rect.zw), 0.));
+  return { depth: max(f.clip.z - bulge * 0.7 * f.tile.w * frame.camRight.w, 0.) };
+}
+
+interface Capture {
+  a: vec4;   // colour in linear light, 1
+  b: vec4;   // normal x, y in the frame of the picture, occlusion, light that passes through
+}
+
+// The picture of a tree for its far stand-in: what the surface is, not how it is lit. A sample is there or it is not; the
+// page draws the picture larger than it keeps it and takes the mean (texprep.shade.ts, box), so every channel ends
+// multiplied by the coverage. The frame of the pass has the picture's right and up as unit vectors.
+@fragment
+export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
+  const dp1 = dpdx(f.world);
+  const dp2 = dpdy(f.world);
+  const size = part.mat.w;
+  const tl = latticeOf(f);
+  const uv = cardUV(f, tl);
+  const uvt = (f.rect.xy + tl * f.rect.zw) * size;
+  const du1 = dpdx(uvt);
+  const du2 = dpdy(uvt);
+  const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001)));
+  const foot = max(length(dpdx(tl)), length(dpdy(tl)));
+  const c0 = textureSampleGrad(colorTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
+  const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
+  const aw = fwidth(c0.a);
+  // the foot of the trunk is under the ground (frame.ground.w: how deep the model stands in it); the quad is not
+  if (f.world.y < frame.ground.w || (part.mat.x > 0. && cutout(c0.a, aw, f, tl, foot) <= hash21(floor(f.clip.xy) + vec2(f.tile.w * 91., 7.)))) {
+    discard;
+  }
+  let ng = normalize(f.nrm);
+  if (!front) {
+    ng = -ng;
+  }
+  // A card that stands for many leaves is not one flat board in the sun (fs: lightOf, many): its leaves face their own ways.
+  // The picture keeps one normal a texel and is lit as one surface (fsImp), so such a card would be a patch of one light.
+  // Here each sample of the pass turns the normal its own way, as much as the card stands for many (frame.opts.y: how
+  // much, 0 none), by an amount whose mean is nothing: the mean of the samples in a texel of the picture keeps its way.
+  const wide = abs(f.card.z) * frame.opts.y;
+  const hc = floor(f.clip.xy) + vec2(f.tile.w * 131., f.misc.y * 57.);
+  let n = bumped(ng, dp1, dp2, du1, du2, (n0.xy * 255. - 128.) / 127.5);
+  if (wide > 0.) {
+    n = bumped(ng, dp1, dp2, du1, du2, (n0.xy * 255. - 128.) / 127.5 + (vec2(hash21(hc), hash21(hc + 19.)) - 0.5) * (2. * wide));
+  }
+  return { a: vec4(c0.rgb ** vec3(2.2), 1.), b: vec4(dot(n, frame.camRight.xyz) * 0.5 + 0.5, dot(n, frame.camUp.xyz) * 0.5 + 0.5, n0.w * f.misc.x, part.mat.y) };
+}
