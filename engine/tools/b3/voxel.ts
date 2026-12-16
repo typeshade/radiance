@@ -19,6 +19,11 @@ import { MeshoptDecoder } from '../../lib/meshopt_decoder.mjs';
 import type { Mesh, Cluster } from './build.ts';
 
 export interface VoxCluster { bytes: Uint8Array; nBricks: number; s: number; brickBytes: number }
+/** B3b: a card cluster's records, 24 B a card: qx | qy << 16; qz | hx << 16 | hy << 24 (half sizes as sqrt(h / maxhalf) x 255);
+ *  quaternion (as the store's card record); octahedral normal (2 bytes) | flip << 31; u0 | v0 << 16; u1 | v1 << 16 (the texture
+ *  rectangle in the part's stored uv units, as a vertex's) */
+export interface CardCluster { bytes: Uint8Array; n: number; maxhalf: number }
+export const CARDS_PER_CLUSTER = 64;
 export const ERR_PER_VOXEL = 4;
 const MAX_BRICKS = 32;
 const PY = 'D:/poc/vtex/.venv/Scripts/python.exe';
@@ -67,8 +72,8 @@ export interface VoxCtx {
   S: Samples;
   /** samples of each source triangle (key: the three vertex ids) */
   triSamples: Map<string, number[]>;
-  /** voxel clusters of the leaf cards (level 0 of the cards; error 4 x v0) */
-  cardLevel0: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[];
+  /** B3b: the leaf cards as card clusters (level 0, error 0): at most CARDS_PER_CLUSTER card records of 24 B each */
+  cardClusters: { cards: CardCluster; smp: Int32Array; sphere: Sphere }[];
   cardV0: number;
 }
 
@@ -96,8 +101,9 @@ export async function voxelContext(cat: Catalog, id: string, _m: ModelRec, p: Pa
     }
     triSamples.set(vs.join(','), list);
   }
-  // leaf cards: the records of LOD 0 (every card), each sampled about 4 times per v0^2 of its area
-  const cardLevel0: VoxCtx['cardLevel0'] = []; let cardV0 = 0;
+  // leaf cards: the records of LOD 0 (every card), each sampled about 4 times per v0^2 of its area; the cards themselves
+  // become card clusters of at most CARDS_PER_CLUSTER cards in Morton order (B3b: cards near, voxels far)
+  const cardClusters: VoxCtx['cardClusters'] = []; let cardV0 = 0;
   if (p.cards) {
     await MeshoptDecoder.ready;
     const cd = p.cards, pal = new Uint16Array(cd.npal * 4), palFile = storeFile(A.files[cd.pal.f]!);
@@ -107,7 +113,8 @@ export async function voxelContext(cat: Catalog, id: string, _m: ModelRec, p: Pa
     const zw = [uvo[2]! / 65520, uvo[3]! / 65520];
     cardV0 = cardVoxel(cd.maxhalf, M.step);
     const v0 = M.step * 2 ** cardV0;
-    const first = S.n;
+    const q16 = (x: number) => Math.min(65535, Math.max(0, Math.round(x)));
+    const recs: { key: number; w: number[]; s0: number; s1: number; c: number[]; r: number }[] = [];
     for (let ci = 0; ci < cd.n; ci++) {
       const x = rows[ci * 4]!, y = rows[ci * 4 + 1]!, zq = rows[ci * 4 + 2]!, wq = rows[ci * 4 + 3]!;
       const c = [cd.lo[0]! + (x & 0xffff) * cd.size[0]! / 65535, cd.lo[1]! + (x >>> 16) * cd.size[1]! / 65535, cd.lo[2]! + (y & 0xffff) * cd.size[2]! / 65535];
@@ -115,17 +122,25 @@ export async function voxelContext(cat: Catalog, id: string, _m: ModelRec, p: Pa
       const ri = (wq >>> 16) & 0x7fff, flip = (wq >>> 31) & 1, rr = [pal[ri * 4]!, pal[ri * 4 + 1]!, pal[ri * 4 + 2]!, pal[ri * 4 + 3]!];
       const r0 = [(rr[0]! & 0xfff0) * zw[0]!, rr[1]! * zw[1]!], r1 = [rr[2]! * zw[0]!, rr[3]! * zw[1]!];
       const n = octDec(((wq & 255) - 128) / 127, (((wq >>> 8) & 255) - 128) / 127), ar = 4 * half[0]! * half[1]!;
-      const k = Math.max(1, Math.min(64, Math.round(4 * ar / (v0 * v0))));
+      const k = Math.max(1, Math.min(64, Math.round(4 * ar / (v0 * v0)))), s0 = S.n;
       for (let i = 0; i < k; i++) {
         const su = R() * 2 - 1, sv = R() * 2 - 1, tv = flip ? -sv : sv, o = qrot(q, [su * half[0]!, sv * half[1]!, 0]);
         const u = uvo[0]! + r0[0]! + (su * 0.5 + 0.5) * (r1[0]! - r0[0]!), vv = uvo[1]! + r0[1]! + (tv * 0.5 + 0.5) * (r1[1]! - r0[1]!);
         S.push([c[0]! + o[0]!, c[1]! + o[1]!, c[2]! + o[2]!], ar / k, sampleTex(tex, u, vv), n);
       }
+      const qp = [0, 1, 2].map((a) => q16((c[a]! - M.lo[a]!) / M.step));
+      const uv = (a: number, t: number) => q16(t / uvo[a + 2]! * umax);
+      recs.push({ key: morton3(...(qp.map((v) => v >> 6) as [number, number, number])), s0, s1: S.n, c, r: Math.hypot(half[0]!, half[1]!),
+        w: [qp[0]! | (qp[1]! << 16), qp[2]! | (((y >>> 16) & 255) << 16) | (((y >>> 24) & 255) << 24), zq, (wq & 0xffff) | (flip << 31), uv(0, r0[0]!) | (uv(1, r0[1]!) << 16), uv(0, r1[0]!) | (uv(1, r1[1]!) << 16)] });
     }
-    const idx = Int32Array.from({ length: S.n - first }, (_, i) => first + i);
-    for (const vc of voxelize(S, idx, cardV0, M)) cardLevel0.push(vc);
+    recs.sort((a, b) => a.key - b.key);
+    for (let k = 0; k < recs.length; k += CARDS_PER_CLUSTER) {
+      const list = recs.slice(k, k + CARDS_PER_CLUSTER), bytes = new Uint8Array(list.length * 24), dv = new DataView(bytes.buffer), smp: number[] = [];
+      list.forEach((r, i) => { r.w.forEach((x, j) => dv.setUint32(i * 24 + j * 4, x >>> 0, true)); for (let s = r.s0; s < r.s1; s++) smp.push(s); });
+      cardClusters.push({ cards: { bytes, n: list.length, maxhalf: cd.maxhalf }, smp: Int32Array.from(smp), sphere: sphereOfSpheres(list.map((r) => [r.c[0]!, r.c[1]!, r.c[2]!, r.r] as Sphere)) });
+    }
   }
-  return { S, triSamples, cardLevel0, cardV0 };
+  return { S, triSamples, cardClusters, cardV0 };
 }
 let storeAssets = '';
 const STORE_ASSETS = () => storeAssets;
@@ -135,7 +150,7 @@ export const setStoreAssets = (s: string) => { storeAssets = s; };
 export const cardVoxel = (maxhalf: number, step: number): number => Math.max(0, Math.round(Math.log2(maxhalf / step)));
 
 /** voxels of a sample set at edge step x 2^s, cut into clusters of at most MAX_BRICKS bricks (Morton order) */
-export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
+export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid = false): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
   const v = M.step * 2 ** s, inv = 1 / v, lo = M.lo;
   const acc = new Map<number, { A: number; r: number; g: number; b: number; n: number[]; smp: number[] }>();
   const K = 1 << 16;   // voxel coordinates < 65536 >> s
@@ -151,7 +166,8 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh): { vox
   // bricks
   const bricks = new Map<number, { bx: number; by: number; bz: number; vox: { bit: number; word: number }[]; smp: number[] }>();
   for (const [key, e] of acc) {
-    const cov = 1 - Math.exp(-0.5 * e.A / (v * v)); const c4 = Math.round(cov * 15);
+    // B3b: a solid part's surface covers the voxel it crosses (its share of a voxel is not an area share)
+    const cov = solid ? 1 : 1 - Math.exp(-0.5 * e.A / (v * v)); const c4 = Math.round(cov * 15);
     if (c4 < 1) continue;
     const vz = key % K, vy = Math.floor(key / K) % K, vx = Math.floor(key / K / K);
     const rgb = [e.r / e.A, e.g / e.A, e.b / e.A], [ox, oy] = octEnc(e.n[0]! || e.n[1]! || e.n[2]! ? e.n : [0, 1, 0], 6);
@@ -189,14 +205,14 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh): { vox
 
 /** a voxel group: the members' samples at the smallest s whose error is above the members' and whose bytes are at most
  *  half the members' (or the part's top) */
-export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {
+export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number, solid = false): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {
   const all = new Set<number>(); for (const c of mem) for (const i of c.smp ?? []) all.add(i);
   if (!all.size) return null;
   const idx = Int32Array.from(all), maxErr = Math.max(...mem.map((c) => c.ownErr));
   let s = Math.max(0, Math.ceil(Math.log2(maxErr * 1.0001 / (ERR_PER_VOXEL * M.step)) + 1e-9));
   if (ERR_PER_VOXEL * M.step * 2 ** s <= maxErr) s++;
   for (; s < 16; s++) {
-    const prods = voxelize(ctx.S, idx, s, M), bytes = prods.reduce((x, p) => x + 64 + p.vox.bytes.length, 0);
+    const prods = voxelize(ctx.S, idx, s, M, solid), bytes = prods.reduce((x, p) => x + 64 + p.vox.bytes.length, 0);
     if (prods.length && (bytes <= memBytes * 0.5 || (prods.length === 1 && prods[0]!.vox.nBricks <= 2))) return { prods, err: ERR_PER_VOXEL * M.step * 2 ** s, s };
   }
   return null;

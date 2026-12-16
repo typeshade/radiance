@@ -117,9 +117,12 @@ declare const pages: storage<array<u32>>;
 @vertex
 export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
   const e = clist[cstart[part.info.w] + ii];
-  const it = insts[e.x];
+  const it = insts[e.x & 0xFFFFFF];
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
+  if (((pages[r + 13] >> 24) & 8) != 0) {
+    return clusterCard(it, base, r, vi);
+  }
   const nt = (pages[r + 13] >> 8) & 255;
   const t0 = vi / 3;
   const none = t0 >= nt;
@@ -142,6 +145,202 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
     o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
+}
+
+// B3b: a card cluster (leaf cards at their own size, 64 at most): six vertices a card (corners 0 1 2, 0 2 3), from a
+// 24-byte record (tools/b3/build.ts `page.card`): the centre on the asset grid, the half sizes (square roots, the record's
+// [12] the half size that 255 stands for), the orientation, the normal, the texture rectangle in the part's uv units.
+function clusterCard(it: Inst, base: u32, r: u32, vi: u32): VOut {
+  const n = pages[r + 13] & 255;
+  const ci = vi / 6;
+  const k6 = vi % 6;
+  const none = ci >= n;
+  const c = select(ci, 0, none);
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  const cw = base + pages[r + 11] / 4 + c * 6;
+  const w0 = pages[cw];
+  const w1 = pages[cw + 1];
+  const w2 = pages[cw + 2];
+  const w3 = pages[cw + 3];
+  const w4 = pages[cw + 4];
+  const w5 = pages[cw + 5];
+  const centre = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
+  const hq = vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) / 255.;
+  const half: vec2 = hq * hq * bitcast<f32>(pages[r + 12]);
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const tv = select(sv, -sv, (w3 >> 31) != 0);
+  const off = quatRotate(quatUnpack(w2), vec3(su * half.x, sv * half.y, 0.));
+  const nrm = octDecode((vec2(f32(w3 & 255), f32((w3 >> 8) & 255)) - 128.) / 127.);
+  const u0 = vec2(f32(w4 & 65535), f32(w4 >> 16)) / 65535.;
+  const u1 = vec2(f32(w5 & 65535), f32(w5 >> 16)) / 65535.;
+  const uv = mix(u0, u1, vec2(su * 0.5 + 0.5, tv * 0.5 + 0.5));
+  let o = place(it, centre + select(off, vec3(0.), none), nrm, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  if (frame.opts.y > 6.5) {
+    o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// B3b: the voxels of one brick of a voxel cluster (an instance is a brick: the list entry's x holds the brick << 24).
+// Six vertices a voxel slot (64 slots, 384 vertices); an empty slot is one point. A voxel is a square that faces the eye
+// (the sun in a shadow view) and covers the cube's outline; fsVoxel keeps the fragments whose ray meets the cube, so a
+// large voxel shows as its cube and a voxel of a pixel as a point. Reads per voxel: the record, the brick (mask and first),
+// the voxel word: three. The fragment stage reads no cluster data (the varyings carry colour, coverage and the cube).
+// Varyings: tile rgb the colour (gamma, as stored), a the coverage; rect xyz the place on the square from the cube's
+// centre, w the half edge (model units); card xyz the eye from the cube's centre, w a random number of the voxel.
+@vertex
+export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = clist[cstart[part.info.z] + ii];
+  const it = insts[e.x & 0xFFFFFF];
+  const brick = e.x >> 24;
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  const sh = (pages[r + 13] >> 8) & 255;
+  const bw = base + pages[r + 11] / 4 + brick * 4;
+  const b0 = pages[bw];
+  const b1 = pages[bw + 1];
+  const m0 = pages[bw + 2];
+  const m1 = pages[bw + 3];
+  const bit = vi / 6;
+  const k6 = vi % 6;
+  const bb = bit & 31;
+  const below = (u32(1) << bb) - u32(1);
+  const on = ((select(m1, m0, bit < 32) >> bb) & 1) != 0;
+  const ix = select(countOneBits(m0) + countOneBits(m1 & below), countOneBits(m0 & below), bit < 32);
+  const vw = pages[base + pages[r + 12] / 4 + (b1 >> 16) + select(u32(0), ix, on)];
+  const edge = f32(u32(1) << sh);
+  const cq = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * edge;
+  const centre = part.qmin.xyz + cq * part.qstep.xyz;
+  const half = 0.5 * edge * part.qstep.x;
+  const inv = vec4(-it.q.xyz, it.q.w);
+  const shadowView = frame.camRight.w > 0.;
+  const eyeL = select(quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w, centre + quatRotate(inv, frame.sun.xyz) * (half * 10000.), shadowView);
+  const toE = normalize(eyeL - centre);
+  const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
+  const up = cross(toE, right);
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const R = half * 1.75;
+  const rel = select(vec3(0.), (right * su + up * sv) * R + toE * half, on);
+  const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+  const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+  const cov = f32(vw >> 28) / 15.;
+  let o = place(it, centre + rel, n, vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick * 64 + bit)));
+  if (frame.opts.y > 6.5) {
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// B3b: a brick of a voxel cluster as one splat (the cut sends a voxel cluster here when its brick projects to two pixels
+// or less): the brick's cube, the colour of its first voxel, the coverage of its occupied share. Six vertices; reads: the
+// record, the brick, one voxel.
+@vertex
+export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = clist[cstart[part.info.y] + ii];
+  const it = insts[e.x & 0xFFFFFF];
+  const brick = e.x >> 24;
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  const sh = (pages[r + 13] >> 8) & 255;
+  const bw = base + pages[r + 11] / 4 + brick * 4;
+  const b0 = pages[bw];
+  const b1 = pages[bw + 1];
+  const occ = f32(countOneBits(pages[bw + 2]) + countOneBits(pages[bw + 3])) / 64.;
+  const vw = pages[base + pages[r + 12] / 4 + (b1 >> 16)];
+  const edge = f32(u32(4) << sh);
+  const centre = part.qmin.xyz + (vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge) * part.qstep.xyz;
+  const half = 0.5 * edge * part.qstep.x;
+  const inv = vec4(-it.q.xyz, it.q.w);
+  const eyeL = select(quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w, centre + quatRotate(inv, frame.sun.xyz) * (half * 10000.), frame.camRight.w > 0.);
+  const toE = normalize(eyeL - centre);
+  const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
+  const up = cross(toE, right);
+  const k6 = vi % 6;
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  const su = select(-1., 1., k == 1 || k == 2);
+  const sv = select(-1., 1., k >= 2);
+  const rel = (right * su + up * sv) * (half * 1.75) + toE * half;
+  const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+  const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+  const cov = min(f32(vw >> 28) / 15. * occ ** 0.6667 * 1.5, 1.);
+  let o = place(it, centre + rel, n, vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick)));
+  if (frame.opts.y > 6.5) {
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return o;
+}
+
+// whether the ray from the eye (card.xyz, from the cube's centre) through the fragment (rect.xyz) meets the cube of half
+// edge rect.w
+function voxelHit(f: VOut): bool {
+  const o = f.card.xyz;
+  let d = f.rect.xyz - o;
+  d = select(d, vec3(0.0000001), abs(d) < vec3(0.0000001));
+  const h = vec3(f.rect.w);
+  const t1 = (-h - o) / d;
+  const t2 = (h - o) / d;
+  const tn = min(t1, t2);
+  const tf = max(t1, t2);
+  const a = max(max(tn.x, tn.y), tn.z);
+  const b = min(min(tf.x, tf.y), tf.z);
+  return b >= max(a, 0.);
+}
+
+@fragment
+export function fsVoxel(f: VOut): vec4 {
+  if (!voxelHit(f)) {
+    discard;
+  }
+  const cov = f.tile.w;
+  // one sample: the voxel is there or not, by its own random number against its coverage (no alpha to coverage there)
+  if (frame.ground.z > 0.5 && cov < f.card.w) {
+    discard;
+  }
+  let n = normalize(f.nrm);
+  // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
+  if (dot(n, frame.eye.xyz - f.world) < 0.) {
+    n = -n;
+  }
+  const albedo = f.tile.rgb ** vec3(2.2) * mix(0.82, 1.12, f.misc.z);
+  const l = lightOf(albedo, n, n, f.world, 1., 0.7, part.mat.y, f.misc.w, 1., 1., 0.3, 0.5 * min(part.shape.z, 1.), f.misc.x);
+  let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
+  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
+  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
+  // 7, 8, 9: the voxel draws in magenta tones (the cluster draws in their hues)
+  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) { outc = vec3(0.75 + 0.25 * f.misc.y, 0.1, 0.75); }
+  return vec4(outc, cov);
+}
+
+@fragment
+export function fsVoxelShadow(f: VOut): vec4 {
+  if (!voxelHit(f) || f.tile.w < f.card.w) {
+    discard;
+  }
+  return vec4(0.);
 }
 
 // A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).

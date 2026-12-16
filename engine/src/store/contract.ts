@@ -368,7 +368,10 @@ export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages 
   if ((4 + n * 16) * 4 > b.length) return `${name}: ${n} cluster records pass the page's ${b.length} B`;
   for (let c = 0; c < n; c++) {
     const r = 4 + c * 16, nv = w[r + 13]! & 255, nt = (w[r + 13]! >> 8) & 255, part = (w[r + 13]! >> 16) & 255, child = w[r + 10]!;
-    if (w[r + 13]! >>> 24 & 1) {
+    if (w[r + 13]! >>> 24 & 8) {
+      // a card cluster (B3b): nv cards of 24 B
+      if (nv > 64 || w[r + 11]! + nv * 24 > b.length) return `${name}: card cluster ${c}'s cards pass the page (or more than 64)`;
+    } else if (w[r + 13]! >>> 24 & 1) {
       // a voxel cluster: nv bricks of 16 B, then its voxels (4 B each) up to the triangle offset's block
       if (w[r + 11]! + nv * 16 > b.length || w[r + 12]! > b.length || w[r + 12]! < w[r + 11]! + nv * 16) return `${name}: voxel cluster ${c}'s bricks or voxels pass the page`;
     } else {

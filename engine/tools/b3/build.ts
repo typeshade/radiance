@@ -10,7 +10,7 @@ import {
   STORE, OUT, REPORT, MAGIC, PAGE_BYTES, HEADER, RECORD, VERTEX, NONE, ROOT_ERR, FLAG_VOXEL, loadCatalog, decodeLod, morton3,
   sphereOfPoints, sphereOfSpheres, TriGrid, type AssetRec, type Sphere, type Catalog,
 } from './lib.ts';
-import { voxelContext, voxelGroup, partitionSamples, enclose, setStoreAssets, ERR_PER_VOXEL, type VoxCluster, type VoxCtx } from './voxel.ts';
+import { voxelContext, voxelGroup, partitionSamples, enclose, setStoreAssets, ERR_PER_VOXEL, type VoxCluster, type VoxCtx, type CardCluster } from './voxel.ts';
 
 const MAXV = 128, MAXT = 128, GROUP_MIN = 4, GROUP_MAX = 8, STALL = 0.85;
 
@@ -36,6 +36,8 @@ export class Mesh {
 export interface Cluster {
   tris: Int32Array; level: number; own: Sphere; ownErr: number; par: Sphere | null; parErr: number;
   memberOf: number; src: number; part: number; voxel?: VoxCluster;
+  /** B3b: a card cluster (leaf cards, level 0) */
+  cards?: CardCluster;
   /** phase B: the source samples this cluster stands for */
   smp?: Int32Array;
 }
@@ -114,7 +116,7 @@ export function buildClusters(M: Mesh, T: ArrayLike<number>): Int32Array[] {
 // ---------------------------------------------------------------- groups of adjacent clusters (most shared border edges)
 function groupClusters(M: Mesh, C: Cluster[], ids: number[], gsize: number): { groups: number[][]; isolated: boolean[] } {
   const n = ids.length, owner = new Map<number, number[]>();
-  const cen: number[][] = ids.map((id) => (C[id]!.voxel ? [...C[id]!.own] : sphereOfPoints(M.pidP, Array.from(C[id]!.tris, (v) => M.vpid[v]!))));
+  const cen: number[][] = ids.map((id) => (C[id]!.voxel || C[id]!.cards ? [...C[id]!.own] : sphereOfPoints(M.pidP, Array.from(C[id]!.tris, (v) => M.vpid[v]!))));
   ids.forEach((id, i) => {
     const cnt = new Map<number, number>(), T = C[id]!.tris;
     for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const e = ek(M.vpid[T[t + k]!]!, M.vpid[T[t + (k + 1) % 3]!]!); cnt.set(e, (cnt.get(e) ?? 0) + 1); }
@@ -308,15 +310,15 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
     if (vox) { const l: number[] = []; for (let i = 0; i < t.length; i += 3) l.push(...(vox.triSamples.get(`${t[i]},${t[i + 1]},${t[i + 2]}`) ?? [])); c.smp = Int32Array.from(l); }
     C.push(c);
   }
-  // the leaf cards: level-0 voxel clusters (their own error is 4 x v0; nearer, the runtime draws the card records)
-  if (vox) for (const v of vox.cardLevel0) C.push({ tris: new Int32Array(0), level: 0, own: v.sphere, ownErr: ERR_PER_VOXEL * M.step * 2 ** v.vox.s, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part, voxel: v.vox, smp: v.smp });
+  // the leaf cards: level-0 card clusters (error 0: the source cards); voxels take over above them (B3b)
+  if (vox) for (const v of vox.cardClusters) C.push({ tris: new Int32Array(0), level: 0, own: v.sphere, ownErr: 0, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part, cards: v.cards, smp: v.smp });
   let cur = Array.from({ length: C.length - first }, (_, i) => first + i), level = 0, gsize = GROUP_MIN, sloppy = 0, stuckEnd = false;
   while (cur.length > 1) {
     const { groups, isolated } = groupClusters(M, C, cur, gsize), nxt: number[] = []; let stuck = 0;
     groups.forEach((mem, gi) => {
       if (mem.length === 1 && groups.length > 1) { nxt.push(mem[0]!); return; }
       const T0: number[] = []; for (const c of mem) T0.push(...C[c]!.tris);
-      const n0 = T0.length / 3, target = Math.floor(n0 / 2), anyVox = mem.some((c) => !!C[c]!.voxel);
+      const n0 = T0.length / 3, target = Math.floor(n0 / 2), anyVox = mem.some((c) => !!C[c]!.voxel || !!C[c]!.cards);
       let r: { tris: Int32Array<ArrayBufferLike>; err: number } = { tris: new Int32Array(0), err: 0 }, how: Group['how'] = 'collapse';
       if (!anyVox) r = simplify(M, T0, target);
       const stalled = anyVox || r.tris.length / 3 > STALL * n0 || !r.tris.length;
@@ -324,7 +326,7 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
       // that shares no border goes on as voxels or by vertex clustering, whichever has the smaller error
       let vg: ReturnType<typeof voxelGroup> = null;
       if (stalled && vox && (aggregate || (isolated[gi] && n0 > 16))) {
-        vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0));
+        vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate);
         if (vg && !aggregate) {
           const rc = clusterSimplify(M, T0, target);
           if (rc.tris.length && rc.tris.length / 3 <= STALL * n0) { const ec = measuredError(M, T0, rc.tris); if (ec <= vg.err) { vg = null; r = { tris: rc.tris, err: ec }; how = 'cluster'; sloppy++; } }
@@ -361,6 +363,29 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
     if (!nxt.length) break;
     cur = nxt; level++;
   }
+  // B3b part 2: one geometry path, mesh clusters near and voxels far, for every kind. A solid part whose triangles end
+  // at their roots goes on as voxels above them: the roots in groups of at most 8 (by place), each made voxels at the
+  // smallest edge whose error is over the members' and whose bytes are at most half theirs (voxelGroup), until one
+  // cluster is left or the voxels stop paying.
+  if (vox && !aggregate) {
+    for (let round = 0; round < 6; round++) {
+      const top: number[] = []; for (let i = first; i < C.length; i++) if (C[i]!.memberOf < 0) top.push(i);
+      if (top.length <= 1 && round > 0) break;
+      top.sort((a, b) => C[a]!.own[0]! - C[b]!.own[0]! || C[a]!.own[2]! - C[b]!.own[2]!);
+      let made = 0;
+      for (let k = 0; k < top.length; k += 8) {
+        const mem = top.slice(k, k + 8), bytes = mem.reduce((x, c) => x + clusterBytes(C[c]!), 0);
+        if (bytes + HEADER > PAGE_BYTES) continue;
+        const vg = voxelGroup(vox, M, mem.map((c) => C[c]!), bytes, true); if (!vg) continue;
+        const gs = enclose(mem.map((c) => C[c]!.own), ERR_PER_VOXEL * M.step * 2 ** vg.s * Math.sqrt(3)), e = uniqueKey(G, gs, Math.max(vg.err, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
+        const lv = Math.max(...mem.map((c) => C[c]!.level));
+        for (const pv of vg.prods) { prods.push(C.length); C.push({ tris: new Int32Array(0), level: lv + 1, own: gs, ownErr: e, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }); }
+        for (const c of mem) { C[c]!.par = gs; C[c]!.parErr = e; C[c]!.memberOf = gid; }
+        G.push({ members: mem, products: prods, sphere: gs, err: e, level: lv, how: 'voxel', part }); made++;
+      }
+      if (!made) break;
+    }
+  }
   const roots: number[] = []; for (let i = first; i < C.length; i++) if (C[i]!.memberOf < 0) roots.push(i);
   return { clusters: C.slice(first), groups: G.slice(gfirst), roots, levels: Math.max(...C.slice(first).map((c) => c.level)) + 1, srcTris: T.length / 3, l0Tris: 0, sloppy, stuckEnd };
 }
@@ -368,6 +393,7 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
 // ---------------------------------------------------------------- pages
 export const clusterBytes = (c: Cluster): number => {
   if (c.voxel) return RECORD + c.voxel.bytes.length;
+  if (c.cards) return RECORD + c.cards.bytes.length;
   const nv = new Set(c.tris).size; return RECORD + nv * VERTEX + ((c.tris.length + 3) & ~3);
 };
 
@@ -383,6 +409,7 @@ const SHARE = process.env['B3_SHARE'] !== '0';
 function planCluster(C: Cluster[], P: PageOut, ci: number, pool: Map<string, number>, len: { n: number }, out?: [number, number][]): { off: number; idx: number[]; nv: number; add: number } {
   const c = C[ci]!;
   if (c.voxel) return { off: 0, idx: [], nv: 0, add: RECORD + c.voxel.bytes.length };
+  if (c.cards) return { off: 0, idx: [], nv: 0, add: RECORD + c.cards.bytes.length };
   // the window start that reuses the most pool entries: every start at an entry the cluster can reuse, kept when its
   // new entries still fall inside the window (index <= 254)
   const uniq = [...new Set(c.tris)], have = uniq.map((v) => { const key = c.part + ':' + v; return pool.get(key) ?? P.pool.get(key) ?? -1; });
@@ -489,7 +516,14 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
   // every root first (the root page, page 0, holds the roots of every part), then the branches
   const rootUnits = units.map((_, i) => i).filter((i) => missing[i] === 0).sort((a, b) => (units[b]!.level - units[a]!.level) || (units[a]!.key - units[b]!.key));
   for (const r of rootUnits) sorted.push(r);
-  for (const r of rootUnits) emit(r, false);
+  if (process.env['B3_ORDER'] === 'dfs') for (const r of rootUnits) emit(r, false);
+  else {
+    // B3b part 1: level by level from the top (coarse to fine), Morton order inside a level. A page then holds groups of
+    // one or two levels, and its dependencies are pages of the levels above: the depth of the page graph is about the
+    // number of levels (the depth-first order made chains: pine_tree_01 63 pages deep in 73)
+    const rest = units.map((_, i) => i).filter((i) => missing[i]! > 0).sort((a, b) => (units[b]!.level - units[a]!.level) || (units[a]!.key - units[b]!.key));
+    for (const r of rest) sorted.push(r);
+  }
   if (sorted.length !== units.length) throw new Error(`${id}: ${units.length - sorted.length} units never became ready (a cycle in the DAG)`);
   // incremental packing with the deps resolved as each unit comes
   const pages: PageOut[] = []; let open: number[] = []; const OPEN = Number(process.env['B3_OPEN'] ?? 3);
@@ -529,12 +563,14 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
       let nv = 0, nt = 0;
       if (c.voxel) {
         u(11, at); u(12, at + c.voxel.brickBytes); buf.set(c.voxel.bytes, at); at += c.voxel.bytes.length; nv = c.voxel.nBricks; nt = c.voxel.s;
+      } else if (c.cards) {
+        u(11, at); f(12, c.cards.maxhalf); buf.set(c.cards.bytes, at); at += c.cards.bytes.length; nv = c.cards.n; nt = 0;
       } else {
         const w = P.win.get(ci)!;
         u(11, poolAt + w.off * VERTEX); u(12, at); for (const x of w.idx) buf[at++] = x; at = (at + 3) & ~3; nv = w.nv; nt = c.tris.length / 3;
       }
       if (nv > 255 || nt > 255) throw new Error(`${id}: a cluster of ${nv} vertices or bricks, ${nt} triangles`);
-      u(13, nv | (nt << 8) | (c.part << 16) | ((c.voxel ? 1 : 0) << 24)); u(14, c.level); u(15, units[unitOfCluster[ci]!]!.gid);
+      u(13, nv | (nt << 8) | (c.part << 16) | (((c.voxel ? 1 : 0) | (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how === 'voxel' ? 2 : 0) | (c.voxel && c.src >= 0 && G[c.src]!.members.some((m) => !C[m]!.voxel) ? 4 : 0) | (c.cards ? 8 : 0)) << 24)); u(14, c.level); u(15, units[unitOfCluster[ci]!]!.gid);
     });
     if (at !== P.bytes) throw new Error(`${id} page ${pi}: wrote ${at} B, planned ${P.bytes}`);
     writeFileSync(`${dir}/p${pi}.bin`, buf); raw += buf.length; gz += gzipSync(buf, { level: 9 }).length;
@@ -566,10 +602,11 @@ if (process.argv[1]?.replace(/\\/g, '/').endsWith('tools/b3/build.ts')) {
   geo.page = {
     magic: 'B3P1 (u32 0x31503342, bytes 42 33 50 31)', bytes: PAGE_BYTES, endian: 'little',
     header: '16 B: u32 magic, u32 clusterCount, u32 flags (bit 0: the page holds voxel clusters), u32 bytesUsed',
-    record: '64 B each from byte 16: [0..3] f32 own LOD sphere (x, y, z, r; model space, m), [4] f32 own error (m), [5..8] f32 parent sphere, [9] f32 parent error (3.4e38: root), [10] u32 childPage (page of the group this cluster was made by; 0xFFFFFFFF at level 0), [11] u32 byte offset of the vertices (voxel: bricks), [12] u32 byte offset of the triangles (voxel: voxels), [13] u32 vertexCount | triangleCount << 8 | part << 16 | flags << 24 (voxel: brickCount | s << 8, flags bit 0), [14] u32 level, [15] u32 group id (the group it is a member of; asset-unique)',
+    record: '64 B each from byte 16: [0..3] f32 own LOD sphere (x, y, z, r; model space, m), [4] f32 own error (m), [5..8] f32 parent sphere, [9] f32 parent error (3.4e38: root), [10] u32 childPage (page of the group this cluster was made by; 0xFFFFFFFF at level 0), [11] u32 byte offset of the vertices (voxel: bricks), [12] u32 byte offset of the triangles (voxel: voxels), [13] u32 vertexCount | triangleCount << 8 | part << 16 | flags << 24 (voxel: brickCount | s << 8, flags bit 0; flags bit 1: a triangle or card cluster whose parent group is voxels; bit 2: a voxel cluster made from triangle or card members; bit 3: a card cluster, cardCount in the low byte, [11] its card records, [12] f32 the half size 255 stands for), [14] u32 level, [15] u32 group id (the group it is a member of; asset-unique)',
     vertex: '12 B: qx | qy << 16, qz | octX << 16 | octY << 24 (byte = round(128 + 127 v)), u | v << 16 (uv = parts[k].uvo.xy + q / 65535 * parts[k].uvo.zw); position = lo + q * step',
     triangle: '3 x u8 cluster-local vertex indices; the block padded to 4 B',
     brick: '16 B: ox | oy << 16, oz | first << 16, mask lo, mask hi (bit x + 4y + 16z); o: brick corner on the asset grid (q); first: index of its first voxel',
+    card: '24 B: qx | qy << 16, qz | hx << 16 | hy << 24 (half = (h / 255)^2 * maxhalf), quaternion (largest-component index << 30, three 10-bit components), octX | octY << 8 | flip << 31, u0 | v0 << 16, u1 | v1 << 16 (rectangle in the stored uv units of the part)',
     voxel: '4 B: rgb565 | octX6 << 16 | octY6 << 22 | coverage4 << 28; edge = step * 2^s; coverage c/15 = 1 - exp(-A / (2 v^2)) of the source area A in the voxel (alpha-weighted); error of a voxel cluster = 4 * edge (a brick)',
     select: 'draw when proj(parent) > tau and (proj(own) <= tau or page childPage not usable); proj(s, e) = e * K / max(|eye - s.c| - s.r, 1e-4); a page is usable when resident with all its deps usable; pages in roots are always resident',
   };

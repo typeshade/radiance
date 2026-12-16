@@ -7,8 +7,8 @@ import { MeshoptDecoder } from '../../lib/meshopt_decoder.mjs';
 
 export const STORE = (process.env['ENGINE_STORE'] ?? 'D:/poc/forest/site').replace(/\\/g, '/');
 export const ENGINE = new URL('../../', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-export const OUT = ENGINE + 'out/store_b3';
-export const REPORT = ENGINE + 'out/report/b3/builder';
+export const OUT = process.env['B3_OUT'] ?? ENGINE + 'out/store_b3';
+export const REPORT = process.env['B3_REPORT'] ?? ENGINE + 'out/report/b3/builder';
 
 // ---- page format (see geo.json "format" for the same text)
 export const MAGIC = 0x31503342;          // bytes 42 33 50 31 = "B3P1"
@@ -107,6 +107,13 @@ export function readPage(buf: Uint8Array, page: number): PageRead {
       const vox = new Uint32Array(n); for (let k = 0; k < n; k++) vox[k] = dv.getUint32(tOff + k * 4, true);
       clusters.push({ page, index: i, own: [f(0), f(1), f(2), f(3)], ownErr: f(4), par: [f(5), f(6), f(7), f(8)], parErr: f(9), childPage: u(10), vOff, tOff,
         nv, nt: 0, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14), group: u(15), verts: bricks, tris: new Uint8Array(0), vox, s: nt });
+      continue;
+    }
+    if (((w13 >>> 24) & 8) !== 0) {
+      // card cluster: nv cards of 24 B at word [11]; word [12] is the f32 largest half size, not a block offset
+      if (nv > 64 || vOff + nv * 24 > used) throw new Error(`page ${page} cluster ${i}: card block out of the page`);
+      clusters.push({ page, index: i, own: [f(0), f(1), f(2), f(3)], ownErr: f(4), par: [f(5), f(6), f(7), f(8)], parErr: f(9), childPage: u(10), vOff, tOff: 0,
+        nv, nt: 0, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14), group: u(15), verts: new Uint32Array(0), tris: new Uint8Array(0) });
       continue;
     }
     if (vOff + nv * VERTEX > used || tOff + nt * 3 > used) throw new Error(`page ${page} cluster ${i}: blocks out of the page`);
