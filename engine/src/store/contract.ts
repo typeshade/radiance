@@ -208,6 +208,41 @@ export function checkAgainstStore(d: SceneDoc, cat: { format: number; assets: Re
   return bad;
 }
 
+/** The bounds of a decoded height field that is ground, not noise (checkHeightField). Measured (2026-12-16): the
+ *  forest's field (513 x 513, 420 m, range 12.7 m) has a mean step of 0.32 % of its range and a second-difference
+ *  ratio of 0.13; the third scene's (64 x 64, 256 m, range 12 m) 1.0 % and 0.11; the third scene's plain
+ *  little-endian file, decoded as the contract says, 33.5 % and 1.75 (a field of independent random values: 33 % and
+ *  about 1.7). A rough natural surface (fractional Brownian, Hurst exponent 0.8) has a ratio of about 1.0. */
+export const HEIGHT_FIELD = {
+  /** fields smaller than this a side are not judged (too few steps to tell) */
+  minN: 8,
+  /** the mean neighbour step, as a share of max - min, above which the steps span the whole range too fast */
+  stepShare: 0.05,
+  /** the mean |second difference| over the mean |step|, above which the steps do not follow each other */
+  roughness: 1.2,
+} as const;
+
+/** Faults of a decoded height field (store/plants.ts decodeHeight; n x n values, the terrain's size and min/max): a
+ *  field of random jumps is refused. That is what a file in another encoding decodes to (docs/scene.md "Terrain
+ *  data"): a plain little-endian array of heights. Pure: tools/check_scene.ts and open() call it on the file's
+ *  bytes, decoded. A fault needs both figures past their bounds (HEIGHT_FIELD). */
+export function checkHeightField(h: Uint16Array, n: number, size: number, min: number, max: number, file = 'terrain.height.file'): string[] {
+  if (h.length !== n * n) return [`${file}: ${h.length} heights decoded; n = ${n} needs ${n * n}`];
+  const range = max - min;
+  if (n < HEIGHT_FIELD.minN || !(range > 0)) return [];
+  const k = range / 65535, spacing = size / (n - 1);
+  let s1 = 0, c1 = 0, s2 = 0, c2 = 0, worst = 0;
+  for (let j = 0; j < n; j++) for (let i = 1; i < n; i++) {
+    const a = Math.abs(h[j * n + i]! - h[j * n + i - 1]!), b = Math.abs(h[i * n + j]! - h[(i - 1) * n + j]!);
+    s1 += a + b; c1 += 2; worst = Math.max(worst, a, b);
+    if (i < n - 1) { s2 += Math.abs(h[j * n + i - 1]! - 2 * h[j * n + i]! + h[j * n + i + 1]!) + Math.abs(h[(i - 1) * n + j]! - 2 * h[i * n + j]! + h[(i + 1) * n + j]!); c2 += 2; }
+  }
+  const m1 = (s1 / c1) * k, m2 = (s2 / Math.max(c2, 1)) * k, share = m1 / range, ratio = m1 > 0 ? m2 / m1 : 0;
+  if (share <= HEIGHT_FIELD.stepShare || ratio <= HEIGHT_FIELD.roughness) return [];
+  const f = (v: number, d = 2) => v.toFixed(d);
+  return [`${file}: decoded as docs/scene.md "Terrain data" says, the heights are random jumps, not ground: the mean step between neighbours is ${f(m1)} m, ${f(100 * share, 1)} % of the range ${f(range)} m (at most ${100 * HEIGHT_FIELD.stepShare} %), the mean second difference is ${f(ratio)} x the mean step (at most ${HEIGHT_FIELD.roughness}), the largest step ${f(worst * k)} m over ${f(spacing)} m; the file is not in the contract's encoding (a plain little-endian array of heights decodes to this)`];
+}
+
 // ---- placement words (place.shade.ts reads them): a: x 14 bits, z 14 bits, tint 4 bits; b: mesh 10 bits, turn 8, size 7, random 7
 const q = (v: number, bits: number) => Math.min(Math.max(Math.round(v * (2 ** bits - 1)), 0), 2 ** bits - 1);
 export function wordsOf(items: readonly (readonly [number, number, number, number, number, number])[], size: number, rnd: () => number): Uint32Array {

@@ -8,7 +8,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 - Rules the schema cannot say: `checkScene` (sums, index ranges, view names) and `checkAgainstStore`
   (the store's format, its grounds and models) in `contract.ts`.
 - Validator: `bun tools/check_scene.ts <scene.json>...` runs the schema, the rules, the store check and the
-  stored bytes of the scene's own files. Exit 1 on a fault.
+  stored bytes of the scene's own files, then decodes the height file (`checkHeightField`, below). Exit 1 on a fault.
 - Versions: `format` is `engine-scene/1`. A change that an older engine cannot read takes a new number.
   The store's catalog is format 2 (`STORE_FORMAT`).
 
@@ -60,6 +60,11 @@ Instance sets:
   their high bytes: 2 x n x n bytes. `file.z` set: the file is raw deflate of those bytes (`DecompressionStream
   ('deflate-raw')`), and `z` is the inflated size. A plain little-endian array of heights is not this
   encoding. It decodes to a field of random jumps.
+- The decoded field must be ground (`contract.ts` `checkHeightField`, `HEIGHT_FIELD`). Two figures over the
+  neighbour steps of both axes judge it: the mean step as a share of max - min, and the mean second difference over
+  the mean step. A field fails when the mean step is more than 5 % of the range and the ratio is more than 1.2. A
+  field of random values is at 33 % and 1.7. The forest is at 0.32 % and 0.13, and the third scene at 1.0 % and
+  0.11. A field of fewer than 8 samples a side, or with max = min, is not judged.
 - The ground between samples is bilinear (`groundAt` on the CPU, `terrainHeight` in the shaders: the terrain
   grid, the placement kernel and the normals read the same height texture). The terrain grid puts a vertex at
   each sample and more between them when n < 257, so that the drawn ground follows the bilinear ground.

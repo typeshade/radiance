@@ -4,8 +4,9 @@
 import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkFile, schemaFaults } from '../../tools/check_scene.ts';
-import { checkAgainstStore, checkScene, LIMITS, type SceneDoc } from './contract.ts';
+import { checkFile, checkHeightFile, schemaFaults } from '../../tools/check_scene.ts';
+import { checkAgainstStore, checkHeightField, checkScene, LIMITS, type SceneDoc } from './contract.ts';
+import { decodeHeight, encodeHeight } from './plants.ts';
 
 const FIX = join(import.meta.dir, 'fixtures');
 import { STORE } from '../../tools/env.ts';
@@ -67,3 +68,23 @@ test('more limits: grounds, the weight map, the height samples', () => {
   else expect(checkAgainstStore({ ...d, terrain: { ...d.terrain, grounds: sizes.slice(0, 2).map(([k]) => k) } }, CAT)).toEqual([]);
 });
 }
+
+// B2.1 item 6: the checker decodes the height file. The fourth verifier's third_h.bin (plain little-endian heights,
+// out/ver_engine4/site3/scenes, copied to fixtures/third_h_le.bin) passed the checker and drew random spikes; decoded
+// as the contract says, it is a field of random jumps and is refused with the figures. No store is read.
+test('a height file in another encoding is refused by its decoded field; the file in the contract\'s encoding holds', () => {
+  const d = JSON.parse(readFileSync(join(FIX, 'third.scene.json'), 'utf8')) as SceneDoc;
+  const le = { ...d, terrain: { ...d.terrain, height: { ...d.terrain.height, file: { p: 'third_h_le.bin', n: 8192 } } } };
+  const f = checkHeightFile(le, FIX);
+  expect(f).toHaveLength(1);
+  expect(f[0]).toContain('file third_h_le.bin: decoded as docs/scene.md "Terrain data" says, the heights are random jumps, not ground');
+  expect(f[0]).toContain('the mean step between neighbours is 4.02 m, 33.5 % of the range 12.00 m (at most 5 %), the mean second difference is 1.75 x the mean step (at most 1.2)');
+  expect(checkHeightFile(d, FIX)).toEqual([]);
+  // a smooth field written as plain u16le is refused; the same field in the contract's encoding holds
+  const n = 64, h = new Uint16Array(n * n).map((_, i) => Math.round(32767 + 30000 * Math.sin((i % n) / 9) * Math.cos(Math.floor(i / n) / 7)));
+  expect(checkHeightField(decodeHeight(new Uint8Array(h.buffer.slice(0)), n), n, 256, 0, 12)).toHaveLength(1);
+  expect(checkHeightField(decodeHeight(encodeHeight(h, n), n), n, 256, 0, 12)).toEqual([]);
+  // a flat field and a field too small to judge hold
+  expect(checkHeightField(new Uint16Array(n * n).fill(500), n, 256, 0, 12)).toEqual([]);
+  expect(checkHeightField(new Uint16Array([0, 65535, 65535, 0]), 2, 256, 0, 12)).toEqual([]);
+});

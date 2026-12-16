@@ -1,12 +1,15 @@
 // Check scene documents against the contract: the JSON schema's shape (docs/scene.schema.json, the subset of
 // draft 2020-12 it uses), then the rules the schema cannot say (src/store/contract.ts checkScene), then the
 // store the document names (checkAgainstStore: its catalog's format, the grounds and the mesh models, and the
-// scene's own files on disk with their stored bytes).
+// scene's own files on disk with their stored bytes), then the height file decoded (checkHeightField: a file in
+// another encoding decodes to random jumps).
 // usage: bun tools/check_scene.ts <scene.json> [...]   exit 1 when a document fails
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkScene, checkAgainstStore, type SceneDoc } from '../src/store/contract.ts';
+import { inflateRawSync } from 'node:zlib';
+import { checkScene, checkAgainstStore, checkHeightField, type SceneDoc } from '../src/store/contract.ts';
+import { decodeHeight } from '../src/store/plants.ts';
 
 type Schema = Record<string, unknown>;
 const SCHEMA = JSON.parse(readFileSync(fileURLToPath(new URL('../docs/scene.schema.json', import.meta.url)), 'utf8')) as Schema;
@@ -67,7 +70,19 @@ export function checkFile(file: string): string[] {
   out.push(...checkAgainstStore(d, JSON.parse(readFileSync(catFile, 'utf8'))).map((f) => 'store ' + f));
   const own = [d.terrain.height.file, ...(d.terrain.mix?.map ? [d.terrain.mix.map.file] : []), ...d.instances.flatMap((s) => (s.kind === 'packed' ? s.files.filter((f) => f !== null) : []))];
   for (const f of own) { const p = join(base, f!.p); if (!existsSync(p)) out.push(`file ${f!.p}: missing`); else if (statSync(p).size !== f!.n) out.push(`file ${f!.p}: ${statSync(p).size} B on disk, the document says ${f!.n}`); }
+  if (!out.some((f) => f.startsWith(`file ${d.terrain.height.file.p}:`))) out.push(...checkHeightFile(d, base));
   return out;
+}
+
+/** the faults of the scene's height file, read from `base` (the document's folder), inflated when `file.z` is set,
+ *  decoded (store/plants.ts decodeHeight) and judged (contract.ts checkHeightField) */
+export function checkHeightFile(d: SceneDoc, base: string): string[] {
+  const H = d.terrain.height, p = join(base, H.file.p);
+  if (!existsSync(p)) return [`file ${H.file.p}: missing`];
+  let bytes = new Uint8Array(readFileSync(p));
+  if (H.file.z !== undefined) { try { bytes = new Uint8Array(inflateRawSync(bytes)); } catch (e) { return [`file ${H.file.p}: not raw deflate (${(e as Error).message})`]; } }
+  if (bytes.length !== 2 * H.n * H.n) return [`file ${H.file.p}: ${bytes.length} B${H.file.z !== undefined ? ' inflated' : ''}; ${H.n} x ${H.n} heights of 16 bits are ${2 * H.n * H.n} B`];
+  return checkHeightField(decodeHeight(bytes, H.n), H.n, d.terrain.size, H.min, H.max, `file ${H.file.p}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
