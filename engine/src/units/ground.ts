@@ -73,12 +73,10 @@ export class Encoder {
 
 export async function prepPipelines(eg: EngineGpu<'texprep'>, bc?: { readonly pack: RasterPack; readonly on: boolean; readonly measure?: boolean; readonly nra?: NraCodec }) {
   const p = eg.programs.texprep;
-  return {
-    unpack: await p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
-    mipColor: await p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }),
-    mipNra: await p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] }),
-    enc: bc?.on ? new Encoder(eg, bc.pack, !!bc.measure, 2, bc.nra ?? NRA_CODEC) : null,
-  };
+  // the three compile in parallel (B2.1 item 2: one after another they cost the opening about three compiles)
+  const [unpack, mipColor, mipNra] = await Promise.all([p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
+    p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] })]);
+  return { unpack, mipColor, mipNra, enc: bc?.on ? new Encoder(eg, bc.pack, !!bc.measure, 2, bc.nra ?? NRA_CODEC) : null };
 }
 export type Prep = Awaited<ReturnType<typeof prepPipelines>>;
 type Draw = Prep['unpack'];

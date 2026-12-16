@@ -87,7 +87,7 @@ export interface EngineStats {
   readonly textures: { readonly bc: boolean; readonly encoder: EncodeStats | null };
   readonly passes: readonly string[];
   readonly error: string | null;
-  /** B2.1: ms from open() to each step of the opening (gpu, files, device, raster, firstUnits, frame3) */
+  /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
 }
 export interface Engine {
@@ -185,7 +185,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc', RasterPack>;
-  const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep });
+  const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
   const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check }); stamp('device');
   ledgerNow = () => eg.ledger.total;
   let sun = { dir: doc.sun.dir as readonly number[], color: doc.sun.color as readonly number[] };
@@ -213,7 +213,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { format: gpu.format, samples: tier.samples, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView() } });
-  stamp('raster');
+  mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
   const matsOf = new Map<string, number[]>();
   for (const t of units.pairs) matsOf.set(t.key, man.materials.map((_m, i) => i).filter((i) => { const m = man.materials[i]!; return m.tex + '|' + (m.again ?? []).join(',') === t.key && m.first.size * FIRST === m.size; }));
@@ -322,7 +322,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const ctx: NeedContext = { man, scene, units, info, cells: cellSets.map((s) => [...s]), ground: groundCells(HM, scene, OG), tileBox: tileBoxes(man, scene, info, HM, units.near) };
 
   // ---- terrain and sky
-  const pTerrain = await pTerrainP, pSky = await pSkyP;
+  const pTerrain = await pTerrainP, pSky = await pSkyP; await mesh.ready; stamp('pipes');
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
@@ -416,7 +416,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       lastPump = t; pumpNeeds();
       const ms = rm.stats(); if (ms.highBytes < Infinity) eg.ledger.raise(ms.highBytes + ms.externalBytes);
     }
-    await render(undefined, frameNo % 15 === 0); frameMs.push(performance.now() - t); frameNo++;
+    await render(undefined, frameNo % 15 === 0); frameMs.push(performance.now() - t); frameNo++; if (frameNo === 1) stamp('frame1');
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
     const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; streamFrame = frameNo; }

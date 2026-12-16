@@ -177,6 +177,8 @@ export interface RasterOps {
   readonly queue: GPUQueue;
   module(code: string, label: string): GPUShaderModule;
   render(d: GPURenderPipelineDescriptor): GPURenderPipeline;
+  /** a render pipeline compiled off the GPU process's command stream (the plant pipelines: compiled while the first units come) */
+  renderAsync(d: GPURenderPipelineDescriptor): Promise<GPURenderPipeline>;
   compute(d: GPUComputePipelineDescriptor): GPUComputePipeline;
   /** a compute pipeline compiled off the page's thread (the block encoder's: compiled while the first files come) */
   computeAsync(d: GPUComputePipelineDescriptor): Promise<GPUComputePipeline>;
@@ -201,6 +203,7 @@ export function rasterOps(g: Gpu): RasterOps {
     queue: d.queue,
     module: (code, label) => d.createShaderModule({ code, label }),
     render: (x) => d.createRenderPipeline(x),
+    renderAsync: (x) => d.createRenderPipelineAsync(x),
     compute: (x) => d.createComputePipeline(x),
     computeAsync: (x) => d.createComputePipelineAsync(x),
     group: (x) => d.createBindGroup(x),

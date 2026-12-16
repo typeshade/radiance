@@ -102,9 +102,12 @@ export class MeshRaster {
   #place: RasterProgram;
   /** the scene's height samples (the placement kernel stands instances on them); set before the first putInstances */
   heightView: GPUTextureView | null = null;
-  #p: Record<'opaque' | 'double' | 'leaf' | 'card' | 'shadow' | 'shadowLeaf' | 'shadowCard', GPURenderPipeline>;
-  #cullPipe: GPUComputePipeline;
-  #finishPipe: GPUComputePipeline;
+  #p!: Record<'opaque' | 'double' | 'leaf' | 'card' | 'shadow' | 'shadowLeaf' | 'shadowCard', GPURenderPipeline>;
+  #cullPipe!: GPUComputePipeline;
+  #finishPipe!: GPUComputePipeline;
+  /** B2.1: the culling and draw pipelines compile asynchronously (Dawn compiles them in parallel, off the queue that
+   *  carries the first units' uploads). Settles when all nine are made; no frame is drawn before (open.ts awaits it). */
+  readonly ready: Promise<void>;
   #placePipe: GPUComputePipeline;
   #bgMain: (GPUBindGroup | null)[] = [];
   #bgShadow: (GPUBindGroup | null)[][] = [[], []];
@@ -139,15 +142,20 @@ export class MeshRaster {
 
     // ---- programs and pipelines
     this.#mesh = new RasterProgram(ops, packs.mesh, 'mesh'); this.#cull = new RasterProgram(ops, packs.cull, 'cull'); this.#place = new RasterProgram(ops, packs.place, 'place');
-    this.#cullPipe = this.#cull.compute('cull'); this.#finishPipe = this.#cull.compute('finish'); this.#placePipe = this.#place.compute('place');
+    this.#placePipe = this.#place.compute('place');   // synchronous: the first units' instances are placed before the first frame
     const vlayout: GPUVertexBufferLayout[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
     const M = this.#mesh.module, S = o.samples;
-    const main = (cull: GPUCullMode, a2c: boolean, card: boolean) => ops.render({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fs', targets: [{ format: o.format }] },
+    const main = (cull: GPUCullMode, a2c: boolean, card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fs', targets: [{ format: o.format }] },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S, alphaToCoverageEnabled: a2c && S > 1 } });   // WebGPU refuses alpha to coverage with one sample (the phone tier)
     // shadow casters: depth only, but with a fragment stage and no colour target (WebKit; see the top)
-    const shadow = (card: boolean) => ops.render({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fsShadow', targets: [] },
+    const shadow = (card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fsShadow', targets: [] },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
-    this.#p = { opaque: main('back', false, false), double: main('none', false, false), leaf: main('none', true, false), card: main('none', true, true), shadow: shadow(false), shadowLeaf: shadow(false), shadowCard: shadow(true) };
+    const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#cull.module, entryPoint: e } });
+    const all = [main('back', false, false), main('none', false, false), main('none', true, false), main('none', true, true), shadow(false), shadow(false), shadow(true)] as const;
+    this.ready = Promise.all([Promise.all(all), cc('cull'), cc('finish')]).then(([[opaque, double, leaf, card, sh, shLeaf, shCard], cull, finish]) => {
+      this.#p = { opaque, double, leaf, card, shadow: sh, shadowLeaf: shLeaf, shadowCard: shCard }; this.#cullPipe = cull; this.#finishPipe = finish;
+      this.#bindSets(); this.#stale = true;
+    });
 
     // ---- buffers: the model table, parts, frames, views, cards, the quad list
     const elem = (pack: RasterPack, name: string) => (pack.bindings.find((b) => b.name === name)!.layout as unknown as { element: StructLayout }).element;
@@ -204,7 +212,7 @@ export class MeshRaster {
 
   /** the culling's bind groups (again when the instance buffer is resized); each 'auto' layout is its own */
   #bindSets(): void {
-    if (!this.#sets) return;
+    if (!this.#sets || !this.#cullPipe) return;   // before `ready`: bound when the pipelines come
     this.#sets.forEach((st, s) => {
       const r: Record<string, GPUBindingResource> = { view: { buffer: this.#view[s]! }, insts: { buffer: this.inst.insts }, models: { buffer: this.#modelsBuf }, batchBase: { buffer: this.#batchBaseBuf }, counts: { buffer: st.counts }, visible: { buffer: st.visible }, partBatch: { buffer: this.#partBatchBuf }, args: { buffer: st.args }, hzb: this.o.shared.hzb, needs: { buffer: st.needs } };
       st.bg = this.#cull.group(this.#cullPipe, ['cull'], r, 'cull ' + s); st.bgF = this.#cull.group(this.#finishPipe, ['finish'], r, 'finish ' + s);
