@@ -98,7 +98,7 @@ export interface EngineStats {
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
   /** B3: the cluster pages (null: no cluster geometry): models drawn from them, pages in the index, resident, usable */
-  readonly clusters: { readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelParents: number } | null;
+  readonly clusters: { readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelParents: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number } | null;
 }
 export interface Engine {
   readonly name: string;
@@ -127,7 +127,14 @@ const json = <T>(b: Uint8Array): T => JSON.parse(new TextDecoder().decode(b)) as
  *  the index */
 const clusterable = (m: { name: string; parts: readonly { cards?: unknown; lods: readonly unknown[] }[] }, A: GeoAsset): boolean =>
   m.parts.every((p, k) => !p.cards && A.parts.some((g) => g.model === m.name && g.part === k));
-const depthOf = (A: GeoAsset, k: number, seen = 0): number => { const d = A.pages[k]!.deps; return d.length && seen < 64 ? 1 + Math.max(...d.map((x) => depthOf(A, x, seen + 1))) : 0; };
+// B3b part 1: memoised. Without the memo the walk visits every path of the DAG (385 of 615 pages have 2 or more
+// dependencies) and the sort below calls it O(n log n) times: 13.4-14.5 s of main thread before the programs mark.
+const depthsOf = (A: GeoAsset): Int32Array => {
+  const d = new Int32Array(A.pages.length).fill(-1);
+  const at = (k: number, seen: number): number => { if (d[k]! >= 0) return d[k]!; const p = A.pages[k]!.deps; const v = p.length && seen < 64 ? 1 + Math.max(...p.map((x) => at(x, seen + 1))) : 0; d[k] = v; return v; };
+  for (let k = 0; k < A.pages.length; k++) at(k, 0);
+  return d;
+};
 
 export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<Engine> {
   const t0 = performance.now(), marks: Record<string, number> = {}, stamp = (k: string) => { marks[k] = Math.round(performance.now() - t0); };
@@ -164,7 +171,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   { const usedAssets = new Set(clustered.values()); let g = 0;
     geoList.forEach((A, ai) => {
       const k0 = g; g += A.pages.length; if (!usedAssets.has(ai)) return;
-      const order = A.pages.map((_, k) => k).sort((a, b) => depthOf(A, a) - depthOf(A, b) || a - b);
+      const dep = depthsOf(A), order = A.pages.map((_, k) => k).sort((a, b) => dep[a]! - dep[b]! || a - b);
       for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: P.n }], gpuBytes: 65536, ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!) } : { first: true }) }); }
     }); }
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
@@ -444,7 +451,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * FRAME_DEFAULTS.shadowFar / SHN]);
-    clusters?.needs(now);
+    clusters?.needs(now, performance.now(), rm.stats().inFlight);
     const ids: number[] = [], scores: number[] = [];
     for (const [id, s] of now) if (sent.get(id) !== s) { const i = ix.get(id); if (i !== undefined) { ids.push(i); scores.push(s); sent.set(id, s); } }
     for (const [id] of sent) if (!now.has(id)) { ids.push(ix.get(id)!); scores.push(0); sent.delete(id); }
@@ -478,7 +485,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const t = performance.now(); track(t);
     firstCheck(); farLanded();
     // streamed needs go out once every first unit is in (as before B3: the first units have the fetch slots to themselves)
-    if (firstAll && t - lastPump > 250) {
+    if (firstAll && (t - lastPump > 250 || (clusters?.fresh && t - lastPump > 30))) {
       lastPump = t; pumpNeeds();
       const ms = rm.stats(); if (ms.highBytes < Infinity) eg.ledger.raise(ms.highBytes + ms.externalBytes);
     }
@@ -537,7 +544,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
         pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null },
-        clusters: clusters ? { models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelParents: clusters.stats.voxelParents } : null };
+        clusters: clusters ? { models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelParents: clusters.stats.voxelParents, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight } : null };
     },
     read() { alive(); return held(readOnce()); },
     bench(n) { alive(); return held(benchRun(n)); },

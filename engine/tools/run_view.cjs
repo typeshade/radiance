@@ -19,7 +19,7 @@ const q = (a) => { const s = a.slice().sort((x, y) => x - y); return { n: s.leng
   const [W, H] = res.split('x').map(Number);
   const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--use-angle=d3d11'] });
   const pid = b.process && b.process() ? b.process().pid : null;
-  console.log('browser pid', pid, 'measured: shipped build engine/out/site');
+  console.log('node pid', process.pid, 'browser pid', pid, 'measured: shipped build engine/out/site');
   try {
     const p = await b.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
     const msgs = [], reqs = [];

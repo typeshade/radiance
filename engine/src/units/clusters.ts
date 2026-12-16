@@ -248,8 +248,9 @@ export class ClusterRaster {
   /** after the frame's submit: read the wanted pages (one buffer in flight at a time each) */
   afterSubmit(): void {
     const k = this.#wantPending; this.#wantPending = -1; if (k < 0) return;
-    const b = this.#wantBack[k]!; this.#wantBusy[k] = true;
-    b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
+    const b = this.#wantBack[k]!; this.#wantBusy[k] = true; const t0 = performance.now();
+    b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); this.readbackMs = performance.now() - t0;
+      for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && !(this.#score[g]! > 0)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
   }
 
   /** the clusters of view set s (0 camera, 1 and 2 the cascades) into a pass: opaque, or cut-out (alpha-tested) */
@@ -264,23 +265,36 @@ export class ClusterRaster {
     });
   }
 
-  /** the pages the view wants (scores > 0). A page the camera's cut asks for is wanted when its dependencies are
-   *  usable; otherwise its missing dependencies are wanted in its place (they are coarser, so they come first). The cut
-   *  asks for resident pages it uses too, so they keep their scores. A page keeps its score for HOLD_MS after the cut
-   *  last asked for it (the read-back runs every 2 frames). */
-  needs(out: Map<string, number>, now = performance.now()): void {
+  /** the pages the view wants (scores > 0). A page the camera's cut asks for is wanted together with every ancestor
+   *  that is not usable (B3b part 1: the whole chain from the index at once, not one dependency level per read-back
+   *  round; the manager still starts a page after its parent, the first dependency, is resident). The cut asks for
+   *  resident pages it uses too, so they keep their scores. A page keeps its score for HOLD_MS after the cut last asked
+   *  for it (the read-back runs every 2 frames). */
+  needs(out: Map<string, number>, now = performance.now(), inFlight = -1): void {
     const seen = new Set<number>();
     const ask = (g: number, w: number): void => {
       if (seen.has(g)) return; seen.add(g);
-      if (this.usable[g] === 1 || this.canWant(g)) { this.#asked[g] = now; this.#score[g] = Math.max(this.#score[g]!, w); return; }
+      this.#asked[g] = now; this.#score[g] = Math.max(this.#score[g]!, w);
+      if (this.usable[g] === 1) return;
       for (const d of this.deps[g]!) if (this.usable[d] !== 1) ask(d, w);
     };
-    for (let g = 0; g < this.G; g++) { const w = this.wanted[g]!; if (w > 0) { this.#score[g] = 0; ask(g, Math.min(Math.max(w, 1), 1e3)); } }
+    let cut = 0;
+    for (let g = 0; g < this.G; g++) { const w = this.wanted[g]!; if (w > 0) { cut++; this.#score[g] = 0; ask(g, Math.min(Math.max(w, 1), 1e3)); } }
+    let asked = 0;
     this.assets.forEach((A, ai) => {
       for (let k = 0; k < A.pages.length; k++) {
         const g = this.base[ai]! + k, id = pageId(A.id, k);
-        if (now - this.#asked[g]! < HOLD_MS && this.#score[g]! > 0) out.set(id, this.#score[g]!); else out.delete(id);
+        if (now - this.#asked[g]! < HOLD_MS && this.#score[g]! > 0) { out.set(id, this.#score[g]!); asked++; } else out.delete(id);
       }
     });
+    this.fresh = false;
+    let usable = 0; for (let g = 0; g < this.G; g++) usable += this.usable[g]!;
+    if (this.timeline.length < 600) this.timeline.push([Math.round(now), cut, asked, this.stats.pages, usable, Math.round(this.readbackMs), inFlight]);
   }
+  /** B3b part 1: a read-back came with a wanted page that is not usable (the host pumps its needs at once) */
+  fresh = false;
+  /** the last read-back's latency (ms, the submit to the mapped words) */
+  readbackMs = 0;
+  /** per pump of the needs: [ms, pages the cut wants, pages asked of the manager, resident, usable, read-back ms, loads in flight] */
+  readonly timeline: number[][] = [];
 }
