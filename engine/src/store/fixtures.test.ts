@@ -4,7 +4,7 @@
 import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { schemaFaults } from '../../tools/check_scene.ts';
+import { checkFile, schemaFaults } from '../../tools/check_scene.ts';
 import { checkAgainstStore, checkScene, LIMITS, type SceneDoc } from './contract.ts';
 
 const FIX = join(import.meta.dir, 'fixtures');
@@ -36,6 +36,20 @@ test('each broken scene is caught with its own message', () => {
   expect(b6).toContain('contract meshes[0].params: sway missing or not a number');
   expect(b6).toContain('contract firstView: "nope" is not the name of a view (v1, v2)');
   expect(all('b7_2000_meshes')).toContain(`contract meshes: 1100; at most ${LIMITS.meshes} (an instance names its mesh in 10 bits)`);
+});
+
+test('the checker (tools/check_scene.ts checkFile) reports the schema and the rules together', () => {
+  const b6 = checkFile(join(FIX, 'b6_firstview_missing_param.json'));
+  expect(b6).toContain('schema $.meshes[0].params.sway: required');
+  expect(b6).toContain('contract firstView: "nope" is not the name of a view (v1, v2)');
+  const b5 = checkFile(join(FIX, 'b5_offterrain_and_hugecount.json'));
+  expect(b5).toContain('contract instances[0].items[420]: (x 5000, z -9000) lies off the terrain (|x|, |z| <= 128 m)');
+  expect(b5).toContain(`contract instances[1].count: 200000000; at most ${LIMITS.inline} instances written out or by rules in a scene`);
+  expect(b5).toContain(`schema $.instances[1]: matches none of the forms; the nearest says: $.instances[1].count: must be <= ${LIMITS.inline}`);
+  expect(checkFile(join(FIX, 'b7_2000_meshes.json'))).toContain(`contract meshes: 1100; at most ${LIMITS.meshes} (an instance names its mesh in 10 bits)`);
+  // a ground that is no string, beside a count that holds
+  const d = doc('third.scene');
+  expect(checkScene({ ...d, terrain: { ...d.terrain, grounds: ['a', 3 as unknown as string] } })).toEqual(['terrain.grounds[1]: a ground asset id (a string), not 3']);
 });
 
 test('more limits: grounds, the weight map, the height samples', () => {

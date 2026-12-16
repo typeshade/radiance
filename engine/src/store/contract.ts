@@ -115,7 +115,8 @@ export function checkScene(d: unknown): string[] {
   if (!t || !t.height || !isFile(t.height.file) || !isNum(t.height.n) || !Number.isInteger(t.height.n) || t.height.n < 2 || t.height.n > LIMITS.heightN || !isNum(t.height.min) || !isNum(t.height.max) || t.height.max < t.height.min) bad.push(`terrain.height: { file, n: a whole number 2..${LIMITS.heightN}, min <= max }`);
   else { const want = 2 * t.height.n * t.height.n, has = t.height.file.z ?? t.height.file.n; if (has !== want) bad.push(`terrain.height.file: ${has} B${t.height.file.z !== undefined ? ' inflated' : ''}; ${t.height.n} x ${t.height.n} heights of 16 bits are ${want} B`); }
   const NG = t && Array.isArray(t.grounds) ? t.grounds.length : 0;
-  if (!t || !Array.isArray(t.grounds) || NG < 1 || NG > LIMITS.grounds || !t.grounds.every((g) => typeof g === 'string')) bad.push(`terrain.grounds: 1 to ${LIMITS.grounds} ground asset ids (has ${NG})`);
+  if (!t || !Array.isArray(t.grounds) || NG < 1 || NG > LIMITS.grounds) bad.push(`terrain.grounds: 1 to ${LIMITS.grounds} ground asset ids (has ${NG})`);
+  else t.grounds.forEach((g, k) => { if (typeof g !== 'string') bad.push(`terrain.grounds[${k}]: a ground asset id (a string), not ${JSON.stringify(g)}`); });
   if (t && t.mix !== undefined) {
     const x = t.mix, chans = x?.map ? x.map.channels : 0;
     if (!x || !Array.isArray(x.layers) || x.layers.length !== NG) bad.push(`terrain.mix.layers: one rule per ground (${NG})`);

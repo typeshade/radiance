@@ -19,7 +19,14 @@ const typeOk = (t: string, v: unknown): boolean =>
 export function schemaFaults(v: unknown, s: Schema = SCHEMA, at = '$', root: Schema = SCHEMA): string[] {
   if (typeof s['$ref'] === 'string') { const p = (s['$ref'] as string).replace(/^#\//, '').split('/'); let r: unknown = root; for (const k of p) r = (r as Schema)[k]; return schemaFaults(v, r as Schema, at, root); }
   if ('const' in s) return v === s['const'] ? [] : [`${at}: must be ${JSON.stringify(s['const'])}`];
-  if (Array.isArray(s['oneOf'])) { const n = (s['oneOf'] as Schema[]).filter((x) => !schemaFaults(v, x, at, root).length).length; return n === 1 ? [] : [`${at}: matches ${n} of the forms (one wanted)`]; }
+  if (Array.isArray(s['oneOf'])) {
+    const each = (s['oneOf'] as Schema[]).map((x) => schemaFaults(v, x, at, root)), n = each.filter((f) => !f.length).length;
+    if (n === 1) return [];
+    if (n > 1) return [`${at}: matches ${n} of the forms (one wanted)`];
+    // none: the faults of the nearest form (the fewest faults), so the message names the field
+    const near = each.reduce((a, b) => (b.length < a.length ? b : a));
+    return [`${at}: matches none of the forms; the nearest says: ${near.join('; ')}`];
+  }
   const out: string[] = [];
   if (typeof s['type'] === 'string' && !typeOk(s['type'], v)) return [`${at}: must be ${s['type']}`];
   if (typeof v === 'number') {
