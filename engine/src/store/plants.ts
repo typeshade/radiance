@@ -66,6 +66,19 @@ export function decodeHeight(bytes: Uint8Array, n: number): Uint16Array {
   return h;
 }
 
+/** The inverse of decodeHeight: n x n heights (row by row, rows along +z) to the stored bytes. Each value becomes its
+ *  change from the value before it in its row, then that from the same change one row before (mod 2^16); the low
+ *  bytes of all n x n values come first, then the high bytes. */
+export function encodeHeight(h: Uint16Array, n: number): Uint8Array {
+  if (h.length !== n * n) throw new Error('the heights are not n x n');
+  const d = new Uint16Array(h);
+  for (let j = 0; j < n; j++) for (let i = n - 1; i > 0; i--) d[j * n + i] = (d[j * n + i]! - d[j * n + i - 1]!) & 0xffff;
+  for (let j = n - 1; j > 0; j--) for (let i = 0; i < n; i++) d[j * n + i] = (d[j * n + i]! - d[(j - 1) * n + i]!) & 0xffff;
+  const out = new Uint8Array(2 * n * n);
+  for (let i = 0; i < n * n; i++) { out[i] = d[i]! & 0xff; out[n * n + i] = d[i]! >> 8; }
+  return out;
+}
+
 /** The ground height at (x, z) metres, bilinear between the height map's samples (main.js, groundAt). */
 export function groundAt(h: Uint16Array, scene: Scene, x: number, z: number): number {
   const HN = scene.height.n, cl = (v: number) => Math.min(Math.max((v / scene.size + 0.5) * (HN - 1), 0), HN - 1.001);

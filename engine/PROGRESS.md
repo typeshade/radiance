@@ -1,3 +1,4 @@
 # Progress of stage B2 (one line per step)
 
 - 2026-12-16 step 0: stands in this repository. ENGINE_STORE and TYPESHADE_SRC (tools/env.ts), outputs in engine/out/, store-absent guard; engine check pass, bun test src 109 pass 0 fail (store present), 11 pass with the store absent; root tshc sync scoped to src test examples.
+- 2026-12-16 step 4: terrain from scene data. GPU height = CPU groundAt, read back from the drawn ground (debug 13/14/15): third scene v1/v2 median 0.004 m, p99 0.008 m, 99.9 % of ground pixels within 0.05 m; forest deep/glade median 0.004 m (96 % within 0.05 m, the rest mixed with plant pixels). Third scene's height file re-encoded in the contract's encoding (the verifier wrote plain u16le). Grid at least 257 vertices a side (rough 64x64 field: median 0.26 m -> 0.012 m off groundAt). Out: engine/out/report/b2_step4.

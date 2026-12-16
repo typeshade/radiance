@@ -198,5 +198,14 @@ export function fs(f: VOut): vec4 {
   }
   if (frame.opts.y > 10.5 && frame.opts.y < 11.5) { outc = vec3(fract(p / ground.scale[top]), 0.); }
   if (frame.opts.y > 11.5 && frame.opts.y < 12.5) { outc = textureSampleLevel(colorTex, smp, p / ground.scale[top], top, 0.).rgb; }
+  // the drawn ground's position, for a read-back against the CPU's groundAt (debug=13 x, 14 z, 15 y): a value v in 0..1
+  // in 16 bits, r = b = floor(v * 255) / 255, g = fract(v * 255); x and z as x / size + 0.5, y as (y + 512) / 1024
+  if (frame.opts.y > 12.5 && frame.opts.y < 15.5) {
+    let v = clamp((f.world.y + 512.) / 1024., 0., 1.);
+    if (frame.opts.y < 13.5) { v = clamp(f.world.x / frame.ground.x + 0.5, 0., 1.); }
+    if (frame.opts.y > 13.5 && frame.opts.y < 14.5) { v = clamp(f.world.z / frame.ground.x + 0.5, 0., 1.); }
+    const hi = floor(v * 255.) / 255.;
+    outc = vec3(hi, fract(v * 255.), hi);
+  }
   return vec4(outc, 1.);
 }

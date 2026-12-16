@@ -247,8 +247,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const DEPTH = 'depth32float', S = tier.samples;
   const pTerrain = await eg.programs.terrain.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } });
   const pSky = await eg.programs.sky.render({ vertex: 'vs', fragment: 'fs', targets: [gpu.format], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } });
-  // the terrain grid: a vertex at each height sample (at most 1025 a side; a finer height map is sampled bilinearly between them)
-  const GRID = Math.min(Math.max(scene.height.n, 2), 1025), gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
+  // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
+  // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
+  // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
+  // as 1 / k^2). A map of 257 to 1025 samples gets one vertex a sample; a finer one 1025 vertices, sampled bilinearly.
+  const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
   const gridBuf = eg.array(gidx, 'terrain', 'grid', 'ground index list');
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
