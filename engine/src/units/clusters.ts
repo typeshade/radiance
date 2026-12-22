@@ -29,6 +29,11 @@ export interface AssemblyData { readonly inst: readonly PartInstance[]; readonly
 /** the key of a model's assembly data: asset id and model name */
 export const assemblyKey = (asset: string, model: string): string => `${asset}/${model}`;
 
+/** the scene model part (of `count`) whose material, wind and light asset part P of a model draws with: a library part of an
+ *  assembly takes its own `matPart` (a branch's bark beside its leaves), or the assembly's part when it names none */
+export const materialPart = (P: Pick<GeoAssetRec['parts'][number], 'part' | 'lib' | 'matPart'>, asm: { readonly part: number } | null, count: number): number =>
+  Math.min(P.lib && asm ? P.matPart ?? asm.part : P.part, count - 1);
+
 /** the part-instance buffer (4 vec4 an instance): (p.xyz, scale), q (x, y, z, w), the cell's sphere (model space, or
  *  zeros), (the cell's error or -1 when the instance has no cell, part, 0, 0) */
 export function packInstances(d: AssemblyData): Float32Array {
@@ -70,7 +75,7 @@ export const pageId = (asset: string, k: number): string => `page:${asset}:${k}`
 
 export interface PageRun { readonly g: number; readonly range: PageRange }
 
-/** a clustered model; `asm` (engine-geo/2): its assembly's scene model part (the library parts take its material), its
+/** a clustered model; `asm` (engine-geo/2): its assembly's scene model part (the library parts that name none take its material), its
  *  first part instance in the part-instance buffer and their count */
 interface ModelOf { readonly mi: number; readonly asset: number; readonly parts: readonly number[]; readonly drawBase: number; readonly asm: { readonly part: number; readonly first: number; readonly count: number } | null }
 
@@ -154,13 +159,13 @@ export class ClusterRaster {
       if (!this.assets[ai]) continue;
       const A = this.assets[ai]!, name = man.models[mi]!.name, parts: number[] = [], drawBase = this.draws.length, mp = man.models[mi]!.parts;
       A.parts.forEach((p, k) => { if (p.model === name) parts.push(k); });
-      // engine-geo/2: the model's assembly (its part instances; the library parts draw with the material of its `part`)
+      // engine-geo/2: the model's assembly (its part instances; materialPart: the material its library parts draw with)
       const rec = A.assembly?.models.find((x) => x.model === name), data = rec ? o.assemblies?.get(assemblyKey(A.id, name)) : undefined;
       const asm = rec && data && data.inst.length ? { part: Math.min(rec.part, mp.length - 1), first: nInst, count: data.inst.length } : null;
       if (asm && data) { packed.push(packInstances(data)); nInst += data.inst.length; }
       // a part index is the draw's offset: every asset part of the asset gets a draw slot (parts of other models stay empty)
       // the material is the scene model's (the index's `mat` counts the store catalog's materials, not the scene's)
-      A.parts.forEach((p, k) => { const lib = !!p.lib && !!asm, sp = mp[lib ? asm!.part : Math.min(p.part, mp.length - 1)]!, mat = p.model === name || lib ? sp.mat : -1, m = man.materials[Math.max(mat, 0)]!; this.draws.push({ mi, ap: k, mat, alpha: !!m.alpha, double: !!m.double }); });
+      A.parts.forEach((p, k) => { const lib = !!p.lib && !!asm, sp = mp[materialPart(p, asm, mp.length)]!, mat = p.model === name || lib ? sp.mat : -1, m = man.materials[Math.max(mat, 0)]!; this.draws.push({ mi, ap: k, mat, alpha: !!m.alpha, double: !!m.double }); });
       this.models.push({ mi, asset: ai, parts, drawBase, asm });
     }
     this.instances = nInst;
@@ -175,8 +180,7 @@ export class ClusterRaster {
     this.#pv = new StructData(out.partLayout, ND, (this.#stride = Math.ceil(out.partLayout.size / 256) * 256));
     this.draws.forEach((d, i) => {
       const M = this.models.find((x) => x.mi === d.mi)!, A = this.assets[M.asset]!, P = A.parts[d.ap]!;
-      // a library part takes the assembly part's values (its material, wind and light)
-      const pi = P.lib && M.asm ? M.asm.part : Math.min(P.part, man.models[d.mi]!.parts.length - 1);
+      const pi = materialPart(P, M.asm, man.models[d.mi]!.parts.length);
       mesh.partValues(this.#pv, i, { mi: d.mi, pi, mat: Math.max(d.mat, 0), k: 0, b: mesh.modelFirst[d.mi]! });
       this.#pv.put('qmin', [A.lo[0]!, A.lo[1]!, A.lo[2]!, 0], i);
       const qs = new Float32Array(this.#pv.bytes, (i * this.#stride + out.partLayout.fields.find((f) => f.name === 'qstep')!.offset), 4);
