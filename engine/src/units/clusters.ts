@@ -333,7 +333,7 @@ export class ClusterRaster {
       });
     });
     const s0 = this.#sets[0]!;
-    this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover });
+    this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover });
     this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
     this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
   }

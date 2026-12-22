@@ -36,6 +36,9 @@ export class VisSet {
   depth: vec4;   // x, y: the depth of a key: x + y / w; z: pixels a metre spans at 1 m, w: 1 in phase 2 of the occlusion culling
 }
 
+/** the side (pixels) of the picture's tiles that vis.shade.ts marks and mesh.shade.ts vsResolve draws */
+export const VIS_TILE: u32 = 16;
+
 // A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
 export function hashU(x: u32): f32 {
   let h: u32 = x * 747796405 + 2891336453;

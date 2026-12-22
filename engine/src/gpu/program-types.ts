@@ -34,7 +34,7 @@ export interface ProgramBindings {
     readonly fsImp: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly smp: SamplerValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsImpShadow: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly smp: SamplerValue; };
     readonly fsCapture: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; };
-    readonly vsResolve: {  };
+    readonly vsResolve: { readonly vset: StructValue; readonly tileb: ArrayValue; };
     readonly fsResolve: { readonly frame: StructValue; readonly insts: ArrayValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; readonly cfound: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; readonly vset: StructValue; readonly visb: ArrayValue; readonly parts: ArrayValue; };
   };
   readonly cull: {
@@ -75,7 +75,7 @@ export interface ProgramBindings {
   };
   readonly vis: {
     readonly args: { readonly vset: StructValue; readonly dstart: ArrayValue; readonly dargs: ArrayValue; readonly vargsOut: ArrayValue; };
-    readonly setup: { readonly frame: StructValue; readonly vset: StructValue; readonly parts: ArrayValue; readonly insts: ArrayValue; readonly pinst: ArrayValue; readonly pages: ArrayValue; readonly found: ArrayValue; readonly work: ArrayValue; readonly xfOut: ArrayValue; };
+    readonly setup: { readonly frame: StructValue; readonly vset: StructValue; readonly parts: ArrayValue; readonly insts: ArrayValue; readonly pinst: ArrayValue; readonly pages: ArrayValue; readonly found: ArrayValue; readonly work: ArrayValue; readonly xfOut: ArrayValue; readonly cbox: ArrayValue; readonly tile: ArrayValue; };
     readonly voxels: { readonly frame: StructValue; readonly vset: StructValue; readonly parts: ArrayValue; readonly insts: ArrayValue; readonly pages: ArrayValue; readonly found: ArrayValue; readonly list: ArrayValue; readonly vargs: ArrayValue; readonly xf: ArrayValue; readonly vis: ArrayValue; };
     readonly bricks: { readonly frame: StructValue; readonly vset: StructValue; readonly parts: ArrayValue; readonly insts: ArrayValue; readonly pages: ArrayValue; readonly found: ArrayValue; readonly list: ArrayValue; readonly vargs: ArrayValue; readonly xf: ArrayValue; readonly vis: ArrayValue; };
   };

@@ -8,13 +8,15 @@ import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/ras
 const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
 /** the camera's near and far planes (frame/uniforms.ts), for the depth of a key */
 const NEAR = 0.15, FAR = 3000;
+/** the side of the picture's tiles (lib-plant.shade.ts VIS_TILE) */
+const TILE = 16;
 /** the depth at w metres: [0] + [1] / w */
 export const depthOf = (): readonly [number, number] => [FAR / (FAR - NEAR), -NEAR * FAR / (FAR - NEAR)];
 /** the bytes of the visibility buffer of a picture */
 export const visBytes = (w: number, h: number, samples: number): number => w * h * samples * 8;
 
 /** the buffers of the camera's cut (clusters.ts) and of the plants (meshes.ts) the programs read */
-export interface VisInputs { readonly frame: GPUBuffer; readonly insts: GPUBuffer; readonly pinst: GPUBuffer; readonly pages: GPUBuffer; readonly found: GPUBuffer; readonly list: GPUBuffer; readonly work: GPUBuffer; readonly dstart: GPUBuffer; readonly dargs: GPUBuffer; readonly disp: GPUBuffer }
+export interface VisInputs { readonly frame: GPUBuffer; readonly insts: GPUBuffer; readonly pinst: GPUBuffer; readonly pages: GPUBuffer; readonly found: GPUBuffer; readonly list: GPUBuffer; readonly work: GPUBuffer; readonly dstart: GPUBuffer; readonly dargs: GPUBuffer; readonly disp: GPUBuffer; readonly cbox: GPUBuffer }
 export interface VisLight { readonly smpTile: GPUSampler; readonly shadowMap: GPUTextureView; readonly shadowSmp: GPUSampler; readonly coverTex: GPUTextureView }
 
 type Groups = { args: GPUBindGroup; setup: GPUBindGroup; voxels: GPUBindGroup; bricks: GPUBindGroup; resolve: GPUBindGroup };
@@ -24,6 +26,8 @@ export class VisRaster {
   #prog: RasterProgram;
   #pipes: { args: GPUComputePipeline; setup: GPUComputePipeline; voxels: GPUComputePipeline; bricks: GPUComputePipeline; resolve: GPURenderPipeline } | null = null;
   #set: StructData; #setBuf: GPUBuffer[]; /** the cut's part values */ readonly parts: GPUBuffer; #vargs: GPUBuffer[]; #xf: GPUBuffer;
+  /** per phase: the picture's tiles that its clusters reach (a word each) */
+  #tiles: GPUBuffer[] = [];
   #vis: GPUBuffer | null = null; #size: readonly [number, number] = [0, 0];
   #in: readonly (VisInputs | null)[] = []; #light: VisLight | null = null;
   #bg: (Groups | null)[] | null = null;
@@ -52,7 +56,8 @@ export class VisRaster {
     this.#wrote.fill(false);
     const [w, h] = size, S = this.o.samples;
     if (this.#vis && this.#size[0] === w && this.#size[1] === h) return;
-    if (this.#vis) this.eg.free(this.#vis);
+    if (this.#vis) for (const b of [this.#vis, ...this.#tiles]) this.eg.free(b);
+    this.#tiles = [0, 1].map((k) => this.eg.buffer(Math.ceil(w / TILE) * Math.ceil(h / TILE) * 4, B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility tiles ' + k));
     this.#vis = this.eg.buffer(visBytes(w, h, S), B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility buffer'); this.#size = [w, h]; this.#bg = null;
   }
   /** rasterise the camera's cut, after it, into the frame's encoder (phase 1: what the second phase added, on top) */
@@ -65,6 +70,7 @@ export class VisRaster {
     this.#bg ??= this.#in.map((i, k) => i && this.#groups(i, k, vis));
     const bg = this.#bg[phase]!, va = this.#vargs[phase]!;
     if (!phase) enc.clearBuffer(vis);
+    enc.clearBuffer(this.#tiles[phase]!);
     const cp = enc.beginComputePass({ label: 'vis ' + phase });
     cp.setPipeline(P.args); cp.setBindGroup(0, bg.args); cp.dispatchWorkgroups(1);
     cp.setPipeline(P.setup); cp.setBindGroup(0, bg.setup); cp.dispatchWorkgroupsIndirect(I.disp, 12);
@@ -76,10 +82,10 @@ export class VisRaster {
   #groups(I: VisInputs, k: number, vis: GPUBuffer): Groups {
     const P = this.#pipes!, b = (buffer: GPUBuffer) => ({ buffer }), g = this.#prog, L = this.#light!, va = b(this.#vargs[k]!), set = b(this.#setBuf[k]!);
     const r: Record<string, GPUBindingResource> = { frame: b(I.frame), vset: set, parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
-      vargsOut: va, vargs: va, xfOut: b(this.#xf), xf: b(this.#xf), vis: b(vis) };
+      vargsOut: va, vargs: va, xfOut: b(this.#xf), xf: b(this.#xf), vis: b(vis), cbox: b(I.cbox), tile: b(this.#tiles[k]!) };
     return { args: g.group(P.args, ['args'], r), setup: g.group(P.setup, ['setup'], r),
       voxels: g.group(P.voxels, ['voxels'], r), bricks: g.group(P.bricks, ['bricks'], r),
-      resolve: this.mesh.group(P.resolve, ['vsResolve', 'fsResolve'], { frame: b(I.frame), vset: set, visb: b(vis), parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), cfound: b(I.found), ...L }, 'vis resolve') };
+      resolve: this.mesh.group(P.resolve, ['vsResolve', 'fsResolve'], { frame: b(I.frame), vset: set, visb: b(vis), tileb: b(this.#tiles[k]!), parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), cfound: b(I.found), ...L }, 'vis resolve') };
   }
   /** whether this frame's voxels are in the buffer (else the hardware draws them) */
   get live(): boolean { return this.#wrote[0]!; }

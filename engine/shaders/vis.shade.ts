@@ -7,12 +7,13 @@
 // cluster. No voxel is shaded here:
 // mesh.shade.ts fsResolve shades each sample's nearest one, once, and writes its depth for the hardware draws.
 // - args (one thread): the dispatches of `voxels` and `bricks` from the cut's draw records.
-// - setup (one thread an entry of `found`): the transform of a voxel cluster's grid to the world, once a cluster.
+// - setup (one thread an entry of `found`): the transform of a voxel cluster's grid to the world, once a cluster, and the
+//   tiles of the picture its box reaches (the resolve draws those only: a view of few voxels pays for few).
 // - voxels (one workgroup a list entry: a run of 64 voxels, a thread each) and bricks (a thread a list entry).
 // The samples of a pixel are those of WebGPU's 4-sample targets, and a voxel's coverage takes them as in the hardware draw
 // (voxelSamples, the same random number), so the two paths give the same crown.
 import { Frame, quatRotate, windOffset } from "./lib-common.shade.ts";
-import { Inst, Part, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
 
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
@@ -35,6 +36,8 @@ declare const vargsOut: storage<array<u32>, "read_write">;   // [0..2] dispatch 
 declare const vargs: storage<array<u32>>;
 declare const xfOut: storage<array<Xform>, "read_write">;
 declare const xf: storage<array<Xform>>;
+declare const cbox: storage<array<vec4>>;      // the boxes of the clusters (clusters.shade.ts)
+declare const tile: storage<array<atomic<u32>>, "read_write">;   // 1: a cluster of this phase may reach the tile
 declare const vis: storage<array<atomic<vec2u>>, "read_write">;
 
 @compute([1, 1, 1])
@@ -57,7 +60,8 @@ export function args(): void {
   vargsOut[7] = few;
   vargsOut[8] = dstart[2 * nd];
   vargsOut[9] = brick;
-  vargsOut[12] = select(u32(0), u32(3), few + brick > 0);
+  const tiles = ((vset.size.x + VIS_TILE - 1) / VIS_TILE) * ((vset.size.y + VIS_TILE - 1) / VIS_TILE);
+  vargsOut[12] = select(u32(0), tiles * 6, few + brick > 0);
   vargsOut[13] = 1;
   vargsOut[14] = 0;
   vargsOut[15] = 0;
@@ -94,6 +98,36 @@ export function setup(gid: builtin<"global_invocation_id">): void {
   const windy = select(u32(0), u32(1), frame.opts.z * (qstep.w + parts[d].mat.z) > 0. && parts[d].shape.z > 0.5);
   xfOut[i] = { rx: vec4(ax.x, ay.x, az.x, o.x), ry: vec4(ax.y, ay.y, az.y, o.y), rz: vec4(ax.z, ay.z, az.z, o.z),
     m: vec4u(bitcast<u32>(half), base + pages[r + 11] / 4, base + pages[r + 12] / 4, (w13 & 255) | (sh << 8) | (windy << 15) | (d << 16)) };
+  // the tiles under the outline of its box, wider by what the wind and a splat may add
+  const bx = ((f.y >> 8) * 128 + (f.y & 255)) * 2;
+  const bh = cbox[bx + 1].xyz * s;
+  const g = frame.viewProj * vec4(it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w), 1.);
+  const gx = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(bh.x, 0., 0.))), 0.);
+  const gy = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(0., bh.y, 0.))), 0.);
+  const gz = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(0., 0., bh.z))), 0.);
+  const reach = (1.21 * parts[d].mat.z + 1.46 * qstep.w) * frame.opts.z;
+  const near = g.w - abs(gx.w) - abs(gy.w) - abs(gz.w) - reach;
+  let a = vec2(4.);
+  let b = vec2(-4.);
+  for (let k: u32 = 0; k < 8; k++) {
+    const p = g + gx * select(-1., 1., (k & 1) != 0) + gy * select(-1., 1., (k & 2) != 0) + gz * select(-1., 1., (k & 4) != 0);
+    a = min(a, p.xy / p.w);
+    b = max(b, p.xy / p.w);
+  }
+  if (near < 0.2) {
+    a = vec2(-1.);   // at the lens: anywhere
+    b = vec2(1.);
+  }
+  const size = vec2(f32(vset.size.x), f32(vset.size.y));
+  const grow = 9. + reach * vset.depth.z / max(near, 0.2);
+  const lo = clamp((vec2(a.x, -b.y) * 0.5 + 0.5) * size - grow, vec2(0.), size);
+  const hi = clamp((vec2(b.x, -a.y) * 0.5 + 0.5) * size + grow, vec2(0.), size);
+  const across = (vset.size.x + VIS_TILE - 1) / VIS_TILE;
+  for (let y: u32 = u32(lo.y) / VIS_TILE; y * VIS_TILE < u32(ceil(hi.y)); y++) {
+    for (let x: u32 = u32(lo.x) / VIS_TILE; x * VIS_TILE < u32(ceil(hi.x)); x++) {
+      atomicStore(tile[y * across + x], 1);
+    }
+  }
 }
 
 // how far the wind moves a point of a plant (mesh.shade.ts placeWith): q the grid point of the cluster of entry fi, world its place

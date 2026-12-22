@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { Inst, Part, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
 
 
 declare const frame: uniform<Frame>;
@@ -1027,7 +1027,7 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
 
 // ---- the visibility buffer's resolve (stage vis)
 // vis.shade.ts keeps the nearest voxel (or brick) of each sample as a key: y the bits of 1 / w, x the entry of the cut's
-// clusters << 14 | the voxel. This pass runs once a sample over the whole picture, first in the main pass: it makes the
+// clusters << 14 | the voxel. This pass runs once a sample over the tiles that a cluster of it reaches, first in the main pass: it makes the
 // voxel's place, colour, normal and coverage again from its cluster page, shades it as fsVoxel does, and writes its depth, so
 // the terrain and the hardware draws after it test against it.
 declare const vset: uniform<VisSet>;
@@ -1037,9 +1037,18 @@ declare const parts: storage<array<Part>>;
 interface FullOut {
   clip: builtin<"position">;
 }
+declare const tileb: storage<array<u32>>;    // per tile of the picture: 1 when its samples may hold a key of this phase
 @vertex
 export function vsResolve(vi: builtin<"vertex_index">): FullOut {
-  return { clip: vec4(select(-1., 3., vi == 1), select(-1., 3., vi == 2), 0., 1.) };
+  const t = vi / 6;
+  const k = vi % 6;   // corners 0 1 2, 0 2 3
+  if (tileb[t] == 0) {
+    return { clip: vec4(0., 0., 0., 1.) };
+  }
+  const across = (vset.size.x + VIS_TILE - 1) / VIS_TILE;
+  const p = vec2u(t % across, t / across) + vec2u(select(u32(0), u32(1), k == 1 || k == 2 || k == 4), select(u32(0), u32(1), k == 2 || k == 4 || k == 5));
+  const at = vec2(p * VIS_TILE) / vec2(f32(vset.size.x), f32(vset.size.y)) * 2. - 1.;
+  return { clip: vec4(at.x, -at.y, 0., 1.) };
 }
 
 interface ResolveOut {
