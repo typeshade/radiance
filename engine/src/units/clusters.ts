@@ -61,6 +61,10 @@ const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;
 const PAYS = 0.06, TRIAL = 12, TRIAL_EVERY = 240;
 /** the bytes of `found count` a frame starts from zero (the rest, the factor of the error bound, stays) and all of them (clusters.shade.ts nfound) */
 const COUNTS = 36, COUNTS_ALL = (16 + 2 * 128) * 4;
+/** the check of the lists' room (judge, pick and the second cut) is left out while its answer is known: a view that moved by at
+ *  most CALM_STEP metres and CALM_TURN (of a unit vector) a frame, with the same pages, for CALM frames, and a read-back out of
+ *  those frames that shows under half of the room in use and no raised bound. Any other frame runs it. */
+const CALM = 10, CALM_STEP = 0.15, CALM_TURN = 0.01;
 /** B3b: the cut's modes (`geo=`): auto (mesh clusters near, voxels far), mesh (no voxel drawn), voxel (the finest voxel
  *  level at any distance) */
 export const GEO_MODES = { auto: 0, mesh: 1, voxel: 2 } as const;
@@ -224,7 +228,7 @@ export class ClusterRaster {
     this.#ctable = eg.buffer(4096 * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#ctableN = 4096;
     this.#usableBuf = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'usable pages');
     this.#want = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'wanted pages');
-    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 60, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
+    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 72, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
     const M = out.program.module, S = o.samples;
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } });
     // a cut-out part (fsCut) gives its opacity as a sample mask of the triangle's own, an opaque one draws with fs
@@ -344,6 +348,12 @@ export class ClusterRaster {
     this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
   }
   #texVersion = -1;
+  /** per view: the share of the lists' room that the last read-back shows in use (over 1: unknown yet); the frame of that cut */
+  readonly #use = [2, 2, 2]; #useFrame = -1; #wantFrame = 0;
+  /** frames in a row that the view was calm (CALM) */
+  #calm = 0; #last: number[] = [];
+  /** whether set s may need the check of its room */
+  #guard(s: number): boolean { return this.#calm < CALM || this.#useFrame < this.stats.frames - CALM || this.#use[s]! > 0.5 || this.stats.rise[s]! > 1; }
   /** per view: what its last cut saw (the eye, the planes, the version of the table of resident clusters) */
   #saw: number[][] = [[], [], []]; #tables = 0;
   #moved(s: number, now: number[]): boolean { now.push(this.#tables); const was = this.#saw[s]!, same = was.length === now.length && was.every((x, i) => x === now[i]); this.#saw[s] = now; return !same; }
@@ -362,6 +372,11 @@ export class ClusterRaster {
     if (this.#stale) return;
     this.#means(enc);
     const nsets = shadows ? 3 : 1, sel = this.#sel;
+    { // the eye, the scale and the directions of the view's planes against last frame's
+      const now = [...f.eye, f.pixelsAtOne, this.#tables, nsets, ...f.planes.flatMap((p) => { const l = Math.hypot(p[0]!, p[1]!, p[2]!) || 1; return [p[0]! / l, p[1]! / l, p[2]! / l]; })], was = this.#last;
+      const calm = was.length === now.length && now.every((x, i) => Math.abs(x - was[i]!) <= (i < 3 ? CALM_STEP : i < 6 ? 0 : CALM_TURN));
+      this.#calm = calm ? this.#calm + 1 : 0; this.#last = now;
+    }
     this.#two = !!py; this.#k = f.pixelsAtOne; this.vis?.begin(f.size);
     // phase 1 against last frame's pyramid (none yet: every cluster in view is drawn), phase 2 against this frame's
     [f.planes, f.cascades[0]!, f.cascades[1]!, ...(py ? [f.planes] : [])].forEach((pl, at) => {
@@ -385,8 +400,9 @@ export class ClusterRaster {
       const inst = (at: number): void => { if (this.instances) { cp.setPipeline(P.chooseInst); cp.setBindGroup(0, bg['chooseInst']!); cp.dispatchWorkgroupsIndirect(st.disp, at); } };
       inst(24);
       // more clusters than the lists hold: measure, then the cut again at the bound that fits (else dispatches of none)
-      cp.setPipeline(P.judge); cp.setBindGroup(0, bg['judge']!); cp.dispatchWorkgroups(1);
-      for (const last of [false, true]) {
+      const guard = this.#guard(s);
+      if (guard) { cp.setPipeline(P.judge); cp.setBindGroup(0, bg['judge']!); cp.dispatchWorkgroups(1); }
+      for (const last of guard ? [false, true] : []) {
         cp.setPipeline(P.choose); cp.setBindGroup(0, bg['choose']!); cp.dispatchWorkgroupsIndirect(st.disp, 48); inst(60);
         if (!last) { cp.setPipeline(P.pick); cp.setBindGroup(0, bg['pick']!); cp.dispatchWorkgroups(1); }
       }
@@ -398,11 +414,11 @@ export class ClusterRaster {
     if (wk >= 0 && this.stats.frames % 2 === 0) {
       const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
       for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
-      for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 40, this.#wantBack[wk]!, G4 + 160 + 20 * s, 16);
+      for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 32, this.#wantBack[wk]!, G4 + 160 + 24 * s, 24);
       if (!py) enc.copyBufferToBuffer(this.#sets[0]!.nfound, 16, this.#wantBack[wk]!, G4 + 128, 16);
       const m0 = this.models[0]; if (m0) enc.copyBufferToBuffer(this.mesh.cullOut.sets[0]!.counts, this.mesh.modelFirst[m0.mi]! * 4, this.#wantBack[wk]!, G4 + 48, 4);
       enc.copyBufferToBuffer(this.#sets[0]!.disp, 0, this.#wantBack[wk]!, G4 + 64, 32); enc.copyBufferToBuffer(this.#sets[0]!.work, 0, this.#wantBack[wk]!, G4 + 96, 32);
-      this.#wantPending = wk; this.#wantAt ^= 1; this.#wantTwo = !!py?.vp;
+      this.#wantPending = wk; this.#wantFrame = this.stats.frames; this.#wantAt ^= 1; this.#wantTwo = !!py?.vp;
     }
     else this.#wantPending = -1;
     this.stats.frames++;
@@ -448,12 +464,12 @@ export class ClusterRaster {
   /** after the frame's submit: read the wanted pages (one buffer in flight at a time each) */
   afterSubmit(): void {
     const k = this.#wantPending; this.#wantPending = -1; if (k < 0) return;
-    const b = this.#wantBack[k]!; this.#wantBusy[k] = true; const t0 = performance.now(), two = this.#wantTwo;
+    const b = this.#wantBack[k]!; this.#wantBusy[k] = true; const at0 = this.#wantFrame, t0 = performance.now(), two = this.#wantTwo;
     b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); this.readbackMs = performance.now() - t0;
       for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && this.plan.isNew(g)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
       this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
-      this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!];
-      for (let s = 0; s < 3; s++) { const at = G1 + 40 + 5 * s; const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
+      this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!]; this.#useFrame = at0;
+      for (let s = 0; s < 3; s++) { const at = G1 + 42 + 6 * s, asked = u[G1 + 4 * s]! + (s ? 0 : u[G1 + 34]!); this.#use[s] = Math.max(asked / this.#cap[s]!, u[at - 2]! / this.#lcap[s]!); const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = Math.max(u[at + 2]!, asked - this.#cap[s]!); this.stats.overAsked[s] = u[at + 3]!; }
       if (!this.#warned && this.stats.dropped.some((x) => x > 0)) { this.#warned = true; console.warn(`cluster cut: ${this.stats.dropped.join(', ')} clusters (camera, cascades) are not drawn: the coarsest cut asks for more than the lists hold (${this.#cap.join(', ')})`); }
       if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (this.#pays && share < PAYS * 0.8) this.#trialEnd = this.stats.frames; this.#pays = share > (this.#pays ? PAYS * 0.8 : PAYS); }
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];
