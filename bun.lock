@@ -6,7 +6,7 @@
       "name": "radiance",
       "dependencies": {
         "typescript": "5.6.3",
-        "typeshade": "https://github.com/typeshade/typeshade/archive/49404d93bd99261f58e1091a7fabca1d0162ab80.tar.gz",
+        "typeshade": "https://github.com/typeshade/typeshade/archive/c9197b4ac02b362eefa7882958526b47958e44cd.tar.gz",
         "vite": "7.3.7",
       },
       "devDependencies": {
@@ -188,7 +188,7 @@
 
     "typescript": ["typescript@5.6.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-hjcS1mhfuyi4WW8IWtjP7brDrG2cuDZukyrYrSauoXGNgx0S7zceP07adYkJycEr56BOUTNPzbInooiN3fn1qw=="],
 
-    "typeshade": ["typeshade@https://github.com/typeshade/typeshade/archive/49404d93bd99261f58e1091a7fabca1d0162ab80.tar.gz", { "peerDependencies": { "typescript": ">=5.6.3 <7" }, "bin": { "tshc": "./src/cli/bin.ts" } }, "sha512-gpCqqyqDBwPRW6wLPbIC1vOYOCuslaF3Ca6YudqvkvDEfABiBbF4NRzcrxCFOtqROABR61HrqIGdyerfToZfxA=="],
+    "typeshade": ["typeshade@https://github.com/typeshade/typeshade/archive/c9197b4ac02b362eefa7882958526b47958e44cd.tar.gz", { "peerDependencies": { "typescript": ">=5.6.3 <7" }, "bin": { "tshc": "./src/cli/bin.ts" } }, "sha512-0a4wLJppSv620HtAut/zAslluYfr9umainmCp1H9hVz7QmbMCT2V+ykImtJjU43+6jCgtdtTspewrECgg/5Pww=="],
 
     "undici-types": ["undici-types@7.19.2", "", {}, "sha512-qYVnV5OEm2AW8cJMCpdV20CDyaN3g0AjDlOGf1OW4iaDEx8MwdtChUp4zu4H0VP3nDRF/8RKWH+IPp9uW0YGZg=="],
 
