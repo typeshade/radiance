@@ -31,7 +31,7 @@ class Sel {
   planes: array<vec4, 6>;   // the view's frustum planes, pointing inward
   eye: vec4;                // xyz: the eye; w: pixels a metre at 1 m over the error bound (K / tau)
   opts: vec4;               // x: clustered batches, y: capacity of found, z: number of draws, w: 1 to write `want`
-  mode: vec4;               // x: 0 auto (mesh clusters near, voxels far), 1 mesh (no voxel drawn), 2 voxel (the finest voxel level at any distance)
+  mode: vec4;               // x: 0 auto (mesh clusters near, voxels far), 1 mesh (no voxel drawn), 2 voxel (the finest voxel level at any distance); y: capacity of list
 }
 
 declare const sel: uniform<Sel>;
@@ -48,7 +48,7 @@ declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p
 declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first instance in pinst, y instances, z first entry of its asset's parts in lpart
 declare const ltable: storage<array<u32>>;      // the library parts' clusters of usable pages: page slot << 8 | cluster index
 declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first entry in ltable, y entries
-declare const work: storage<array<u32>, "read_write">;            // [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
+declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
                                                                    // batch j, [9 + n + j] first pair of batch j
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst (indirect: bound by prep and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's bricks) | (instance + 1) << 8
@@ -56,7 +56,7 @@ declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
 declare const dargs: storage<array<u32>, "read_write">;           // per draw: vertexCount, instanceCount, firstVertex, firstInstance
-declare const list: storage<array<vec4u>, "read_write">;          // x plant | brick << 24, y slot << 8 | cluster, z instance + 1 (0: none), by draw
+declare const list: storage<array<u32>, "read_write">;            // the entry of `found` << 8 | brick, by draw (4 B: a tree at 9 m lists a million bricks)
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
 
 @compute([1, 1, 1])
@@ -248,7 +248,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
 @compute([1, 1, 1])
 export function sort(): void {
   const nd = u32(sel.opts.z) * 3;   // the triangle and card draws, the voxel draws, the brick draws
-  const cap = u32(sel.opts.y);
+  const cap = u32(sel.mode.y);
   let at: u32 = 0;
   for (let d: u32 = 0; d < nd; d++) {
     const k = atomicLoad(dcount[d]);
@@ -260,7 +260,8 @@ export function sort(): void {
     at = at + k;
     atomicStore(dcount[d], 0);
   }
-  const total = min(atomicLoad(nfound[0]), cap);
+  work[0] = at;
+  const total = min(atomicLoad(nfound[0]), u32(sel.opts.y));
   disp[3] = (total + 63) / 64;
   disp[4] = 1;
   disp[5] = 1;
@@ -276,10 +277,10 @@ export function scatter(gid: builtin<"global_invocation_id">): void {
   const f = found[i];
   const nb = f.w & 255;
   const at = dstart[f.z] + atomicAdd(dcount[f.z], nb);
-  const cap = u32(sel.opts.y);
+  const cap = u32(sel.mode.y);
   for (let k: u32 = 0; k < nb; k++) {
     if (at + k < cap) {
-      list[at + k] = vec4u(f.x | (k << 24), f.y, f.w >> 8, 0);
+      list[at + k] = (i << 8) | k;
     }
   }
 }

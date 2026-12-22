@@ -225,6 +225,7 @@ export function fs(f: VOut): vec4 {
   }
   // the drawn ground's position, for a read-back against the CPU's groundAt (debug=13 x, 14 z, 15 y): a value v in 0..1
   // in 16 bits, r = b = floor(v * 255) / 255, g = fract(v * 255); x and z as x / size + 0.5, y as (y + 512) / 1024
+  if (frame.opts.y > 27.5) { outc = vec3(0.); }   // 28 (mask): the plants alone show, so a picture gives their coverage
   if (frame.opts.y > 12.5 && frame.opts.y < 15.5) {
     let v = clamp((f.world.y + 512.) / 1024., 0., 1.);
     if (frame.opts.y < 13.5) { v = clamp(f.world.x / frame.ground.x + 0.5, 0., 1.); }

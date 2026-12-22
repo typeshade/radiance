@@ -363,7 +363,7 @@ export const FLAG_INST_KIDS = 16;
 export const FLAG_EDGE_ERR = 32;
 /** a part of an asset. `lib` (engine-geo/2): a library part, drawn only through an assembly's part instances; its
  *  `model` is empty, and the draw takes the material of the assembly's `part` of each model. */
-export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number }
+export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number; /** a cut-out part: the coarsest texture level (texels a side) that still holds the opacity of its surface */ readonly cut?: number }
 export interface GeoPageRec { readonly p: string; readonly n: number; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
 /** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
  *  library parts take; `inst`: the instance file (relative to the index), its bytes, instance and cell counts. */

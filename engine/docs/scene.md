@@ -159,6 +159,8 @@ An assembly is a tree built from parts. The skeleton (trunk, branches, dead bran
 The twigs are library parts. Each unique twig is stored once, with its own cluster hierarchy and voxel levels, and the
 model holds a table of part instances. All models of an asset share its library parts.
 
+- A cut-out part may name `cut`: the coarsest level of its texture, in texels a side, that still gives the opacity of its
+  surface. The page reads no coarser level for the part's triangles, so thin needles do not fade with the distance.
 - A part with `lib: 1` is a library part. Its `model` is empty. Its clusters are in the asset's pages, on the asset's
   grid, in the part's own frame. No plant draws them directly.
 - `assembly.models[]`: `{ model, part, inst }`. `part` is the model's part (scene model part index) whose material

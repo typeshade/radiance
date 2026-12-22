@@ -14,7 +14,7 @@ export class Frame {
   opts: vec4;         // x analytic detail on, y debug view, z wind strength, w LOD scale of the picture (the culling kernel's)
   shadowInfo: vec4;   // x split distance, y texel size cascade 0, z texel size cascade 1, w shadow map size
   camRight: vec4;     // xyz: camera right times tan(half fov) times aspect, w: 0 for the camera; a shadow map (the viewer is the sun): depth per metre along the light
-  camUp: vec4;        // xyz: camera up times tan(half fov), w: metres a texel of this shadow map spans (0 for the camera)
+  camUp: vec4;        // xyz: camera up times tan(half fov), w: metres a texel of this shadow map spans; for the camera less than 0: minus the metres a pixel spans at 1 m
   camFwd: vec4;       // xyz: view direction, w: the least distance the LOD is chosen for (a shadow map shows no more than its texels)
   ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: 1 when the tier draws with one sample (no alpha to coverage: mesh fs dropOneSample), else 0, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
   expo: vec4;         // x: exposure of the picture: the eye's adaptation to the shade under the crowns (1 in the open),

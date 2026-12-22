@@ -110,6 +110,23 @@ function sampleMesh(M: Mesh, T: Int32Array, uvo: number[], t: { w: number; h: nu
   return { S, triSamples, cardClusters: [], cardV0: 0 };
 }
 
+/** the coarsest level of a texture (texels a side) whose mean opacity on the mesh's surface is within 5 % of the finest's */
+function cutLevel(ctx: VoxCtx, M: Mesh, T: Int32Array, uvo: number[], t: { w: number; h: number; px: Uint8Array }): number {
+  const R = rng(5), nt = T.length / 3, at: [number, number, number][] = [];
+  for (let k = 0; k < nt; k++) {
+    const vs = [T[k * 3]!, T[k * 3 + 1]!, T[k * 3 + 2]!], area = (ctx.triSamples.get(vs.join(',')) ?? []).reduce((s, i) => s + ctx.S.w[i]!, 0);
+    for (let i = 0; i < 8; i++) { let a = R(), b = R(); if (a + b > 1) { a = 1 - a; b = 1 - b; } const w = [1 - a - b, a, b]; at.push([vs.reduce((s, v, j) => s + w[j]! * M.vuv[v * 2]!, 0) / 65535 * uvo[2]! + uvo[0]!, vs.reduce((s, v, j) => s + w[j]! * M.vuv[v * 2 + 1]!, 0) / 65535 * uvo[3]! + uvo[1]!, area / 8]); }
+  }
+  let w = t.w, h = t.h, lv = Float32Array.from({ length: w * h }, (_, i) => t.px[i * 4 + 3]! / 255), first = 0, best = w;
+  for (;;) {
+    let sum = 0, all = 0; for (const [u, v, a] of at) { sum += a * lv[Math.min(h - 1, Math.floor((v - Math.floor(v)) * h)) * w + Math.min(w - 1, Math.floor((u - Math.floor(u)) * w))]!; all += a; }
+    const m = sum / all; if (!first) first = m; if (m < 0.95 * first) return best; best = w;
+    if (w < 8 || h < 8) return best;
+    const n = new Float32Array(w * h / 4), W = w / 2; for (let y = 0; y < h / 2; y++) for (let x = 0; x < W; x++) n[y * W + x] = (lv[2 * y * w + 2 * x]! + lv[2 * y * w + 2 * x + 1]! + lv[(2 * y + 1) * w + 2 * x]! + lv[(2 * y + 1) * w + 2 * x + 1]!) / 4;
+    lv = n; w /= 2; h /= 2;
+  }
+}
+
 const enclose = (s: Sphere[], extra: number): Sphere => { const o = sphereOfSpheres(s); return [o[0], o[1], o[2], o[3] + extra]; };
 /** spatial chunks of clusters: Morton order of their sphere centres, at most `max` members and GROUP_BYTES bytes each */
 function chunks(ids: number[], max: number): number[][] {
@@ -122,10 +139,10 @@ function chunks(ids: number[], max: number): number[][] {
   return out;
 }
 /** a voxel group over `mem` at edge step * 2^s (error = the edge, above every member's): its products become clusters */
-function voxelLevel(M: Mesh, ctx: VoxCtx, mem: number[], s: number, part: number, level: number, flags: number): { prods: number[]; err: number } | null {
+function voxelLevel(M: Mesh, ctx: VoxCtx, mem: number[], s: number, part: number, level: number, flags: number, fine: number): { prods: number[]; err: number } | null {
   const all = new Set<number>(); for (const c of mem) for (const i of C[c]!.smp ?? []) all.add(i);
   if (!all.size) return null;
-  const edge = step * 2 ** s, prodsV = voxelize(ctx.S, Int32Array.from(all), s, M);
+  const edge = step * 2 ** s, prodsV = voxelize(ctx.S, Int32Array.from(all), s, M, false, fine);
   if (!prodsV.length) return null;
   const err = Math.max(edge, ...mem.map((c) => C[c]!.ownErr * 1.0001)), gs = enclose(mem.map((c) => C[c]!.own), edge * Math.sqrt(3)), gid = G.length, prods: number[] = [];
   for (const pv of prodsV) { const cl: Cluster = { tris: new Int32Array(0), level, own: gs, ownErr: err, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }; extraFlags.set(cl, flags); prods.push(C.length); C.push(cl); }
@@ -152,14 +169,14 @@ for (const tw of meta.twigs) {
   let rootErr = 0; const levels: number[] = [], bytes: number[] = [cur.reduce((s, c) => s + clusterBytes(C[c]!), 0)];
   for (let k = 0; k < TWIG_LEVELS; k++) {
     const nxt: number[] = [];
-    for (const mem of chunks(cur, 8)) { const r = voxelLevel(M, ctx, mem, sTwig + k, part, k + 1, FLAG_EDGE_ERR); if (r) { nxt.push(...r.prods); rootErr = Math.max(rootErr, r.err); } }
+    for (const mem of chunks(cur, 8)) { const r = voxelLevel(M, ctx, mem, sTwig + k, part, k + 1, FLAG_EDGE_ERR, sTwig); if (r) { nxt.push(...r.prods); rootErr = Math.max(rootErr, r.err); } }
     levels.push(step * 2 ** (sTwig + k)); bytes.push(nxt.reduce((s, c) => s + clusterBytes(C[c]!), 0)); cur = nxt;
     if (cur.length <= 1) break;
   }
   twigInfo.push({ part, rootErr, uvo, ctx, M, levels, bytes, tris: T.length / 3 });
-  parts[part] = { model: '', part: tw.id, mat: STORE_MAT['twig'], alpha: true, uvo, lib: 1 };
+  parts[part] = { model: '', part: tw.id, mat: STORE_MAT['twig'], alpha: true, uvo, lib: 1, cut: cutLevel(ctx, M, T, uvo, tex('twig')) };
   (figs['parts'] as unknown[]).push({ part, twig: tw.id, triangles: T.length / 3, levels_m: levels, bytes, rootErr, roots: cur.length });
-  console.log(`twig ${tw.id}: ${T.length / 3} triangles, voxel levels ${levels.map((e) => (e * 1000).toFixed(1) + ' mm').join(', ')}, bytes ${bytes.join(' / ')}, root error ${(rootErr * 1000).toFixed(1)} mm, ${cur.length} root clusters`);
+  console.log(`twig ${tw.id}: ${T.length / 3} triangles, voxel levels ${levels.map((e) => (e * 1000).toFixed(1) + ' mm').join(', ')}, bytes ${bytes.join(' / ')}, root error ${(rootErr * 1000).toFixed(1)} mm, ${cur.length} root clusters, cut ${parts[part]!['cut']}`);
 }
 
 // ---------------------------------------------------------------- skeleton and assembly of each variant
@@ -218,7 +235,7 @@ for (const [vi, v] of meta.variants.entries()) {
   const edge1 = step * 2 ** sA;
   for (const [, ids] of [...cells.entries()].sort()) {
     const smp: number[] = []; for (const i of ids) for (const k of instSmp[i]!) smp.push(k);
-    const prodsV = voxelize(S, Int32Array.from(smp), sA, MA);
+    const prodsV = voxelize(S, Int32Array.from(smp), sA, MA, false, sTwig + 1);
     const gs = enclose(ids.map((i) => [I[i]!.t[0]!, I[i]!.t[1]!, I[i]!.t[2]!, meta.twigs[I[i]!.twig]!.radius * I[i]!.s] as Sphere), edge1 * Math.sqrt(3));
     const err = Math.max(edge1, rootMax * 1.0001), ci = cellRecs.length; cellRecs.push({ sphere: gs, err });
     for (const i of ids) I[i]!.cell = ci;
@@ -232,7 +249,7 @@ for (const [vi, v] of meta.variants.entries()) {
     sL++; csize *= 2; level++;
     const byCell = new Map<string, number[]>(); for (const c of cur) { const k = cellOf(C[c]!.own, csize); let l = byCell.get(k); if (!l) byCell.set(k, l = []); l.push(c); }
     const nxt: number[] = [];
-    for (const [, ids] of [...byCell.entries()].sort()) for (const mem of chunks(ids, 64)) { const r = voxelLevel(MA, ctxA, mem, sL, twigPart, level, FLAG_EDGE_ERR); if (r) nxt.push(...r.prods); }
+    for (const [, ids] of [...byCell.entries()].sort()) for (const mem of chunks(ids, 64)) { const r = voxelLevel(MA, ctxA, mem, sL, twigPart, level, FLAG_EDGE_ERR, sTwig + 1); if (r) nxt.push(...r.prods); }
     if (!nxt.length) break;
     lvStat(nxt, step * 2 ** sL);
     if (nxt.length >= cur.length && csize > 64) break;

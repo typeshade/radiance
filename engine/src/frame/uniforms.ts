@@ -48,7 +48,7 @@ export function frameValues(cam: Camera, width: number, height: number, time: nu
   const sets = [VP, LM[0]!, LM[1]!].map((m, s): FrameValues => ({
     ...base, viewProj: m,
     camRight: [b.r[0] * th * width / height, b.r[1] * th * width / height, b.r[2] * th * width / height, s ? 1 / (2 * ZD) : 0],
-    camUp: [b.u[0] * th, b.u[1] * th, b.u[2] * th, texelOf[s]!], camFwd: [...b.f, floorOf[s]!],
+    camUp: [b.u[0] * th, b.u[1] * th, b.u[2] * th, s ? texelOf[s]! : -2 * th / height], camFwd: [...b.f, floorOf[s]!],
   }));
   return { sets, vp: VP, cascades: LP, texel: texelOf, floor: floorOf, lodScale };
 }

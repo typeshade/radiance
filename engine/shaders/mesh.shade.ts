@@ -22,7 +22,7 @@ class Part {
   mix2: vec4;
   mix3: vec4;
   mix4: vec4;
-  dt: vec4;      // x: tile size, y: grid cell, z: hash span, w: unused
+  dt: vec4;      // x: tile size, y: grid cell, z: hash span, w: cut-out clusters: no texture level under this many texels a side is read (0: any)
   shape: vec4;   // x: 1 / height of the model, y: 1 / radius of its footprint, z: 0 rigid (rock, wood), 1 leaf, 2 stem, w: cards: largest half size drawn (m)
   cyl: vec4;     // the cylinder round the model, as the culling kernel has it (lib-common.shade.ts, plantDistance);
                  // w: the distance at which the far picture takes over (0: the model has none)
@@ -74,6 +74,8 @@ interface VOut {
                 // toward 1 for a card that stands for many, and below 0 the same for a card that shows its rectangle once
                 // (all 0 for a mesh). w: how much of the surface is there, where a tree is drawn both as a mesh and as its
                 // far picture (1: all of it)
+  uvc: location<6, vec2, { interpolate: ["perspective", "centroid"] }>;   // tile.xy at a place inside the triangle: a needle under a pixel wide misses most pixel centres,
+                // and the opacity read there is that of the empty texels beside it
 }
 
 // What a vertex gets once its place in the model is known: the wind, the sky it sees, the varyings.
@@ -92,7 +94,7 @@ function place(it: Inst, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card
   }
   let world = it.p.xyz + quatRotate(it.q, local * it.p.w);
   world = world + windOffset(world, free, it.m.y, part.qstep.w, frame.eye.w, part.mat.z) * frame.opts.z;
-  return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: quatRotate(it.q, nLocal), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card };
+  return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: quatRotate(it.q, nLocal), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
 }
 
 @vertex
@@ -110,13 +112,20 @@ export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
 // (16384 words) of `pages`: cluster records of 16 words from word 4 (word 11: byte offset of the vertices, 12: of the
 // triangles, 13: vertex count | triangle count << 8 | part << 16), vertices of 12 bytes (x | y << 16; z | normal << 16,
 // octahedral, a byte each; u | v << 16) on the asset's grid (part.qmin, part.qstep), triangles of 3 bytes.
-declare const clist: storage<array<vec4u>>;   // per drawn cluster: x plant, y page slot << 8 | cluster index, z part instance + 1 (0: none); each draw's run
+declare const clist: storage<array<u32>>;     // per drawn cluster or brick: the entry of cfound << 8 | brick; each draw's run
+declare const cfound: storage<array<vec4u>>;  // the cut's clusters: x plant, y page slot << 8 | cluster index, w (part instance + 1; 0: none) << 8
 declare const cstart: storage<array<u32>>;    // per cluster draw: the first entry of its run (part.info.w is the draw)
 declare const pages: storage<array<u32>>;
 // engine-geo/2: the part instances of the assemblies, 4 vec4 each: (position in model space, scale), rotation, cell sphere,
 // (cell error, part, 0, 0). A cluster of a part instance is placed by the instance's transform, then the plant's.
 declare const pinst: storage<array<vec4>>;
 
+// a list entry: x plant | brick << 24, y page slot << 8 | cluster index, z part instance + 1 (0: none)
+function listed(i: u32): vec4u {
+  const l = clist[i];
+  const f = cfound[l >> 8];
+  return vec4u(f.x | ((l & 255) << 24), f.y, f.w >> 8, 0);
+}
 // the part instance of a list entry: (position, scale) and rotation; none (z 0): the identity, which changes no bit
 function instP(e: vec4u): vec4 {
   return select(vec4(0., 0., 0., 1.), pinst[(max(e.z, 1) - 1) * 4], e.z > 0);
@@ -133,7 +142,7 @@ function partsDebug(e: vec4u, o: vec4, mark: f32): vec4 {
 
 @vertex
 export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
-  const e = clist[cstart[part.info.w] + ii];
+  const e = listed(cstart[part.info.w] + ii);
   const it = insts[e.x & 0xFFFFFF];
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
@@ -156,7 +165,7 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
   const local = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
   const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
   const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
-  let o = place(it, ip.xyz + quatRotate(iq, local * ip.w), quatRotate(iq, n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  let o = place(it, ip.xyz + quatRotate(iq, local * ip.w), quatRotate(iq, n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU((e.y * 131 + t) ^ (e.z * 2654435761) ^ (e.x * 40503))), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
   // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
@@ -205,7 +214,7 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
   const u0 = vec2(f32(w4 & 65535), f32(w4 >> 16)) / 65535.;
   const u1 = vec2(f32(w5 & 65535), f32(w5 >> 16)) / 65535.;
   const uv = mix(u0, u1, vec2(su * 0.5 + 0.5, tv * 0.5 + 0.5));
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + select(off, vec3(0.), none)) * ip.w), quatRotate(iq, nrm), vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + select(off, vec3(0.), none)) * ip.w), quatRotate(iq, nrm), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU((e.y * 131 + c) ^ (e.z * 2654435761) ^ (e.x * 40503))), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
   } else if (frame.opts.y > 6.5) {
@@ -221,9 +230,16 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
 // the voxel word: three. The fragment stage reads no cluster data (the varyings carry colour, coverage and the cube).
 // Varyings: tile rgb the colour (gamma, as stored), a the coverage; rect xyz the place on the square from the cube's
 // centre, w the half edge (model units); card xyz the eye from the cube's centre, w a random number of the voxel.
+// A cube of `edge` metres at distance d that is under three pixels wide. The cube test runs once a pixel, at its centre, so
+// on such a cube it drops the pixels whose centre misses and whose samples do not: a third of a one-pixel voxel's area. A
+// small cube is drawn as a plain square of its mean outline's area instead, and the rasteriser counts the samples.
+function fewPixels(edge: f32, d: f32): bool {
+  return edge < 3. * select(frame.camUp.w, -frame.camUp.w * d, frame.camUp.w < 0.);
+}
+
 @vertex
 export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
-  const e = clist[cstart[part.info.z] + ii];
+  const e = listed(cstart[part.info.z] + ii);
   const it = insts[e.x & 0xFFFFFF];
   const brick = e.x >> 24;
   const base = (e.y >> 8) * 16384;
@@ -265,12 +281,15 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   }
   const su = select(-1., 1., k == 1 || k == 2);
   const sv = select(-1., 1., k >= 2);
-  const R = half * 1.75;
+  const few = fewPixels(2. * half * ip.w * it.p.w, length(eyeL - centre) * ip.w * it.p.w);
+  const R = half * select(1.75, 1.2247, few);
   const rel = select(vec3(0.), (right * su + up * sv) * R + toE * half, on);
   const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
   const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
-  const cov = f32(vw >> 28) / 15.;
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick * 64 + bit)));
+  // stored: the share of the voxel's face its content covers. Drawn on the cube's outline, whose mean area is 1.5 faces, so
+  // the content is spread thinner: the same optical depth over 1.5 times the area (a solid voxel stays solid)
+  const cov = 1. - (1. - f32(vw >> 28) / 15.) ** 0.6667;
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU((e.y * 977 + brick * 64 + bit) ^ (e.z * 2654435761) ^ (e.x * 40503))));
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
@@ -280,11 +299,11 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
 }
 
 // B3b: a brick of a voxel cluster as one splat (the cut sends a voxel cluster here when its brick projects to two pixels
-// or less): the brick's cube, the colour of its first voxel, the coverage of its occupied share. Six vertices; reads: the
-// record, the brick, one voxel.
+// or less): the brick's cube, the mean colour, normal and optical depth of its voxels. Six vertices; reads: the
+// record, the brick, its voxels (64 at most).
 @vertex
 export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
-  const e = clist[cstart[part.info.y] + ii];
+  const e = listed(cstart[part.info.y] + ii);
   const it = insts[e.x & 0xFFFFFF];
   const brick = e.x >> 24;
   const base = (e.y >> 8) * 16384;
@@ -293,8 +312,21 @@ export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   const bw = base + pages[r + 11] / 4 + brick * 4;
   const b0 = pages[bw];
   const b1 = pages[bw + 1];
-  const occ = f32(countOneBits(pages[bw + 2]) + countOneBits(pages[bw + 3])) / 64.;
-  const vw = pages[base + pages[r + 12] / 4 + (b1 >> 16)];
+  // the mean of its voxels, weighted by their optical depth
+  const nv = countOneBits(pages[bw + 2]) + countOneBits(pages[bw + 3]);
+  const v0 = base + pages[r + 12] / 4 + (b1 >> 16);
+  let depth = 0.;
+  let rgb = vec3(0.);
+  let n = vec3(0.);
+  for (let i: u32 = 0; i < nv; i++) {
+    const vw = pages[v0 + i];
+    const t = -log(1. - min(f32(vw >> 28) / 15., 0.967));
+    const vn = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+    depth = depth + t;
+    rgb = rgb + t * vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+    n = n + t * select(vn, -vn, dot(n, vn) < 0.);
+  }
+  rgb = rgb / max(depth, 0.0001);
   const edge = f32(u32(4) << sh);
   const centre = part.qmin.xyz + (vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge) * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
@@ -317,11 +349,12 @@ export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   }
   const su = select(-1., 1., k == 1 || k == 2);
   const sv = select(-1., 1., k >= 2);
-  const rel = (right * su + up * sv) * (half * 1.75) + toE * half;
-  const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
-  const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
-  const cov = min(f32(vw >> 28) / 15. * occ ** 0.6667 * 1.5, 1.);
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick)));
+  // (a brick drawn here is at most two pixels wide: fewPixels, vsVoxel)
+  const rel = (right * su + up * sv) * (half * 1.2247) + toE * half;
+  // the optical depths of its voxels over the brick's outline (1.5 x 16 faces)
+  const cov = 1. - exp(-depth / 24.);
+  n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, -half), vec4(eyeL - centre, hashU((e.y * 977 + brick) ^ ((e.x & 0xFFFFFF) * 40503))));
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
@@ -331,8 +364,11 @@ export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index
 }
 
 // whether the ray from the eye (card.xyz, from the cube's centre) through the fragment (rect.xyz) meets the cube of half
-// edge rect.w
+// edge rect.w (rect.w under 0: a small cube drawn as a plain square, always hit)
 function voxelHit(f: VOut): bool {
+  if (f.rect.w < 0.) {
+    return true;
+  }
   const o = f.card.xyz;
   let d = f.rect.xyz - o;
   d = select(d, vec3(0.0000001), abs(d) < vec3(0.0000001));
@@ -386,6 +422,7 @@ export function fsVoxel(f: VOut): VoxelOut {
     const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
   }
+  if (frame.opts.y > 27.5) { outc = vec3(1., 0., 1.); }   // 28 (mask): the plants flat magenta, the ground black
   return { color: vec4(outc, 1.), mask: mask };
 }
 
@@ -604,8 +641,15 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   return vec4(applyFog(rgb, world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)), lit * occ * open);
 }
 
-@fragment
-export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
+// A modelled needle or leaf fills most of its outline; in the coarse levels of the texture it is mixed with the empty texels
+// beside it (the fir's needle: 0.92 of the outline at 256 texels a side, 0.44 at 32), and the crown thins out with the
+// distance. So a cut-out cluster reads no level coarser than its part's `cut`. g: the footprint of a pixel in uv.
+function levelCap(g: f32): f32 {
+  return select(1., min(1., 1. / max(g * part.dt.w, 0.00000001)), part.dt.w > 0.);
+}
+
+// what a fragment of a mesh, a leaf card or a triangle cluster shows: its colour and its opacity (cut out: discarded)
+function surface(f: VOut, front: bool): vec4 {
   // every screen derivative first
   const dp1 = dpdx(f.world);
   const dp2 = dpdy(f.world);
@@ -618,7 +662,7 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
   const du2 = dpdy(uvt);
   // a rectangle of a few texels (one needle) must keep its shape: no level of the texture coarser than a third of it. Past
   // that the samples are too few, and the card shows the mean opacity of its rectangle (below).
-  const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001)));
+  const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001))) * levelCap(max(length(du1), length(du2)) / size);
   const foot = max(length(dpdx(tl)), length(dpdy(tl)));   // rectangles per pixel
   const c0 = textureSampleGrad(colorTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
   const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
@@ -626,7 +670,13 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
 
   let alpha = 1.;
   if (part.mat.x > 0.) {
-    alpha = cutout(c0.a, aw, f, tl, foot) * f.card.w;
+    // past the part's coarsest level the texture has no edge left to sharpen: its value is the share of the surface
+    const mean = 1. - smoothstep(0.5, 1., levelCap(max(length(du1), length(du2)) / size));
+    let share = c0.a;
+    if (mean > 0.) {
+      share = textureSampleGrad(colorTex, smp, f.uvc, du1 * (gs / size), du2 * (gs / size)).a;
+    }
+    alpha = mix(cutout(c0.a, aw, f, tl, foot), share, mean) * f.card.w;
     // how much of alpha is the sharp edge of the cut-out (cutout's near part, one pixel wide); the rest is a share (the
     // far card's mean opacity, the fade of a card)
     const sharp = select(0., 1., f.card.w > 0.999) * (1. - smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
@@ -697,7 +747,22 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
     const c = clamp(abs(fract(vec3(hue) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.2), c, 0.9), f.misc.x < -0.5) * lit;
   }
+  if (frame.opts.y > 27.5) { outc = vec3(1., 0., 1.); }   // 28 (mask)
   return vec4(outc, alpha);
+}
+
+@fragment
+export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
+  return surface(f, front);
+}
+
+// The cut-out triangle clusters: the opacity as samples of the triangle's own (voxelSamples; tile.w is its random number),
+// not alpha to coverage. A needle narrower than a pixel is an opacity of about a half on each of a crown's many layers, and
+// with equal masks the layers would never close the crown.
+@fragment
+export function fsCut(f: VOut, front: builtin<"front_facing">): VoxelOut {
+  const c = surface(f, front);
+  return { color: vec4(c.rgb, 1.), mask: select(voxelSamples(c.a, f.tile.w), u32(15), frame.ground.z > 0.5) };
 }
 
 // Shadow pass of the cut-out parts: only the opacity matters. Opaque parts draw with no fragment stage at all.
@@ -708,7 +773,7 @@ export function fsShadow(f: VOut): vec4 {
   const ty = dpdy(tl);
   const gx = tx * f.rect.zw;
   const gy = ty * f.rect.zw;
-  const gs = min(1., min(f.rect.z, f.rect.w) / (3. * max(max(length(gx), length(gy)), 0.00000001)));
+  const gs = min(1., min(f.rect.z, f.rect.w) / (3. * max(max(length(gx), length(gy)), 0.00000001))) * levelCap(max(length(gx), length(gy)));
   const foot = max(length(tx), length(ty));
   const a = textureSampleGrad(colorTex, smp, cardUV(f, tl), gx * gs, gy * gs).a;
   // The opacity of the main pass before its cut of large cards and its fade to the far picture, for a pass with no coverage. Near: the cut-out of the texture. Far, where a texel of

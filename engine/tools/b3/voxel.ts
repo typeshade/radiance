@@ -149,16 +149,23 @@ export const setStoreAssets = (s: string) => { storeAssets = s; };
 /** v0 of the cards: the power of two (grid steps) nearest the cards' largest half size */
 export const cardVoxel = (maxhalf: number, step: number): number => Math.max(0, Math.round(Math.log2(maxhalf / step)));
 
-/** voxels of a sample set at edge step x 2^s, cut into clusters of at most MAX_BRICKS bricks (Morton order) */
-export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid = false): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
+/** voxels of a sample set at edge step x 2^s, cut into clusters of at most MAX_BRICKS bricks (Morton order).
+ *  fine: with s above it, a voxel's coverage is measured on the columns of edge step x 2^fine through it (the mean of the
+ *  three axes), so content that lies in clumps keeps the gaps between them; without it the content counts as spread evenly */
+export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid = false, fine = s): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
   const v = M.step * 2 ** s, inv = 1 / v, lo = M.lo;
-  const acc = new Map<number, { A: number; r: number; g: number; b: number; n: number[]; smp: number[] }>();
+  const cols = s > fine && !solid, fi = 1 / (M.step * 2 ** fine), nf = 2 ** (s - fine);
+  const acc = new Map<number, { col: Map<number, number>; A: number; r: number; g: number; b: number; n: number[]; smp: number[] }>();
   const K = 1 << 16;   // voxel coordinates < 65536 >> s
   for (const i of idx) {
     const vx = Math.floor((S.x[i]! - lo[0]!) * inv), vy = Math.floor((S.y[i]! - lo[1]!) * inv), vz = Math.floor((S.z[i]! - lo[2]!) * inv);
     const key = (Math.max(0, vx) * K + Math.max(0, vy)) * K + Math.max(0, vz);
-    let e = acc.get(key); if (!e) acc.set(key, e = { A: 0, r: 0, g: 0, b: 0, n: [0, 0, 0], smp: [] });
+    let e = acc.get(key); if (!e) acc.set(key, e = { col: new Map(), A: 0, r: 0, g: 0, b: 0, n: [0, 0, 0], smp: [] });
     const wa = S.w[i]! * S.a[i]!; e.A += wa; e.r += wa * S.r[i]!; e.g += wa * S.g[i]!; e.b += wa * S.b[i]!;
+    if (cols) {
+      const u = [S.x[i]! - lo[0]!, S.y[i]! - lo[1]!, S.z[i]! - lo[2]!].map((c) => ((Math.floor(c * fi) % nf) + nf) % nf);
+      for (let a = 0; a < 3; a++) { const k = (a * nf + u[(a + 1) % 3]!) * nf + u[(a + 2) % 3]!; e.col.set(k, (e.col.get(k) ?? 0) + wa); }
+    }
     // normals of two-sided leaves: added with the sign that agrees with the sum so far
     const sg = (e.n[0]! * S.nx[i]! + e.n[1]! * S.ny[i]! + e.n[2]! * S.nz[i]!) < 0 ? -1 : 1;
     e.n[0] = e.n[0]! + sg * wa * S.nx[i]!; e.n[1] = e.n[1]! + sg * wa * S.ny[i]!; e.n[2] = e.n[2]! + sg * wa * S.nz[i]!; e.smp.push(i);
@@ -167,7 +174,8 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
   const bricks = new Map<number, { bx: number; by: number; bz: number; vox: { bit: number; word: number }[]; smp: number[] }>();
   for (const [key, e] of acc) {
     // B3b: a solid part's surface covers the voxel it crosses (its share of a voxel is not an area share)
-    const cov = solid ? 1 : 1 - Math.exp(-0.5 * e.A / (v * v)); const c4 = Math.round(cov * 15);
+    let open = 0; for (const a of e.col.values()) open += 1 - Math.exp(-0.5 * a * fi * fi);
+    const cov = solid ? 1 : cols ? open / (3 * nf * nf) : 1 - Math.exp(-0.5 * e.A / (v * v)); const c4 = Math.round(cov * 15);
     if (c4 < 1) continue;
     const vz = key % K, vy = Math.floor(key / K) % K, vx = Math.floor(key / K / K);
     const rgb = [e.r / e.A, e.g / e.A, e.b / e.A], [ox, oy] = octEnc(e.n[0]! || e.n[1]! || e.n[2]! ? e.n : [0, 1, 0], 6);

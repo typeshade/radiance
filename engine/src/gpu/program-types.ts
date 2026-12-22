@@ -16,13 +16,14 @@ export interface ProgramBindings {
   };
   readonly mesh: {
     readonly vs: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; };
-    readonly vsCluster: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
-    readonly vsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
-    readonly vsBrick: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly vsCluster: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly vsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly vsBrick: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
     readonly fsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsVoxelShadow: {  };
     readonly vsCard: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly cards: ArrayValue; };
     readonly fs: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
+    readonly fsCut: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsShadow: { readonly part: StructValue; readonly colorTex: TextureValue; readonly smp: SamplerValue; };
     readonly vsImp: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; };
     readonly fsImp: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly smp: SamplerValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };

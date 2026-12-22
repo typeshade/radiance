@@ -5,7 +5,7 @@ declare const TEST_BUILD: boolean;
 export interface Switch<T> { readonly name: string; readonly def: T; readonly test: boolean; readonly what: string }
 
 /** the debug views with a name (B3: the cluster draws by cluster, by page slot, by level) */
-export const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9, parts: 27 };
+export const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9, parts: 27, mask: 28 };
 
 export const SWITCHES = {
   view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
