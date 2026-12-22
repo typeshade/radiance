@@ -9,7 +9,6 @@ writeFileSync(out + '/bare_entry.ts', `import { createDevice } from '${TYPESHADE
 const entries: Record<string, string> = {
   'createDevice bare': out + '/bare_entry.ts',
   'createDevice, engine calls': 'tools/device_entry.ts',
-  'createRuntime, engine calls': 'tools/runtime_entry.ts',
 };
 const typeshadeRuntime = { name: 'typeshade-runtime', setup(b: { onResolve(o: { filter: RegExp }, f: () => { path: string }): void }) { b.onResolve({ filter: /^typeshade\/runtime$/ }, () => ({ path: TYPESHADE_SRC + '/runtime.ts' })); } };
 const base = { minify: true, target: 'browser', format: 'esm', metafile: true, plugins: [typeshadeRuntime] } as const;
