@@ -14,6 +14,7 @@ function page(n: number): Uint8Array {
     for (let k = 0; k < 10; k++) dv.setFloat32(o + k * 4, c + k / 7, true);
     dv.setUint32(o + 40, 0xffffffff, true); dv.setUint32(o + 44, vox ? at : pool + c * step * 12, true); dv.setUint32(o + 48, vox ? at + 32 : at, true); dv.setUint32(o + 52, vox ? 2 | (1 << 24) : NV | (NT << 8), true);
     for (let i = 0; i < triB; i++) b[at + i] = vox ? rnd() & 255 : i < NT * 3 ? Math.min(NV - 1, rnd() % (1 + (i >> 1))) : 0;
+    if (vox) for (let k = 0; k < 2; k++) { dv.setUint16(at + k * 16 + 6, k * 3, true); dv.setUint32(at + k * 16 + 8, 7 << (k * 5), true); dv.setUint32(at + k * 16 + 12, 0, true); }   // two bricks of 3 voxels
   }
   return b;
 }

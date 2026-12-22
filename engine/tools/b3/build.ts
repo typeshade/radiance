@@ -7,6 +7,8 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { gzipSync, deflateRawSync } from 'node:zlib';
 import { filterPage, unfilterPage } from '../../src/store/page-codec.ts';
+import { indexText } from '../../src/store/checksum.ts';
+import type { GeoIndexDoc } from '../../src/store/contract.ts';
 import {
   STORE, OUT, REPORT, MAGIC, PAGE_BYTES, HEADER, RECORD, VERTEX, NONE, ROOT_ERR, FLAG_VOXEL, loadCatalog, decodeLod, morton3,
   sphereOfPoints, sphereOfSpheres, TriGrid, type AssetRec, type Sphere, type Catalog,
@@ -635,6 +637,6 @@ if (process.argv[1]?.replace(/\\/g, '/').endsWith('tools/b3/build.ts')) {
     const f = r.figures as { clusters: number; groups: number; pages: number; bytes: number; gzip9: number; fill: number; deps: Record<string, number>; ms: number; parts: { levels: number; roots: number }[] };
     console.log(`${id}: ${f.clusters} clusters, ${f.groups} groups, levels ${f.parts.map((p) => p.levels).join('/')}, roots ${f.parts.map((p) => p.roots).join('/')}, ${f.pages} pages, ${f.bytes} B (gzip ${f.gzip9}), fill ${(f.fill * 100).toFixed(1)} %, deps ${JSON.stringify(f.deps)}, ${f.ms} ms`);
   }
-  writeFileSync(geoPath, JSON.stringify(geo)); writeFileSync(figPath, JSON.stringify(figs, null, 1));
+  writeFileSync(geoPath, indexText(geo as unknown as GeoIndexDoc, (p) => new Uint8Array(readFileSync(`${OUT}/${p}`)))); writeFileSync(figPath, JSON.stringify(figs, null, 1));
   const gj = readFileSync(geoPath); console.log(`geo.json ${gj.length} B, gzip ${gzipSync(gj, { level: 9 }).length} B; ${((performance.now() - T0) / 1000).toFixed(1)} s`);
 }

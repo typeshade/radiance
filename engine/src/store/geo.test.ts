@@ -4,13 +4,17 @@ import { checkGeoIndex, geoAssetList, pageFaults, PAGE_MAGIC, GEO_FORMAT, INST_M
 /** a page of n triangle clusters, each with 3 vertices and 1 triangle, packed after the records */
 function page(n: number, o: { child?: number; part?: number; nt?: number; voxel?: boolean; magic?: number } = {}): Uint8Array {
   const rec = 16 + n * 64, per = 36 + 4, len = rec + n * per, w = new Uint32Array(len / 4);
+  const f = new Float32Array(w.buffer);
   w[0] = o.magic ?? PAGE_MAGIC; w[1] = n; w[3] = len;
   for (let c = 0; c < n; c++) {
     const r = 4 + c * 16, at = rec + c * per;
+    f[r + 3] = 1; f[r + 4] = 0.01; f[r + 8] = 2; f[r + 9] = 0.02;   // spheres and errors: own and parent
     w[r + 10] = o.child ?? 0xffffffff; w[r + 11] = at; w[r + 12] = at + 36;
     w[r + 13] = 3 | ((o.nt ?? 1) << 8) | ((o.part ?? 0) << 16) | ((o.voxel ? 1 : 0) << 24);
   }
-  return new Uint8Array(w.buffer);
+  const b = new Uint8Array(w.buffer);
+  for (let c = 0; c < n; c++) b.set([0, 1, 2], rec + c * per + 36);
+  return b;
 }
 const rec = (b: Uint8Array, deps: number[] = []) => ({ p: 'a/p0.bin', n: b.length, clusters: new Uint32Array(b.buffer)[1]!, deps });
 
@@ -54,6 +58,7 @@ describe('checkGeoIndex', () => {
   });
 });
 
+const LIB = Array.from({ length: 4 }, () => ({ model: '', lib: 1 }));
 describe('part instances (engine-geo/2)', () => {
   const file = (count: number, cells: number, part = 1, cell = 0) => {
     const b = new Uint8Array(16 + count * 16 + cells * 32), dv = new DataView(b.buffer);
@@ -64,7 +69,7 @@ describe('part instances (engine-geo/2)', () => {
     return { b, qn, rec: { p: 'x.inst', n: b.length, count, cells, lo: [-1, 0, -2], size: [2, 4, 4] } };
   };
   test('decodes position, scale, rotation, part and cell within the quantisation', () => {
-    const { b, qn, rec } = file(3, 1); const { inst, cells } = decodeInstances(b, rec, 4);
+    const { b, qn, rec } = file(3, 1); const { inst, cells } = decodeInstances(b, rec, LIB);
     expect(inst.length).toBe(3);
     expect(inst[0]!.p[0]).toBeCloseTo(1, 5); expect(inst[0]!.p[1]).toBeCloseTo(2, 3); expect(inst[0]!.p[2]).toBeCloseTo(-2, 5);
     expect(Math.abs(inst[0]!.s - 1.37)).toBeLessThan(1.37 * 1e-4);
@@ -72,8 +77,8 @@ describe('part instances (engine-geo/2)', () => {
     expect(inst[0]!.part).toBe(1); expect(inst[0]!.cell).toBe(0); expect(cells[0]!.err).toBeCloseTo(0.074, 6);
   });
   test('refuses a part past the asset, a cell past the file and a length other than the counts', () => {
-    const a = file(1, 1, 9); expect(() => decodeInstances(a.b, a.rec, 4)).toThrow('x.inst: instance 0 names part 9, the asset has 4');
-    const c = file(1, 1, 1, 5); expect(() => decodeInstances(c.b, c.rec, 4)).toThrow('x.inst: instance 0 names cell 5, the file has 1');
-    const n = file(2, 0); expect(() => decodeInstances(n.b, { ...n.rec, n: n.b.length + 16, count: 3 }, 4)).toThrow('x.inst: the file holds 48 B, the index names 64 B, its counts 64 B');
+    const a = file(1, 1, 9); expect(() => decodeInstances(a.b, a.rec, LIB)).toThrow('x.inst: instance 0 names part 9, the asset has 4');
+    const c = file(1, 1, 1, 5); expect(() => decodeInstances(c.b, c.rec, LIB)).toThrow('x.inst: instance 0 names cell 5, the file has 1');
+    const n = file(2, 0); expect(() => decodeInstances(n.b, { ...n.rec, n: n.b.length + 16, count: 3 }, LIB)).toThrow('x.inst: the file holds 48 B, the index names 64 B, its counts 64 B');
   });
 });

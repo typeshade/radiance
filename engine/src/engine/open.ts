@@ -13,10 +13,10 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, ViewRec } from '../store/types.ts';
-import { checkAgainstStore, checkHeightField, decodeInstances, toInternal, TIER_NAMES, type SceneDoc } from '../store/contract.ts';
+import { checkAgainstStore, checkHeightField, DamagedFile, decodeInstances, readGeoIndex, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
-import { unfilterPage } from '../store/page-codec.ts';
+import { openPage } from '../store/page-codec.ts';
 import { slotCount } from '../resources/slots.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
 import { sceneUnits, FIRST } from '../units/catalog.ts';
@@ -172,7 +172,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const gpuP = openGpu(canvas, { copySrc: !!o.readable, ...(o.without ? { without: o.without } : {}) }).then((g) => { stamp('gpu'); return g; });
   let pageReq = 0, pageBytes = 0, error: string | null = null;
   const never = new AbortController().signal;
-  const get = async (u: string): Promise<Uint8Array> => { const b = await browserFetch(u, { timeoutMs: 30000, reload: false, signal: never }); pageReq++; pageBytes += b.length; return b; };
+  const get = async (u: string, reload = false): Promise<Uint8Array> => { const b = await browserFetch(u, { timeoutMs: 30000, reload, signal: never }); pageReq++; pageBytes += b.length; return b; };
+  /** a file of the cluster store the scene cannot do without: damaged, it is fetched once more past the caches, then the open stops */
+  const getSound = async <T>(u: string, read: (b: Uint8Array) => T, at = ''): Promise<T> => {
+    try { try { return read(await get(u)); } catch (e) { if (!(e instanceof DamagedFile)) throw e; return read(await get(u, true)); } } catch (e) { closeGpu(gpu); throw new Error(at + (e as Error).message); }
+  };
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
@@ -185,7 +189,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const { scene, inline } = toInternal(doc);
   // B3: the cluster store's index, when the document or the host names one and the mode is not 'lod'
   const geoAt = o.geometry?.index ? new URL(o.geometry.index, location.href).href : doc.geometry?.index ? new URL(doc.geometry.index, sceneUrl).href : null;
-  const geo = geoAt && o.geometry?.mode !== 'lod' ? json<GeoIndex>(await get(geoAt)) : null;
+  const geo = geoAt && o.geometry?.mode !== 'lod' ? await getSound(geoAt, (b) => readGeoIndex(b, geoAt) as GeoIndex) : null;
   // B2: with block compression the images of a material hold at most 3 B a texel together, 1.5 B an image (B2.1:
   // colour BC1 0.5 or BC3 1, the planes two BC5 2), and its load holds the encode scratch for a while (ground.ts
   // loadScratch): both go into the unit's figures
@@ -198,18 +202,17 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const assemblies = new Map<string, AssemblyData>();
   if (geoAt) await Promise.all([...clustered].map(async ([mi, ai]) => {
     const A = geoList[ai]!, name = man.models[mi]!.name, rec = A.assembly?.models.find((x) => x.model === name); if (!rec) return;
-    const b = await get(new URL(rec.inst.p, new URL('./', geoAt).href).href);
-    try { assemblies.set(assemblyKey(A.id, name), decodeInstances(b, rec.inst, A.parts.length)); } catch (e) { closeGpu(gpu); throw new Error(`cluster index ${geoAt}, asset ${A.id}: ${(e as Error).message}`); }
+    assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => decodeInstances(b, rec.inst, A.parts), `cluster index ${geoAt}, asset ${A.id}: `));
   }));
   const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(bcOn ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()) }), info = modelInfo(man, scene, { imp: false });
   // the cluster pages of the clustered models' assets: one unit each, registered parents first (a page's parent is the
   // first page it depends on; the root page of an asset is a first unit)
-  const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>(), packedPages = new Set<string>();
+  const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>(), pageRecs = new Map<string, readonly [GeoPageRec, GeoAsset]>();
   { const usedAssets = new Set(clustered.values()); let g = 0;
     geoList.forEach((A, ai) => {
       const k0 = g; g += A.pages.length; if (!usedAssets.has(ai)) return;
       const dep = depthsOf(A), order = A.pages.map((_, k) => k).sort((a, b) => dep[a]! - dep[b]! || a - b);
-      for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); if (P.z) packedPages.add(id); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: P.n }], gpuBytes: 65536, pool: 'pages', ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!), needs: P.deps.map((d) => pageId(A.id, d)) } : { first: true }) }); }
+      for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); pageRecs.set(id, [P, A]); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: P.n }], gpuBytes: 65536, pool: 'pages', ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!), needs: P.deps.map((d) => pageId(A.id, d)) } : { first: true }) }); }
     }); }
   const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(o.geometry?.slots || (PAGE_SLOTS[tier.name] ?? 512), pageList.filter((p) => !p.deps.length).length, pageList.length);
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
@@ -260,7 +263,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const held = <T>(p: Promise<T>): Promise<T> => { work.add(p); const end = () => { work.delete(p); }; p.then(end, end); return p; };
   const alive = () => { if (closed) throw new Error('the engine is closed'); };
   const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots } }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots } }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
@@ -348,7 +351,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       const t = eg.texture({ size: [n, n], format: mixFormat }, 'terrain', u.id); t.write(px); mixTex = t; mixLanded(); return null;
     }
     const pg = pageUnits.get(u.id);
-    if (pg !== undefined) { if (!clusters) return null; const r = clusters.putPage(pg, packedPages.has(u.id) ? unfilterPage(await inflate(bytes[0]!)) : bytes[0]!, u.id); await eg.check(); return r; }
+    if (pg !== undefined) { if (!clusters) return null; const [P, A] = pageRecs.get(u.id)!, r = clusters.putPage(pg, await openPage(bytes[0]!, P, A.pages.length, A.parts.length, inflate), u.id); await eg.check(); return r; }
     const far = units.far.find((p) => u.id === 'first:' + p.file.p);
     if (far || units.tiles.has(u.id)) await heightReady;
     alive();

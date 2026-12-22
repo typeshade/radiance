@@ -212,6 +212,10 @@ is a budget of its own. Its buffer is made whole, so a page takes nothing of the
 - A view is settled only when no unit is left that rule E starts later (`toCome`). `tools/pool_rest.cjs` measures the
   requests of a view at rest.
 
+Damaged files. A load that throws an error with `damaged: true` is fetched once more at once, past the caches. The
+second time the unit is given up: `stats().damaged` names it, and a first unit is fatal (docs/scene.md "Cluster
+geometry" says which checks a page and an index pass).
+
 Run cleanup (rule C). A load that throws: the manager calls `freeRun(unit, run)` (the engine frees the unit's
 owner) and counts `reclaimed`; bytes left after that are `leaks` (measured 0 B left).
 

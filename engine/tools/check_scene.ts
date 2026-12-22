@@ -9,7 +9,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import { checkScene, checkAgainstStore, checkHeightField, checkGeoIndex, LIMITS, TIER_NAMES, type GeoIndexDoc, type SceneDoc, type TierName } from '../src/store/contract.ts';
+import { checkScene, checkAgainstStore, checkHeightField, checkGeoIndex, readGeoIndex, LIMITS, TIER_NAMES, type GeoIndexDoc, type SceneDoc, type TierName } from '../src/store/contract.ts';
 import { loadScratch } from '../src/units/ground.ts';
 import { decodeHeight } from '../src/store/plants.ts';
 import { unfilterPage } from '../src/store/page-codec.ts';
@@ -78,7 +78,8 @@ export function checkFile(file: string, tier?: TierName): string[] {
   if (d.geometry) {
     const at = join(base, d.geometry.index), dir = dirname(at);
     if (!existsSync(at)) out.push(`geometry.index ${d.geometry.index}: missing`);
-    else out.push(...checkGeoIndex(JSON.parse(readFileSync(at, 'utf8')) as GeoIndexDoc, (p) => { const f = join(dir, p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; }, (b) => unfilterPage(new Uint8Array(inflateRawSync(b)))).map((f) => 'geometry ' + f));
+    else { let g: GeoIndexDoc | null = null; try { g = readGeoIndex(new Uint8Array(readFileSync(at)), d.geometry.index); } catch (e) { out.push((e as Error).message); }
+      if (g) out.push(...checkGeoIndex(g, (p) => { const f = join(dir, p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; }, (b) => unfilterPage(new Uint8Array(inflateRawSync(b)))).map((f) => 'geometry ' + f)); }
   }
   return out;
 }

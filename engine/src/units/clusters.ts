@@ -22,7 +22,7 @@ import { depthOf, VisRaster } from './vis.ts';
 import { DepthPyramid } from './pyramid.ts';
 import { clusterBoxes } from '../store/cluster-box.ts';
 import { SlotPlan } from '../resources/slots.ts';
-import { GEO_FORMATS, geoAssetList, pageFaults, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
+import { GEO_FORMATS, geoAssetList, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
 
 /** engine-geo/2: one model's decoded part instances and cells (contract.ts decodeInstances) */
 export interface AssemblyData { readonly inst: readonly PartInstance[]; readonly cells: readonly InstCell[] }
@@ -236,9 +236,9 @@ export class ClusterRaster {
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
 
-  /** a page's bytes into a slot of the pool (the run's handle); a refusal of the pool is PoolFull (the manager evicts) */
+  /** a page's bytes (checked: page-codec.ts openPage) into a slot of the pool (the run's handle); a refusal of the pool is PoolFull (the manager evicts) */
   putPage(g: number, bytes: Uint8Array, owner: string): PageRun {
-    const ai = this.#assetOf(g), A = this.assets[ai]!, k = g - this.base[ai]!, bad = pageFaults(A.pages[k]!.p, bytes, A.pages[k]!, A.pages.length, A.parts.length); if (bad) throw new Error(bad);
+    const ai = this.#assetOf(g), A = this.assets[ai]!;
     const range = this.pool.alloc(bytes.length, owner);
     // B3b part 2: every cluster goes to the table with its part (triangle, card and voxel clusters alike: one cut rule)
     const w = new Uint32Array(bytes.slice().buffer), n = w[1]!, parts = new Uint8Array(n);

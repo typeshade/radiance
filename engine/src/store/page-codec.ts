@@ -4,7 +4,7 @@
 // run of 12 B vertices holds, per 16-bit field, the zigzag difference from the vertex before, by byte plane (all low
 // bytes of field 0, all high bytes of field 0, ...), and each triangle index is how far it lies under the next index not
 // yet used by its cluster (0: a new vertex). The runs are read from the records, so no table is stored.
-import { PAGE_BYTES } from './contract.ts';
+import { checkStored, DamagedFile, PAGE_BYTES, pageFaults, type GeoPageRec } from './contract.ts';
 
 const VB = 12, REC = 64, HEAD = 16;
 const fault = (n: number, w1: number) => { if (n < HEAD || n > PAGE_BYTES || HEAD + w1 * REC > n) throw new Error(`a stored page of ${n} B with ${w1} clusters`); };
@@ -64,4 +64,13 @@ export function unfilterPage(b: Uint8Array): Uint8Array {
   }
   for (const [s, ni] of triangleBlocks(out, n)) for (let i = 0, next = 0; i < ni; i++) { const t = (next - b[s + i]!) & 255; out[s + i] = t; if (t >= next) next = t + 1; }
   return out;
+}
+
+/** A page ready for the GPU from its stored file: the checksum, the inflate, the order, then the page's own rules
+ *  (`pageFaults`). Throws DamagedFile with the file, the field and the figure. */
+export async function openPage(b: Uint8Array, rec: GeoPageRec, pages: number, parts: number, inflate: (b: Uint8Array) => Promise<Uint8Array> | Uint8Array): Promise<Uint8Array> {
+  checkStored(b, rec);
+  let p = b; if (rec.z) try { p = unfilterPage(await inflate(b)); } catch (e) { throw new DamagedFile(`${rec.p}: the stored page does not open (${(e as Error).message})`); }
+  const bad = pageFaults(rec.p, p, rec, pages, parts); if (bad) throw new DamagedFile(bad);
+  return p;
 }

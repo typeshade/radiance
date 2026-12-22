@@ -13,7 +13,8 @@ import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
 import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, type Cluster, type Group } from '../b3/build.ts';
 import { Samples, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
-import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatEncode, scaleEncode } from '../../src/store/contract.ts';
+import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatEncode, scaleEncode, type GeoIndexDoc } from '../../src/store/contract.ts';
+import { indexText } from '../../src/store/checksum.ts';
 
 const SRC = process.argv[2] ?? 'D:/poc/forest/radiance/engine/out/hero/src';
 const OUTD = process.argv[3] ?? new URL('../../out/store_hero', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
@@ -306,7 +307,7 @@ for (const f of [0.25, 0.5, 1, 2]) { let b = 0, n = 0; C.forEach((c) => { if (!c
 const pk = packAsset(ID, C, G, meshes, lo, step, OUTD, true);
 for (const a of asm) writeFileSync(`${OUTD}/${ID}/${a.model}.inst`, a.inst);
 const geo = { format: 'engine-geo/2', assets: { [ID]: { id: ID, step, lo, parts: parts.map((p) => p!), pages: pk.pagesJson, root: pk.rootPage, roots: pk.rootPages, assembly: { models: assembly } } } };
-writeFileSync(`${OUTD}/geo.json`, JSON.stringify(geo));
+writeFileSync(`${OUTD}/geo.json`, indexText(geo as unknown as GeoIndexDoc, (p) => new Uint8Array(readFileSync(`${OUTD}/${p}`))));
 // stored bytes: pages (deflated files), instance files and index as they lie, and gzip -9 / brotli 11 of each file alone
 let raw = 0, gz = 0, br = 0;
 const files = [...pk.pagesJson.map((p) => `${OUTD}/${(p as { p: string }).p}`), ...asm.map((a) => `${OUTD}/${ID}/${a.model}.inst`), `${OUTD}/geo.json`];

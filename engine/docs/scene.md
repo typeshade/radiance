@@ -133,10 +133,32 @@ A page record with `z: 1` names a deflated file: `n` is the file's bytes and `ra
 order of `src/store/page-codec.ts` (records and vertex fields by byte plane, differences between neighbours) before the
 deflate. The load inflates the file and restores the page, then checks the page as before.
 
-`checkGeoIndex` (`src/store/contract.ts`) checks the format, each asset's grid and parts, the dependencies and each
-page's bytes (`pageFaults`: length, magic, cluster count, each cluster's data inside the page, child page and part
-in range). `tools/check_scene.ts` runs it when the scene names an index. The engine runs `pageFaults` on each page
-before the upload and refuses a page with a fault.
+An index may name checksums: `h` on each page record and each `inst` record, and `sum` for the index itself. A checksum
+is XXH32 with seed 0 over the file as it is stored, in 8 hex digits (`src/store/checksum.ts`). `sum` comes right after
+`format` and counts its own digits as zeros. An index names a checksum for every file or for none. The builders write
+them (`indexText`). `bun tools/add_checksums.ts <store> <new folder>` copies an older store and adds them. The engine
+reads an index without checksums as before.
+
+The checks of the index and its files (`src/store/contract.ts`):
+
+- `readGeoIndex`: the index's own checksum, then `geoIndexFaults`: the format, each asset's grid and parts, each page's
+  figures, the dependencies (no cycle), each instance box (0 to 10,000 m).
+- `openPage` (`src/store/page-codec.ts`): the page's checksum, the inflate, then `pageFaults`. `pageFaults` reads the
+  length, magic and cluster count, each sphere and error (numbers from 0 to 10,000 m, the parent's error at least the
+  cluster's own), each triangle's indices inside the cluster's vertices, each cluster's data inside the page, and the
+  child page and part in range.
+- `decodeInstances`: the instance file's checksum, its counts, each instance's scale (over 1/16 and under 16), its part
+  (a library part) and its cell, and each cell's sphere and error.
+- `checkGeoIndex` runs all of them over a store. `tools/check_scene.ts` calls it when the scene names an index.
+  `tools/flip_check.ts` flips single bits in a store's files and counts the ones that are refused.
+
+What the engine does with a damaged file:
+
+- It fetches the file once more, past the caches.
+- A page that is damaged again is left out, with every page that depends on it. The coarser parent stays in the picture.
+  `stats().manager.damaged` and one console warning name the file and the figures. The page is not fetched again.
+- A damaged root page sets the engine's error. A damaged index or instance file stops `open()`. Each message names the
+  file and the figures.
 
 What the engine does with it:
 
@@ -168,11 +190,12 @@ model holds a table of part instances. All models of an asset share its library 
 - A part with `lib: 1` is a library part. Its `model` is empty. Its clusters are in the asset's pages, on the asset's
   grid, in the part's own frame. No plant draws them directly.
 - `assembly.models[]`: `{ model, part, inst }`. `part` is the model's part (scene model part index) whose material
-  the library parts take. `inst` names the instance file: `{ p, n, count, cells, lo, size }`.
+  the library parts take. `inst` names the instance file: `{ p, n, h, count, cells, lo, size }`.
 - Instance file (`decodeInstances` in `src/store/contract.ts`): a 16 B header (u32 magic `HIN1` 0x314E4948, count,
   cells, 0), then `count` records of 16 B, then `cells` records of 32 B.
   - Instance record: w0 `qx | qy << 16`, w1 `qz | scale << 16`, w2 the rotation, w3 `cell | part << 24`. The position
-    is `lo + q / 65535 * size` in model space. The scale is `2^(scale / 65535 * 8 - 4)`. The rotation is a
+    is `lo + q / 65535 * size` in model space. The scale is `2^(scale / 65535 * 8 - 4)`. The codes
+    0 and 65535 are refused (1/16 and 16, where an encoder clamps). The rotation is a
     smallest-three quaternion: the largest component's index `<< 30`, then three 10-bit components
     `(c / 1023 - 0.5) * sqrt 2`. `part` is the asset part. `cell` 0xFFFFFF: the instance has no aggregate.
   - A model-space point of the instance is `p + rotate(q, s * x)`, where x is the point in the part's frame.

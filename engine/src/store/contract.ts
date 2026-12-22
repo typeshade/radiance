@@ -8,6 +8,7 @@
 // ladder of each mesh and the image steps of each material; the scene's own files (height samples,
 // packed placement) are listed here with their stored bytes. `toInternal` turns a document into the
 // tables the engine's layers read (store/types.ts `Scene`), and the inline placements into words.
+import { indexSum, sumOf } from './checksum.ts';
 import type { FileRec, ModelParams, PlantFileRec, Scene, ViewRec } from './types.ts';
 
 export const SCENE_FORMAT = 'engine-scene/1';
@@ -361,14 +362,32 @@ export const FLAG_INST_KIDS = 16;
 /** cluster flag of a voxel cluster whose error is one voxel edge (the hero builder), not four (the B3 builder: a brick);
  *  the cut's brick-splat test uses the brick's projected size, so it multiplies the projected error by 4 */
 export const FLAG_EDGE_ERR = 32;
+/** the largest length a cluster index or a page may name (m): positions, radii, errors, the box of an assembly */
+export const GEO_METRES = 10000;
+/** the parent error of a root cluster is over this (the builders write the largest f32) */
+const ROOT_ERR = 1e37;
+/** The bytes of a stored file are not the ones its index stands for. The resource manager (`damaged`) fetches the file once
+ *  more past the caches, then gives the unit up. */
+export class DamagedFile extends Error { readonly damaged = true; }
+/** a stored file's length and checksum against its record (no checksum in the record: the length alone) */
+export function checkStored(b: Uint8Array, rec: { readonly p: string; readonly n: number; readonly h?: string }): void {
+  if (b.length !== rec.n) throw new DamagedFile(`${rec.p}: the file holds ${b.length} B, the index names ${rec.n} B`);
+  if (rec.h !== undefined) { const h = sumOf(b); if (h !== rec.h) throw new DamagedFile(`${rec.p}: the file's checksum is ${h}, the index names ${rec.h}`); }
+}
+/** a sphere x, y, z, r and an error (m) as the cut may read them; what is wrong, or null */
+function boundFault(what: string, x: number, y: number, z: number, r: number, e: number, root = false): string | null {
+  const v = [x, y, z, r]; for (let k = 0; k < 4; k++) if (!(Math.abs(v[k]!) <= GEO_METRES) || (k === 3 && v[k]! < 0)) return `${what} sphere ${'xyzr'[k]} is ${v[k]} m (${k === 3 ? '0' : -GEO_METRES} to ${GEO_METRES})`;
+  if (!(e >= 0) || (e > GEO_METRES && !(root && e > ROOT_ERR && e < Infinity))) return `${what} error is ${e} m (0 to ${GEO_METRES})`;
+  return null;
+}
 /** a part of an asset. `lib` (engine-geo/2): a library part, drawn only through an assembly's part instances; its
  *  `model` is empty, and the draw takes the material of the assembly's `part` of each model. */
 export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number; /** a cut-out part: the coarsest texture level (texels a side) that still holds the opacity of its surface */ readonly cut?: number }
 /** a page file: its stored bytes `n`; `z` 1: stored in the order of src/store/page-codec.ts and deflated (raw), `raw` its bytes inflated */
-export interface GeoPageRec { readonly p: string; readonly n: number; readonly z?: number; readonly raw?: number; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
+export interface GeoPageRec { readonly p: string; readonly n: number; readonly z?: number; readonly raw?: number; /** the checksum of the stored file (checksum.ts, 8 hex digits) */ readonly h?: string; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
 /** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
  *  library parts take; `inst`: the instance file (relative to the index), its bytes, instance and cell counts. */
-export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly n: number; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
+export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly n: number; readonly h?: string; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
 export interface GeoAssetRec { readonly id: string; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number; readonly assembly?: { readonly models: readonly GeoAssemblyModelRec[] } }
 
 /** one part instance, decoded (model space): position, uniform scale, rotation (x, y, z, w), asset part, its cell */
@@ -386,54 +405,80 @@ export function quatEncode(q: readonly number[]): number {
   const sg = q[i]! < 0 ? -1 : 1, rest = [0, 1, 2, 3].filter((k) => k !== i).map((k) => Math.min(1023, Math.max(0, Math.round((sg * q[k]! / Math.SQRT2 + 0.5) * 1023))));
   return ((i << 30) | rest[0]! | (rest[1]! << 10) | (rest[2]! << 20)) >>> 0;
 }
-/** scale code: 16 bits over log2 scale in [-4, 4] */
+/** scale code: 16 bits over log2 scale in (-4, 4). The two end codes (1/16 and 16) are no scale: an encoder that clamps
+ *  writes them, so a file with one is refused */
 export const scaleDecode = (c: number): number => 2 ** ((c / 65535) * 8 - 4);
-export const scaleEncode = (s: number): number => Math.min(65535, Math.max(0, Math.round((Math.log2(s) + 4) / 8 * 65535)));
+export const scaleEncode = (s: number): number => { const c = Math.round((Math.log2(s) + 4) / 8 * 65535); if (!(c > 0 && c < 65535)) throw new Error(`instance scale ${s}: over 1/16 and under 16`); return c; };
 
 /** The part-instance file (engine-geo/2): 16 B header (u32 magic "HIN1", count, cells, 0), then `count` records of 16 B
  *  (w0 qx | qy << 16, w1 qz | scale << 16, w2 quaternion, w3 cell | part << 24; position = lo + q / 65535 * size, cell
- *  0xFFFFFF: none), then `cells` records of 32 B (f32 x, y, z, r, err, 0, 0, 0). Throws with the fault. */
-export function decodeInstances(b: Uint8Array, rec: GeoAssemblyModelRec['inst'], parts: number): { inst: PartInstance[]; cells: InstCell[] } {
-  const name = rec.p, want = 16 + rec.count * 16 + rec.cells * 32;
-  if (b.length !== rec.n || b.length !== want) throw new Error(`${name}: the file holds ${b.length} B, the index names ${rec.n} B, its counts ${want} B`);
+ *  0xFFFFFF: none), then `cells` records of 32 B (f32 x, y, z, r, err, 0, 0, 0). `parts`: the asset's; an instance names a
+ *  library part. Throws with the fault. */
+export function decodeInstances(b: Uint8Array, rec: GeoAssemblyModelRec['inst'], parts: readonly Pick<GeoPartRec, 'lib' | 'model'>[]): { inst: PartInstance[]; cells: InstCell[] } {
+  const name = rec.p, want = 16 + rec.count * 16 + rec.cells * 32, no = (t: string): never => { throw new DamagedFile(`${name}: ${t}`); };
+  if (b.length !== rec.n || b.length !== want) no(`the file holds ${b.length} B, the index names ${rec.n} B, its counts ${want} B`);
+  checkStored(b, rec);
+  const box = boxFault(rec); if (box) no(box);
   const dv = new DataView(b.buffer, b.byteOffset, b.length);
-  if (dv.getUint32(0, true) !== INST_MAGIC || dv.getUint32(4, true) !== rec.count || dv.getUint32(8, true) !== rec.cells) throw new Error(`${name}: no instance magic, or counts other than the index's`);
+  if (dv.getUint32(0, true) !== INST_MAGIC || dv.getUint32(4, true) !== rec.count || dv.getUint32(8, true) !== rec.cells) no("no instance magic, or counts other than the index's");
   const inst: PartInstance[] = [], cells: InstCell[] = [];
   for (let i = 0; i < rec.count; i++) {
     const o = 16 + i * 16, w0 = dv.getUint32(o, true), w1 = dv.getUint32(o + 4, true), w2 = dv.getUint32(o + 8, true), w3 = dv.getUint32(o + 12, true);
     const q = [w0 & 0xffff, w0 >>> 16, w1 & 0xffff], cell = w3 & 0xffffff, part = w3 >>> 24;
-    if (part >= parts) throw new Error(`${name}: instance ${i} names part ${part}, the asset has ${parts}`);
-    if (cell !== 0xffffff && cell >= rec.cells) throw new Error(`${name}: instance ${i} names cell ${cell}, the file has ${rec.cells}`);
+    if (part >= parts.length) no(`instance ${i} names part ${part}, the asset has ${parts.length}`);
+    if (!parts[part]!.lib) no(`instance ${i} names part ${part}, which is no library part but one of model ${parts[part]!.model}`);
+    if (cell !== 0xffffff && cell >= rec.cells) no(`instance ${i} names cell ${cell}, the file has ${rec.cells}`);
+    const sc = w1 >>> 16; if (sc === 0 || sc === 65535) no(`instance ${i} has the scale ${scaleDecode(sc)}, the end of its range (over 1/16 and under 16)`);
     inst.push({ p: [0, 1, 2].map((a) => rec.lo[a]! + q[a]! / 65535 * rec.size[a]!) as [number, number, number], s: scaleDecode(w1 >>> 16), q: quatDecode(w2), part, cell });
   }
-  for (let c = 0; c < rec.cells; c++) { const o = 16 + rec.count * 16 + c * 32, f = (k: number) => dv.getFloat32(o + k * 4, true); cells.push({ sphere: [f(0), f(1), f(2), f(3)], err: f(4) }); }
+  for (let c = 0; c < rec.cells; c++) { const o = 16 + rec.count * 16 + c * 32, f = (k: number) => dv.getFloat32(o + k * 4, true); const bad = boundFault(`cell ${c}:`, f(0), f(1), f(2), f(3), f(4)); if (bad) no(bad); cells.push({ sphere: [f(0), f(1), f(2), f(3)], err: f(4) }); }
   return { inst, cells };
 }
-export interface GeoIndexDoc { readonly format: string; readonly assets: readonly GeoAssetRec[] | Readonly<Record<string, GeoAssetRec>> }
+/** the box an instance file's positions are quantised over: a corner and a size, in metres */
+function boxFault(rec: GeoAssemblyModelRec['inst']): string | null {
+  for (const [k, low] of [['lo', -GEO_METRES], ['size', 0]] as const) { const v = rec[k]; if (!Array.isArray(v) || v.length !== 3 || v.some((x) => typeof x !== 'number' || !(x >= low && x <= GEO_METRES))) return `the index names ${k} ${JSON.stringify(v)} (three numbers of ${low} to ${GEO_METRES} m)`; }
+  return null;
+}
+/** `sum`: the index's own checksum (checksum.ts indexSum). An index with it names one for each file; an index without
+ *  checksums (before 2026-12-23) is read as before */
+export interface GeoIndexDoc { readonly format: string; readonly sum?: string; readonly assets: readonly GeoAssetRec[] | Readonly<Record<string, GeoAssetRec>> }
 /** the assets of an index as a list (the index may hold them as a list or by id) */
 export const geoAssetList = (g: GeoIndexDoc): GeoAssetRec[] => Array.isArray(g.assets) ? [...g.assets] : Object.entries(g.assets as Record<string, GeoAssetRec>).map(([id, a]) => ({ ...a, id: a.id ?? id }));
 
+/** the bits set in a 32-bit word */
+const ones = (x: number): number => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
 /** The faults of a cluster page's bytes against its index record: length, magic, cluster count, each record's
- *  vertices and triangles inside the page, its child page and its part inside the asset's lists. null: none. */
+ *  spheres and errors (numbers the cut may compare, the parent's error not under its own), its vertices, triangles,
+ *  bricks and voxels inside the page, each triangle's indices inside the cluster's vertices, its child page and its part
+ *  inside the asset's lists. null: none. */
 export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages = Infinity, parts = 256): string | null {
   const size = want.z ? want.raw ?? 0 : want.n;
   if (b.length !== size) return `${name}: the page holds ${b.length} B, the index names ${size} B`;
   if (b.length > PAGE_BYTES || b.length < 16 || b.length % 4) return `${name}: a page is 16 to ${PAGE_BYTES} B in whole words, this one ${b.length} B`;
-  const w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  const raw = b.buffer.slice(b.byteOffset, b.byteOffset + b.length), w = new Uint32Array(raw), fl = new Float32Array(raw);
   if (w[0] !== PAGE_MAGIC) return `${name}: no page magic (0x${(w[0] ?? 0).toString(16)})`;
   const n = w[1]!; if (n !== want.clusters || n > 255) return `${name}: ${n} clusters, the index names ${want.clusters} (at most 255)`;
   if ((4 + n * 16) * 4 > b.length) return `${name}: ${n} cluster records pass the page's ${b.length} B`;
   for (let c = 0; c < n; c++) {
-    const r = 4 + c * 16, nv = w[r + 13]! & 255, nt = (w[r + 13]! >> 8) & 255, part = (w[r + 13]! >> 16) & 255, child = w[r + 10]!;
+    const r = 4 + c * 16, nv = w[r + 13]! & 255, nt = (w[r + 13]! >> 8) & 255, part = (w[r + 13]! >> 16) & 255, child = w[r + 10]!, from = (4 + n * 16) * 4;
+    const bad = boundFault('own', fl[r]!, fl[r + 1]!, fl[r + 2]!, fl[r + 3]!, fl[r + 4]!) ?? boundFault('parent', fl[r + 5]!, fl[r + 6]!, fl[r + 7]!, fl[r + 8]!, fl[r + 9]!, true) ?? (fl[r + 9]! < fl[r + 4]! ? `parent error ${fl[r + 9]} m is under its own ${fl[r + 4]} m` : null);
+    if (bad) return `${name}: cluster ${c}: ${bad}`;
+    if (w[r + 11]! < from) return `${name}: cluster ${c}'s data start at byte ${w[r + 11]}, inside the records (${from} B)`;
     if (w[r + 13]! >>> 24 & 8) {
       // a card cluster (B3b): nv cards of 24 B
       if (nv > 64 || w[r + 11]! + nv * 24 > b.length) return `${name}: card cluster ${c}'s cards pass the page (or more than 64)`;
+      if (!(fl[r + 12]! > 0 && fl[r + 12]! <= GEO_METRES)) return `${name}: card cluster ${c}'s largest half size is ${fl[r + 12]} m`;
     } else if (w[r + 13]! >>> 24 & 1) {
       // a voxel cluster: nv bricks of 16 B, then its voxels (4 B each) up to the triangle offset's block
       if (w[r + 11]! + nv * 16 > b.length || w[r + 12]! > b.length || w[r + 12]! < w[r + 11]! + nv * 16) return `${name}: voxel cluster ${c}'s bricks or voxels pass the page`;
+      for (let k = 0; k < nv; k++) {
+        const o = (w[r + 11]! >> 2) + k * 4, first = w[o + 1]! >>> 16, count = ones(w[o + 2]!) + ones(w[o + 3]!);
+        if (w[r + 12]! + (first + count) * 4 > b.length) return `${name}: voxel cluster ${c}: brick ${k} names voxels ${first} to ${first + count}, past the page`;
+      }
     } else {
       if (nt > 128) return `${name}: cluster ${c} has ${nt} triangles (at most 128)`;
       if (w[r + 11]! + nv * 12 > b.length || w[r + 12]! + nt * 3 > b.length) return `${name}: cluster ${c}'s vertices or triangles pass the page`;
+      for (let k = w[r + 12]!, end = k + nt * 3; k < end; k++) if (b[k]! >= nv) return `${name}: cluster ${c}: triangle ${Math.floor((k - w[r + 12]!) / 3)} names vertex ${b[k]}, the cluster has ${nv}`;
     }
     if (child !== 0xffffffff && child >= pages) return `${name}: cluster ${c} names child page ${child}, the asset has ${pages}`;
     if (part >= parts) return `${name}: cluster ${c} names part ${part}, the asset has ${parts}`;
@@ -441,27 +486,76 @@ export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages 
   return null;
 }
 
-/** The faults of a cluster index and its pages (open: a deflated page's own bytes from its stored ones; read: a page file's bytes by its path relative to the index, or null
- *  when it is missing): the format, each asset's grid and parts, each page's dependencies (earlier pages of the asset
- *  are not required, but none may be the page itself or past the list, and page 0 has none) and its bytes. */
-export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | null, open?: (b: Uint8Array) => Uint8Array): string[] {
-  const bad: string[] = [];
-  if (!GEO_FORMATS.includes(g.format)) return [`format: ${JSON.stringify(g.format)}, not one of ${GEO_FORMATS.join(', ')}`];
-  for (const a of geoAssetList(g)) {
-    if (!(a.step > 0) || a.lo?.length !== 3) bad.push(`${a.id}: a grid step > 0 and a corner lo [x, y, z]`);
-    if (!a.parts?.length) bad.push(`${a.id}: no parts`);
-    if ((a.assembly || a.parts?.some((p) => p.lib)) && g.format !== 'engine-geo/2') bad.push(`${a.id}: an assembly or a library part needs engine-geo/2`);
+/** The faults of a cluster index by itself, without its files: the format, each asset's grid and parts, each page's figures
+ *  and dependencies (other pages of the asset, in no cycle; page 0 has none), each assembly's box and part, and that
+ *  the checksums are all there or none is. The engine stops on any. */
+export function geoIndexFaults(g: GeoIndexDoc): string[] {
+  const bad: string[] = [], int = (x: unknown, lo: number, hi: number): boolean => Number.isInteger(x) && (x as number) >= lo && (x as number) <= hi;
+  if (!GEO_FORMATS.includes(g?.format)) return [`format: ${JSON.stringify(g?.format)}, not one of ${GEO_FORMATS.join(', ')}`];
+  if (!g.assets || typeof g.assets !== 'object') return ['assets: missing'];
+  const list = geoAssetList(g), sums = list.flatMap((a) => [...(a.pages ?? []), ...(a.assembly?.models ?? []).map((m) => m.inst)].map((r) => r?.h));
+  const summed = g.sum !== undefined || sums.some((h) => h !== undefined);
+  if (summed && g.sum === undefined) bad.push('sum: the index names checksums of its files and none of its own');
+  const hash = (at: string, h: string | undefined) => { if (summed && !/^[0-9a-f]{8}$/.test(h ?? '')) bad.push(`${at}: h ${JSON.stringify(h)} is no checksum of 8 hex digits`); };
+  for (const a of list) {
+    if (!(a.step > 0 && a.step <= GEO_METRES) || a.lo?.length !== 3 || a.lo.some((x) => !(Math.abs(x) <= GEO_METRES))) bad.push(`${a.id}: a grid step > 0 and a corner lo [x, y, z], not step ${a.step}, lo ${JSON.stringify(a.lo)}`);
+    if (!a.parts?.length) { bad.push(`${a.id}: no parts`); continue; }
+    if (!Array.isArray(a.pages)) { bad.push(`${a.id}: no pages`); continue; }
+    if ((a.assembly || a.parts.some((p) => p.lib)) && g.format !== 'engine-geo/2') bad.push(`${a.id}: an assembly or a library part needs engine-geo/2`);
     for (const m of a.assembly?.models ?? []) {
-      if (!a.parts.some((p) => p.model === m.model)) bad.push(`${a.id} assembly ${m.model}: no part of that model`);
-      if (!a.parts.some((p) => p.lib)) bad.push(`${a.id} assembly ${m.model}: the asset has no library part`);
+      const at = `${a.id} assembly ${m.model}`, own = a.parts.filter((p) => p.model === m.model);
+      if (!own.length) bad.push(`${at}: no part of that model`);
+      else if (!own.some((p) => p.part === m.part)) bad.push(`${at}: part ${m.part} is no part of the model (${own.map((p) => p.part).join(', ')})`);
+      if (!a.parts.some((p) => p.lib)) bad.push(`${at}: the asset has no library part`);
+      if (!m.inst || typeof m.inst.p !== 'string') { bad.push(`${at}: no instance file`); continue; }
+      if (!int(m.inst.count, 0, 0xffffff) || !int(m.inst.cells, 0, 0xffffff) || m.inst.n !== 16 + m.inst.count * 16 + m.inst.cells * 32) bad.push(`${at}: ${m.inst.p}: ${m.inst.count} instances and ${m.inst.cells} cells are not a file of ${m.inst.n} B`);
+      const box = boxFault(m.inst); if (box) bad.push(`${at}: ${m.inst.p}: ${box}`);
+      hash(`${at}: ${m.inst.p}`, m.inst.h);
+    }
+    let sound = true;
+    a.pages.forEach((p, k) => {
+      const at = `${a.id} page ${k}`, size = p.z ? p.raw : p.n;
+      if (typeof p.p !== 'string' || !int(p.n, 1, 2 * PAGE_BYTES) || !int(size, 16, PAGE_BYTES) || size! % 4 || !int(p.clusters, 0, 255)) bad.push(`${at}: a file p, n ${p.n} B${p.z ? ` and raw ${p.raw} B` : ''} (a page is 16 to ${PAGE_BYTES} B in whole words), clusters ${p.clusters} (at most 255)`);
+      if (!Array.isArray(p.deps)) { bad.push(`${at}: no dependency list`); sound = false; return; }
+      if (k === 0 && p.deps.length) bad.push(`${at}: the root page depends on nothing`);
+      for (const d of p.deps) if (!int(d, 0, a.pages.length - 1) || d === k) { bad.push(`${at}: dependency ${d} is not another page of the asset`); sound = false; }
+      hash(`${at}: ${p.p}`, p.h);
+    });
+    // a cycle: pages no order can put after their dependencies
+    if (sound) {
+      const left = a.pages.map((p) => p.deps.length), on: number[][] = a.pages.map(() => []), go: number[] = []; let done = 0;
+      a.pages.forEach((p, k) => { for (const d of p.deps) on[d]!.push(k); if (!p.deps.length) go.push(k); });
+      for (; go.length; done++) for (const k of on[go.pop()!]!) if (--left[k]! === 0) go.push(k);
+      if (done < a.pages.length) bad.push(`${a.id}: pages ${left.flatMap((n, k) => (n > 0 ? [k] : [])).slice(0, 8).join(', ')} depend on each other in a cycle`);
+    }
+  }
+  return bad;
+}
+
+/** A cluster index from its file: its own checksum, its text, then `geoIndexFaults`. Throws DamagedFile with every fault. */
+export function readGeoIndex(b: Uint8Array, name: string): GeoIndexDoc {
+  const s = indexSum(b); if (s && s.is !== s.named) throw new DamagedFile(`cluster index ${name}: its checksum is ${s.is}, it names ${s.named}`);
+  let g: GeoIndexDoc; try { g = JSON.parse(new TextDecoder().decode(b)) as GeoIndexDoc; } catch (e) { throw new DamagedFile(`cluster index ${name}: ${b.length} B that are no JSON document (${(e as Error).message})`); }
+  const bad = geoIndexFaults(g); if (g?.sum !== undefined && !s) bad.push('sum: not eight hex digits after the format');
+  if (bad.length) throw new DamagedFile(`cluster index ${name}: ${bad.slice(0, 8).join('; ')}${bad.length > 8 ? `; and ${bad.length - 8} more` : ''}`);
+  return g;
+}
+
+/** The faults of a cluster index (`geoIndexFaults`) and of each file it names: its checksum, then its bytes (`pageFaults`,
+ *  `decodeInstances`). read: a file's bytes by its path relative to the index, or null when it is missing; open: a
+ *  deflated page's own bytes from its stored ones. */
+export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | null, open?: (b: Uint8Array) => Uint8Array): string[] {
+  const bad = geoIndexFaults(g); if (!GEO_FORMATS.includes(g?.format) || !g.assets) return bad;
+  for (const a of geoAssetList(g)) {
+    if (!a.parts?.length || !Array.isArray(a.pages)) continue;
+    for (const m of a.assembly?.models ?? []) {
+      if (!m.inst) continue;
       const b = read(m.inst.p); if (!b) { bad.push(`${a.id} assembly ${m.model}: ${m.inst.p} missing`); continue; }
-      try { decodeInstances(b, m.inst, a.parts.length); } catch (e) { bad.push(`${a.id} assembly ${m.model}: ${(e as Error).message}`); }
+      try { decodeInstances(b, m.inst, a.parts); } catch (e) { bad.push(`${a.id} assembly ${m.model}: ${(e as Error).message}`); }
     }
     a.pages.forEach((p, k) => {
-      if (k === 0 && p.deps.length) bad.push(`${a.id} page 0: the root page depends on nothing`);
-      for (const d of p.deps) if (!(d >= 0 && d < a.pages.length) || d === k) bad.push(`${a.id} page ${k}: dependency ${d} is not another page of the asset`);
       const s = read(p.p); if (!s) { bad.push(`${a.id} page ${k}: ${p.p} missing`); return; }
-      if (p.z && s.length !== p.n) { bad.push(`${p.p}: the file holds ${s.length} B, the index names ${p.n} B`); return; }
+      if (p.z || p.h !== undefined) try { checkStored(s, p); } catch (e) { bad.push((e as Error).message); return; }
       if (p.z && !open) { bad.push(`${p.p}: a deflated page, and no way to open it was given`); return; }
       let b = s; if (p.z) try { b = open!(s); } catch (e) { bad.push(`${p.p}: ${(e as Error).message}`); return; }
       const f = pageFaults(p.p, b, p, a.pages.length, a.parts.length); if (f) bad.push(f);
