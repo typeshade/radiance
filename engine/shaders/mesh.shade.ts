@@ -452,6 +452,9 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (mask == 0 || (frame.ground.z > 0.5 && (mask & 1) == 0)) {
     discard;
   }
+  if (frame.opts.y > 27.5) {
+    return { color: vec4(1., 0., 1., 1.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
+  }
   let n = normalize(f.nrm);
   // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
   if (dot(n, frame.eye.xyz - f.world) < 0.) {
@@ -469,7 +472,6 @@ export function fsVoxel(f: VOut): VoxelOut {
     const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
   }
-  if (frame.opts.y > 27.5) { outc = vec3(1., 0., 1.); }   // 28 (mask): the plants flat magenta, the ground black
   return { color: vec4(outc, 1.), mask: mask };
 }
 
