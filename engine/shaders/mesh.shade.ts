@@ -968,10 +968,11 @@ declare const parts: storage<array<Part>>;
 
 interface FullOut {
   clip: builtin<"position">;
+  first: f32;   // the first entry of `cfound` this draw shades (phase 2 of the occlusion culling: only what it added)
 }
 @vertex
 export function vsResolve(vi: builtin<"vertex_index">): FullOut {
-  return { clip: vec4(select(-1., 3., vi == 1), select(-1., 3., vi == 2), 0., 1.) };
+  return { clip: vec4(select(-1., 3., vi % 3 == 1), select(-1., 3., vi % 3 == 2), 0., 1.), first: f32(vi / 3) };
 }
 
 interface ResolveOut {
@@ -983,7 +984,7 @@ interface ResolveOut {
 export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   const px = vec2u(v.clip.xy);
   const k = visb[(px.y * vset.size.x + px.x) * vset.size.z + si];
-  if (k.y == 0) {
+  if (k.y == 0 || (k.x >> 14) < u32(v.first + 0.5)) {
     discard;
   }
   const depth = vset.depth.x + vset.depth.y * bitcast<f32>(k.y);

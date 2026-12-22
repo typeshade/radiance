@@ -31,10 +31,10 @@ declare const pinst: storage<array<vec4>>;
 declare const pages: storage<array<u32>>;
 declare const found: storage<array<vec4u>>;
 declare const list: storage<array<u32>>;
-declare const work: storage<array<u32>>;       // the cut's: [6] entries in found
+declare const work: storage<array<u32>>;       // the cut's: [1] the phase's first entry in found, [6] the end of its entries
 declare const dstart: storage<array<u32>>;
 declare const dargs: storage<array<u32>>;
-declare const vargsOut: storage<array<u32>, "read_write">;   // [0..2] dispatch of voxels, [3..5] of bricks, [6] first list entry of the voxel runs, [7] their number, [8], [9] of the bricks
+declare const vargsOut: storage<array<u32>, "read_write">;   // [0..2] dispatch of voxels, [3..5] of bricks, [6] first list entry of the voxel runs, [7] their number, [8], [9] of the bricks, [12..15] the resolve's draw (none when nothing was written; its first vertex: three times the phase's first entry in found)
 declare const vargs: storage<array<u32>>;
 declare const xfOut: storage<array<Xform>, "read_write">;
 declare const xf: storage<array<Xform>>;
@@ -60,11 +60,15 @@ export function args(): void {
   vargsOut[7] = few;
   vargsOut[8] = dstart[2 * nd];
   vargsOut[9] = brick;
+  vargsOut[12] = select(u32(0), u32(3), few + brick > 0);
+  vargsOut[13] = 1;
+  vargsOut[14] = work[1] * 3;
+  vargsOut[15] = 0;
 }
 
 @compute([64, 1, 1])
 export function setup(gid: builtin<"global_invocation_id">): void {
-  const i = gid.x;
+  const i = gid.x + work[1];
   if (i >= work[6]) {
     return;
   }

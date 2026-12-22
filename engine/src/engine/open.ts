@@ -72,7 +72,9 @@ export interface OpenOptions {
   readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; readonly cards?: boolean;
     /** stage vis: who rasterises the camera's voxels and bricks of about a pixel: 'compute' (the default: a visibility
      *  buffer, where the device has 64-bit atomics) or 'hw' (a triangle each) */
-    readonly raster?: 'hw' | 'compute' };
+    readonly raster?: 'hw' | 'compute';
+    /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default true */
+    readonly occlusion?: boolean };
 }
 export interface EngineStats {
   readonly ready: boolean;
@@ -107,7 +109,7 @@ export interface EngineStats {
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
   /** B3: the cluster pages (null: no cluster geometry): models drawn from them, pages in the index, resident, usable */
-  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
+  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's clusters that lay behind last frame's picture, and those of them the second phase drew */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
     /** engine-geo/2: part instances on the GPU, library clusters in their table, and the camera's cut: [(plant, instance)
      *  pairs, instances tested, instances past the cell test, aggregate clusters drawn] */
     readonly instances: number; readonly libTable: number; readonly inst: readonly number[] } | null;
@@ -125,6 +127,8 @@ export interface Engine {
   resize(width: number, height: number): void;
   /** who rasterises the voxels of about a pixel, in an engine opened with `raster` 'compute' (an A/B in one page) */
   setRaster(kind: 'hw' | 'compute'): void;
+  /** the occlusion culling of the clusters on or off, in an engine opened with it (an A/B in one page) */
+  setOcclusion(on: boolean): void;
   stats(): EngineStats;
   /** the canvas read back (a picture test; needs `readable`) */
   read(): Promise<{ w: number; h: number; data: Uint8Array }>;
@@ -255,7 +259,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'clusters' | 'vis', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'clusters' | 'vis' | 'hzb', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
   const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check }); stamp('device');
   ledgerNow = () => eg.ledger.total;
@@ -289,7 +293,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}) }, geo, man, mesh, clustered, { format: gpu.format, samples: tier.samples, slots: PAGE_SLOTS[tier.name] ?? 512, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { format: gpu.format, samples: tier.samples, slots: PAGE_SLOTS[tier.name] ?? 512, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies }) : null;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
   const matsOf = new Map<string, number[]>();
@@ -444,13 +448,13 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
   const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D);
-  type Ctx = { frame: ReturnType<typeof eg.frame>; values: Record<string, unknown> };
+  type Ctx = { frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array };
   const PASSES: PassDecl<Ctx, Texture>[] = [
     { name: 'resolve', kind: 'render', reads: ['msaa'], writes: ['canvas'], optional: true, record: (c, t) => resolve(c.frame.encoder, t('msaa').texture, canvasView(gpu)) },
     { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } },
     { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover'], writes: S > 1 ? ['msaa', 'depth'] : ['canvas', 'depth'], record: (c, t) => {
       const ground = shownGround();
-      c.frame.pass({ color: [{ target: S > 1 ? t('msaa') : canvasView(gpu), clear: [0, 0, 0, 1], store: 'store' }], depth: { target: t('depth'), clear: 1, store: 'discard' } }, (p) => {
+      c.frame.pass({ color: [{ target: S > 1 ? t('msaa') : canvasView(gpu), clear: [0, 0, 0, 1], store: 'store' }], depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase ? 'store' : 'discard' } }, (p) => {
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
         p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT }, { count: gidx.length, indices: gridBuf });
@@ -458,8 +462,15 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         p.draw(pSky, { frame: c.values }, { count: 3 });
       });
     } },
+    // stage vis: the second phase of the occlusion culling: the clusters that lay behind last frame's picture and are not
+    // behind this one's, drawn on top of it
+    { name: 'late', kind: 'render', reads: ['depth'], writes: [S > 1 ? 'msaa' : 'canvas'], optional: true, record: (c, t) => {
+      if (!clusters?.twoPhase) return;
+      clusters.late(c.frame.encoder, eg.raster.nativeTexture(t('depth').texture), c.vp);
+      c.frame.pass({ color: [{ target: S > 1 ? t('msaa') : canvasView(gpu), load: 'load', store: 'store' }], depth: { target: t('depth'), load: 'load', store: 'discard' } }, (p) => { clusters.resolve(p.raw, 1); clusters.draw(p.raw, 0, 'opaque', 1); clusters.draw(p.raw, 0, 'cutout', 1); });
+    } },
   ];
-  const off = new Set(S > 1 ? [] : ['resolve']);
+  const off = new Set([...(S > 1 ? [] : ['resolve']), ...(clusters?.pyramid ? [] : ['late'])]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
   const opts = { ...FRAME_DEFAULTS, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
@@ -504,9 +515,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const frame = eg.frame();
     mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
-    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 16], size: [W, Hh] }, !!R.shadows);
+    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 16], size: [W, Hh], vp: fv.vp }, !!R.shadows);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, ...(S > 1 ? { msaa: { size: [W, Hh], format: gpu.format, samples: S } } : {}) };
-    passOrder = runFrame(PASSES, { frame, values }, transients, pool, off);
+    passOrder = runFrame(PASSES, { frame, values, vp: fv.vp }, transients, pool, off);
     mesh.endFrame(frame.encoder);
     if (grab) grab(frame.encoder);
     await frame.submit();
@@ -571,6 +582,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
     setRaster(kind) { if (clusters?.vis) clusters.vis.on = kind !== 'hw'; },
+    setOcclusion(on) { if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
       return { ready, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
@@ -578,7 +590,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
         pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null },
-        clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null };
+        clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null };
     },
     read() { alive(); return held(readOnce()); },
     bench(n) { alive(); return held(benchRun(n)); },

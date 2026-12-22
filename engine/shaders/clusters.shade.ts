@@ -19,6 +19,11 @@
 // - chooseInst (64 threads a (plant, part instance) pair; engine-geo/2 assemblies, docs/scene.md "Assemblies"): an
 //   instance whose cell's error projects to a pixel or less is not drawn (its aggregate voxels are, in `choose`); else its
 //   library part's resident clusters (ltable) go through the same rule with the instance's transform after the plant's.
+// Occlusion (stage vis, the camera's view, sel.occ.x = 1), in two phases with no hole and no lag:
+// - phase 1: a cluster that lay behind last frame's depth pyramid, seen from last frame's camera, waits in the upper half of
+//   `found`. The rest is drawn, and the pyramid is made from this frame's depth.
+// - phase 2 (sel.mode.w = 1: chooseLate, sort, scatter): the waiting clusters against this frame's pyramid. What is not
+//   behind it is drawn on top. So a cluster is left out only when this frame's own depth hides it, whatever the camera did.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
 import { quatRotate } from "./lib-common.shade.ts";
 
@@ -31,7 +36,11 @@ class Sel {
   planes: array<vec4, 6>;   // the view's frustum planes, pointing inward
   eye: vec4;                // xyz: the eye; w: pixels a metre at 1 m over the error bound (K / tau)
   opts: vec4;               // x: clustered batches, y: capacity of found, z: number of draws, w: 1 to write `want`
-  mode: vec4;               // x: 0 auto (mesh clusters near, voxels far), 1 mesh (no voxel drawn), 2 voxel (the finest voxel level at any distance); y: capacity of list, z: the error bound tau (pixels)
+  mode: vec4;               // x: 0 auto (mesh clusters near, voxels far), 1 mesh (no voxel drawn), 2 voxel (the finest voxel level at any distance); y: capacity of list, z: the error bound tau (pixels), w: 1 in phase 2 of the occlusion culling
+  prev: mat4;               // world -> clip of the depth pyramid's picture
+  occ: vec4;                // x: 1 to test against the pyramid, y, z: clip units a metre spans in x and y (over w), w: 1 when the picture is this frame's (what is past its edge is not seen)
+  pyr: vec4;                // x, y: texels of the pyramid's level 0, z, w: the depth at w metres is z + w / metres
+  reach: array<vec4, 16>;   // per clustered batch (four a vec4; the last holds the largest of the rest): how far the wind moves a point (m)
 }
 
 declare const sel: uniform<Sel>;
@@ -48,15 +57,16 @@ declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p
 declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first instance in pinst, y instances, z first entry of its asset's parts in lpart
 declare const ltable: storage<array<u32>>;      // the library parts' clusters of usable pages: page slot << 8 | cluster index
 declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first entry in ltable, y entries
-declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
+declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
                                                                    // batch j, [9 + n + j] first pair of batch j
-declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst (indirect: bound by prep and sort only)
-declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8
-declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn
+declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate (indirect: bound by prep and sort only)
+declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
+declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
 declare const dargs: storage<array<u32>, "read_write">;           // per draw: vertexCount, instanceCount, firstVertex, firstInstance
 declare const list: storage<array<u32>, "read_write">;            // the entry of `found` << 8 | run of 64 voxels or brick, by draw
+declare const hzb: texture_2d<f32>;             // the depth pyramid (hzb.shade.ts): the farthest depth under a texel
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
 
 @compute([1, 1, 1])
@@ -68,6 +78,7 @@ export function prep(): void {
     total = total + counts[cmodel[j].x];
   }
   work[8 + n] = total;
+  work[1] = 0;
   disp[0] = min(total, 65535);
   disp[1] = (total + 65534) / 65535;
   disp[2] = 1;
@@ -82,6 +93,49 @@ export function prep(): void {
   disp[6] = min(pairs, 65535);
   disp[7] = (pairs + 65534) / 65535;
   disp[8] = 1;
+}
+
+// Whether a sphere lies behind the pyramid's picture: its box on the screen against the farthest depth of the at most 4 x 4
+// texels under it. A sphere at the lens is not judged, nor (last frame's picture) one that reaches past the picture's edge.
+function behind(c: vec3, r: f32): bool {
+  const g = sel.prev * vec4(c, 1.);
+  const wn = g.w - r;
+  if (wn < 0.2) {
+    return false;
+  }
+  const wf = g.w + r;
+  const lo = vec2(g.x - r * sel.occ.y, g.y - r * sel.occ.z);
+  const hi = vec2(g.x + r * sel.occ.y, g.y + r * sel.occ.z);
+  let a = vec2(lo.x / select(wf, wn, lo.x < 0.), lo.y / select(wf, wn, lo.y < 0.));
+  let b = vec2(hi.x / select(wn, wf, hi.x < 0.), hi.y / select(wn, wf, hi.y < 0.));
+  if (sel.occ.w < 0.5 && (a.x < -1. || a.y < -1. || b.x > 1. || b.y > 1.)) {
+    return false;
+  }
+  a = clamp(a, vec2(-1.), vec2(1.));
+  b = clamp(b, vec2(-1.), vec2(1.));
+  // texels of level 0, a texel (two pixels at most) wider: a splat's square passes its voxel by less
+  const size = sel.pyr.xy;
+  const t0 = clamp(vec2(a.x * 0.5 + 0.5, 0.5 - b.y * 0.5) * size - 1., vec2(0.), size - 1.);
+  const t1 = clamp(vec2(b.x * 0.5 + 0.5, 0.5 - a.y * 0.5) * size + 1., vec2(0.), size - 1.);
+  const span = max(t1.x - t0.x, t1.y - t0.y);
+  const lv = u32(ceil(log2(max(span / 3., 1.))));
+  const top = textureDimensions(hzb, lv) - vec2u(1, 1);
+  const x0 = min(u32(t0.x) >> lv, top.x);
+  const x1 = min(u32(t1.x) >> lv, top.x);
+  const y0 = min(u32(t0.y) >> lv, top.y);
+  const y1 = min(u32(t1.y) >> lv, top.y);
+  let far: f32 = 0.;
+  for (let y: u32 = y0; y <= y1; y++) {
+    for (let x: u32 = x0; x <= x1; x++) {
+      far = max(far, textureLoad(hzb, vec2u(x, y), lv).x);
+    }
+  }
+  return sel.pyr.z + sel.pyr.w / wn > far;
+}
+// how far the wind may move a point of batch j's plants (m)
+function reachOf(j: u32): f32 {
+  const k = min(j, 63);
+  return sel.reach[k / 4][k % 4];
 }
 
 function project(c: vec3, r: f32, e: f32): f32 {
@@ -106,14 +160,14 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const it = insts[ii];
   const mode = u32(sel.mode.x);
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
-    consider(ctable[cm.y + c], cpage[j], cm.w, ii, it.p.xyz, it.q, it.p.w, mode, 0);
+    consider(ctable[cm.y + c], cpage[j], cm.w, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j));
   }
 }
 
 // One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
 // transform takes a point x of the cluster's frame to tp + quatRotate(tq, x * s). base: the global index of the asset's
 // page 0; d0: the batch's first draw.
-function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32): void {
+function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32): void {
   const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
   const w13 = pages[r + 13];
   const vox = ((w13 >> 24) & 1) != 0;
@@ -178,25 +232,77 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   if (instKids) {
     atomicAdd(nfound[3], 1);
   }
-  const o = atomicAdd(nfound[0], 1);
-  atomicAdd(nfound[4], select((w13 >> 8) & 255, u32(0), vox));
   // a voxel cluster: its last brick holds the count of its voxels (the first voxel's place and the mask)
   let nv: u32 = 0;
   if (vox) {
     const lb = (e >> 8) * 16384 + pages[r + 11] / 4 + ((w13 & 255) - 1) * 4;
     nv = (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
-    atomicAdd(nfound[5], nv);
   }
-  if (o < u32(sel.opts.y)) {
+  {
     // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
     // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry); voxels of at
     // most a pixel and a half go to the draw of one triangle a voxel (3 draws + part)
     const small = poRaw * select(1., 4., edgeErr) <= 2.;
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
     const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= 1.5), u32(2), small), vox);
-    found[o] = vec4u(ii, e, d, nb | (tag << 8));
-    atomicAdd(dcount[d], nb);
+    const f = vec4u(ii, e, d, nb | (tag << 8));
+    if (sel.occ.x > 0.5 && behind(oc, ow.w * s + select(0., oe * s, vox) + reach)) {
+      const l = atomicAdd(nfound[6], 1);
+      if (l < u32(sel.opts.y)) {
+        found[u32(sel.opts.y) + l] = f;
+      }
+      return;
+    }
+    emit(f, select((w13 >> 8) & 255, u32(0), vox), nv);
   }
+}
+// a cluster to draw, of nt triangles (or cards) or nv voxels
+function emit(f: vec4u, nt: u32, nv: u32): void {
+  const o = atomicAdd(nfound[0], 1);
+  atomicAdd(nfound[4], nt);
+  atomicAdd(nfound[5], nv);
+  if (o < u32(sel.opts.y)) {
+    found[o] = f;
+    atomicAdd(dcount[f.z], f.w & 255);
+  }
+}
+
+// phase 2: a cluster that lay behind last frame's picture, against this frame's
+@compute([64, 1, 1])
+export function chooseLate(gid: builtin<"global_invocation_id">): void {
+  if (gid.x >= work[2]) {
+    return;
+  }
+  const f = found[u32(sel.opts.y) + gid.x];
+  const it = insts[f.x];
+  const r = (f.y >> 8) * 16384 + 4 + (f.y & 255) * 16;
+  const w13 = pages[r + 13];
+  const vox = ((w13 >> 24) & 1) != 0;
+  const tag = f.w >> 8;
+  const b = (max(tag, 1) - 1) * 4;
+  const ip = select(vec4(0., 0., 0., 1.), pinst[b], tag > 0);
+  const iq = select(vec4(0., 0., 0., 1.), pinst[b + 1], tag > 0);
+  const ow = vec4(bitcast<f32>(pages[r]), bitcast<f32>(pages[r + 1]), bitcast<f32>(pages[r + 2]), bitcast<f32>(pages[r + 3]));
+  const c = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, ow.xyz * ip.w)) * it.p.w);
+  const s = ip.w * it.p.w;
+  // the batch of the draw: the last whose first draw is not after it
+  const d = f.z % u32(sel.opts.z);
+  let j: u32 = 0;
+  for (let k: u32 = 1; k < u32(sel.opts.x); k++) {
+    if (cmodel[k].w <= d) {
+      j = k;
+    }
+  }
+  if (behind(c, ow.w * s + select(0., bitcast<f32>(pages[r + 4]) * s, vox) + reachOf(j))) {
+    return;
+  }
+  let nv: u32 = 0;
+  if (vox) {
+    const lb = (f.y >> 8) * 16384 + pages[r + 11] / 4 + ((w13 & 255) - 1) * 4;
+    nv = (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
+  }
+  atomicAdd(nfound[7], 1);
+  emit(f, select((w13 >> 8) & 255, u32(0), vox), nv);
 }
 
 function quatMul(a: vec4, b: vec4): vec4 {
@@ -258,7 +364,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
   const tq = quatMul(it.q, iq);
   for (let c: u32 = lid; c < lp.y; c = c + 64) {
-    consider(ltable[lp.x + c], cpage[j], cm.w, ii, tp, tq, s * ip.w, mode, ci.x + k + 1);
+    consider(ltable[lp.x + c], cpage[j], cm.w, ii, tp, tq, s * ip.w, mode, ci.x + k + 1, reachOf(j));
   }
 }
 
@@ -266,7 +372,9 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
 export function sort(): void {
   const nd = u32(sel.opts.z) * 4;   // the triangle and card draws, the voxel draws, the brick draws, the draws of voxels of a pixel
   const cap = u32(sel.mode.y);
-  let at: u32 = 0;
+  const late = sel.mode.w > 0.5;   // phase 2 goes on where phase 1 ended
+  let at: u32 = select(u32(0), work[0], late);
+  const first = select(u32(0), work[6], late);
   for (let d: u32 = 0; d < nd; d++) {
     const k = atomicLoad(dcount[d]);
     dstart[d] = at;
@@ -279,15 +387,21 @@ export function sort(): void {
   }
   work[0] = at;
   const total = min(atomicLoad(nfound[0]), u32(sel.opts.y));
-  disp[3] = (total + 63) / 64;
+  disp[3] = (total - first + 63) / 64;
   disp[4] = 1;
   disp[5] = 1;
+  work[1] = first;
   work[6] = total;
+  const wait = min(atomicLoad(nfound[6]), u32(sel.opts.y));
+  work[2] = wait;
+  disp[9] = (wait + 63) / 64;
+  disp[10] = 1;
+  disp[11] = 1;
 }
 
 @compute([64, 1, 1])
 export function scatter(gid: builtin<"global_invocation_id">): void {
-  const i = gid.x;
+  const i = gid.x + work[1];
   if (i >= work[6]) {
     return;
   }

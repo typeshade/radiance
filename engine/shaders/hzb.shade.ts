@@ -6,6 +6,7 @@
 // under it, and a box that is behind the texels over it is behind every sample of the picture there.
 
 declare const depthMs: texture_depth_multisampled_2d;                // the camera's depth, several samples a pixel
+declare const depthOne: texture_2d<f32>;                             // the same with one sample a pixel (textureLoad of texture_depth_2d is not in the language yet: the depth aspect binds as floats)
 declare const src: texture_2d<f32>;                                  // one level of the pyramid
 declare const dst: texture_storage_2d<"r32float", "write">;         // the level under construction
 
@@ -28,6 +29,24 @@ export function first(gid: builtin<"global_invocation_id">): void {
       for (let s: u32 = 0; s < ns; s++) {
         far = max(far, textureLoad(depthMs, vec2u(x, y), s));
       }
+    }
+  }
+  textureStore(dst, gid.xy, vec4(far, 0., 0., 1.));
+}
+
+@compute([8, 8, 1])
+export function firstOne(gid: builtin<"global_invocation_id">): void {
+  const hs: vec2u = textureDimensions(dst);
+  if (gid.x >= hs.x || gid.y >= hs.y) {
+    return;
+  }
+  const ps: vec2u = textureDimensions(depthOne);
+  const x1: u32 = ((gid.x + 1) * ps.x + hs.x - 1) / hs.x;
+  const y1: u32 = ((gid.y + 1) * ps.y + hs.y - 1) / hs.y;
+  let far: f32 = 0.;
+  for (let y: u32 = gid.y * ps.y / hs.y; y < y1; y++) {
+    for (let x: u32 = gid.x * ps.x / hs.x; x < x1; x++) {
+      far = max(far, textureLoad(depthOne, vec2u(x, y), 0).x);
     }
   }
   textureStore(dst, gid.xy, vec4(far, 0., 0., 1.));
