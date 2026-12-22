@@ -5,32 +5,8 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
+import { Inst, Part, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
 
-class Inst {
-  p: vec4;   // xyz position, w scale
-  q: vec4;   // rotation quaternion
-  m: vec4;   // x model index, y random 0..1, z tint, w unused
-}
-class Part {
-  qmin: vec4;    // xyz: corner of the model's box, w: unused
-  qstep: vec4;   // xyz: metres per position step, w: how much the small parts flutter in the wind (m)
-  uvo: vec4;     // xy: uv offset, zw: uv range
-  mat: vec4;     // x: alpha cutoff (0 = opaque), y: light that passes through (leaves), z: sway of the top in the wind (m), w: stored texture size
-  det: vec4;     // x: colour gain scale, y: normal gain scale, z: layer of the detail record (-1: none), w: seed
-  mix0: vec4;    // rows that turn the four tile channels into r, g, b, normal x, normal y
-  mix1: vec4;
-  mix2: vec4;
-  mix3: vec4;
-  mix4: vec4;
-  dt: vec4;      // x: tile size, y: grid cell, z: hash span, w: cut-out clusters: no texture level under this many texels a side is read (0: any)
-  shape: vec4;   // x: 1 / height of the model, y: 1 / radius of its footprint, z: 0 rigid (rock, wood), 1 leaf, 2 stem, w: cards: largest half size drawn (m)
-  cyl: vec4;     // the cylinder round the model, as the culling kernel has it (lib-common.shade.ts, plantDistance);
-                 // w: the distance at which the far picture takes over (0: the model has none)
-  clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for
-  csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
-  lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD
-  info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
-}
 
 declare const frame: uniform<Frame>;
 declare const part: uniform<Part>;
@@ -78,23 +54,27 @@ interface VOut {
                 // and the opacity read there is that of the empty texels beside it
 }
 
-// What a vertex gets once its place in the model is known: the wind, the sky it sees, the varyings.
-function place(it: Inst, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card: vec4): VOut {
+// What a vertex gets once its place in the model is known: the wind, the sky it sees, the varyings. shape, flutter and sway:
+// the draw's values (Part shape, qstep.w, mat.z).
+function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card: vec4): VOut {
   // how free the vertex is to move in the wind, and how much sky it sees: both from where it sits in the plant
-  const hrel = clamp(local.y * part.shape.x, 0., 1.);
-  const rad = clamp(length(local.xz) * part.shape.y, 0., 1.);
+  const hrel = clamp(local.y * shape.x, 0., 1.);
+  const rad = clamp(length(local.xz) * shape.y, 0., 1.);
   let free = 0.;
   let occ = clamp(0.55 + 1.35 * hrel, 0., 1.);
-  if (part.shape.z > 1.5) {
+  if (shape.z > 1.5) {
     free = hrel ** 1.6 * (0.5 + 0.5 * rad);
     occ = 0.6 + 0.4 * rad;
-  } else if (part.shape.z > 0.5) {
+  } else if (shape.z > 0.5) {
     free = hrel ** 1.3 * (0.55 + 0.45 * rad);
     occ = clamp(0.42 + 0.58 * clamp(rad * 1.25, 0., 1.) ** 0.8 + 0.15 * (hrel - 0.5), 0.3, 1.);
   }
   let world = it.p.xyz + quatRotate(it.q, local * it.p.w);
-  world = world + windOffset(world, free, it.m.y, part.qstep.w, frame.eye.w, part.mat.z) * frame.opts.z;
+  world = world + windOffset(world, free, it.m.y, flutter, frame.eye.w, sway) * frame.opts.z;
   return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: quatRotate(it.q, nLocal), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
+}
+function place(it: Inst, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card: vec4): VOut {
+  return placeWith(it, part.shape, part.qstep.w, part.mat.z, local, nLocal, tile, rect, card);
 }
 
 @vertex
@@ -237,20 +217,6 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
 // small cube is drawn as a plain square of its mean outline's area instead, and the rasteriser counts the samples.
 function fewPixels(edge: f32, d: f32): bool {
   return edge < 3. * select(frame.camUp.w, -frame.camUp.w * d, frame.camUp.w < 0.);
-}
-
-// the place of the n-th set bit (n from 0) of a word that has more than n
-function nthBit(w: u32, n: u32): u32 {
-  let at: u32 = 0;
-  let left = n;
-  for (let h: u32 = 16; h > 0; h = h / 2) {
-    const c = countOneBits((w >> at) & ((u32(1) << h) - 1));
-    if (left >= c) {
-      left = left - c;
-      at = at + h;
-    }
-  }
-  return at;
 }
 
 // a vertex of voxel vk of the cluster of list entry e: at `at` half edges to the right and up of the cube's front; plain: a
@@ -433,13 +399,26 @@ interface VoxelOut {
   color: vec4;
   mask: builtin<"sample_mask">;
 }
-// The samples a voxel covers: its coverage against four evenly spaced thresholds that its own random number turns round.
-// The mean share of samples is the coverage, and voxels behind each other take samples independently of each other, so
-// the layers of a crown add up to its real opacity. Alpha to coverage does not do that: it gives equal alphas the same
-// samples, so ten layers of 0.3 stay 0.3 and a crown of voxels is a veil. With one sample only the first bit counts.
-function voxelSamples(cov: f32, rnd: f32): u32 {
-  const t = fract(vec4(rnd) + vec4(0., 0.25, 0.5, 0.75));
-  return select(u32(0), u32(1), t.x < cov) | select(u32(0), u32(2), t.y < cov) | select(u32(0), u32(4), t.z < cov) | select(u32(0), u32(8), t.w < cov);
+// What a voxel shows. through: the light that passes through the part (Part mat.y); many: 1 for a part of leaves (shape.z).
+function voxelLit(f: VOut, through: f32, many: f32): vec3 {
+  let n = normalize(f.nrm);
+  // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
+  if (dot(n, frame.eye.xyz - f.world) < 0.) {
+    n = -n;
+  }
+  const albedo = f.tile.rgb ** vec3(2.2) * mix(0.82, 1.12, f.misc.z);
+  const l = lightOf(albedo, n, n, f.world, 1., 0.7, through, f.misc.w, 1., 1., 0.3, 0.5 * many, f.misc.x);
+  let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
+  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
+  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
+  // 7, 8, 9: the voxel draws in magenta tones (the cluster draws in their hues)
+  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) { outc = vec3(0.75 + 0.25 * f.misc.y, 0.1, 0.75); }
+  // 27 (parts): a part instance's voxels in its part's hue, darker than its triangles; the plants' voxels grey
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
+    outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
+  }
+  return outc;
 }
 
 @fragment
@@ -455,23 +434,7 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (frame.opts.y > 27.5) {
     return { color: vec4(1., 0., 1., 1.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
   }
-  let n = normalize(f.nrm);
-  // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
-  if (dot(n, frame.eye.xyz - f.world) < 0.) {
-    n = -n;
-  }
-  const albedo = f.tile.rgb ** vec3(2.2) * mix(0.82, 1.12, f.misc.z);
-  const l = lightOf(albedo, n, n, f.world, 1., 0.7, part.mat.y, f.misc.w, 1., 1., 0.3, 0.5 * min(part.shape.z, 1.), f.misc.x);
-  let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
-  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
-  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
-  // 7, 8, 9: the voxel draws in magenta tones (the cluster draws in their hues)
-  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) { outc = vec3(0.75 + 0.25 * f.misc.y, 0.1, 0.75); }
-  // 27 (parts): a part instance's voxels in its part's hue, darker than its triangles; the plants' voxels grey
-  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
-    const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
-    outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
-  }
+  const outc = voxelLit(f, part.mat.y, min(part.shape.z, 1.));
   return { color: vec4(outc, 1.), mask: mask };
 }
 
@@ -481,14 +444,6 @@ export function fsVoxelShadow(f: VOut): vec4 {
     discard;
   }
   return vec4(0.);
-}
-
-// A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
-function hashU(x: u32): f32 {
-  let h: u32 = x * 747796405 + 2891336453;
-  h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737;
-  h = (h >> 22) ^ h;
-  return f32(h >> 8) / 16777216.;
 }
 
 function quatUnpack(w: u32): vec4 {
@@ -996,4 +951,114 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
     n = bumped(ng, dp1, dp2, du1, du2, (n0.xy * 255. - 128.) / 127.5 + (vec2(hash21(hc), hash21(hc + 19.)) - 0.5) * (2. * wide));
   }
   return { a: vec4(c0.rgb ** vec3(2.2), 1.), b: vec4(dot(n, frame.camRight.xyz) * 0.5 + 0.5, dot(n, frame.camUp.xyz) * 0.5 + 0.5, n0.w * f.misc.x, part.mat.y) };
+}
+
+// ---- the visibility buffer's resolve (stage vis)
+// vis.shade.ts keeps the nearest voxel (or brick) of each sample as a key: y the bits of 1 / w, x the entry of the cut's
+// clusters << 14 | the voxel. This pass runs once a sample over the whole picture, first in the main pass: it makes the
+// voxel's place, colour, normal and coverage again from its cluster page, shades it as fsVoxel does, and writes its depth, so
+// the terrain and the hardware draws after it test against it.
+class VisSet {
+  size: vec4u;   // x width, y height, z samples a pixel, w the cut's draws (one a part)
+  depth: vec4;   // x, y: the depth of a key: x + y / w; z: pixels a metre spans at 1 m, w unused
+}
+declare const vset: uniform<VisSet>;
+declare const visb: storage<array<vec2u>>;
+declare const parts: storage<array<Part>>;
+
+interface FullOut {
+  clip: builtin<"position">;
+}
+@vertex
+export function vsResolve(vi: builtin<"vertex_index">): FullOut {
+  return { clip: vec4(select(-1., 3., vi == 1), select(-1., 3., vi == 2), 0., 1.) };
+}
+
+interface ResolveOut {
+  color: vec4;
+  depth: builtin<"frag_depth">;
+}
+
+@fragment
+export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
+  const px = vec2u(v.clip.xy);
+  const k = visb[(px.y * vset.size.x + px.x) * vset.size.z + si];
+  if (k.y == 0) {
+    discard;
+  }
+  const depth = vset.depth.x + vset.depth.y * bitcast<f32>(k.y);
+  if (frame.opts.y > 27.5) {
+    return { color: vec4(1., 0., 1., 1.), depth: depth };   // 28 (mask), as fsVoxel
+  }
+  const c = cfound[k.x >> 14];
+  const vk = k.x & 16383;
+  const e = vec4u(c.x, c.y, c.w >> 8, 0);
+  const d = c.z % vset.size.w;
+  const it = insts[e.x];
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  const sh = (pages[r + 13] >> 8) & 255;
+  const bricks = base + pages[r + 11] / 4;
+  const v0 = base + pages[r + 12] / 4;
+  let q = vec3(0.);
+  let rgb = vec3(0.);
+  let n = vec3(0.);
+  let edge = f32(u32(1) << sh);
+  if (c.z >= 3 * vset.size.w) {
+    // a voxel: its brick is the last whose first voxel is not after it
+    let lo: u32 = 0;
+    let hi = pages[r + 13] & 255;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) / 2;
+      if ((pages[bricks + mid * 4 + 1] >> 16) <= vk) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const b0 = pages[bricks + lo * 4];
+    const b1 = pages[bricks + lo * 4 + 1];
+    const m0 = pages[bricks + lo * 4 + 2];
+    const n0 = countOneBits(m0);
+    const ix = vk - (b1 >> 16);
+    const bit = select(32 + nthBit(pages[bricks + lo * 4 + 3], max(ix, n0) - n0), nthBit(m0, min(ix, n0)), ix < n0);
+    q = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * edge;
+    const vw = pages[v0 + vk];
+    rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+    n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+  } else {
+    // a brick: the mean of its voxels, weighted by their optical depth (vsBrick)
+    const bw = bricks + vk * 4;
+    const b0 = pages[bw];
+    const b1 = pages[bw + 1];
+    const nv = countOneBits(pages[bw + 2]) + countOneBits(pages[bw + 3]);
+    let sum = 0.;
+    for (let i: u32 = 0; i < nv; i++) {
+      const vw = pages[v0 + (b1 >> 16) + i];
+      const t = -log(1. - min(f32(vw >> 28) / 15., 0.967));
+      const vn = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+      sum = sum + t;
+      rgb = rgb + t * vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+      n = n + t * select(vn, -vn, dot(n, vn) < 0.);
+    }
+    rgb = rgb / max(sum, 0.0001);
+    n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
+    edge = 4. * edge;
+    q = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge;
+  }
+  const ip = instP(e);
+  const iq = instQ(e);
+  const qs = parts[d].qstep;
+  const half = 0.5 * edge * qs.x * ip.w;
+  let local = ip.xyz + quatRotate(iq, (parts[d].qmin.xyz + q * qs.xyz) * ip.w);
+  // the front of the cube, as the hardware draw's square
+  const eyeL = quatRotate(vec4(-it.q.xyz, it.q.w), frame.eye.xyz - it.p.xyz) / it.p.w;
+  local = local + normalize(eyeL - local) * half;
+  let o = placeWith(it, parts[d].shape, qs.w, parts[d].mat.z, local, quatRotate(iq, n), vec4(rgb, 1.), vec4(0.), vec4(0.));
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    o.misc = partsDebug(e, o.misc, -2.);
+  } else if (frame.opts.y > 6.5) {
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+  }
+  return { color: vec4(voxelLit(o, parts[d].mat.y, min(parts[d].shape.z, 1.)), 1.), depth: depth };
 }

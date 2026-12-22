@@ -18,6 +18,7 @@ import { PagePool, PAGE, type PageRange } from '../gpu/pool.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
 import type { Tables } from '../store/catalog.ts';
 import type { MeshRaster } from './meshes.ts';
+import { VisRaster } from './vis.ts';
 import { GEO_FORMATS, geoAssetList, pageFaults, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
 
 /** engine-geo/2: one model's decoded part instances and cells (contract.ts decodeInstances) */
@@ -99,6 +100,8 @@ export class ClusterRaster {
   tableSize = 0;
   /** library-part clusters in their table (of usable pages) */
   libSize = 0;
+  /** the compute raster of the camera's voxels and bricks of a pixel (stage vis); null: the hardware draws them */
+  readonly vis: VisRaster | null = null;
   /** the pipelines could not be made (the message) */
   failed: string | null = null;
   #bound = -1;
@@ -108,7 +111,7 @@ export class ClusterRaster {
   /** per view set (the camera, the two shadow cascades): the clusters `found` holds and the clusters and bricks `list` holds */
   readonly #cap: readonly number[]; readonly #lcap: readonly number[];
 
-  constructor(readonly eg: EngineGpu<'texprep'>, packs: { clusters: RasterPack; mesh: RasterPack }, index: GeoIndex, readonly man: Tables, readonly mesh: MeshRaster, clustered: ReadonlyMap<number, number>,
+  constructor(readonly eg: EngineGpu<'texprep'>, packs: { clusters: RasterPack; mesh: RasterPack; vis?: RasterPack }, index: GeoIndex, readonly man: Tables, readonly mesh: MeshRaster, clustered: ReadonlyMap<number, number>,
     readonly o: { format: GPUTextureFormat; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; assemblies?: ReadonlyMap<string, AssemblyData> }) {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
@@ -150,6 +153,10 @@ export class ClusterRaster {
       this.#pv.put('uvo', P.uvo, i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
+    if (packs.vis) {
+      const n = out.partLayout.size, tight = new Uint8Array(n * ND); for (let i = 0; i < ND; i++) tight.set(new Uint8Array(this.#pv.bytes, i * this.#stride, n), i * n);
+      this.vis = new VisRaster(eg, packs.vis, out.program, tight.buffer, this.draws.length, this.#cap[0]!, o);
+    }
     this.#sel = new StructData(structOf(packs.clusters, 'sel'));
     this.#selBuf = [0, 1, 2].map((s) => eg.buffer(this.#sel.layout.size, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cut ' + s));
     this.#sets = [0, 1, 2].map((s) => ({
@@ -190,7 +197,7 @@ export class ClusterRaster {
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
     this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', false), main('none', false), main('none', true), shadowOf('vsCluster', 'fsShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxel', 'fsVoxelShadow'), voxelOf('vsBrick'), shadowOf('vsBrick', 'fsVoxelShadow'), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFew', 'fsVoxelShadow')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh]) => {
       this.#pipes = { prep, choose, chooseInst, sort, scatter, opaque, double, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
-    });
+    }).then(() => this.vis?.ready);
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
 
@@ -287,6 +294,8 @@ export class ClusterRaster {
         return out.program.group(P.few, ['vsVoxelFew', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'few draw ' + i);
       });
     });
+    const s0 = this.#sets[0]!;
+    this.vis?.bind({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: s0.found, list: s0.list, work: s0.work, dstart: s0.dstart, dargs: s0.dargs, disp: s0.disp }, { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover });
     this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
     this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
   }
@@ -294,7 +303,7 @@ export class ClusterRaster {
   #pipeOf(d: { alpha: boolean; double: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
-  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[] }, shadows: boolean): void {
+  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; size: readonly [number, number] }, shadows: boolean): void {
     if (!this.#live || !this.models.length) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
     if (this.#tableDirty) this.#table();
@@ -320,6 +329,7 @@ export class ClusterRaster {
       cp.setPipeline(P.scatter); cp.setBindGroup(0, bg['scatter']!); cp.dispatchWorkgroupsIndirect(st.disp, 12);
     }
     cp.end();
+    this.vis?.record(enc, f.size, f.pixelsAtOne);
     if (wk >= 0 && this.stats.frames % 2 === 0) {
       const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
       for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
@@ -342,6 +352,9 @@ export class ClusterRaster {
       this.stats.inst = [u[G1 + 31]!, u[G1 + 1]!, u[G1 + 2]!, u[G1 + 3]!]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
   }
 
+  /** the visibility buffer's samples into the main pass: its first draw */
+  resolve(pass: object): void { if (this.#live && !this.#stale) this.vis?.resolve(this.eg.raster.nativePass(pass)); }
+
   /** the clusters of view set s (0 camera, 1 and 2 the cascades) into a pass: opaque, or cut-out (alpha-tested) */
   draw(pass: object, s: number, which: 'opaque' | 'cutout' | 'shadow'): void {
     if (!this.#live || this.#stale) return;
@@ -359,6 +372,7 @@ export class ClusterRaster {
       const bg = st.vdraw[i]; if (!bg) return;
       e.setPipeline(which === 'shadow' ? this.#pipes.voxelShadow : this.#pipes.voxel); e.setBindGroup(0, bg); e.drawIndirect(st.dargs, (ND + i) * 16);
     });
+    if (which === 'cutout' && this.vis?.live) return;   // the bricks and the voxels of a pixel are in the visibility buffer
     this.draws.forEach((_d, i) => {
       const bg = st.bdraw[i]; if (!bg) return;
       e.setPipeline(which === 'shadow' ? this.#pipes.brickShadow : this.#pipes.brick); e.setBindGroup(0, bg); e.drawIndirect(st.dargs, (2 * ND + i) * 16);

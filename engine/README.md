@@ -57,7 +57,7 @@ The engine is its own folder: run `bun install --frozen-lockfile` once in `engin
   run behind `tools/store_guard.ts` `withStore`: without the store each file shows one passing case
   "store absent (<file>): cases not run" and prints the reason. `bun run build` copies the store into
   `engine/out/site` once and writes the scene documents there (`tools/make_scenes.ts`).
-- The compiler is the root dependency `typeshade` (`package.json`, pin 49404d93 of 2026-12-15, moved from
+- The compiler is the root dependency `typeshade` (`package.json`, pin c9197b4a of 2026-12-22, before that 49404d93, moved from
   6d6a979b on 2026-12-16 by the owner's leave), installed by `bun install` at the repository root.
   `tools/env.ts` names its sources `TYPESHADE_SRC` = `../node_modules/typeshade/src`. No environment
   variable overrides it. The old pin 6d6a979b lacked what the engine calls: `Device.load`, `Device.sampler`,
@@ -309,7 +309,7 @@ Changed on purpose: an image step's need is measured from the first image (div 8
 The old rule made a held step look unwanted and caused thrash under a budget (replay test).
 
 
-## Gaps of the Device (typeshade at 49404d93)
+## Gaps of the Device (found with typeshade at 49404d93)
 
 | # | gap | status | where it belongs | issue | engine now |
 |---|---|---|---|---|---|

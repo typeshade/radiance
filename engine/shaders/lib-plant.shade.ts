@@ -1,0 +1,61 @@
+"use typeshade";
+
+// What the plant raster's programs share (mesh.shade.ts, vis.shade.ts): the records of a plant and of a draw, the random
+// number of a primitive, and the samples a voxel covers. The file name starts with lib-: it is no program of its own.
+
+export class Inst {
+  p: vec4;   // xyz position, w scale
+  q: vec4;   // rotation quaternion
+  m: vec4;   // x model index, y random 0..1, z tint, w unused
+}
+export class Part {
+  qmin: vec4;    // xyz: corner of the model's box, w: unused
+  qstep: vec4;   // xyz: metres per position step, w: how much the small parts flutter in the wind (m)
+  uvo: vec4;     // xy: uv offset, zw: uv range
+  mat: vec4;     // x: alpha cutoff (0 = opaque), y: light that passes through (leaves), z: sway of the top in the wind (m), w: stored texture size
+  det: vec4;     // x: colour gain scale, y: normal gain scale, z: layer of the detail record (-1: none), w: seed
+  mix0: vec4;    // rows that turn the four tile channels into r, g, b, normal x, normal y
+  mix1: vec4;
+  mix2: vec4;
+  mix3: vec4;
+  mix4: vec4;
+  dt: vec4;      // x: tile size, y: grid cell, z: hash span, w: cut-out clusters: no texture level under this many texels a side is read (0: any)
+  shape: vec4;   // x: 1 / height of the model, y: 1 / radius of its footprint, z: 0 rigid (rock, wood), 1 leaf, 2 stem, w: cards: largest half size drawn (m)
+  cyl: vec4;     // the cylinder round the model, as the culling kernel has it (lib-common.shade.ts, plantDistance);
+                 // w: the distance at which the far picture takes over (0: the model has none)
+  clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for
+  csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
+  lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD
+  info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
+}
+
+// A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
+export function hashU(x: u32): f32 {
+  let h: u32 = x * 747796405 + 2891336453;
+  h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737;
+  h = (h >> 22) ^ h;
+  return f32(h >> 8) / 16777216.;
+}
+
+// the place of the n-th set bit (n from 0) of a word that has more than n
+export function nthBit(w: u32, n: u32): u32 {
+  let at: u32 = 0;
+  let left = n;
+  for (let h: u32 = 16; h > 0; h = h / 2) {
+    const c = countOneBits((w >> at) & ((u32(1) << h) - 1));
+    if (left >= c) {
+      left = left - c;
+      at = at + h;
+    }
+  }
+  return at;
+}
+
+// The samples a voxel covers: its coverage against four evenly spaced thresholds that its own random number turns round.
+// The mean share of samples is the coverage, and voxels behind each other take samples independently of each other, so
+// the layers of a crown add up to its real opacity. Alpha to coverage does not do that: it gives equal alphas the same
+// samples, so ten layers of 0.3 stay 0.3 and a crown of voxels is a veil. With one sample only the first bit counts.
+export function voxelSamples(cov: f32, rnd: f32): u32 {
+  const t = fract(vec4(rnd) + vec4(0., 0.25, 0.5, 0.75));
+  return select(u32(0), u32(1), t.x < cov) | select(u32(0), u32(2), t.y < cov) | select(u32(0), u32(4), t.z < cov) | select(u32(0), u32(8), t.w < cov);
+}

@@ -1,6 +1,6 @@
 // The ONE adapter module that calls WebGPU directly. Everything else in the engine calls TypeShade's
 // Device (typeshade/runtime, createDevice) through the allocator (gpu/device.ts) and the functions
-// here. Each function below covers a gap of the Device at the vendored commit 49404d93; engine/README.md
+// here. Each function below covers a gap of the Device, found at the vendored commit 49404d93 (the pin now: package.json); engine/README.md
 // lists each gap with the place in the runtime where it would belong and the open issue that names it.
 //
 // The native GPUDevice is not a field of `Gpu`: it is kept in a module-private map, so no layer above
@@ -29,10 +29,10 @@ export const WANTED_LIMITS = ['maxBufferSize', 'maxStorageBufferBindingSize', 'm
   'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupsPerDimension', 'maxColorAttachmentBytesPerSample', 'maxSampledTexturesPerShaderStage', 'maxBindGroups'] as const;
 export type LimitName = (typeof WANTED_LIMITS)[number];
 
-/** Pure: the features and the limits to request, from what the adapter offers. */
-export function deviceRequest(adapterFeatures: ReadonlySet<string>, adapterLimits: Readonly<Record<string, number>>): { features: string[]; limits: Record<string, number>; caps: Caps } {
+/** Pure: the features and the limits to request, from what the adapter offers. `without`: caps not to ask for (a test of the paths of a device that lacks them). */
+export function deviceRequest(adapterFeatures: ReadonlySet<string>, adapterLimits: Readonly<Record<string, number>>, without: readonly string[] = []): { features: string[]; limits: Record<string, number>; caps: Caps } {
   const caps = {} as Record<keyof Caps, boolean>, features: string[] = [];
-  for (const [k, f] of Object.entries(FEATURES) as [keyof Caps, string][]) { caps[k] = adapterFeatures.has(f); if (caps[k]) features.push(f); }
+  for (const [k, f] of Object.entries(FEATURES) as [keyof Caps, string][]) { caps[k] = adapterFeatures.has(f) && !without.includes(k); if (caps[k]) features.push(f); }
   const limits: Record<string, number> = {};
   for (const n of WANTED_LIMITS) { const v = adapterLimits[n]; if (typeof v === 'number') limits[n] = v; }
   return { features, limits, caps };
@@ -63,12 +63,12 @@ export class NoGpu extends Error {}
 /** and let go of the canvas: a configured context holds the device's swap images until it is unconfigured */
 export function closeGpu(g: Gpu): void { const n = native.get(g); if (!n) return; n.context.unconfigure(); n.device.destroy(); native.delete(g); }
 
-export async function openGpu(canvas: HTMLCanvasElement, o: { copySrc?: boolean } = {}): Promise<Gpu> {
+export async function openGpu(canvas: HTMLCanvasElement, o: { copySrc?: boolean; without?: readonly string[] } = {}): Promise<Gpu> {
   if (!navigator.gpu) throw new NoGpu('WebGPU is not available in this browser');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new NoGpu('no WebGPU adapter');
   const al: Record<string, number> = {}; for (const n of WANTED_LIMITS) al[n] = (adapter.limits as unknown as Record<string, number>)[n]!;
-  const req = deviceRequest(new Set([...adapter.features].map(String)), al);
+  const req = deviceRequest(new Set([...adapter.features].map(String)), al, o.without);
   const device = await adapter.requestDevice({ requiredFeatures: req.features as GPUFeatureName[], requiredLimits: req.limits });
   const errors: string[] = [];
   device.addEventListener('uncapturederror', (e) => { if (errors.length < 40) errors.push((e as GPUUncapturedErrorEvent).error.message); });

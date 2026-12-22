@@ -73,6 +73,9 @@ describe('device request', () => {
     expect(r.limits['maxBufferSize']).toBe(4 * 2 ** 30); expect(r.limits['maxStorageBufferBindingSize']).toBe(2 ** 31);
     expect(r.features.sort()).toEqual(['atomic-vec2u-min-max', 'shader-f16', 'texture-compression-bc', 'timestamp-query']);
     expect(r.caps).toEqual({ atomicVec2u: true, bc: true, astc: false, etc2: false, timestamp: true, f16: true, float32Filterable: false, subgroups: false });
+    // a test of a device that lacks a feature: the cap is off and the feature is not asked for
+    const w = deviceRequest(new Set(['atomic-vec2u-min-max', 'timestamp-query']), adapterLimits, ['atomicVec2u']);
+    expect(w.features).toEqual(['timestamp-query']); expect(w.caps.atomicVec2u).toBe(false);
     expect(WANTED_LIMITS).toContain('maxBufferSize');
   });
 });
