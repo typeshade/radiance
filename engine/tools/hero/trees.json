@@ -32,7 +32,7 @@
   "aggregate_m": 0.06,
   "cell_voxels": 16,
   "floor_mm": 0.5,
-  "standin": { "bark": [96, 84, 72], "leaves": [84, 110, 38], "bark_alt": [96, 84, 72] },
+  "standin": { "bark": [84, 77, 68], "leaves": [84, 110, 38], "bark_alt": [84, 77, 68] },
   "usd": {
    "dir": "D:/Assets/tree_norway_maple_01_usd",
    "trees": {
@@ -64,7 +64,7 @@
   "aggregate_m": 0.06,
   "cell_voxels": 16,
   "floor_mm": 0.5,
-  "standin": { "bark": [96, 84, 72], "leaves": [84, 110, 38] },
+  "standin": { "bark": [84, 77, 68], "leaves": [84, 110, 38] },
   "usd": {
    "dir": "D:/Assets/tree_european_beech_01_usd",
    "trees": {
@@ -96,7 +96,7 @@
   "aggregate_m": 0.06,
   "cell_voxels": 16,
   "floor_mm": 0.5,
-  "standin": { "bark": [96, 84, 72], "leaves": [84, 110, 38] },
+  "standin": { "bark": [84, 77, 68], "leaves": [84, 110, 38] },
   "usd": {
    "dir": "D:/Assets/tree_english_oak_forest_01_usd",
    "trees": {

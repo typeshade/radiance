@@ -349,7 +349,10 @@ const files = [...pk.pagesJson.map((p) => `${OUTD}/${(p as { p: string }).p}`), 
 for (const f of files) { const b = readFileSync(f); raw += b.length; gz += gzipSync(b, { level: 9 }).length; br += brotliCompressSync(b, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }).length; }
 const byKind: Record<string, number> = { skeleton: 0, library: 0, aggregate: 0 };
 for (const c of C) { const b = clusterBytes(c); const k = c.part >= libFirst ? 'library' : (parts[c.part] as { alpha?: boolean }).alpha ? 'aggregate' : 'skeleton'; byKind[k] = byKind[k]! + b; }
-Object.assign(figs, { pages: pk.slots, pageBytes: pk.raw, fill: pk.raw / (pk.slots * PAGE_BYTES), deps: pk.depHist, stored: { files: files.length, bytes: raw, inflated: raw + pk.raw - pk.stored, gzip9: gz, brotli11: br }, clusterBytes: byKind, clusters: C.length, groups: G.length,
+// each model's own cluster bytes (its skeleton and its aggregate); the library is every model's
+const byModel = Object.fromEntries(meta.variants.map((v) => [v.node, { skeleton: 0, aggregate: 0 }]));
+for (const c of C) if (c.part < libFirst) { const p = parts[c.part] as { model: string; mat: number }; byModel[p.model]![p.mat === STORE_MAT[CONF.crown] ? 'aggregate' : 'skeleton'] += clusterBytes(c); }
+Object.assign(figs, { byModel, pages: pk.slots, pageBytes: pk.raw, fill: pk.raw / (pk.slots * PAGE_BYTES), deps: pk.depHist, stored: { files: files.length, bytes: raw, inflated: raw + pk.raw - pk.stored, gzip9: gz, brotli11: br }, clusterBytes: byKind, clusters: C.length, groups: G.length,
   assembly: asm.map((a) => ({ model: a.model, instances: a.count, cells: a.cells, instBytes: a.inst.length, levels: a.levels.map((l) => ({ ...l, bytesPerVoxel: l.bytes / Math.max(l.voxels, 1) })) })), seconds: (performance.now() - T0) / 1000 });
 writeFileSync(`${OUTD}/build.json`, JSON.stringify(figs, null, 1));
 console.log(`pages ${pk.slots}, ${pk.raw} B (fill ${(pk.raw / (pk.slots * PAGE_BYTES) * 100).toFixed(1)} %), stored ${files.length} files ${raw} B, inflated ${raw + pk.raw - pk.stored} gzip ${gz} brotli ${br}; ${((performance.now() - T0) / 1000).toFixed(1)} s`);
