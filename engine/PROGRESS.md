@@ -108,3 +108,42 @@
   - Picture against the hardware path in one page (same pages, same slots): MAD 1.42 / 1.21 / 0.74 of 255 in in200 / d25 / d80, 0.30 / 0.24 / 0.16 after an 8 x 8 mean, the same mean colour. Two loads of the old build differ by 0.96 and 0.42. Forest views: 0.003 or less.
   - Two frames of a still camera: 95 / 72 / 133 pixels differ (hardware path: 1572 / 1192 / 823).
   - `without=atomicVec2u` (hooks only) does not ask for the feature: the hardware path draws, 0 GPU errors.
+- 2026-12-23 vis step 4 (commits 09e71eb, 36d8bea): occlusion culling in two phases. What the last frame saw is drawn first. A depth pyramid (shaders/hzb.shade.ts, src/units/pyramid.ts) is made from that depth. The clusters that the last pyramid hid are tested against the new one, and those that appear are drawn in the same frame. It needs no atomic feature. The switch is `occ=auto|1|0`.
+  - Fault found, older than this step: a stored cluster sphere does not hold its cluster. 11,479 of 12,361 finest triangle clusters of store_b3b and 2,142 of 2,232 of the hero reach past it (median 2.9 times the radius). `src/store/cluster-box.ts` makes a box for each cluster when its page loads. The frustum and occlusion tests use the boxes.
+  - No hole found: tools/vis/occlusion.cjs compares each frame culled and not culled, for cuts between views and for a walk (0.35 m and 2 degrees a frame). Pixels over 40 of 255, culled / noise of two frames not culled: forest 78 frames 1 / 1, forest with no atomic feature 50 frames 0 / 0, 200 trees 50 frames 0 / 827.
+  - Gain: 200 trees 50 to 520 of 100,000 clusters wait, and the test costs 0.35 to 0.5 ms. Forest (hot GPU): glade 35.0 to 32.5 ms, aerial 41.6 to 40.0, stream 39.2 to 38.6, deep 0.6 ms slower. So `auto` tries the test for 12 frames of each 240 and keeps it while over 6 % of the clusters wait (off below 4.8 %).
+- 2026-12-23 vis step 5 (commits d6d8806, 36d8bea, 69564a3, d2bc1cf): what the compute path draws and what it does not.
+  - Voxels and bricks up to 3 pixels wide go to the compute raster. Wider voxels and all triangles go to the hardware. One resolve lights each visible sample once, only in the 16-pixel tiles that a voxel cluster's box reaches.
+  - Deviation, open: small triangles stay on the hardware. A compute raster of their geometry alone (no opacity test, no resolve, 32 bits) adds 2.53 / 1.96 / 1.78 / 0.90 ms in in200 / tip8 / d25 / d80. The complete hardware draw costs 3.44 / 2.70 / 1.95 / 0.86 ms. The opacity test needs three texture reads for each material and takes the rest of the gain.
+  - Cut-out opacity: triangles test it in the hardware fragment stage. Voxels carry a coverage that selects samples.
+  - One lighting rule. The hero's voxels took a wrapped light with an occlusion of 1, its triangles did not. Voxels now take the triangles' rule, with the mean roughness and occlusion of their material (kernel `mean`). Crown brightness against the mesh at 25 m, front / back: 1.080 / 1.080 before, 0.994 / 1.014 now.
+  - Shadow cascades: each has its own cut at a threshold of 1, 4 and 8 texels (before: 1, 4 and 16) and draws on the hardware with no fragment stage. Cost 1.3 / 1.5 / 1.1 / 0.6 ms. Fault found: the cut's test of a small brick left out the threshold, so at 16 texels a brick up to 32 texels wide became one square. That made the boxes. Shadow area against the mesh at 15 / 40 / 80 m: 1.033 / 1.118 / 1.594 before, 1.036 / 1.098 / 1.104 now. The frame is not slower for it (9.52 against 9.82 ms in in200).
+  - Split of a frame (quiet, 68 to 80 C, in200 / tip8 / d25 / d80): all 9.52 / 9.05 / 7.96 / 6.03. Triangles 2.8 / 2.2 / 1.7 / 0.7, voxel raster 2.3 / 2.3 / 2.3 / 1.4, shadows 1.3 / 1.5 / 1.1 / 0.6, resolve 1.0 / 0.8 / 0.9 / 0.7. The cut with everything else is 2.8 to 3.2, of which an empty scene is 2.05.
+  - Correction to step 3: "The light is not the cost" rested on debug=mask, which did not skip the light. A fragment stage that skips it and 15 varyings in place of 24 gained about 0.6 ms in in200.
+  - Tried and dropped. An occlusion test for each run of 64 voxels: 0.8 to 2.8 % of the runs wait, 0.5 ms slower. A bound for any test of single voxels against the buffer (no atomic write at all): 0.65 to 0.87 ms at most. A cull of single triangles: 25 % of the hero's go, it costs what it saves (0.35 to 0.9 ms) and 27 MB. A compute raster of the shadow voxels: 0.2 ms slower.
+  - The verifier's perfect visibility keeps 88 % of the clusters and 90 % of the voxels. The bound of step 3 keeps 72 % of the voxel clusters in in200. The two count differently (all clusters against voxel clusters) and lead to the same order. Layers: step 3 counts all layers a sample (mean 16.6), the verifier counts a median of 4.
+- 2026-12-23 vis acceptance, commit bb3c507 against 23cbe6b. 1920x1080, 4 samples, RTX 2080, driver 610.88, Chrome 159.0.8154.112, `quiet=yes`, 60 frames, GPU median ms (GPU temperature, clock 1950 to 2010 MHz where the load holds it up).
+
+  | view | target | before | now | now, vtau=1.5 | LOD path |
+  | --- | --- | --- | --- | --- | --- |
+  | 200 trees in200 | 8 | 24.84 (76 C) | 9.46 (67 C) | 7.04 (63 C) | 3.31 |
+  | 200 trees tip8 | 8 | 33.48 (81 C) | 9.09 (71 C) | 7.50 (69 C) | 2.66 |
+  | 200 trees d25 | 8 | 22.89 (78 C) | 7.76 (64 C) | 6.78 (66 C) | 2.58 |
+  | 200 trees d80 | 8 | 17.85 (81 C) | 5.85 (67 C) | 5.25 (67 C) | 2.33 |
+  | one tree tip2 | before | 3.58, 3.43 | 3.57, 3.58 | | 1.78 |
+  | one tree tip8 | before | 3.67, 3.65, 3.64, 3.79 | 3.89, 3.90, 3.66, 3.80 | | 1.77 |
+  | one tree d25 | before | 4.01, 4.04 | 2.62, 2.60 | | 1.74 |
+  | one tree d80 | before | 2.33, 2.10, 2.20, 2.32 | 2.54, 2.36, 2.38, 2.32 | | 1.86 |
+  | forest deep | before | 21.30 (73 C) | 21.32 (73 C) | | |
+  | forest glade | before | 28.06 (81 C) | 27.78 (79 C) | | |
+  | forest aerial | before | 26.86, 26.95, 26.97 | 27.55, 27.53, 27.65 | | |
+  | forest stream | before | 24.52 (80 C) | 24.62 (79 C) | | |
+
+  - Hot figure (74 to 82 C): 9.52 / 9.15 / 7.86 / 5.96.
+  - Missed: in200 by 1.5 ms and tip8 by 1.1 ms. `vtau=1.5` (a voxel of 1.5 pixels in place of 1) meets the target in all four views. It is a change of a switch distance, so it is an option and not the default.
+  - Missed: aerial is 0.6 ms (2.4 %) slower. `raster=hw` gives 27.00 there, so it is the fixed cost of the compute path for 245,000 voxels. One tree d80 is about 0.15 ms slower and tip8 0.1 ms, near the spread of the runs.
+  - One tree against the supersampled reference, before / now / vtau=1.5. Cover: s9 0.997 / 0.997 / 0.995, s17 0.998 / 0.998 / 0.998, d25 0.999 / 1.000 / 0.999, s35 0.999 / 1.000 / 1.001, s69 1.045 / 1.043 / 1.008, d80 1.005 / 1.004 / 1.005. MAD in the crown: 9.95 / 9.65 / 10.76, 11.86 / 10.38 / 10.68, 12.38 / 10.44 / 10.63, 11.47 / 9.84 / 9.96, 7.32 / 7.25 / 7.54, 7.80 / 7.76 / 7.64.
+  - 200 trees against 23cbe6b: MAD 3.23 / 3.44 / 2.89 / 2.32 (the new light and shadows). Against the hardware path of the same build: 1.81 / 2.23 / 1.65 / 1.79. Two loads of one build differ by 0.7 to 1.0. Forest against 23cbe6b: 0.13 / 0.28 / 0.02 / 0.14.
+  - Two frames of a still camera, pixels that differ: 165 / 42 / 81 / 157 (before 1393 / 1254 / 1283 / 719).
+  - GPU memory: 200 trees 228.9 to 290.7 MB (296.3 after two views), forest deep 373.3 to 447.3. The visibility buffer is 66 MB. Requests are equal (123 in d25). The compiled programs grow by 87,466 B, 11,226 B with gzip.
+  - `without=atomicVec2u`: the hardware path draws, 0 GPU errors, 207.5 MB for 200 trees.
