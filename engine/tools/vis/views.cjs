@@ -2,11 +2,12 @@
 // canvas is read back and (BENCH) its frames are timed.
 // usage (from engine/, through the GPU lane): node tools/vis/views.cjs <out dir> <site dir> <port> <WxH> <query> <view[@zoom]> ...
 // The site dir is served before out/site (the store) and out (the cluster stores). view@zoom: a narrower field of view.
-// BENCH=<frames>: GPU and wall ms. AB=1: also the picture (and the frames) of the hardware raster in the same page (<view>.hw.png), so the same
+// BENCH=<frames>: GPU and wall ms, and the GPU's temperature and clock right after them. AB=1: also the picture (and the frames) of the hardware raster in the same page (<view>.hw.png), so the same
 // pages in the same slots. STILL=1: also the next frame of the still camera (<view>.still.png). NOPIX=1: no pictures.
 // Writes <out dir>/<view>.png and <out dir>/stats.json.
 const { PLAYWRIGHT_CORE } = require('../env.cjs');
 const { chromium } = require(PLAYWRIGHT_CORE);
+const { execFileSync } = require('child_process');
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const { serve } = require('../serve.cjs');
 const E = path.resolve(__dirname, '../..'), [out, site, port, res, query, ...views] = process.argv.slice(2);
@@ -20,6 +21,8 @@ function png(w, h, bgra) {
   const hd = Buffer.alloc(13); hd.writeUInt32BE(w, 0); hd.writeUInt32BE(h, 4); hd[8] = 8; hd[9] = 2;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', hd), chunk('IDAT', zlib.deflateSync(raw, { level: 3 })), chunk('IEND', Buffer.alloc(0))]);
 }
+// the GPU's temperature (C) and core clock (MHz): a hot GPU lowers its clock, and frame times compare at one temperature only
+const heat = () => { try { return execFileSync('nvidia-smi', ['--query-gpu=temperature.gpu,clocks.gr', '--format=csv,noheader,nounits'], { encoding: 'utf8' }).trim().split(/,\s*/).map(Number); } catch { return null; } };
 const q = (x) => { const o = x.slice().sort((m, n) => m - n); return o.length ? { median: +o[o.length >> 1].toFixed(2), p95: +o[Math.floor(o.length * 0.95)].toFixed(2), n: o.length } : null; };
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -42,10 +45,10 @@ const q = (x) => { const o = x.slice().sort((m, n) => m - n); return o.length ? 
       if (s.error) throw new Error(s.error);
       if (!process.env.NOPIX) { await shot(v + '.png'); if (process.env.STILL) await shot(v + '.still.png'); }
       const time = () => (process.env.BENCH ? p.evaluate((n) => window.__app.bench(n), Number(process.env.BENCH)) : null);
-      const bench = await time(), c = s.stats.clusters; let hw = null;
+      const bench = await time(), warm = process.env.BENCH ? heat() : null, c = s.stats.clusters; let hw = null;
       if (process.env.AB) { await p.evaluate(() => window.__app.setRaster('hw')); if (!process.env.NOPIX) { await shot(v + '.hw.png'); if (process.env.STILL) await shot(v + '.hw.still.png'); } hw = await time(); await p.evaluate(() => window.__app.setRaster('compute')); }
-      stats[v] = { ...(hw ? { hwGpuMs: q(hw.gpu) } : {}), ...(bench ? { gpuMs: q(bench.gpu), wallMs: q(bench.wall) } : {}), gpuTotal: s.stats.gpu.total, byCategory: s.stats.gpu.byCategory, bytes: s.stats.network.bytes, requests: s.stats.network.requests, triangles: s.stats.triangles, gpuErrors: s.stats.gpuErrors, clusters: c && { ...c, timeline: undefined } };
-      console.log(path.basename(OUT), v, c ? c.raster : 'lod', hw ? `hw ${q(hw.gpu).median}` : '', bench ? `gpu ${JSON.stringify(q(bench.gpu))} wall ${JSON.stringify(q(bench.wall))}` : '', c ? `drawn ${c.drawn} listed ${c.listed} found ${c.found} waited and drawn late ${c.occluded}` : '', `mem ${(s.stats.gpu.total / 1e6).toFixed(1)} MB errors ${s.stats.gpuErrors.length}${s.stats.gpuErrors.length ? ' ' + s.stats.gpuErrors[0].slice(0, 1500) : ''}`);
+      stats[v] = { ...(hw ? { hwGpuMs: q(hw.gpu) } : {}), ...(bench ? { gpuMs: q(bench.gpu), wallMs: q(bench.wall), heat: warm } : {}), gpuTotal: s.stats.gpu.total, byCategory: s.stats.gpu.byCategory, bytes: s.stats.network.bytes, requests: s.stats.network.requests, triangles: s.stats.triangles, gpuErrors: s.stats.gpuErrors, clusters: c && { ...c, timeline: undefined } };
+      console.log(path.basename(OUT), v, c ? c.raster : 'lod', hw ? `hw ${q(hw.gpu).median}` : '', bench ? `gpu ${JSON.stringify(q(bench.gpu))} wall ${q(bench.wall).median} at ${warm ? warm[0] + ' C ' + warm[1] + ' MHz' : '?'}` : '', c ? `drawn ${c.drawn} listed ${c.listed} found ${c.found} waited and drawn late ${c.occluded}` : '', `mem ${(s.stats.gpu.total / 1e6).toFixed(1)} MB errors ${s.stats.gpuErrors.length}${s.stats.gpuErrors.length ? ' ' + s.stats.gpuErrors[0].slice(0, 1500) : ''}`);
     }
     fs.writeFileSync(path.join(OUT, 'stats.json'), JSON.stringify({ site, query, res, chrome: b.version(), msgs, views: stats }, null, 1));
     if (msgs.length) console.log(msgs.slice(0, 5).join('\n'));

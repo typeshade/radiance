@@ -48,8 +48,8 @@ declare const insts: storage<array<Inst>>;
 declare const counts: storage<array<u32>>;      // the culling kernel's plants a batch
 declare const visible: storage<array<u32>>;     // the culling kernel's plant lists
 declare const batchBase: storage<array<u32>>;   // first slot of each batch in `visible`
-declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first entry in ctable, z entries, w first draw
-declare const cpage: storage<array<u32>>;       // per clustered batch: the global index of its asset's page 0
+declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first entry in ctable, z entries, w first draw | the global index of its asset's page 0 << 12
+declare const cbox: storage<array<vec4>>;       // per page slot and cluster (128 a slot), 2 vec4: the centre and the half sides of the box of its triangles, cards or voxels, in the cluster's frame (m)
 declare const ctable: storage<array<u32>>;      // the clusters of usable pages: page slot << 8 | cluster index
 declare const usable: storage<array<u32>>;      // per global page: 1 when it and its dependencies are resident
 declare const pages: storage<array<u32>>;       // the page pool
@@ -95,19 +95,27 @@ export function prep(): void {
   disp[8] = 1;
 }
 
-// Whether a sphere lies behind the pyramid's picture: its box on the screen against the farthest depth of the at most 4 x 4
-// texels under it. A sphere at the lens is not judged, nor (last frame's picture) one that reaches past the picture's edge.
-function behind(c: vec3, r: f32): bool {
+// Whether a box (centre c, half sides ax, ay, az, grown by the wind's reach r) lies behind the pyramid's picture: its outline
+// on the screen against the farthest depth of the at most 4 x 4 texels under it. A box at the lens is not judged, nor (last
+// frame's picture) one that reaches past the picture's edge.
+function behind(c: vec3, ax: vec3, ay: vec3, az: vec3, r: f32): bool {
   const g = sel.prev * vec4(c, 1.);
-  const wn = g.w - r;
+  const gx = sel.prev * vec4(ax, 0.);
+  const gy = sel.prev * vec4(ay, 0.);
+  const gz = sel.prev * vec4(az, 0.);
+  const wn = g.w - abs(gx.w) - abs(gy.w) - abs(gz.w) - r;
   if (wn < 0.2) {
     return false;
   }
-  const wf = g.w + r;
-  const lo = vec2(g.x - r * sel.occ.y, g.y - r * sel.occ.z);
-  const hi = vec2(g.x + r * sel.occ.y, g.y + r * sel.occ.z);
-  let a = vec2(lo.x / select(wf, wn, lo.x < 0.), lo.y / select(wf, wn, lo.y < 0.));
-  let b = vec2(hi.x / select(wn, wf, hi.x < 0.), hi.y / select(wn, wf, hi.y < 0.));
+  let a = vec2(4.);
+  let b = vec2(-4.);
+  for (let k: u32 = 0; k < 8; k++) {
+    const p = g + gx * select(-1., 1., (k & 1) != 0) + gy * select(-1., 1., (k & 2) != 0) + gz * select(-1., 1., (k & 4) != 0);
+    a = min(a, p.xy / p.w);
+    b = max(b, p.xy / p.w);
+  }
+  a = a - r * sel.occ.yz / wn;
+  b = b + r * sel.occ.yz / wn;
   if (sel.occ.w < 0.5 && (a.x < -1. || a.y < -1. || b.x > 1. || b.y > 1.)) {
     return false;
   }
@@ -160,7 +168,7 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const it = insts[ii];
   const mode = u32(sel.mode.x);
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
-    consider(ctable[cm.y + c], cpage[j], cm.w, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j));
+    consider(ctable[cm.y + c], cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j));
   }
 }
 
@@ -218,11 +226,17 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   if (oe > 0. && po > 1. && (instKids || usable[child] != 0)) {
     return;   // its children are drawn in its place
   }
-  // the view: the cluster's own sphere (its source group's, which holds it)
+  // the view: the box of what the cluster holds (its error's sphere does not hold all of it)
+  const bx = ((e >> 8) * 128 + (e & 255)) * 2;
+  const bc = tp + quatRotate(tq, cbox[bx].xyz * s);
+  const bh = cbox[bx + 1].xyz * s;
+  const ax = quatRotate(tq, vec3(bh.x, 0., 0.));
+  const ay = quatRotate(tq, vec3(0., bh.y, 0.));
+  const az = quatRotate(tq, vec3(0., 0., bh.z));
   let inside: bool = true;
   for (let k = 0; k < 6; k++) {
     const pl = sel.planes[k];
-    if (dot(pl.xyz, oc) + pl.w < -ow.w * s) {
+    if (dot(pl.xyz, bc) + pl.w < -(abs(dot(pl.xyz, ax)) + abs(dot(pl.xyz, ay)) + abs(dot(pl.xyz, az)) + reach)) {
       inside = false;
     }
   }
@@ -246,7 +260,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
     const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= 1.5), u32(2), small), vox);
     const f = vec4u(ii, e, d, nb | (tag << 8));
-    if (sel.occ.x > 0.5 && behind(oc, ow.w * s + select(0., oe * s, vox) + reach)) {
+    if (sel.occ.x > 0.5 && behind(bc, ax, ay, az, reach)) {
       const l = atomicAdd(nfound[6], 1);
       if (l < u32(sel.opts.y)) {
         found[u32(sel.opts.y) + l] = f;
@@ -282,18 +296,19 @@ export function chooseLate(gid: builtin<"global_invocation_id">): void {
   const b = (max(tag, 1) - 1) * 4;
   const ip = select(vec4(0., 0., 0., 1.), pinst[b], tag > 0);
   const iq = select(vec4(0., 0., 0., 1.), pinst[b + 1], tag > 0);
-  const ow = vec4(bitcast<f32>(pages[r]), bitcast<f32>(pages[r + 1]), bitcast<f32>(pages[r + 2]), bitcast<f32>(pages[r + 3]));
-  const c = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, ow.xyz * ip.w)) * it.p.w);
-  const s = ip.w * it.p.w;
+  const bx = ((f.y >> 8) * 128 + (f.y & 255)) * 2;
+  const c = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w);
+  const tq = quatMul(it.q, iq);
+  const bh = cbox[bx + 1].xyz * (ip.w * it.p.w);
   // the batch of the draw: the last whose first draw is not after it
   const d = f.z % u32(sel.opts.z);
   let j: u32 = 0;
   for (let k: u32 = 1; k < u32(sel.opts.x); k++) {
-    if (cmodel[k].w <= d) {
+    if ((cmodel[k].w & 4095) <= d) {
       j = k;
     }
   }
-  if (behind(c, ow.w * s + select(0., bitcast<f32>(pages[r + 4]) * s, vox) + reachOf(j))) {
+  if (behind(c, quatRotate(tq, vec3(bh.x, 0., 0.)), quatRotate(tq, vec3(0., bh.y, 0.)), quatRotate(tq, vec3(0., 0., bh.z)), reachOf(j))) {
     return;
   }
   let nv: u32 = 0;
@@ -364,7 +379,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
   const tq = quatMul(it.q, iq);
   for (let c: u32 = lid; c < lp.y; c = c + 64) {
-    consider(ltable[lp.x + c], cpage[j], cm.w, ii, tp, tq, s * ip.w, mode, ci.x + k + 1, reachOf(j));
+    consider(ltable[lp.x + c], cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, ci.x + k + 1, reachOf(j));
   }
 }
 

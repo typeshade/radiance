@@ -3,7 +3,8 @@
 // Stage vis: the compute rasteriser of the camera's view. The cut (clusters.shade.ts) lists the voxels and the bricks that
 // are about a pixel wide; the hardware spends a triangle's setup on each of them, and this program writes them into the
 // visibility buffer instead: one 64-bit key a sample, kept by atomicStoreMax. High word: the bits of 1 / w (the nearest is the
-// largest). Low word: the entry of `found` << 14 | the voxel (or brick) of its cluster. No voxel is shaded here:
+// largest), the lowest one the phase of the occlusion culling. Low word: the entry of `found` << 14 | the voxel (or brick) of its
+// cluster. No voxel is shaded here:
 // mesh.shade.ts fsResolve shades each sample's nearest one, once, and writes its depth for the hardware draws.
 // - args (one thread): the dispatches of `voxels` and `bricks` from the cut's draw records.
 // - setup (one thread an entry of `found`): the transform of a voxel cluster's grid to the world, once a cluster.
@@ -11,12 +12,8 @@
 // The samples of a pixel are those of WebGPU's 4-sample targets, and a voxel's coverage takes them as in the hardware draw
 // (voxelSamples, the same random number), so the two paths give the same crown.
 import { Frame, quatRotate, windOffset } from "./lib-common.shade.ts";
-import { Inst, Part, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
 
-class VisSet {
-  size: vec4u;   // x width, y height, z samples a pixel, w the cut's draws (one a part)
-  depth: vec4;   // x, y: the depth of a key: x + y / w; z: pixels a metre spans at 1 m, w unused
-}
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
   ry: vec4;
@@ -34,7 +31,7 @@ declare const list: storage<array<u32>>;
 declare const work: storage<array<u32>>;       // the cut's: [1] the phase's first entry in found, [6] the end of its entries
 declare const dstart: storage<array<u32>>;
 declare const dargs: storage<array<u32>>;
-declare const vargsOut: storage<array<u32>, "read_write">;   // [0..2] dispatch of voxels, [3..5] of bricks, [6] first list entry of the voxel runs, [7] their number, [8], [9] of the bricks, [12..15] the resolve's draw (none when nothing was written; its first vertex: three times the phase's first entry in found)
+declare const vargsOut: storage<array<u32>, "read_write">;   // [0..2] dispatch of voxels, [3..5] of bricks, [6] first list entry of the voxel runs, [7] their number, [8], [9] of the bricks, [12..15] the resolve's draw (none when nothing was written)
 declare const vargs: storage<array<u32>>;
 declare const xfOut: storage<array<Xform>, "read_write">;
 declare const xf: storage<array<Xform>>;
@@ -62,7 +59,7 @@ export function args(): void {
   vargsOut[9] = brick;
   vargsOut[12] = select(u32(0), u32(3), few + brick > 0);
   vargsOut[13] = 1;
-  vargsOut[14] = work[1] * 3;
+  vargsOut[14] = 0;
   vargsOut[15] = 0;
 }
 
@@ -125,7 +122,8 @@ function splat(id: u32, centre: vec3, half: f32, mask: u32): void {
   if (p.x < -h || p.y < -h || p.x > size.x + h || p.y > size.y + h) {
     return;
   }
-  const key = vec2u(id, bitcast<u32>(1. / w));
+  // the lowest bit of the depth: the phase that wrote it (each phase's resolve shades its own samples)
+  const key = vec2u(id, (bitcast<u32>(1. / w) & 4294967294) | u32(vset.depth.w));
   const ns = vset.size.z;
   // the sample places of a pixel (one sample: its middle)
   const sx = select(vec4(0.5), vec4(0.375, 0.875, 0.125, 0.625), ns > 1);

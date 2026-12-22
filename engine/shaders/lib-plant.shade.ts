@@ -1,7 +1,7 @@
 "use typeshade";
 
 // What the plant raster's programs share (mesh.shade.ts, vis.shade.ts): the records of a plant and of a draw, the random
-// number of a primitive, and the samples a voxel covers. The file name starts with lib-: it is no program of its own.
+// number of a primitive, the constants of the visibility buffer, and the samples a voxel covers. The file name starts with lib-: it is no program of its own.
 
 export class Inst {
   p: vec4;   // xyz position, w scale
@@ -27,6 +27,12 @@ export class Part {
   csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
   lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD
   info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
+}
+
+// The visibility buffer's constants (vis.shade.ts writes it, mesh.shade.ts fsResolve reads it)
+export class VisSet {
+  size: vec4u;   // x width, y height, z samples a pixel, w the cut's draws (one a part)
+  depth: vec4;   // x, y: the depth of a key: x + y / w; z: pixels a metre spans at 1 m, w: 1 in phase 2 of the occlusion culling
 }
 
 // A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).

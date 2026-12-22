@@ -73,8 +73,9 @@ export interface OpenOptions {
     /** stage vis: who rasterises the camera's voxels and bricks of about a pixel: 'compute' (the default: a visibility
      *  buffer, where the device has 64-bit atomics) or 'hw' (a triangle each) */
     readonly raster?: 'hw' | 'compute';
-    /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default true */
-    readonly occlusion?: boolean };
+    /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default 'auto': where
+     *  enough of them hide to pay for the test */
+    readonly occlusion?: boolean | 'auto' };
 }
 export interface EngineStats {
   readonly ready: boolean;
@@ -127,8 +128,8 @@ export interface Engine {
   resize(width: number, height: number): void;
   /** who rasterises the voxels of about a pixel, in an engine opened with `raster` 'compute' (an A/B in one page) */
   setRaster(kind: 'hw' | 'compute'): void;
-  /** the occlusion culling of the clusters on or off, in an engine opened with it (an A/B in one page) */
-  setOcclusion(on: boolean): void;
+  /** the culling of hidden clusters on or off, in an engine opened with it (an A/B in one page) */
+  setOcclusion(on: boolean | 'auto'): void;
   stats(): EngineStats;
   /** the canvas read back (a picture test; needs `readable`) */
   read(): Promise<{ w: number; h: number; data: Uint8Array }>;
@@ -294,6 +295,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
   const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { format: gpu.format, samples: tier.samples, slots: PAGE_SLOTS[tier.name] ?? 512, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies }) : null;
+  if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
   const matsOf = new Map<string, number[]>();

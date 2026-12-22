@@ -21,7 +21,7 @@ export const SWITCHES = {
   geocards: { name: 'geocards', def: 0, test: false, what: 'B3b: models with leaf cards from cluster pages too (1): card clusters near, voxels far' },
   tau: { name: 'tau', def: 1, test: false, what: 'B3: the cluster cut\'s error bound, pixels' },
   raster: { name: 'raster', def: 'compute', test: false, what: 'who rasterises the voxels of about a pixel: compute (a visibility buffer, where the device has atomic-vec2u-min-max), hw (a triangle each)' },
-  occ: { name: 'occ', def: 1, test: false, what: 'leave out the clusters that the picture\'s own depth hides (1), or draw every cluster in view (0)' },
+  occ: { name: 'occ', def: 'auto', test: false, what: 'leave out the clusters that the picture\'s own depth hides: auto (while enough of them hide to pay for the test), 1 (always), 0 (never)' },
   res: { name: 'res', def: '', test: true, what: 'a fixed picture size WxH' },
   time: { name: 'time', def: -1, test: true, what: 'a held clock (the wind), seconds' },
   shot: { name: 'shot', def: 0, test: true, what: 'keep the canvas readable for a picture test' },

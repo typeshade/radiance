@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { Inst, Part, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
 
 
 declare const frame: uniform<Frame>;
@@ -120,22 +120,45 @@ function partsDebug(e: vec4u, o: vec4, mark: f32): vec4 {
   return select(vec4(0., 0.5, 0.5, o.w), vec4(mark, fract(pt * 0.618034 + 0.05), 0.5, o.w), e.z > 0);
 }
 
+// What a cluster's triangle takes to the fragment stage: a triangle of about a pixel pays for every number it carries. The
+// rest of a VOut is the same for all of them (one whole texture, no card).
+interface CVar {
+  clip: builtin<"position">;
+  world: vec3;
+  nrm: vec3;
+  tile: vec3;   // xy the uv, z a random number of the triangle (VOut tile.w)
+  misc: vec4;
+  uvc: location<4, vec2, { interpolate: ["perspective", "centroid"] }>;
+}
+function packed(o: VOut): CVar {
+  return { clip: o.clip, world: o.world, nrm: o.nrm, tile: vec3(o.tile.xy, o.tile.w), misc: o.misc, uvc: o.uvc };
+}
+function unpacked(c: CVar): VOut {
+  return { clip: c.clip, world: c.world, nrm: c.nrm, tile: vec4(c.tile.xy, 0., c.tile.z), rect: vec4(0., 0., 1., 1.), misc: c.misc, card: vec4(0., 0., 0., 1.), uvc: c.uvc };
+}
+
 @vertex
-export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): CVar {
   const e = listed(cstart[part.info.w] + ii);
-  const it = insts[e.x & 0xFFFFFF];
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
   if (((pages[r + 13] >> 24) & 8) != 0) {
-    return clusterCard(it, e, base, r, vi);
+    return packed(clusterCard(insts[e.x & 0xFFFFFF], e, base, r, vi));
   }
+  return packed(clusterVertex(e, vi / 3, vi % 3));
+}
+
+// corner k3 of triangle t0 of a cluster (a triangle past the cluster's count: one point)
+function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
+  const it = insts[e.x & 0xFFFFFF];
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
   const ip = instP(e);
   const iq = instQ(e);
   const nt = (pages[r + 13] >> 8) & 255;
-  const t0 = vi / 3;
   const none = t0 >= nt;
   const t = select(t0, 0, none);
-  const corner = select(vi % 3, 0, none);
+  const corner = select(k3, 0, none);
   const ib = pages[r + 12] + t * 3 + corner;
   const idx = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
   const vw = base + (pages[r + 11] + idx * 12) / 4;
@@ -652,8 +675,9 @@ function levelCap(g: f32): f32 {
   return select(1., min(1., 1. / max(g * part.dt.w, 0.00000001)), part.dt.w > 0.);
 }
 
-// what a fragment of a mesh, a leaf card or a triangle cluster shows: its colour and its opacity (cut out: discarded)
-function surface(f: VOut, front: bool): vec4 {
+// what a fragment of a mesh, a leaf card or a triangle cluster shows: its colour and its opacity (cut out: discarded, and
+// not shaded). samples: its opacity goes into samples of its own (fsCut): one that covers none is discarded too
+function surface(f: VOut, front: bool, samples: bool): vec4 {
   // every screen derivative first
   const dp1 = dpdx(f.world);
   const dp2 = dpdy(f.world);
@@ -684,11 +708,13 @@ function surface(f: VOut, front: bool): vec4 {
     // how much of alpha is the sharp edge of the cut-out (cutout's near part, one pixel wide); the rest is a share (the
     // far card's mean opacity, the fade of a card)
     const sharp = select(0., 1., f.card.w > 0.999) * (1. - smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
-    if (alpha < 0.004 || (frame.ground.z > 0.5 && dropOneSample(alpha, sharp, f.tile.w))) {
+    if (alpha < 0.004 || (frame.ground.z > 0.5 && dropOneSample(alpha, sharp, f.tile.w)) || (samples && frame.ground.z < 0.5 && voxelSamples(alpha, f.tile.w) == 0)) {
       discard;
+      return vec4(0.);
     }
   } else if (f.card.w <= hash21(floor(f.clip.xy))) {
     discard;   // a surface with no cut-out goes pixel by pixel
+    return vec4(0.);
   }
 
   let col = c0.rgb;                       // gamma-encoded, as stored
@@ -757,21 +783,26 @@ function surface(f: VOut, front: bool): vec4 {
 
 @fragment
 export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
-  return surface(f, front);
+  return surface(f, front, false);
+}
+// the opaque triangle clusters
+@fragment
+export function fsCluster(c: CVar, front: builtin<"front_facing">): vec4 {
+  return surface(unpacked(c), front, false);
 }
 
 // The cut-out triangle clusters: the opacity as samples of the triangle's own (voxelSamples; tile.w is its random number),
 // not alpha to coverage. A needle narrower than a pixel is an opacity of about a half on each of a crown's many layers, and
 // with equal masks the layers would never close the crown.
 @fragment
-export function fsCut(f: VOut, front: builtin<"front_facing">): VoxelOut {
-  const c = surface(f, front);
+export function fsCut(v: CVar, front: builtin<"front_facing">): VoxelOut {
+  const f = unpacked(v);
+  const c = surface(f, front, true);
   return { color: vec4(c.rgb, 1.), mask: select(voxelSamples(c.a, f.tile.w), u32(15), frame.ground.z > 0.5) };
 }
 
 // Shadow pass of the cut-out parts: only the opacity matters. Opaque parts draw with no fragment stage at all.
-@fragment
-export function fsShadow(f: VOut): vec4 {
+function shadowHole(f: VOut): bool {
   const tl = latticeOf(f);
   const tx = dpdx(tl);
   const ty = dpdy(tl);
@@ -785,7 +816,18 @@ export function fsShadow(f: VOut): vec4 {
   // are there is the rectangle's mean opacity. (A random value for every texel gives the same share at the same cost, and a
   // depth map that is noise from texel to texel.)
   const far = smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z) > 0.5;
-  if (part.mat.x > 0. && select(a < part.mat.x, f.tile.w >= f.tile.z, far)) {
+  return part.mat.x > 0. && select(a < part.mat.x, f.tile.w >= f.tile.z, far);
+}
+@fragment
+export function fsShadow(f: VOut): vec4 {
+  if (shadowHole(f)) {
+    discard;
+  }
+  return vec4(0.);
+}
+@fragment
+export function fsClusterShadow(c: CVar): vec4 {
+  if (shadowHole(unpacked(c))) {
     discard;
   }
   return vec4(0.);
@@ -958,21 +1000,16 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
 // clusters << 14 | the voxel. This pass runs once a sample over the whole picture, first in the main pass: it makes the
 // voxel's place, colour, normal and coverage again from its cluster page, shades it as fsVoxel does, and writes its depth, so
 // the terrain and the hardware draws after it test against it.
-class VisSet {
-  size: vec4u;   // x width, y height, z samples a pixel, w the cut's draws (one a part)
-  depth: vec4;   // x, y: the depth of a key: x + y / w; z: pixels a metre spans at 1 m, w unused
-}
 declare const vset: uniform<VisSet>;
 declare const visb: storage<array<vec2u>>;
 declare const parts: storage<array<Part>>;
 
 interface FullOut {
   clip: builtin<"position">;
-  first: f32;   // the first entry of `cfound` this draw shades (phase 2 of the occlusion culling: only what it added)
 }
 @vertex
 export function vsResolve(vi: builtin<"vertex_index">): FullOut {
-  return { clip: vec4(select(-1., 3., vi % 3 == 1), select(-1., 3., vi % 3 == 2), 0., 1.), first: f32(vi / 3) };
+  return { clip: vec4(select(-1., 3., vi == 1), select(-1., 3., vi == 2), 0., 1.) };
 }
 
 interface ResolveOut {
@@ -984,7 +1021,8 @@ interface ResolveOut {
 export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   const px = vec2u(v.clip.xy);
   const k = visb[(px.y * vset.size.x + px.x) * vset.size.z + si];
-  if (k.y == 0 || (k.x >> 14) < u32(v.first + 0.5)) {
+  // the lowest bit: the phase of the occlusion culling that wrote it, whose own resolve shades it
+  if (k.y == 0 || (k.y & 1) != u32(vset.depth.w)) {
     discard;
   }
   const depth = vset.depth.x + vset.depth.y * bitcast<f32>(k.y);
