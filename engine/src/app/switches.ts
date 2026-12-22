@@ -5,7 +5,7 @@ declare const TEST_BUILD: boolean;
 export interface Switch<T> { readonly name: string; readonly def: T; readonly test: boolean; readonly what: string }
 
 /** the debug views with a name (B3: the cluster draws by cluster, by page slot, by level) */
-const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9 };
+export const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9, parts: 27 };
 
 export const SWITCHES = {
   view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
@@ -25,7 +25,7 @@ export const SWITCHES = {
   shot: { name: 'shot', def: 0, test: true, what: 'keep the canvas readable for a picture test' },
   detail: { name: 'detail', def: 1, test: true, what: 'the ground detail tiles on (1) or off (0)' },
   adapt: { name: 'adapt', def: -1, test: true, what: 'the eye\'s adaptation to the shade: 0 off, 1 on (-1: on, the meshes cast shade)' },
-  debug: { name: 'debug', def: 0, test: true, what: 'a debug view (opts.y): see terrain.shade.ts and mesh.shade.ts fs; clusters (7), pages (8) and levels (9) colour the cluster draws' },
+  debug: { name: 'debug', def: 0, test: true, what: 'a debug view (opts.y): see terrain.shade.ts and mesh.shade.ts fs; clusters (7), pages (8) and levels (9) colour the cluster draws; parts (27) colours the part instances\' clusters by part (engine-geo/2), the plants\' own grey' },
 } as const satisfies Record<string, Switch<string | number>>;
 
 export type Switches = { -readonly [K in keyof typeof SWITCHES]: (typeof SWITCHES)[K]['def'] extends number ? number : string };

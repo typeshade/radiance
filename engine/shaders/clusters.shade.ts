@@ -16,6 +16,9 @@
 // - sort (one thread): the start of each draw's run in `list` and the indirect draw records (384 vertices: 128
 //   triangles at most; a missing triangle is a point), and the dispatch of `scatter`.
 // - scatter (one thread an entry): each found cluster into its draw's run.
+// - chooseInst (64 threads a (plant, part instance) pair; engine-geo/2 assemblies, docs/scene.md "Assemblies"): an
+//   instance whose cell's error projects to a pixel or less is not drawn (its aggregate voxels are, in `choose`); else its
+//   library part's resident clusters (ltable) go through the same rule with the instance's transform after the plant's.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
 import { quatRotate } from "./lib-common.shade.ts";
 
@@ -41,14 +44,19 @@ declare const cpage: storage<array<u32>>;       // per clustered batch: the glob
 declare const ctable: storage<array<u32>>;      // the clusters of usable pages: page slot << 8 | cluster index
 declare const usable: storage<array<u32>>;      // per global page: 1 when it and its dependencies are resident
 declare const pages: storage<array<u32>>;       // the page pool
-declare const work: storage<array<u32>, "read_write">;            // [6] entries found (capped), [8 + j] first plant of batch j
-declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter (indirect: bound by prep and sort only)
-declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's bricks)
-declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found
+declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p.xyz, scale), q, cell sphere (model space), (cell error or -1, part, 0, 0)
+declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first instance in pinst, y instances, z first entry of its asset's parts in lpart
+declare const ltable: storage<array<u32>>;      // the library parts' clusters of usable pages: page slot << 8 | cluster index
+declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first entry in ltable, y entries
+declare const work: storage<array<u32>, "read_write">;            // [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
+                                                                   // batch j, [9 + n + j] first pair of batch j
+declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst (indirect: bound by prep and sort only)
+declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's bricks) | (instance + 1) << 8
+declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
 declare const dargs: storage<array<u32>, "read_write">;           // per draw: vertexCount, instanceCount, firstVertex, firstInstance
-declare const list: storage<array<vec2u>, "read_write">;          // x plant | brick << 24, y slot << 8 | cluster, by draw
+declare const list: storage<array<vec4u>, "read_write">;          // x plant | brick << 24, y slot << 8 | cluster, z instance + 1 (0: none), by draw
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
 
 @compute([1, 1, 1])
@@ -63,6 +71,17 @@ export function prep(): void {
   disp[0] = min(total, 65535);
   disp[1] = (total + 65534) / 65535;
   disp[2] = 1;
+  // the (plant, part instance) pairs of the batches with an assembly
+  let pairs: u32 = 0;
+  for (let j: u32 = 0; j < n; j++) {
+    work[9 + n + j] = pairs;
+    pairs = pairs + counts[cmodel[j].x] * cinst[j].y;
+  }
+  work[9 + 2 * n] = pairs;
+  work[7] = pairs;
+  disp[6] = min(pairs, 65535);
+  disp[7] = (pairs + 65534) / 65535;
+  disp[8] = 1;
 }
 
 function project(c: vec3, r: f32, e: f32): f32 {
@@ -85,79 +104,144 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const cm = cmodel[j];
   const ii = visible[batchBase[cm.x] + (w - work[8 + j])];
   const it = insts[ii];
-  const s = it.p.w;
   const mode = u32(sel.mode.x);
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
-    const e = ctable[cm.y + c];
-    const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
-    const w13 = pages[r + 13];
-    const vox = ((w13 >> 24) & 1) != 0;
-    const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
-    const voxFirst = ((w13 >> 24) & 4) != 0;     // a voxel cluster made from triangle or card members
-    const pr = vec4(bitcast<f32>(pages[r + 5]), bitcast<f32>(pages[r + 6]), bitcast<f32>(pages[r + 7]), bitcast<f32>(pages[r + 8]));
-    const pe = bitcast<f32>(pages[r + 9]);
-    const ow = vec4(bitcast<f32>(pages[r]), bitcast<f32>(pages[r + 1]), bitcast<f32>(pages[r + 2]), bitcast<f32>(pages[r + 3]));
-    const oe = bitcast<f32>(pages[r + 4]);
-    const oc = it.p.xyz + quatRotate(it.q, ow.xyz * s);
-    const child = cpage[j] + pages[r + 10];
-    // the projected errors of the parent and of the cluster itself; the modes change them (B3b part 2):
-    // mesh: a voxel cluster is never drawn and always wants its children; a cluster under a voxel group never yields to it.
-    // voxel: the voxel clusters made from triangles (or cards) are the leaves; every other voxel cluster wants its children;
-    // a triangle or card cluster is drawn only as a root (a part with no voxel level).
-    let pp = project(it.p.xyz + quatRotate(it.q, pr.xyz * s), pr.w * s, pe * s);
-    let po = project(oc, ow.w * s, oe * s);
-    const poRaw = po;
-    if (mode == 1) {
-      if (vox) {
-        pp = 1e30;
-        po = max(po, 2.);
-      } else if (voxParent) {
-        pp = 1e30;
-      }
-    } else if (mode == 2) {
-      if (vox) {
-        pp = 1e30;
-        po = select(max(po, 2.), 0., voxFirst);
-      } else {
-        pp = select(0., 1e30, pe > 1e37);
-        po = 0.;
-      }
+    consider(ctable[cm.y + c], cpage[j], cm.w, ii, it.p.xyz, it.q, it.p.w, mode, 0);
+  }
+}
+
+// One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
+// transform takes a point x of the cluster's frame to tp + quatRotate(tq, x * s). base: the global index of the asset's
+// page 0; d0: the batch's first draw.
+function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32): void {
+  const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
+  const w13 = pages[r + 13];
+  const vox = ((w13 >> 24) & 1) != 0;
+  const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
+  const voxFirst = ((w13 >> 24) & 4) != 0;     // a voxel cluster made from triangle or card members
+  const instKids = ((w13 >> 24) & 16) != 0;    // an aggregate's first level: its children are part instances, always usable
+  const edgeErr = ((w13 >> 24) & 32) != 0;     // its error is one voxel edge, not a brick's four (the hero builder)
+  const pr = vec4(bitcast<f32>(pages[r + 5]), bitcast<f32>(pages[r + 6]), bitcast<f32>(pages[r + 7]), bitcast<f32>(pages[r + 8]));
+  const pe = bitcast<f32>(pages[r + 9]);
+  const ow = vec4(bitcast<f32>(pages[r]), bitcast<f32>(pages[r + 1]), bitcast<f32>(pages[r + 2]), bitcast<f32>(pages[r + 3]));
+  const oe = bitcast<f32>(pages[r + 4]);
+  const oc = tp + quatRotate(tq, ow.xyz * s);
+  const child = base + select(pages[r + 10], u32(0), instKids);
+  // the projected errors of the parent and of the cluster itself; the modes change them (B3b part 2):
+  // mesh: a voxel cluster is never drawn and always wants its children; a cluster under a voxel group never yields to it.
+  // voxel: the voxel clusters made from triangles (or cards) are the leaves; every other voxel cluster wants its children;
+  // a triangle or card cluster is drawn only as a root (a part with no voxel level).
+  let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s);
+  let po = project(oc, ow.w * s, oe * s);
+  const poRaw = po;
+  if (mode == 1) {
+    if (vox) {
+      pp = 1e30;
+      po = max(po, 2.);
+    } else if (voxParent) {
+      pp = 1e30;
     }
-    // the parent's error is under a pixel: an ancestor of this cluster is drawn in its place
-    if (pp <= 1.) {
-      continue;
+  } else if (mode == 2) {
+    if (vox) {
+      pp = 1e30;
+      po = select(max(po, 2.), 0., voxFirst);
+    } else {
+      pp = select(0., 1e30, pe > 1e37);
+      po = 0.;
     }
-    if (oe > 0. && po > 1. && sel.opts.w > 0.5) {
-      // the camera's cut wants the children's page: to fetch it, or (resident) to keep it
-      atomicMax(want[child], bitcast<u32>(min(po, 1e6)));
+  }
+  // the parent's error is under a pixel: an ancestor of this cluster is drawn in its place
+  if (pp <= 1.) {
+    return;
+  }
+  if (oe > 0. && po > 1. && sel.opts.w > 0.5 && !instKids) {
+    // the camera's cut wants the children's page: to fetch it, or (resident) to keep it
+    atomicMax(want[child], bitcast<u32>(min(po, 1e6)));
+  }
+  if (mode == 1 && vox) {
+    return;   // mesh: never a voxel (its children are wanted above; an aggregate's instances are drawn by chooseInst)
+  }
+  if (oe > 0. && po > 1. && (instKids || usable[child] != 0)) {
+    return;   // its children are drawn in its place
+  }
+  // the view: the cluster's own sphere (its source group's, which holds it)
+  let inside: bool = true;
+  for (let k = 0; k < 6; k++) {
+    const pl = sel.planes[k];
+    if (dot(pl.xyz, oc) + pl.w < -ow.w * s) {
+      inside = false;
     }
-    if (mode == 1 && vox) {
-      continue;   // mesh: never a voxel (its children are wanted above)
+  }
+  if (!inside) {
+    return;
+  }
+  if (instKids) {
+    atomicAdd(nfound[3], 1);
+  }
+  const o = atomicAdd(nfound[0], 1);
+  if (o < u32(sel.opts.y)) {
+    // a voxel cluster goes to the part's voxel draw (draws + part: a brick of voxels a list entry), or, when its brick
+    // projects to at most two pixels, to the part's brick draw (2 draws + part: one splat a brick)
+    const nb = select(u32(1), w13 & 255, vox);
+    const small = poRaw * select(1., 4., edgeErr) <= 2.;
+    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(u32(1), u32(2), small), vox);
+    found[o] = vec4u(ii, e, d, nb | (tag << 8));
+    atomicAdd(dcount[d], nb);
+  }
+}
+
+function quatMul(a: vec4, b: vec4): vec4 {
+  return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+
+// engine-geo/2: one (visible plant, part instance) pair of a batch with an assembly. The instance's model-space transform
+// (ip, iq, scale) goes after the plant's: x -> it.p.xyz + quatRotate(it.q, (ip + quatRotate(iq, x * scale)) * it.p.w).
+@compute([64, 1, 1])
+export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const n = u32(sel.opts.x);
+  const w = wid.x + wid.y * 65535;
+  if (w >= work[9 + 2 * n]) {
+    return;
+  }
+  let j: u32 = 0;
+  for (let k: u32 = 1; k < n; k++) {
+    if (work[9 + n + k] <= w) {
+      j = k;
     }
-    if (oe > 0. && po > 1. && usable[child] != 0) {
-      continue;   // its children are drawn in its place
+  }
+  const ci = cinst[j];
+  const at = w - work[9 + n + j];
+  const k = at % ci.y;
+  const cm = cmodel[j];
+  const ii = visible[batchBase[cm.x] + at / ci.y];
+  const it = insts[ii];
+  const s = it.p.w;
+  const b = (ci.x + k) * 4;
+  const ip = pinst[b];
+  const iq = pinst[b + 1];
+  const cs = pinst[b + 2];
+  const ix = pinst[b + 3];
+  const mode = u32(sel.mode.x);
+  if (lid == 0) {
+    atomicAdd(nfound[1], 1);
+  }
+  if (ix.x >= 0.) {
+    // the instance has a cell: its aggregate stands for it (choose) while the cell's error projects to a pixel or less
+    if (mode == 2) {
+      return;
     }
-    // the view: the cluster's own sphere (its source group's, which holds it)
-    let inside: bool = true;
-    for (let k = 0; k < 6; k++) {
-      const pl = sel.planes[k];
-      if (dot(pl.xyz, oc) + pl.w < -ow.w * s) {
-        inside = false;
-      }
+    if (mode == 0 && project(it.p.xyz + quatRotate(it.q, cs.xyz * s), cs.w * s, ix.x * s) <= 1.) {
+      return;
     }
-    if (!inside) {
-      continue;
-    }
-    const o = atomicAdd(nfound[0], 1);
-    if (o < u32(sel.opts.y)) {
-      // a voxel cluster goes to the part's voxel draw (draws + part: a brick of voxels a list entry), or, when its brick
-      // (its own error) projects to at most two pixels, to the part's brick draw (2 draws + part: one splat a brick)
-      const nb = select(u32(1), w13 & 255, vox);
-      const small = poRaw <= 2.;
-      const d = cm.w + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(u32(1), u32(2), small), vox);
-      found[o] = vec4u(ii, e, d, nb);
-      atomicAdd(dcount[d], nb);
-    }
+  }
+  if (lid == 0) {
+    atomicAdd(nfound[2], 1);
+  }
+  const lp = lpart[ci.z + u32(ix.y)];
+  const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
+  const tq = quatMul(it.q, iq);
+  for (let c: u32 = lid; c < lp.y; c = c + 64) {
+    consider(ltable[lp.x + c], cpage[j], cm.w, ii, tp, tq, s * ip.w, mode, ci.x + k + 1);
   }
 }
 
@@ -190,11 +274,12 @@ export function scatter(gid: builtin<"global_invocation_id">): void {
     return;
   }
   const f = found[i];
-  const at = dstart[f.z] + atomicAdd(dcount[f.z], f.w);
+  const nb = f.w & 255;
+  const at = dstart[f.z] + atomicAdd(dcount[f.z], nb);
   const cap = u32(sel.opts.y);
-  for (let k: u32 = 0; k < f.w; k++) {
+  for (let k: u32 = 0; k < nb; k++) {
     if (at + k < cap) {
-      list[at + k] = vec2u(f.x | (k << 24), f.y);
+      list[at + k] = vec4u(f.x | (k << 24), f.y, f.w >> 8, 0);
     }
   }
 }

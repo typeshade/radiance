@@ -110,9 +110,26 @@ export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
 // (16384 words) of `pages`: cluster records of 16 words from word 4 (word 11: byte offset of the vertices, 12: of the
 // triangles, 13: vertex count | triangle count << 8 | part << 16), vertices of 12 bytes (x | y << 16; z | normal << 16,
 // octahedral, a byte each; u | v << 16) on the asset's grid (part.qmin, part.qstep), triangles of 3 bytes.
-declare const clist: storage<array<vec2u>>;   // per drawn cluster: x plant, y page slot << 8 | cluster index; each draw's run
+declare const clist: storage<array<vec4u>>;   // per drawn cluster: x plant, y page slot << 8 | cluster index, z part instance + 1 (0: none); each draw's run
 declare const cstart: storage<array<u32>>;    // per cluster draw: the first entry of its run (part.info.w is the draw)
 declare const pages: storage<array<u32>>;
+// engine-geo/2: the part instances of the assemblies, 4 vec4 each: (position in model space, scale), rotation, cell sphere,
+// (cell error, part, 0, 0). A cluster of a part instance is placed by the instance's transform, then the plant's.
+declare const pinst: storage<array<vec4>>;
+
+// the part instance of a list entry: (position, scale) and rotation; none (z 0): the identity, which changes no bit
+function instP(e: vec4u): vec4 {
+  return select(vec4(0., 0., 0., 1.), pinst[(max(e.z, 1) - 1) * 4], e.z > 0);
+}
+function instQ(e: vec4u): vec4 {
+  return select(vec4(0., 0., 0., 1.), pinst[(max(e.z, 1) - 1) * 4 + 1], e.z > 0);
+}
+// debug=parts (27, a value the terrain's debug views leave plain): misc.x -1 marks a part instance's cluster (-2 its
+// voxels), misc.y the hue of its part (golden-ratio steps, so a few parts get far-apart hues); plants grey
+function partsDebug(e: vec4u, o: vec4, mark: f32): vec4 {
+  const pt = pinst[(max(e.z, 1) - 1) * 4 + 3].y;
+  return select(vec4(0., 0.5, 0.5, o.w), vec4(mark, fract(pt * 0.618034 + 0.05), 0.5, o.w), e.z > 0);
+}
 
 @vertex
 export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
@@ -121,8 +138,10 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
   if (((pages[r + 13] >> 24) & 8) != 0) {
-    return clusterCard(it, base, r, vi);
+    return clusterCard(it, e, base, r, vi);
   }
+  const ip = instP(e);
+  const iq = instQ(e);
   const nt = (pages[r + 13] >> 8) & 255;
   const t0 = vi / 3;
   const none = t0 >= nt;
@@ -137,9 +156,11 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
   const local = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
   const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
   const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
-  let o = place(it, local, n, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  let o = place(it, ip.xyz + quatRotate(iq, local * ip.w), quatRotate(iq, n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
   // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
-  if (frame.opts.y > 6.5) {
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    o.misc = partsDebug(e, o.misc, -1.);
+  } else if (frame.opts.y > 6.5) {
     const lv = f32(pages[r + 14]);
     const key = select(select(e.y, e.y >> 8, frame.opts.y > 7.5), u32(lv), frame.opts.y > 8.5);
     o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
@@ -150,7 +171,9 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
 // B3b: a card cluster (leaf cards at their own size, 64 at most): six vertices a card (corners 0 1 2, 0 2 3), from a
 // 24-byte record (tools/b3/build.ts `page.card`): the centre on the asset grid, the half sizes (square roots, the record's
 // [12] the half size that 255 stands for), the orientation, the normal, the texture rectangle in the part's uv units.
-function clusterCard(it: Inst, base: u32, r: u32, vi: u32): VOut {
+function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
+  const ip = instP(e);
+  const iq = instQ(e);
   const n = pages[r + 13] & 255;
   const ci = vi / 6;
   const k6 = vi % 6;
@@ -182,8 +205,10 @@ function clusterCard(it: Inst, base: u32, r: u32, vi: u32): VOut {
   const u0 = vec2(f32(w4 & 65535), f32(w4 >> 16)) / 65535.;
   const u1 = vec2(f32(w5 & 65535), f32(w5 >> 16)) / 65535.;
   const uv = mix(u0, u1, vec2(su * 0.5 + 0.5, tv * 0.5 + 0.5));
-  let o = place(it, centre + select(off, vec3(0.), none), nrm, vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
-  if (frame.opts.y > 6.5) {
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + select(off, vec3(0.), none)) * ip.w), quatRotate(iq, nrm), vec4(part.uvo.xy + uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    o.misc = partsDebug(e, o.misc, -1.);
+  } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
@@ -221,8 +246,12 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   const centre = part.qmin.xyz + cq * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
   const inv = vec4(-it.q.xyz, it.q.w);
+  // the eye (or the sun) in the frame of the voxels: the plant's, then a part instance's (identity for none)
+  const ip = instP(e);
+  const iq = instQ(e);
+  const iinv = vec4(-iq.xyz, iq.w);
   const shadowView = frame.camRight.w > 0.;
-  const eyeL = select(quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w, centre + quatRotate(inv, frame.sun.xyz) * (half * 10000.), shadowView);
+  const eyeL = select(quatRotate(iinv, quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w - ip.xyz) / ip.w, centre + quatRotate(iinv, quatRotate(inv, frame.sun.xyz)) * (half * 10000.), shadowView);
   const toE = normalize(eyeL - centre);
   const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
   const up = cross(toE, right);
@@ -241,8 +270,10 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
   const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
   const cov = f32(vw >> 28) / 15.;
-  let o = place(it, centre + rel, n, vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick * 64 + bit)));
-  if (frame.opts.y > 6.5) {
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick * 64 + bit)));
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    o.misc = partsDebug(e, o.misc, -2.);
+  } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
@@ -268,7 +299,10 @@ export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   const centre = part.qmin.xyz + (vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge) * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
   const inv = vec4(-it.q.xyz, it.q.w);
-  const eyeL = select(quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w, centre + quatRotate(inv, frame.sun.xyz) * (half * 10000.), frame.camRight.w > 0.);
+  const ip = instP(e);
+  const iq = instQ(e);
+  const iinv = vec4(-iq.xyz, iq.w);
+  const eyeL = select(quatRotate(iinv, quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w - ip.xyz) / ip.w, centre + quatRotate(iinv, quatRotate(inv, frame.sun.xyz)) * (half * 10000.), frame.camRight.w > 0.);
   const toE = normalize(eyeL - centre);
   const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
   const up = cross(toE, right);
@@ -287,8 +321,10 @@ export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
   const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
   const cov = min(f32(vw >> 28) / 15. * occ ** 0.6667 * 1.5, 1.);
-  let o = place(it, centre + rel, n, vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick)));
-  if (frame.opts.y > 6.5) {
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, half), vec4(eyeL - centre, hashU(e.y * 977 + brick)));
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    o.misc = partsDebug(e, o.misc, -2.);
+  } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
@@ -332,6 +368,11 @@ export function fsVoxel(f: VOut): vec4 {
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
   // 7, 8, 9: the voxel draws in magenta tones (the cluster draws in their hues)
   if (frame.opts.y > 6.5 && frame.opts.y < 9.5) { outc = vec3(0.75 + 0.25 * f.misc.y, 0.1, 0.75); }
+  // 27 (parts): a part instance's voxels in its part's hue, darker than its triangles; the plants' voxels grey
+  if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
+    const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
+    outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
+  }
   return vec4(outc, cov);
 }
 
@@ -635,10 +676,11 @@ export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
   // cards only: the ground and the far pictures show their lit picture there.
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = albedo ** vec3(1. / 2.2); }
   if (frame.opts.y > 5.5 && frame.opts.y < 6.5) { outc = vec3(n0.w * f.misc.x, n0.w, f.misc.x); }
-  // 7, 8, 9: the cluster draws by cluster, page slot or level (vsCluster); every other mesh grey
-  if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
+  // 7, 8, 9: the cluster draws by cluster, page slot or level (vsCluster); every other mesh grey. 27: the part instances'
+  // clusters by part (misc.y), the plants' own clusters and every other mesh grey
+  if ((frame.opts.y > 6.5 && frame.opts.y < 9.5) || (frame.opts.y > 26.5 && frame.opts.y < 27.5)) {
     const lit = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 0.8, 0.3))), 0.);
-    const hue = select(f.misc.y, f.misc.z, frame.opts.y > 8.5);
+    const hue = select(f.misc.y, f.misc.z, frame.opts.y > 8.5 && frame.opts.y < 9.5);
     const c = clamp(abs(fract(vec3(hue) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.2), c, 0.9), f.misc.x < -0.5) * lit;
   }

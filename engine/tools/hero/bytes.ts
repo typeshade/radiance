@@ -13,7 +13,8 @@ const ENGINE = new URL('../../', import.meta.url).pathname.replace(/^\/([A-Za-z]
 const OUTF = process.argv[2] ?? ENGINE + 'out/report/hero/bytes.json';
 const STORE = (process.env['ENGINE_STORE'] ?? 'D:/poc/forest/site').replace(/\\/g, '/');
 const SOURCE = 'D:/poc/forest/assets/ph/fir_tree_01/fir_tree_01.bin';
-const br = (b: Uint8Array, q: number) => brotliCompressSync(b, { params: { [zc.BROTLI_PARAM_QUALITY]: q, [zc.BROTLI_PARAM_LGWIN]: 24, [zc.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
+// brotli parameters 2 and 5: BROTLI_PARAM_LGWIN and BROTLI_PARAM_SIZE_HINT (node:zlib constants; the local node.d.ts names only QUALITY)
+const br = (b: Uint8Array, q: number) => brotliCompressSync(b, { params: { [zc.BROTLI_PARAM_QUALITY]: q, 2: 24, 5: b.length } }).length;
 function row(name: string, files: { path: string; raw?: Uint8Array }[], stored?: number, q11 = true) {
   let raw = 0, gz = 0, b9 = 0, b11 = 0;
   for (const f of files) {

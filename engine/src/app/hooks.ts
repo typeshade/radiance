@@ -3,6 +3,7 @@
 // It fixes the picture's size and the clock, keeps the canvas readable, and puts the engine's numbers, a
 // read-back of the canvas and a frame bench on `window.__app`.
 import type { Engine } from '../engine/open.ts';
+import { DEBUG_NAMES } from './switches.ts';
 
 /** the host's camera: the host hands it to the engine every frame, so the hooks move it, not the engine's */
 export interface HostCamera { pos: [number, number, number]; yaw: number; pitch: number; eye: number }
@@ -12,7 +13,7 @@ export function hooks(q: URLSearchParams): Hooks {
   const app: Record<string, unknown> = ((globalThis as unknown as { __app: Record<string, unknown> }).__app = { ready: false, settled: false, error: null });
   const res = q.get('res'), time = q.has('time') ? Number(q.get('time')) : null;
   return {
-    ...(res ? { size: res.split('x').map(Number) as [number, number] } : {}), time, readable: q.get('shot') === '1', debug: Number(q.get('debug') ?? 0) || 0, texCheck: q.get('texcheck') === '1',
+    ...(res ? { size: res.split('x').map(Number) as [number, number] } : {}), time, readable: q.get('shot') === '1', debug: Number(DEBUG_NAMES[q.get('debug') ?? ''] ?? q.get('debug') ?? 0) || 0, texCheck: q.get('texcheck') === '1',
     attach(e, view, cam, setView) {
       app['engine'] = e; app['view'] = view;
       app['read'] = () => e.read();

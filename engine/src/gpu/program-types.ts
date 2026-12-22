@@ -16,6 +16,11 @@ export interface ProgramBindings {
   };
   readonly mesh: {
     readonly vs: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; };
+    readonly vsCluster: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly vsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly vsBrick: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly fsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
+    readonly fsVoxelShadow: {  };
     readonly vsCard: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly cards: ArrayValue; };
     readonly fs: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsShadow: { readonly part: StructValue; readonly colorTex: TextureValue; readonly smp: SamplerValue; };
@@ -49,5 +54,12 @@ export interface ProgramBindings {
     readonly bc5ba: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
     readonly bc7: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
     readonly texels: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
+  };
+  readonly clusters: {
+    readonly prep: { readonly sel: StructValue; readonly counts: ArrayValue; readonly cmodel: ArrayValue; readonly cinst: ArrayValue; readonly work: ArrayValue; readonly disp: ArrayValue; };
+    readonly choose: { readonly sel: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly batchBase: ArrayValue; readonly cmodel: ArrayValue; readonly cpage: ArrayValue; readonly ctable: ArrayValue; readonly usable: ArrayValue; readonly pages: ArrayValue; readonly work: ArrayValue; readonly found: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly want: ArrayValue; };
+    readonly chooseInst: { readonly sel: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly batchBase: ArrayValue; readonly cmodel: ArrayValue; readonly cpage: ArrayValue; readonly usable: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; readonly cinst: ArrayValue; readonly ltable: ArrayValue; readonly lpart: ArrayValue; readonly work: ArrayValue; readonly found: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly want: ArrayValue; };
+    readonly sort: { readonly sel: StructValue; readonly work: ArrayValue; readonly disp: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly dstart: ArrayValue; readonly dargs: ArrayValue; };
+    readonly scatter: { readonly sel: StructValue; readonly work: ArrayValue; readonly found: ArrayValue; readonly dcount: ArrayValue; readonly dstart: ArrayValue; readonly list: ArrayValue; };
   };
 }

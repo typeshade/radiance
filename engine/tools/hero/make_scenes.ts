@@ -3,6 +3,7 @@
 // Writes <store dir>/hero.scene.json (one fir, variant a, on the ground of the b3b comparison scene) and
 // <store dir>/hero200.scene.json (the same fir and 199 more of the three variants, scattered). Both name the shipped
 // build's store (out/site/assets, served beside out/ by SITE_ROOTS="out/site;out") and geometry.index "geo.json".
+// <store dir>/hero_empty.scene.json holds the same views with the fir out of sight.
 // Views: tip2 and tip8 look at a branch end of the hero fir from 2 m and 8 m (outward from the trunk, level);
 // d25, d80, d300 look at the crown's middle from 25, 80 and 300 m; in200 stands inside the scattered stand.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -41,4 +42,6 @@ const hero200: SceneDoc = { format: 'engine-scene/1', name: 'hero200', store: '.
   views: { ...views, in200: { pos: [12, g(12, 30) + 1.7, 30], yaw: yawTo(-0.4, -1), pitch: 0.15 } }, firstView: 'd25', geometry: { index: 'geo.json' } } as unknown as SceneDoc;
 writeFileSync(OUTD + '/hero.scene.json', JSON.stringify(hero, null, 1));
 writeFileSync(OUTD + '/hero200.scene.json', JSON.stringify(hero200, null, 1));
+// the same views with the fir moved out of sight (190, 190): the background for the silhouette masks (compare.py)
+writeFileSync(OUTD + '/hero_empty.scene.json', JSON.stringify({ ...hero, name: 'hero_empty', instances: [{ kind: 'list', items: [[0, 190, 190, 0, 0, 0.5]] }] }, null, 1));
 console.log(JSON.stringify({ tip: tip.map((v) => +v.toFixed(3)), twig: rows[best * 9], radial: +br.toFixed(2), ground: +y0.toFixed(3), views }, null, 0));
