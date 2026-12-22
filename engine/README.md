@@ -47,8 +47,9 @@ Changes from stage A, with reasons:
 
 ## In this repository (B2 step 0, 2026-12-16)
 
-The engine is its own folder: run `bun install --frozen-lockfile` once in `engine/` (typescript 7.0.2 and
-@webgpu/types 0.1.74, `engine/bun.lock`), then `cd engine && bun run check && bun test src`. The root
+The engine is its own folder: run `bun install --frozen-lockfile` once in `engine/` (the compiler `typeshade` at
+c9197b4a, typescript 5.6.3 that the compiler imports, typescript 7.0.2 under the name `typescript7` for the type
+check, @webgpu/types 0.1.74, `engine/bun.lock`), then `cd engine && bun run check && bun test src`. The root
 `bun run check` does not run them. One folder stays outside git, named by one environment variable
 (`tools/env.ts`, `tools/env.cjs`):
 
@@ -57,14 +58,16 @@ The engine is its own folder: run `bun install --frozen-lockfile` once in `engin
   run behind `tools/store_guard.ts` `withStore`: without the store each file shows one passing case
   "store absent (<file>): cases not run" and prints the reason. `bun run build` copies the store into
   `engine/out/site` once and writes the scene documents there (`tools/make_scenes.ts`).
-- The compiler is the root dependency `typeshade` (`package.json`, pin c9197b4a of 2026-12-22, before that 49404d93, moved from
-  6d6a979b on 2026-12-16 by the owner's leave), installed by `bun install` at the repository root.
-  `tools/env.ts` names its sources `TYPESHADE_SRC` = `../node_modules/typeshade/src`. No environment
+- The compiler is the engine's own dependency `typeshade` (`engine/package.json`, pin c9197b4a since 2026-12-22,
+  before that 49404d93). The root `package.json` keeps its own pin 6d6a979b: the newer compiler refuses seven names
+  in the root's shaders (TS8099), and a root install compiles them, so a shared pin made CI red from 159d820 to
+  09e71eb. The two pins move apart: `bun install` at the root is not needed for the engine.
+  `tools/env.ts` names the sources `TYPESHADE_SRC` = `engine/node_modules/typeshade/src`. No environment
   variable overrides it. The old pin 6d6a979b lacked what the engine calls: `Device.load`, `Device.sampler`,
   `Device.frame`, `Texture.write`, the `TextureView` export, `SamplerOptions.mipmapFilter`, 3D texture sizes,
   `Device.array` typed as `Buffer`, and the `compiler.ts` entry (`compile`, `packModule`).
   `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to those
-  sources. When the root `node_modules/typeshade` is absent the check prints "engine check NOT RUN" and the
+  sources. When `engine/node_modules/typeshade` is absent the check prints "engine check NOT RUN" and the
   reason and exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the
   runtime from the same folder (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
 - Outputs: `engine/out/` (git-ignored): `site/` (shipped build, store, scene documents, `programs.json`),

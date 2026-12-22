@@ -59,6 +59,12 @@
 - 2026-12-22 hero regression: views deep and aerial against the B3b captures: cluster path (store_b3b) MAD 0.366 and 0.030, GPU 31.6 and 43.7 ms (32.0 and 44.2 before). LOD path MAD 0.009 and 0.005, 24.9 and 44.0 ms. `bun run check` pass, `bun test src` 162 pass, 0 fail (22 December, 23:05).
 - Open: occlusion culling and a compute rasteriser for pixel-size voxels; aggregate levels under 74 mm; voxel brightness; the trunks' share (6.52 of 7.81 MB of cluster bytes); the library takes one material (`part` of a model), and tools/hero/build.ts names the fir's materials.
 
+# Stage fix (CI, the page pool, damaged data)
+
+- 2026-12-23 fix part 1: the engine has its own compiler pin. `engine/package.json` names `typeshade` at c9197b4a, `typescript` 5.6.3 (the compiler imports it) and `typescript7` (npm:typescript@7.0.2, the type check). `tools/env.ts` reads `engine/node_modules/typeshade/src`. The root `package.json` and `bun.lock` are those of 0c5e4cf (pin 6d6a979b). Cause of the red CI since 159d820: the newer compiler refuses seven names in the root's shaders (TS8099), and the root's install compiles them. After you pull this commit, run `bun install --frozen-lockfile` in `engine/`.
+  - `programs.json` (ten modules) is byte-identical before and after (sha256 ad54d089). Engine check pass, `bun test src` 162 pass, 0 fail. Fresh `bun install --frozen-lockfile` passes at the root and in `engine/`.
+  - Root on this Windows machine: format:check (a checkout with LF line ends), check:prose, check:ste and typecheck pass. The root's vitest: 177 pass, 2 fail (a path with a backslash in test/project.test.ts, a 5 s time limit in test/store.test.ts). CI on Linux decides those two.
+
 # Stage vis (visibility buffer, occlusion culling)
 
 - 2026-12-22 vis step 1: compiler pin 49404d93 to c9197b4a (commit 34eae71; change 0194). The WGSL of all nine engine programs is byte-identical. Views deep and aerial (store_b3b, 1920x1080) before and after: MAD 0.132 and 0.000 of 255. Two loads of the old build: 0.137 and 0.000. Engine check pass, `bun test src` 162 pass. The root checks fail alike before and after the move: format:check (75 files), typecheck (seven TS8099 diagnostics, same text), test (27 failed, 81 passed). The newest compiler main (aacee256) was tried and not taken: its `tshc` needs a TypeScript native or wasm binary that the root does not install (TS8081).

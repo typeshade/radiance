@@ -1,6 +1,6 @@
 // The ONE adapter module that calls WebGPU directly. Everything else in the engine calls TypeShade's
 // Device (typeshade/runtime, createDevice) through the allocator (gpu/device.ts) and the functions
-// here. Each function below covers a gap of the Device, found at the vendored commit 49404d93 (the pin now: package.json); engine/README.md
+// here. Each function below covers a gap of the Device, found at the vendored commit 49404d93 (the pin now: engine/package.json); engine/README.md
 // lists each gap with the place in the runtime where it would belong and the open issue that names it.
 //
 // The native GPUDevice is not a field of `Gpu`: it is kept in a module-private map, so no layer above

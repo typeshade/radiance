@@ -12,7 +12,7 @@ import { SITE, SITE_TEST, TYPESHADE_SRC, compilerAbsent, siteScenes } from './en
 const why = compilerAbsent();
 if (why) { console.log(`site NOT BUILT: ${why}`); process.exit(1); }
 const OUT = process.env.SITE_OUT ?? SITE, TEST = process.env.SITE_OUT ? process.env.SITE_OUT + '_test' : SITE_TEST;
-// the compiler's runtime from TYPESHADE_SRC, the root pin in node_modules (README, "In this repository")
+// the compiler's runtime from TYPESHADE_SRC, the engine's pin in engine/node_modules (README, "In this repository")
 const typeshadeRuntime = { name: 'typeshade-runtime', setup(b: { onResolve(o: { filter: RegExp }, f: () => { path: string }): void }) { b.onResolve({ filter: /^typeshade\/runtime$/ }, () => ({ path: TYPESHADE_SRC + '/runtime.ts' })); } };
 for (const d of [OUT, TEST]) if (!existsSync(d)) mkdirSync(d, { recursive: true });
 // splitting: TypeShade's WebGL2 tier and its fuse executor are dynamic imports (runtime/device/runtimes.ts:49,

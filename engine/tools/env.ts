@@ -1,8 +1,8 @@
 // Where the engine's tools and tests find what lives outside git (tools/env.cjs is the same for the .cjs tools).
 // - ENGINE_STORE: the scene store (assets/catalog.json, assets/<asset>/..., scenes/<scene>/...), 57 MB of
 //   binary assets that stay out of git. Default D:/poc/forest/site.
-// - TYPESHADE_SRC (no environment variable): the compiler's src folder, the root dependency `typeshade`
-//   (package.json pin c9197b4a, installed by `bun install` at the repository root).
+// - TYPESHADE_SRC (no environment variable): the compiler's src folder, the engine's own dependency
+//   `typeshade` (engine/package.json pin c9197b4a, installed by `bun install` in engine/).
 // - engine/out/ (git-ignored): site/ the shipped build with the store copied in and the scene documents,
 //   site_test/ the test build, report/ the measurements.
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const slash = (p: string): string => p.replace(/\\/g, '/');
 export const ENGINE = slash(resolve(fileURLToPath(new URL('..', import.meta.url))));
 export const STORE = slash(process.env['ENGINE_STORE'] ?? 'D:/poc/forest/site').replace(/\/$/, '');
-export const TYPESHADE_SRC = slash(resolve(ENGINE, '../node_modules/typeshade/src'));
+export const TYPESHADE_SRC = slash(resolve(ENGINE, 'node_modules/typeshade/src'));
 export const OUT = ENGINE + '/out';
 export const SITE = OUT + '/site';
 export const SITE_TEST = OUT + '/site_test';
@@ -26,7 +26,7 @@ export function storeAbsent(): string | null {
 
 /** null when the compiler's sources are there, else the reason */
 export function compilerAbsent(): string | null {
-  return existsSync(TYPESHADE_SRC + '/runtime.ts') && existsSync(TYPESHADE_SRC + '/compiler.ts') ? null : `compiler sources absent: no ${TYPESHADE_SRC}/runtime.ts or compiler.ts (run bun install at the repository root)`;
+  return existsSync(TYPESHADE_SRC + '/runtime.ts') && existsSync(TYPESHADE_SRC + '/compiler.ts') ? null : `compiler sources absent: no ${TYPESHADE_SRC}/runtime.ts or compiler.ts (run bun install --frozen-lockfile in engine/)`;
 }
 
 /** copy the store into engine/out/site once (the scene documents name the store by a path relative to
