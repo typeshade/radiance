@@ -381,8 +381,8 @@ function boundFault(what: string, x: number, y: number, z: number, r: number, e:
   return null;
 }
 /** a part of an asset. `lib` (engine-geo/2): a library part, drawn only through an assembly's part instances; its
- *  `model` is empty, and the draw takes the material of the assembly's `part` of each model. */
-export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number; /** a cut-out part: the coarsest texture level (texels a side) that still holds the opacity of its surface */ readonly cut?: number }
+ *  `model` is empty, and the draw takes the material of the model's part `matPart`, or without it of the assembly's `part`. */
+export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number; /** a cut-out part: the coarsest texture level (texels a side) that still holds the opacity of its surface */ readonly cut?: number; /** a library part: the model part whose material it takes (a branch's bark beside its leaves), in every model of the assembly */ readonly matPart?: number }
 /** a page file: its stored bytes `n`; `z` 1: stored in the order of src/store/page-codec.ts and deflated (raw), `raw` its bytes inflated */
 export interface GeoPageRec { readonly p: string; readonly n: number; readonly z?: number; readonly raw?: number; /** the checksum of the stored file (checksum.ts, 8 hex digits) */ readonly h?: string; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
 /** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
@@ -502,6 +502,11 @@ export function geoIndexFaults(g: GeoIndexDoc): string[] {
     if (!a.parts?.length) { bad.push(`${a.id}: no parts`); continue; }
     if (!Array.isArray(a.pages)) { bad.push(`${a.id}: no pages`); continue; }
     if ((a.assembly || a.parts.some((p) => p.lib)) && g.format !== 'engine-geo/2') bad.push(`${a.id}: an assembly or a library part needs engine-geo/2`);
+    a.parts.forEach((p, k) => {
+      if (p.matPart === undefined) return;
+      if (!p.lib) { bad.push(`${a.id} part ${k}: matPart ${p.matPart} on a part of model ${p.model} (only a library part takes another part's material)`); return; }
+      for (const m of a.assembly?.models ?? []) { const own = a.parts.filter((x) => !x.lib && x.model === m.model).map((x) => x.part); if (own.length && !own.includes(p.matPart)) bad.push(`${a.id} part ${k}: matPart ${p.matPart} is no part of model ${m.model} (${own.join(', ')})`); }
+    });
     for (const m of a.assembly?.models ?? []) {
       const at = `${a.id} assembly ${m.model}`, own = a.parts.filter((p) => p.model === m.model);
       if (!own.length) bad.push(`${at}: no part of that model`);

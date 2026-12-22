@@ -194,6 +194,9 @@ model holds a table of part instances. All models of an asset share its library 
   grid, in the part's own frame. No plant draws them directly.
 - `assembly.models[]`: `{ model, part, inst }`. `part` is the model's part (scene model part index) whose material
   the library parts take. `inst` names the instance file: `{ p, n, h, count, cells, lo, size }`.
+- A library part may name `matPart`, the model part whose material it takes instead. A branch with bark and leaves is
+  two library parts with one transform, because a part takes one material. The bark then names the model's bark part.
+  Only a library part may name it, and each model of the assembly must have that part (`geoIndexFaults`).
 - Instance file (`decodeInstances` in `src/store/contract.ts`): a 16 B header (u32 magic `HIN1` 0x314E4948, count,
   cells, 0), then `count` records of 16 B, then `cells` records of 32 B.
   - Instance record: w0 `qx | qy << 16`, w1 `qz | scale << 16`, w2 the rotation, w3 `cell | part << 24`. The position

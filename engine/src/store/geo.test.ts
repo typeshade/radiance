@@ -53,6 +53,16 @@ describe('checkGeoIndex', () => {
     const b = page(1), g: GeoIndexDoc = { format: GEO_FORMAT, assets: [{ id: 'rock', ...asset([{ ...rec(b), deps: [1] }, { ...rec(b), p: 'a/p1.bin', deps: [1] }]) }] };
     expect(checkGeoIndex(g, (p) => (p === 'a/p1.bin' ? null : b))).toEqual(['rock page 0: the root page depends on nothing', 'rock page 1: dependency 1 is not another page of the asset', 'rock page 1: a/p1.bin missing']);
   });
+  test('a library part may take the material of any part of the model, and only a library part may', () => {
+    const inst = new Uint8Array(16); new DataView(inst.buffer).setUint32(0, INST_MAGIC, true);
+    const b = page(1), own = (part: number, matPart?: number) => ({ model: 'm', part, mat: part, uvo: [0, 0, 1, 1], ...(matPart === undefined ? {} : { matPart }) });
+    const faults = (parts: object[]) => checkGeoIndex({ format: 'engine-geo/2', assets: [{ id: 'tree', ...asset([rec(b)]), parts, assembly: { models: [{ model: 'm', part: 1, inst: { p: 'm.inst', n: 16, count: 0, cells: 0, lo: [0, 0, 0], size: [1, 1, 1] } }] } }] } as unknown as GeoIndexDoc, (p) => (p === 'm.inst' ? inst : b));
+    const lib = (matPart?: unknown) => ({ model: '', part: 0, mat: 0, uvo: [0, 0, 1, 1], lib: 1, ...(matPart === undefined ? {} : { matPart }) });
+    expect(faults([own(0), own(1), lib(), lib(0), lib(1)])).toEqual([]);
+    expect(faults([own(0), own(1), lib(2)])).toEqual(['tree part 2: matPart 2 is no part of model m (0, 1)']);
+    expect(faults([own(0), own(1), lib('0')])).toEqual(['tree part 2: matPart 0 is no part of model m (0, 1)']);
+    expect(faults([own(0, 1), own(1), lib()])).toEqual(["tree part 0: matPart 1 on a part of model m (only a library part takes another part's material)"]);
+  });
   test('refuses another format', () => {
     expect(checkGeoIndex({ format: 'x', assets: [] }, () => null)).toEqual(['format: "x", not one of engine-geo/1, engine-geo/2']);
   });
