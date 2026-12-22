@@ -1,0 +1,35 @@
+{
+ "fir": {
+  "id": "fir_tree_01",
+  "parts": { "bark": 0, "trunk_a": 1, "twig": 2, "dead_branches": 3, "trunk_b": 4, "trunk_c": 5 },
+  "models": { "fir_tree_01_a_LOD0": [0, 1, 2, 3], "fir_tree_01_b_LOD0": [0, 2, 3, 4], "fir_tree_01_c_LOD0": [0, 2, 3, 5] },
+  "crown": "twig",
+  "anchor": [0, 1, 0],
+  "library": { "twig": { "voxel_m": 0.0185, "voxel_levels": 2, "alpha": true } },
+  "floor_mm": 0.5
+ },
+ "maple": {
+  "id": "tree_norway_maple_01",
+  "usd": {
+   "dir": "D:/Assets/tree_norway_maple_01_usd",
+   "trees": { "norway_maple_01_a": "Tree_Norway_Maple_01_A.usd", "norway_maple_01_b": "Tree_Norway_Maple_01_B.usd", "norway_maple_01_c": "Tree_Norway_Maple_01_C.usd", "norway_maple_01_d": "Tree_Norway_Maple_01_D.usd" },
+   "subsets": { "Tileable": "bark", "Tileable_Alt1": "bark_alt", "TwoSided": "leaves" }
+  }
+ },
+ "beech": {
+  "id": "tree_european_beech_01",
+  "usd": {
+   "dir": "D:/Assets/tree_european_beech_01_usd",
+   "trees": { "european_beech_01_a": "Tree_European_Beech_01_A.USD", "european_beech_01_b": "Tree_European_Beech_01_B.USD", "european_beech_01_c": "Tree_European_Beech_01_C.USD", "european_beech_01_d": "Tree_European_Beech_01_D.USD" },
+   "subsets": { "Tileable": "bark", "TwoSided": "leaves" }
+  }
+ },
+ "oak": {
+  "id": "tree_english_oak_forest_01",
+  "usd": {
+   "dir": "D:/Assets/tree_english_oak_forest_01_usd",
+   "trees": { "english_oak_forest_01_a": "Tree_English_Oak_Forest_01_A.usd", "english_oak_forest_01_b": "Tree_English_Oak_Forest_01_B.usd", "english_oak_forest_01_c": "Tree_English_Oak_Forest_01_C.usd", "english_oak_forest_01_d": "Tree_English_Oak_Forest_01_D.usd" },
+   "subsets": { "Tileable": "bark", "TwoSided": "leaves" }
+  }
+ }
+}
