@@ -21,6 +21,7 @@ import type { MeshRaster } from './meshes.ts';
 import { depthOf, VisRaster } from './vis.ts';
 import { DepthPyramid } from './pyramid.ts';
 import { clusterBoxes } from '../store/cluster-box.ts';
+import { SlotPlan } from '../resources/slots.ts';
 import { GEO_FORMATS, geoAssetList, pageFaults, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
 
 /** engine-geo/2: one model's decoded part instances and cells (contract.ts decodeInstances) */
@@ -50,8 +51,6 @@ const DEPTH_OF = depthOf();
 /** the widest voxel (pixels) drawn as one triangle, and as one square of the compute raster (mesh.shade.ts fewPixels: under
  *  three pixels a voxel is a plain square) */
 const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;
-/** how long a page keeps its score after the camera's cut last asked for it (ms) */
-const HOLD_MS = 10000;
 /** the occlusion culling's 'auto': the share of the camera's clusters that must wait for the test to pay (measured,
  *  PROGRESS.md "Vis step 4"), the frames of a trial, and the frames from one trial to the next */
 const PAYS = 0.06, TRIAL = 12, TRIAL_EVERY = 240;
@@ -108,7 +107,8 @@ export class ClusterRaster {
   #lbase: number[] = []; #lparts = 0;
   #cmodel: GPUBuffer; #cbox: GPUBuffer; #ctable: GPUBuffer; #ctableN = 0; #usableBuf: GPUBuffer; #want: GPUBuffer; #wantBack: GPUBuffer[]; #wantBusy = [false, false]; #wantAt = 0; #wantPending = -1;
   #tableDirty = true;
-  #asked = new Float64Array(0); #score = new Float32Array(0);
+  /** which pages to hold when the cut wants more than the pool's slots (resources/slots.ts) */
+  readonly plan: SlotPlan;
   /** clusters in the table (of usable pages, all clustered models) */
   tableSize = 0;
   /** library-part clusters in their table (of usable pages) */
@@ -144,7 +144,7 @@ export class ClusterRaster {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
-    this.G = g; this.slot = new Int32Array(g).fill(-1); this.partsOf = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g); this.#asked = new Float64Array(g).fill(-1e9); this.#score = new Float32Array(g);
+    this.G = g; this.slot = new Int32Array(g).fill(-1); this.partsOf = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g);
     this.assets.forEach((a, ai) => a.pages.forEach((p) => this.deps.push(p.deps.map((d) => this.base[ai]! + d))));
     // the clustered models (scene model -> asset) and their draws (one per asset part of the model)
     const packed: Float32Array[] = []; let nInst = 0;
@@ -162,6 +162,8 @@ export class ClusterRaster {
       this.models.push({ mi, asset: ai, parts, drawBase, asm });
     }
     this.instances = nInst;
+    // the roots: the pages without dependencies of the clustered models' assets (the manager's first units)
+    this.plan = new SlotPlan({ deps: this.deps, slots: o.slots, roots: [...new Set(this.models.map((M) => M.asset))].flatMap((ai) => this.assets[ai]!.pages.flatMap((p, k) => (p.deps.length ? [] : [this.base[ai]! + k]))) });
     const ops = eg.raster, ND = Math.max(this.draws.length, 1), NC = Math.max(this.models.length, 1);
     const cap0 = o.capacity ?? 1 << 18; this.#cap = [cap0, cap0 >> 1, cap0 >> 1]; this.#lcap = [cap0 * 8, cap0 * 2, cap0 * 2];
     const pageHost = { ledger: eg.ledger, buffer: eg.buffer.bind(eg), range: eg.range.bind(eg), free: eg.free.bind(eg), ...(o.canGrow ? { canGrow: o.canGrow } : {}) };
@@ -430,7 +432,7 @@ export class ClusterRaster {
     const k = this.#wantPending; this.#wantPending = -1; if (k < 0) return;
     const b = this.#wantBack[k]!; this.#wantBusy[k] = true; const t0 = performance.now(), two = this.#wantTwo;
     b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); this.readbackMs = performance.now() - t0;
-      for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && !(this.#score[g]! > 0)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
+      for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && this.plan.isNew(g)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
       this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
       this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!];
       if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (this.#pays && share < PAYS * 0.8) this.#trialEnd = this.stats.frames; this.#pays = share > (this.#pays ? PAYS * 0.8 : PAYS); }
@@ -469,33 +471,22 @@ export class ClusterRaster {
     });
   }
 
-  /** the pages the view wants (scores > 0). A page the camera's cut asks for is wanted together with every ancestor
-   *  that is not usable (B3b part 1: the whole chain from the index at once, not one dependency level per read-back
-   *  round; the manager still starts a page after its parent, the first dependency, is resident). The cut asks for
-   *  resident pages it uses too, so they keep their scores. A page keeps its score for HOLD_MS after the cut last asked
-   *  for it (the read-back runs every 2 frames). */
+  /** the pages to hold (scores > 0). The cut writes a want for each page it uses or misses (the largest projected error
+   *  that asks for it). The plan takes them in that order with every page they depend on, as many as the pool has slots
+   *  (resources/slots.ts); the rest is not asked of the manager, so nothing is fetched for it. The manager starts a page
+   *  after its parent, the first dependency, is resident. */
   needs(out: Map<string, number>, now = performance.now(), inFlight = -1): void {
-    const seen = new Set<number>();
-    const ask = (g: number, w: number): void => {
-      if (seen.has(g)) return; seen.add(g);
-      this.#asked[g] = now; this.#score[g] = Math.max(this.#score[g]!, w);
-      if (this.usable[g] === 1) return;
-      for (const d of this.deps[g]!) if (this.usable[d] !== 1) ask(d, w);
-    };
-    let cut = 0;
-    for (let g = 0; g < this.G; g++) { const w = this.wanted[g]!; if (w > 0) { cut++; this.#score[g] = 0; ask(g, Math.min(Math.max(w, 1), 1e3)); } }
-    let asked = 0;
+    this.plan.update(this.wanted, now);
+    let cut = 0, asked = 0;
+    for (let g = 0; g < this.G; g++) if (this.wanted[g]! > 0) cut++;
     this.assets.forEach((A, ai) => {
-      for (let k = 0; k < A.pages.length; k++) {
-        const g = this.base[ai]! + k, id = pageId(A.id, k);
-        if (now - this.#asked[g]! < HOLD_MS && this.#score[g]! > 0) { out.set(id, this.#score[g]!); asked++; } else out.delete(id);
-      }
+      for (let k = 0; k < A.pages.length; k++) { const s = this.plan.score[this.base[ai]! + k]!; if (s > 0) { out.set(pageId(A.id, k), Math.min(s, 1e3)); asked++; } }
     });
     this.fresh = false;
     let usable = 0; for (let g = 0; g < this.G; g++) usable += this.usable[g]!;
     if (this.timeline.length < 600) this.timeline.push([Math.round(now), cut, asked, this.stats.pages, usable, Math.round(this.readbackMs), inFlight]);
   }
-  /** B3b part 1: a read-back came with a wanted page that is not usable (the host pumps its needs at once) */
+  /** B3b part 1: a read-back came with a page newly wanted and not usable (the host pumps its needs at once) */
   fresh = false;
   /** the last read-back's latency (ms, the submit to the mapped words) */
   readbackMs = 0;

@@ -62,12 +62,27 @@
 //   "rule F", 20 units, 15 fit, run time 150 ms, 60 s; before = the window fixed at `hold`): period 1 s:
 //   25.4 % of wanted unit-time missing before and after, refetches 0 -> 10; period 3 s: 25.1 % -> 5.6 %
 //   missing, refetches 0 -> 190 (5 units at each switch).
+// Rule S (pools of slots). A unit with `pool` lives in one slot of a fixed pool (the cluster pages). The pool is a budget
+//   of its own: its buffer is made whole, so a unit in it changes no byte of the ledger, takes no part in rule D and is
+//   no victim of another unit. A slot is reserved before the fetch and given back when the unit goes or its run ends, so
+//   there are never more loads and residents than slots. A full pool gives a slot only to a unit that outranks a resident
+//   by the margin: the least wanted resident no resident or loading unit needs goes (units no view wants first, the
+//   longest unwanted first; no hold). A unit that gets no slot waits, with no fetch and out of the queue (it blocks no
+//   other unit), until the pool changes: a slot comes free, or a rank or a state in it changes. The first units of a
+//   pool have their slots from their registration on. Which units to want when the view asks for more than the slots is
+//   the caller's part (slots.ts).
+// Damaged files: a load that throws an error with `damaged: true` (the bytes are not the ones the store wrote) is
+//   fetched once more, past the caches, at once. The second time the unit is given up: it is never asked for again,
+//   `stats().damaged` names it, the `damaged` callback tells the caller, and a first unit is fatal.
 // Cost (rule G): see README; an admission that evicts is O(log n) per victim looked at.
-import { FetchError, type ManagerOptions, type ManagerStats, type FailureRec, type UnitSpec, type UnitState } from './types.ts';
+import { FetchError, type ManagerOptions, type ManagerStats, type DamageRec, type FailureRec, type UnitSpec, type UnitState } from './types.ts';
 
 type Stored = 'absent' | 'loading' | 'resident' | 'waiting' | 'evicted';
 
 interface Group { readonly key: string; readonly steps: Unit[]; finest: number; want: number; target: number; inflight: Unit | null; ladder: boolean }
+
+/** rule S: a pool of slots. `fixed`: its first units (their slots are always theirs); `used`: its streamed units resident or loading */
+interface SlotPool { readonly name: string; readonly slots: number; fixed: number; used: number; readonly here: Set<Unit>; readonly waits: Set<Unit>; readonly owed: Set<Unit>; dirty: boolean }
 
 interface Unit {
   readonly spec: UnitSpec;
@@ -75,6 +90,9 @@ interface Unit {
   readonly div: number;
   readonly group: Group | null;
   readonly parent: Unit | null;
+  /** every unit this one needs (the parent first): none of them is let go while this one is resident or loading */
+  readonly needs: readonly Unit[];
+  readonly pool: SlotPool | null;
   children: Unit[];
   state: Stored;
   /** the score it had when it was last wanted, and since when it is not */
@@ -100,6 +118,11 @@ interface Unit {
   est: number;
   /** when its current run started */
   started: number;
+  /** pool refusals since it last landed (the wait doubles with each) */
+  full: number;
+  /** its file was damaged once (true: the next damage gives it up); `lost`: given up */
+  hurt: boolean;
+  lost: boolean;
 }
 
 const NO_CHILDREN: Unit[] = [];
@@ -164,11 +187,15 @@ export class ResourceManager<H = unknown> {
   #wanted = new Int32Array(64);
   #wn = 0;
   // the queue (score desc, depth asc, index asc)
-  readonly #q = new IxHeap((a, b) => {
+  readonly #rank = (a: number, b: number): boolean => {
     const sa = this.#score[a]!, sb = this.#score[b]!; if (sa !== sb) return sa > sb;
     const da = this.#depth[a]!, db = this.#depth[b]!; if (da !== db) return da < db;
     return a < b;
-  });
+  };
+  readonly #q = new IxHeap(this.#rank);
+  /** rule S: the queue of the units of a pool, in the same order. It is its own: a unit the budget holds back does not
+   *  hold up a unit that takes a slot */
+  readonly #ps = new IxHeap(this.#rank);
   // rule E: queued streamed units not yet patient (by owedSince), and patient ones (by expected bytes)
   readonly #pt = new IxHeap((a, b) => { const x = this.#u[a]!.owedSince, y = this.#u[b]!.owedSince; return x !== y ? x < y : a < b; });
   readonly #pb = new IxHeap((a, b) => {
@@ -226,6 +253,8 @@ export class ResourceManager<H = unknown> {
   #poolFull = 0;         // loads a pool refused (PoolFull: no new chunk under the ceiling), not the device
   #poolNeed = 0;         // the bytes the last refused pool asked for: counted as external bytes until a load lands
   #deferred = 0;
+  readonly #pools = new Map<string, SlotPool>();
+  readonly #damaged: DamageRec[] = [];
   #runSeq = 0;
   readonly #tooLarge = new Set<Unit>();
   #used = 0;      // streamed: resident bytes + loading reservations (what the budget counts)
@@ -249,7 +278,10 @@ export class ResourceManager<H = unknown> {
   #timer: unknown = null;
   #timerAt = Infinity;
 
-  constructor(o: ManagerOptions<H>) { this.#o = o; this.#ceiling(o.clock.now()); }
+  constructor(o: ManagerOptions<H>) {
+    this.#o = o; this.#ceiling(o.clock.now());
+    for (const [name, p] of Object.entries(o.pools ?? {})) this.#pools.set(name, { name, slots: p.slots, fixed: 0, used: 0, here: new Set(), waits: new Set(), owed: new Set(), dirty: false });
+  }
 
   get par(): number { return this.#firstDone ? this.#o.par ?? 6 : this.#o.par0 ?? 48; }
   /** the streamed budget in force now (it falls after the device refused memory, and climbs back) */
@@ -274,17 +306,23 @@ export class ResourceManager<H = unknown> {
     const pix = spec.parent !== undefined ? this.#index.get(spec.parent) : undefined;
     if (spec.parent !== undefined && pix === undefined) throw new Error(`unit ${spec.id}: its parent ${spec.parent} is not registered (register parents first)`);
     const parent = pix !== undefined ? this.#u[pix]! : null;
+    const needs = parent ? [parent] : [];
+    for (const id of spec.needs ?? []) { const k = this.#index.get(id); if (k === undefined) throw new Error(`unit ${spec.id}: ${id}, which it needs, is not registered (register parents first)`); const d = this.#u[k]!; if (!needs.includes(d)) needs.push(d); }
+    const pool = spec.pool !== undefined ? this.#pools.get(spec.pool) ?? null : null;
+    if (spec.pool !== undefined && !pool) throw new Error(`unit ${spec.id}: no pool ${spec.pool}`);
+    if (pool && spec.first && ++pool.fixed > pool.slots) throw new Error(`pool ${pool.name}: ${pool.fixed} first units, ${pool.slots} slots`);
     const ix = this.#u.length;
     this.#grow(ix + 1);
-    const u: Unit = { spec, ix, div: spec.div ?? 1, group, parent, children: NO_CHILDREN, state: 'absent', lastScore: 0, unwantedSince: -Infinity, leftAt: -Infinity, owed: false, owedSince: 0, bytes: 0, tries: 0, at: 0, evictedOnce: false, run: 0, phase: 0, doomed: false, handle: undefined, live: 0, est: spec.gpuBytes, started: 0 };
-    this.#depth[ix] = parent ? this.#depth[parent.ix]! + 1 : 0;
+    const u: Unit = { spec, ix, div: spec.div ?? 1, group, parent, needs, pool, children: NO_CHILDREN, state: 'absent', lastScore: 0, unwantedSince: -Infinity, leftAt: -Infinity, owed: false, owedSince: 0, bytes: 0, tries: 0, at: 0, evictedOnce: false, run: 0, phase: 0, doomed: false, handle: undefined, live: 0, est: spec.gpuBytes, started: 0, full: 0, hurt: false, lost: false };
+    let depth = 0; for (const d of needs) depth = Math.max(depth, this.#depth[d.ix]! + 1);
+    this.#depth[ix] = depth;
     this.#score[ix] = spec.first ? Infinity : 0;
-    if (parent) { if (parent.children === NO_CHILDREN) parent.children = []; parent.children.push(u); }
+    for (const d of needs) { if (d.children === NO_CHILDREN) d.children = []; d.children.push(u); }
     if (group) { group.steps.push(u); group.steps.sort((a, b) => a.div - b.div); }
     this.#index.set(spec.id, ix); this.#u.push(u);
     for (const f of spec.files) { const h = this.#holders.get(f.url); if (h === undefined) this.#holders.set(f.url, u); else if (Array.isArray(h)) h.push(u); else this.#holders.set(f.url, [h, u]); }
     if (spec.first) { this.#firstLeft++; this.#refresh(u); }
-    else this.#maxNeed = Math.max(this.#maxNeed, spec.gpuBytes + (spec.transient ?? 0));
+    else if (!pool) this.#maxNeed = Math.max(this.#maxNeed, spec.gpuBytes + (spec.transient ?? 0));
     return ix;
   }
   #holdersOf(url: string): readonly Unit[] { const h = this.#holders.get(url); return h === undefined ? NO_CHILDREN : Array.isArray(h) ? h : [h]; }
@@ -296,7 +334,7 @@ export class ResourceManager<H = unknown> {
     this.#own = f64(this.#own); this.#score = f64(this.#score); this.#depth = i32(this.#depth);
     this.#wpos = i32(this.#wpos, -1); this.#wanted = i32(this.#wanted);
     this.#fnext = i32(this.#fnext, -1); this.#fprev = i32(this.#fprev, -1);
-    for (const h of [this.#q, this.#pt, this.#pb, this.#vw, this.#vu]) h.grow(c);
+    for (const h of [this.#q, this.#ps, this.#pt, this.#pb, this.#vw, this.#vu]) h.grow(c);
     const s = new Uint32Array(c); s.set(this.#stamp); this.#stamp = s;
     const x = new Uint8Array(c); x.set(this.#vx); this.#vx = x;
   }
@@ -364,12 +402,14 @@ export class ResourceManager<H = unknown> {
     if (s === old) { this.#refresh(u); return; }
     if (s === 0 && old > 0) { u.lastScore = old; u.unwantedSince = now; }
     this.#score[u.ix] = s;
+    if (u.pool) this.#poolChanged(u.pool);
     if (u.state === 'resident') this.#vplace(u);
     if (s === 0) this.#cancel(u);
+    else if (u.doomed && u.pool) u.doomed = false;   // it kept its slot: the run goes on
     else if (u.doomed && this.#used - this.#drainBytes + u.bytes <= this.#high) { u.doomed = false; this.#drainBytes -= u.bytes; }  // wanted again before its cancelled run ended, and it fits: the run goes on
     for (const f of u.spec.files) if (this.#held.has(f.url)) this.#recheckHeld(f.url);
     this.#refresh(u);
-    if (u.parent) this.#rescore(u.parent, now);
+    for (const d of u.needs) this.#rescore(d, now);
   }
   #regroup(g: Group, now: number): void {
     let want = 0, target = Infinity, finest = Infinity;
@@ -383,21 +423,22 @@ export class ResourceManager<H = unknown> {
   }
 
   #spent(u: Unit): boolean { return u.group !== null && u.state !== 'resident' && u.div >= u.group.finest; }
-  #owedNow(u: Unit): boolean { return this.#score[u.ix]! > 0 && (u.state === 'absent' || u.state === 'evicted' || u.state === 'waiting') && !this.#spent(u); }
+  #owedNow(u: Unit): boolean { return this.#score[u.ix]! > 0 && !u.lost && (u.state === 'absent' || u.state === 'evicted' || u.state === 'waiting') && !this.#spent(u); }
   /** keep the owed count, the sleepers, the queue and the patience heaps true for u */
   #refresh(u: Unit): void {
     const o = this.#owedNow(u);
-    if (o !== u.owed) { u.owed = o; this.#owedCount += o ? 1 : -1; if (o) u.owedSince = this.#o.clock.now(); else this.#tooLarge.delete(u); this.#dirty = true; }
+    if (o !== u.owed) { if (u.pool) { if (o) u.pool.owed.add(u); else { u.pool.owed.delete(u); u.pool.waits.delete(u); } } u.owed = o; this.#owedCount += o ? 1 : -1; if (o) u.owedSince = this.#o.clock.now(); else this.#tooLarge.delete(u); this.#dirty = true; }
     const sleeping = o && u.state === 'waiting' && u.at > this.#o.clock.now();
     if (sleeping) this.#sleep.add(u); else this.#sleep.delete(u);
-    const q = o && !sleeping && !this.#tooLarge.has(u) && (!u.parent || u.parent.state === 'resident') && !(u.group && !u.spec.first && u.group.inflight);
+    const q = o && !sleeping && !this.#tooLarge.has(u) && !u.pool?.waits.has(u) && (!u.parent || u.parent.state === 'resident') && !(u.group && !u.spec.first && u.group.inflight);
     const ix = u.ix;
+    const Q = u.pool && !u.spec.first ? this.#ps : this.#q;
     if (q) {
-      if (this.#q.has(ix)) this.#q.fix(ix); else this.#q.push(ix);
-      if (!u.spec.first && !this.#pt.has(ix) && !this.#pb.has(ix)) this.#pt.push(ix);
+      if (Q.has(ix)) Q.fix(ix); else Q.push(ix);
+      if (!u.spec.first && !u.pool && !this.#pt.has(ix) && !this.#pb.has(ix)) this.#pt.push(ix);
       this.#dirty = true;
     } else {
-      if (this.#q.has(ix)) { this.#q.remove(ix); this.#dirty = true; }
+      if (Q.has(ix)) { Q.remove(ix); this.#dirty = true; }
       this.#pt.remove(ix); this.#pb.remove(ix);
     }
   }
@@ -405,6 +446,7 @@ export class ResourceManager<H = unknown> {
   // ---- the victim sets
   /** put u in the victim set it belongs to now (none unless a streamed resident) */
   #vplace(u: Unit): void {
+    if (u.pool) { if (u.state === 'resident' && !u.spec.first) u.pool.here.add(u); else u.pool.here.delete(u); return; }   // rule S: no victim of rule D
     const ix = u.ix; if (this.#vx[ix]) return;
     const res = u.state === 'resident' && !u.spec.first, w = res && this.#score[ix]! > 0;
     if (!w) this.#vw.remove(ix);
@@ -462,6 +504,14 @@ export class ResourceManager<H = unknown> {
 
   /** Wanted units still to come: owed, less what the budget held back at the last pump and what never fits. */
   owed(): number { return Math.max(0, this.#owedCount - this.#deferred - this.#tooLarge.size); }
+  /** Units the budget held back that fit the free bytes: rule E starts them when they are patient, so a view with any of
+   *  them is not at rest yet. */
+  toCome(): number {
+    if (!this.#deferred) return 0;
+    let n = 0; const free = this.#high - this.#used;
+    for (const h of [this.#pt, this.#pb]) for (let i = 0; i < h.n; i++) if (this.#need(this.#u[h.h[i]!]!) <= free) n++;
+    return n;
+  }
   /** first units not yet resident */
   firstLeft(): number { return this.#firstLeft; }
   /** Units still to come of any kind (every file here and loaded: 0). O(units): for tests and tools. */
@@ -477,7 +527,7 @@ export class ResourceManager<H = unknown> {
       deferred: this.#deferred, tooLarge: this.#tooLarge.size, cancelled: this.#cancelled, aborted: this.#aborted, late: this.#late, heldBytes: this.#heldBytes,
       leaks: this.#leaks, refusals: this.#refusals, poolFull: this.#poolFull, failed: [...this.#failures.values()], stale: this.#stale,
       highBytes: this.#high, externalBytes: this.#external, holdMs: this.holdMs, drained: this.#drained, drainingBytes: this.#drainBytes,
-      reclaimed: this.#reclaimed, reclaimedBytes: this.#reclaimedBytes, loadMs: this.#lat, externalGraceBytes: this.#external - this.#extCounted };
+      reclaimed: this.#reclaimed, reclaimedBytes: this.#reclaimedBytes, damaged: [...this.#damaged], pools: Object.fromEntries([...this.#pools].map(([k, p]) => [k, { slots: p.slots, used: p.fixed + p.used, waits: p.waits.size }])), loadMs: this.#lat, externalGraceBytes: this.#external - this.#extCounted };
   }
 
   // ---- the ceiling
@@ -495,7 +545,7 @@ export class ResourceManager<H = unknown> {
     let ext = 0;
     if (this.#o.ledgerTotal) {
       ext = this.#o.ledgerTotal() - this.#usedReal;
-      for (const u of this.#loading) if (!u.spec.first) ext -= this.#o.bytesOf?.(u.spec) ?? 0;
+      for (const u of this.#loading) if (!u.spec.first && !u.pool) ext -= this.#o.bytesOf?.(u.spec) ?? 0;
       ext = Math.max(0, ext);
     }
     ext += this.#poolNeed;
@@ -570,13 +620,21 @@ export class ResourceManager<H = unknown> {
     for (const u of this.#sleep) { if (u.at <= now) this.#refresh(u); else next = Math.min(next, u.at); }
     if (!this.#dirty && now < this.#timerAt) return;
     this.#dirty = false;
+    for (const p of this.#pools.values()) if (p.dirty) { p.dirty = false; const w = [...p.waits]; p.waits.clear(); for (const u of w) this.#refresh(u); }
     const budgeted = this.#o.budget !== undefined;
     if (budgeted && this.#used - this.#drainBytes > this.#high) this.#shed(now);
     if (budgeted) for (const g of [...this.#ladders]) this.#swapLadder(g, now, par);
     let blocked = false, holdWait = false, vAt = 0;
     this.#vBegin(now);
-    while (this.#q.n > 0) {
-      const u = this.#u[this.#q.top()]!;
+    for (;;) {
+      const p = this.#ps.n ? this.#ps.top() : -1, q = !blocked && this.#q.n ? this.#q.top() : -1;
+      if (p < 0 && q < 0) break;
+      const u = this.#u[q < 0 || (p >= 0 && this.#rank(p, q)) ? p : q]!;
+      if (u.pool && !u.spec.first) {
+        if (!this.#fits(u, par)) break;
+        if (this.#slotFor(u)) this.#start(u, false, false); else { u.pool.waits.add(u); this.#refresh(u); }
+        continue;
+      }
       if (budgeted && !u.spec.first && this.#need(u) > this.#whole) { this.#tooLarge.add(u); this.#refresh(u); continue; }
       if (!this.#fits(u, par)) break;
       if (u.spec.first || !budgeted) { this.#start(u, false, false); continue; }
@@ -586,11 +644,12 @@ export class ResourceManager<H = unknown> {
       const alt = this.#ladderStep(u, par, vAt, now);
       if (alt) { vAt = alt.at; this.#start(alt.s, false, true); continue; }
       // the head is blocked; when it waits only for a hold to end it gets in by time alone: nothing skips ahead
-      blocked = true; holdWait = r.hold < Infinity; break;
+      blocked = true; holdWait = r.hold < Infinity;
     }
     this.#vEnd();
     if (blocked && !holdWait) next = Math.min(next, this.#patient(now, par));
-    this.#deferred = blocked ? this.#q.n : 0;
+    // what waits for a hold to end gets in by time alone: it is still to come, not held back
+    this.#deferred = (blocked && !holdWait ? this.#q.n : 0) + this.#waitForSlots();
     if (recovering && blocked) next = Math.min(next, now + 1000);
     if (this.#o.prefetch && this.#firstDone) this.#prefetch(par);
     this.#arm(next, now);
@@ -610,6 +669,31 @@ export class ResourceManager<H = unknown> {
     return this.#pt.n ? this.#u[this.#pt.top()]!.owedSince + patience : Infinity;
   }
 
+  // ---- rule S: the pools of slots
+  #poolChanged(p: SlotPool): void { p.dirty = true; this.#dirty = true; }
+  /** a slot for u: a free one, or the one of the least kept resident that u outranks and nothing here needs */
+  #slotFor(u: Unit): boolean {
+    const p = u.pool!; if (p.fixed + p.used < p.slots) return true;
+    const margin = this.#o.margin ?? 1.25, score = this.#score[u.ix]!; let v: Unit | null = null, keep = Infinity;
+    for (const x of p.here) {
+      if (x.live > 0) continue;
+      const k = this.#score[x.ix]!; if (k * margin >= score) continue;   // what u needs ranks at least as high as u: never taken
+      if (!v || k < keep || (k === keep && (x.unwantedSince < v.unwantedSince || (x.unwantedSince === v.unwantedSince && x.ix > v.ix)))) { v = x; keep = k; }
+    }
+    if (!v) return false;
+    this.#evict(v); return true;
+  }
+  /** the owed units that wait for a slot, and those whose parent does */
+  #waitForSlots(): number {
+    let n = 0;
+    for (const p of this.#pools.values()) {
+      if (!p.waits.size) continue;
+      const blocked = (u: Unit): boolean => p.waits.has(u) || (u.owed && u.parent !== null && u.parent.pool === p && u.parent.state !== 'resident' && u.parent.state !== 'loading' && blocked(u.parent));
+      for (const u of p.owed) if (blocked(u)) n++;
+    }
+    return n;
+  }
+
   #fits(u: Unit, par: number): boolean {
     let fresh = 0; for (const f of u.spec.files) if (!this.#inflight.has(f.url) && !this.#held.has(f.url)) fresh++;
     return !(this.#inflight.size + fresh > par && this.#inflight.size > 0);
@@ -618,9 +702,9 @@ export class ResourceManager<H = unknown> {
   #prefetch(par: number): void {
     for (; this.#prefetchAt < this.#u.length; this.#prefetchAt++) {
       const u = this.#u[this.#prefetchAt]!;
-      if (u.state !== 'absent' || this.#score[u.ix]! > 0 || this.#spent(u) || (u.parent && u.parent.state !== 'resident') || (u.group && u.group.inflight)) continue;
+      if (u.state !== 'absent' || this.#score[u.ix]! > 0 || this.#spent(u) || (u.parent && u.parent.state !== 'resident') || (u.group && u.group.inflight) || u.lost || (u.pool && u.pool.fixed + u.pool.used >= u.pool.slots)) continue;
       if (this.#slowUnits >= Math.max(1, par >> 1) || !this.#fits(u, par)) return;
-      if (this.#high < Infinity && this.#used + this.#need(u) > this.#low) return;
+      if (!u.pool && this.#high < Infinity && this.#used + this.#need(u) > this.#low) return;
       this.#start(u, true, false);
     }
   }
@@ -694,11 +778,12 @@ export class ResourceManager<H = unknown> {
     this.#o.unload(v.spec, v.handle as H); v.handle = undefined;
     this.#reclaim(v, v.run);
     const left = this.#o.bytesOf?.(v.spec) ?? 0; if (left > 0) this.#leaks++;
-    this.#gpu -= v.bytes; if (!v.spec.first) { this.#used -= v.bytes; this.#usedReal -= v.bytes; }
+    if (v.pool) { if (!v.spec.first) v.pool.used--; this.#poolChanged(v.pool); }
+    this.#gpu -= v.bytes; if (!v.spec.first && !v.pool) { this.#used -= v.bytes; this.#usedReal -= v.bytes; }
     v.bytes = 0; v.state = to; this.#dirty = true;
     this.#vplace(v);
     for (const c of v.children) this.#refresh(c);
-    if (v.parent) this.#childGone(v.parent);
+    for (const d of v.needs) this.#childGone(d);
     if (v.group) this.#regroup(v.group, now);
     this.#refresh(v);
   }
@@ -711,6 +796,7 @@ export class ResourceManager<H = unknown> {
   /** a child stopped being live: a superseded step of a ladder that was kept only for its children goes */
   #childGone(p: Unit): void {
     p.live--;
+    if (p.pool && p.live === 0) this.#poolChanged(p.pool);
     if (p.live === 0 && p.group && p.state === 'resident' && !p.spec.first && p.div > p.group.finest) this.#let(p, 'absent');
   }
 
@@ -729,7 +815,7 @@ export class ResourceManager<H = unknown> {
     }
     // then loads, the least wanted first: a run still fetching is cancelled (its reservation returns at once);
     // a run whose load works is doomed: its bytes leave when it ends (`drainingBytes` until then)
-    if (this.#used - this.#drainBytes > this.#high) for (const u of [...this.#loading].filter((x) => !x.spec.first && !x.doomed).sort((a, b) => this.#score[a.ix]! - this.#score[b.ix]!)) {
+    if (this.#used - this.#drainBytes > this.#high) for (const u of [...this.#loading].filter((x) => !x.spec.first && !x.pool && !x.doomed).sort((a, b) => this.#score[a.ix]! - this.#score[b.ix]!)) {
       if (this.#used - this.#drainBytes <= this.#high) break;
       if (u.live === 0) this.#cancel(u);
     }
@@ -772,9 +858,9 @@ export class ResourceManager<H = unknown> {
     const run = ++this.#runSeq;
     u.run = run; u.started = now;
     u.state = 'loading'; u.phase = 1; u.doomed = false; if (later) this.#slowUnits++;
-    u.bytes = u.spec.first ? 0 : this.#need(u); if (!u.spec.first) this.#used += u.bytes;
+    u.bytes = u.spec.first || u.pool ? 0 : this.#need(u); if (!u.spec.first) { if (u.pool) u.pool.used++; else this.#used += u.bytes; }
     this.#loading.add(u);
-    if (u.parent) u.parent.live++;
+    for (const d of u.needs) d.live++;
     const g = u.group;
     if (g && !u.spec.first) { g.inflight = u; g.ladder = ladder; if (ladder) this.#ladders.add(g); this.#regroup(g, now); }
     this.#refresh(u);
@@ -822,9 +908,10 @@ export class ResourceManager<H = unknown> {
   /** a loading unit stops loading (cancelled, failed, drained): its reservation is returned */
   #release(u: Unit, to: Stored): void {
     const now = this.#o.clock.now();
-    if (!u.spec.first) this.#used -= u.bytes;
+    if (u.pool) { if (!u.spec.first) u.pool.used--; this.#poolChanged(u.pool); }
+    else if (!u.spec.first) this.#used -= u.bytes;
     u.bytes = 0; u.state = to; this.#dirty = true;
-    if (u.parent) this.#childGone(u.parent);
+    for (const d of u.needs) this.#childGone(d);
     const g = u.group;
     if (g && g.inflight === u) { g.inflight = null; g.ladder = false; this.#ladders.delete(g); this.#regroup(g, now); }
     this.#refresh(u);
@@ -836,9 +923,11 @@ export class ResourceManager<H = unknown> {
     if (!u.spec.first) { const d = now - u.started; this.#lat = this.#lat < 0 ? d : 0.75 * this.#lat + 0.25 * d; }
     u.handle = h;
     const real = this.#o.bytesOf?.(u.spec) ?? u.spec.gpuBytes;
-    if (!u.spec.first) { this.#used += real - u.bytes; this.#usedReal += real; } else { this.#gpuFirst += real; this.#firstLeft--; }
-    if (!u.spec.first && u.spec.gpuBytes > 0) { const r = real / u.spec.gpuBytes, k = u.spec.kind; this.#ratio.set(k, Math.max(this.#ratio.get(k) ?? 1, r)); this.#maxNeed = Math.max(this.#maxNeed, real + (u.spec.transient ?? 0)); }
-    u.bytes = real; u.est = real; this.#gpu += real; u.state = 'resident'; u.tries = 0; this.#dirty = true;
+    if (u.spec.first) { this.#gpuFirst += real; this.#firstLeft--; } else if (!u.pool) { this.#used += real - u.bytes; this.#usedReal += real; }
+    if (u.pool) this.#poolChanged(u.pool);
+    if (!u.spec.first && u.pool) this.#ratio.set(u.spec.kind, this.#ratio.get(u.spec.kind) ?? 1);
+    else if (!u.spec.first && u.spec.gpuBytes > 0) { const r = real / u.spec.gpuBytes, k = u.spec.kind; this.#ratio.set(k, Math.max(this.#ratio.get(k) ?? 1, r)); this.#maxNeed = Math.max(this.#maxNeed, real + (u.spec.transient ?? 0)); }
+    u.bytes = real; u.est = real; this.#gpu += real; u.state = 'resident'; u.tries = 0; u.full = 0; u.hurt = false; this.#dirty = true;
     this.#vplace(u);
     for (const f of u.spec.files) { this.#failures.delete(f.url); this.#inflight.get(f.url)?.waiting.delete(u); if (this.#held.has(f.url)) this.#recheckHeld(f.url); }
     const g = u.group;
@@ -859,7 +948,7 @@ export class ResourceManager<H = unknown> {
    *  if that is not enough, the landed unit itself goes (its expected bytes are now its real bytes, so its
    *  next admission evicts enough beforehand: no loop) */
   #enforce(landed: Unit): void {
-    if (this.#used <= this.#high) return;
+    if (landed.pool || this.#used <= this.#high) return;
     const now = this.#o.clock.now(), s = this.#score[landed.ix]!;
     this.#vBegin(now);
     for (let k = 0; this.#used > this.#high; k++) {
@@ -918,9 +1007,11 @@ export class ResourceManager<H = unknown> {
       // The bytes it asked for count against the budget until a load lands, so the budget rule evicts (or the
       // unit waits behind the residents it does not outrank); the unit tries again soon.
       this.#poolFull++; this.#poolNeed = Math.max(this.#poolNeed, (e as { bytes?: number }).bytes ?? 0);
-      u.at = this.#o.clock.now() + 250;
+      // The wait doubles with each refusal (250 ms to 60 s), so a pool that stays full does not fetch without end.
+      u.at = this.#o.clock.now() + Math.min(250 * 2 ** u.full++, 60000);
       this.#release(u, 'waiting'); this.#refresh(u); return;
     }
+    if ((e as { damaged?: boolean } | null)?.damaged === true) { this.#hurt(u, e as Error); return; }
     if ((e as { oom?: boolean } | null)?.oom === true) {   // the device refused memory: not the files' fault
       u.at = this.#o.clock.now() + 1000;
       this.#release(u, 'waiting');
@@ -940,6 +1031,16 @@ export class ResourceManager<H = unknown> {
     }
     this.#release(u, 'waiting');
     if (fe.status === 404) this.#checkNewer(fe.url);
+  }
+
+  /** the bytes of u's files are not the ones the store wrote: fetch them once more past the caches, then give u up */
+  #hurt(u: Unit, e: Error): void {
+    for (const f of u.spec.files) this.#burned.add(f.url);
+    if (!u.hurt) { u.hurt = true; u.at = 0; this.#release(u, 'waiting'); return; }
+    u.lost = true; this.#damaged.push({ unit: u.spec.id, url: u.spec.files[0]?.url ?? '', error: e.message });
+    this.#release(u, 'absent');
+    this.#o.damaged?.(u.spec, e.message);
+    if (u.spec.first) this.#o.fatal?.(u.spec, new FetchError(e.message, u.spec.files[0]?.url ?? '', 200));
   }
 
   #checkNewer(url: string): void {

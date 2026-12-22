@@ -28,6 +28,12 @@ export interface UnitSpec {
    *  is not evicted while one of its children is resident or loading, and is wanted at least as much
    *  as its most wanted child */
   readonly parent?: string;
+  /** the other units it needs (a cluster page depends on several): each ranks at least as high as this one and is not let
+   *  go while this one is resident or loading. Only `parent` holds back its start. Registered before it. */
+  readonly needs?: readonly string[];
+  /** the pool of slots it lives in (`ManagerOptions.pools`): one slot, reserved before the fetch; its bytes are the
+   *  pool's, not the budget's (rule S) */
+  readonly pool?: string;
   /** B2: the bytes its load holds only while it works (an image's encode scratch), above gpuBytes: reserved with
    *  it while it loads, so the ledger stays inside the ceiling during the load; given back when it lands */
   readonly transient?: number;
@@ -70,6 +76,10 @@ export interface ManagerOptions<H = unknown> {
    *  Above it a unit is admitted only by evicting units of lower need; units no view wants are evicted
    *  down to `low` (the same fraction of the streamed budget). Omitted: no budget. */
   readonly budget?: { readonly high: number; readonly low: number };
+  /** rule S: pools of equal slots by name. A unit with `pool` takes one slot of it and no bytes of the budget. */
+  readonly pools?: Readonly<Record<string, { readonly slots: number }>>;
+  /** a unit was given up: its file was damaged twice, the second time fetched past the caches */
+  readonly damaged?: (unit: UnitSpec, error: string) => void;
   /** the ledger's total bytes now (every category); omitted: the manager's own bytes are all there is */
   readonly ledgerTotal?: () => number;
   /** a unit evicts another only when its score exceeds the other's by this factor (default 1.25) */
@@ -93,7 +103,7 @@ export interface ManagerOptions<H = unknown> {
   /** decode and upload one run of a unit; returns the handle of what it made (given back to `unload`).
    *  `run` is unique across the manager (a loader may tag its allocations with it: `Allocator.withRun`).
    *  A throw counts as a failure of the unit's files (an error with `oom: true` is the device refusing
-   *  memory: the ceiling falls, and the unit waits); a load that throws must have freed what it made, unless `freeRun` is given.
+   *  memory: the ceiling falls, and the unit waits; one with `damaged: true` says that the bytes are not the store's: `damaged` above); a load that throws must have freed what it made, unless `freeRun` is given.
    *  The page shows nothing of a run before `landed`. */
   readonly load: (unit: UnitSpec, bytes: readonly Uint8Array[], run: number) => Promise<H> | H;
   /** a run became resident: the page may draw its handle from now on */
@@ -114,6 +124,9 @@ export interface ManagerOptions<H = unknown> {
 }
 
 export interface FailureRec { readonly url: string; readonly unit: string; readonly error: string; readonly status: number | null; readonly tries: number; readonly againInS: number }
+
+/** a unit given up because its file is damaged */
+export interface DamageRec { readonly unit: string; readonly url: string; readonly error: string }
 
 export interface ManagerStats {
   readonly requests: number;
@@ -148,6 +161,10 @@ export interface ManagerStats {
   /** loads a pool refused (PoolFull: no new chunk under the ceiling; the budget rule evicts, the cap stays) */
   readonly poolFull: number;
   readonly failed: readonly FailureRec[];
+  /** units given up: their files were damaged, also when fetched past the caches */
+  readonly damaged?: readonly DamageRec[];
+  /** rule S: per pool its slots, the slots held (resident, loading, or kept for a first unit) and the units that wait for one */
+  readonly pools?: Readonly<Record<string, { readonly slots: number; readonly used: number; readonly waits: number }>>;
   readonly stale: boolean;
   /** the streamed budget in force (ceiling, after an out-of-memory drop and its recovery, less the ledger's other bytes) */
   readonly highBytes: number;

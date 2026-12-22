@@ -19,6 +19,7 @@ export const SWITCHES = {
   geo: { name: 'geo', def: 'auto', test: false, what: 'B3 geometry: auto (the models the cluster index holds from cluster pages: mesh clusters near, voxels far), mesh (cluster pages, no voxel drawn), voxel (cluster pages, the finest voxel level at any distance), lod (every model from its LOD files)' },
   geoindex: { name: 'geoindex', def: '', test: false, what: 'B3: the cluster index (engine-geo/1), relative to the page, in place of the scene document\'s' },
   geocards: { name: 'geocards', def: 0, test: false, what: 'B3b: models with leaf cards from cluster pages too (1): card clusters near, voxels far' },
+  geoslots: { name: 'geoslots', def: 0, test: false, what: 'the 64 KiB slots of the cluster page pool (0: the tier\'s)' },
   tau: { name: 'tau', def: 1, test: false, what: 'B3: the cluster cut\'s error bound, pixels' },
   vtau: { name: 'vtau', def: 1, test: false, what: 'the error bound of the camera\'s voxels over tau: 1.5 draws half the voxels' },
   raster: { name: 'raster', def: 'compute', test: false, what: 'who rasterises the voxels of about a pixel: compute (a visibility buffer, where the device has atomic-vec2u-min-max), hw (a triangle each)' },

@@ -195,6 +195,23 @@ Hold (rule F). A unit that left the view keeps its last score against eviction f
 came back within W. Measured (20 units, 15 fit, run 150 ms, 60 s): views alternating every 1 s: 25.4 % of wanted
 unit-time missing before and after, refetches 0 -> 10; every 3 s: 25.1 % -> 5.6 %, refetches 0 -> 190.
 
+Pools of slots (rule S). A unit with `pool` lives in one slot of a fixed pool (the cluster pages, 64 KiB a slot). The pool
+is a budget of its own. Its buffer is made whole, so a page takes nothing of the byte budget and no other unit evicts it.
+- A slot is reserved before the fetch. There are never more loads and residents than slots.
+- A full pool gives a slot only to a unit that outranks a resident by `margin`. The resident it takes is the least wanted
+  one that no resident or loading unit needs (`needs`: every unit it depends on). First units never leave.
+- A unit that gets no slot waits with no fetch until a rank or a slot in the pool changes. It holds up no other unit, and
+  a unit the byte budget holds back does not hold up a page.
+- `src/resources/slots.ts` `SlotPlan` chooses what to want when the view asks for more pages than the slots. It takes the
+  pages in the order of the error they would leave on the screen, each with every page it depends on. The largest error
+  left out is `stats().clusters.threshold`, in units of `tau`. The GPU cut keeps its own bound and draws the resident parent
+  of a page that is not here. So the picture is the cut at the threshold, and the threshold moves with the view.
+- The slots: 512 on desktop, 256 on laptop, 128 on phone, at least the scene's root pages, at most its pages. The switch
+  `geoslots=<n>` sets another number.
+- Any other pool that refuses a load (`PoolFull`) gets it again after 250 ms, then after twice the last wait, to 60 s.
+- A view is settled only when no unit is left that rule E starts later (`toCome`). `tools/pool_rest.cjs` measures the
+  requests of a view at rest.
+
 Run cleanup (rule C). A load that throws: the manager calls `freeRun(unit, run)` (the engine frees the unit's
 owner) and counts `reclaimed`; bytes left after that are `leaks` (measured 0 B left).
 

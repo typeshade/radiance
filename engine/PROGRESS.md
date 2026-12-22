@@ -64,6 +64,24 @@
 - 2026-12-23 fix part 1: the engine has its own compiler pin. `engine/package.json` names `typeshade` at c9197b4a, `typescript` 5.6.3 (the compiler imports it) and `typescript7` (npm:typescript@7.0.2, the type check). `tools/env.ts` reads `engine/node_modules/typeshade/src`. The root `package.json` and `bun.lock` are those of 0c5e4cf (pin 6d6a979b). Cause of the red CI since 159d820: the newer compiler refuses seven names in the root's shaders (TS8099), and the root's install compiles them. After you pull this commit, run `bun install --frozen-lockfile` in `engine/`.
   - `programs.json` (ten modules) is byte-identical before and after (sha256 ad54d089). Engine check pass, `bun test src` 162 pass, 0 fail. Fresh `bun install --frozen-lockfile` passes at the root and in `engine/`.
   - Root on this Windows machine: format:check (a checkout with LF line ends), check:prose, check:ste and typecheck pass. The root's vitest: 177 pass, 2 fail (a path with a backslash in test/project.test.ts, a 5 s time limit in test/store.test.ts). CI on Linux decides those two.
+- 2026-12-23 fix part 2: the page pool comes to rest. Rule S (`src/resources/manager.ts`) makes the pool a budget of its own: a slot is reserved before the fetch, a page takes the slot of a resident it outranks, and a page with no slot waits with no fetch. `src/resources/slots.ts` chooses the pages when the view wants more than the slots: the largest projected errors first, each with its dependencies. The largest error left out is the threshold the picture stands for. The shaders did not change (`programs.json` is byte-identical).
+  - Cause found: the refusal of the full pool put the page back in the queue 250 ms later, for ever. Also found and fixed: a unit the byte budget held back stopped all pages behind it (plain, phone: not settled in 25 s with the first fix), and a view counted as settled while rule E still had units to start (cards, phone: 14 requests after the settle).
+  - Requests in 8 s at rest and settle time (from the page's start), view deep, 1920x1080, Chrome 159, RTX 2080, store_b3b, commit 8fa8eab before and this commit after. One run each. Other work shared the machine, so read a settle time to about 2 s.
+
+    | row | slots | pages wanted | requests at rest, before | after | settled, before | after | requests in all, before | after | evictions, after | threshold |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | cards, desktop | 512 | 879 | 5,273 | 0 | never (25 s) | 8.0 s | 16,888 | 687 | 0 | 23 |
+    | cards, laptop | 256 | 703 | 3,521 | 0 | never (25 s) | 7.2 s | 13,295 | 466 | 33 | 60 |
+    | cards, phone | 128 | 442 | 4,215 | 0 | never (25 s) | 12.3 s | 15,216 | 347 | 54 | 211 |
+    | plain, desktop | 286 | 138 | 0 | 0 | 8.9 s | 5.7 s | 339 | 339 | 0 | 1 |
+    | plain, laptop | 256 | 138 | 0 | 0 | 8.5 s | 6.0 s | 339 | 339 | 0 | 1 |
+    | plain, phone | 128 | 138 | 13 | 0 | 14.8 s | 11.9 s | 342 | 317 | 8 | 1.6 |
+
+  - Pool sizes at rest, 0 requests each: forest with cards at 1024, 512, 128, 60 and 42 slots (42 are its roots). Hero tree at 114, 60, 20 and 1 slots (threshold at d25: 1, 2.2, 68, 1535; at tip2: 1, 12, and no bound at 20 and 1, where the eye is inside a sphere that is left out).
+  - Growth in steps: not built. The buffer is bound whole, so a step needs a new buffer beside the old one (33.5 + 67.1 MB for a moment on desktop), a copy and new bind groups. `slotCount` gives most of the gain with one line: a scene with fewer pages gets a slot for each. The hero scene takes 7.5 MB in place of 33.5 MB. The forest with cards wants 960 pages at threshold 1, so 1024 slots (67.1 MB, +33.6 MB) hold all of them. That is a decision on the tier's size, not on growth.
+  - Open, not of this change: the forest with cards loses parts of trees at 128 slots and more, before and after this change. The camera's cut finds 1,409,019 clusters at 512 slots (before), 1,600,711 at 1024 and 461,701 at 128, and its list holds 262,144 (`src/units/clusters.ts`, `capacity`). The clusters past the list are not drawn. At 60 slots it finds 133,529: the picture has all its trees and is coarser. So a picture of this row at 512 slots judges nothing about the pool.
+  - Pictures looked at: the forest without cards at 286, 60 and 31 slots (threshold 1, 6.8, 152) shows no difference at a glance at the first two. The hero tree at 114 and 60 slots differs in the softness of its near twigs. At 20 slots its near crown is partly blocks, at 1 slot it is blocks.
+  - Tests: `src/resources/slots.test.ts` (N slots, M > N pages, a moving camera, random orders, every size down to the root).
 
 # Stage vis (visibility buffer, occlusion culling)
 

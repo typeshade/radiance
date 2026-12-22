@@ -148,8 +148,9 @@ What the engine does with it:
   cluster when its parent's error projects over `tau` pixels and its own error does not, or when its children's page
   is not usable. A missing page falls back to its resident ancestor.
 - The cut writes, for each page, the largest projected error that wants it. The CPU reads this back every 2 frames.
-  A wanted page whose dependencies are not usable passes its score to them. A page keeps its score for 10 s after the
-  cut last asked for it.
+  The pool may have fewer slots than the view wants. Then the engine holds the pages with the largest errors, each with
+  all its dependencies, and the rest is not fetched (README "Resource model", rule S). A page the cut no longer asks for
+  stays for 2 s when there is room.
 - Stage B3's mesh path draws no voxel cluster. A triangle cluster whose parent group became voxels is a root in this
   path.
 
