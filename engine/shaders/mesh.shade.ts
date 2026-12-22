@@ -253,17 +253,15 @@ function nthBit(w: u32, n: u32): u32 {
   return at;
 }
 
-@vertex
-export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
-  const e = listed(cstart[part.info.z] + ii);
+// a vertex of voxel vk of the cluster of list entry e: at `at` half edges to the right and up of the cube's front; plain: a
+// shape of the mean outline's area with no cube test (fewPixels)
+function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   const it = insts[e.x & 0xFFFFFF];
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
   const sh = (pages[r + 13] >> 8) & 255;
   const nb = pages[r + 13] & 255;
   const bricks = base + pages[r + 11] / 4;
-  const vk = (e.x >> 24) * 64 + vi / 6;
-  const k6 = vi % 6;
   // the last brick whose first voxel is not after this one
   let lo: u32 = 0;
   let hi = nb;
@@ -306,19 +304,9 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   const toE = normalize(eyeL - centre);
   const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
   const up = cross(toE, right);
-  let k = k6;
-  if (k6 == 3) {
-    k = 0;
-  } else if (k6 == 4) {
-    k = 2;
-  } else if (k6 == 5) {
-    k = 3;
-  }
-  const su = select(-1., 1., k == 1 || k == 2);
-  const sv = select(-1., 1., k >= 2);
-  const few = fewPixels(2. * half * ip.w * it.p.w, length(eyeL - centre) * ip.w * it.p.w);
-  const R = half * select(1.75, 1.2247, few);
-  const rel = select(vec3(0.), (right * su + up * sv) * R + toE * half, on);
+  const few = plain || fewPixels(2. * half * ip.w * it.p.w, length(eyeL - centre) * ip.w * it.p.w);
+  const R = half * select(select(1.75, 1.2247, few), 1., plain);
+  const rel = select(vec3(0.), (right * at.x + up * at.y) * R + toE * half, on);
   const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
   const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
   // stored: the share of the voxel's face its content covers. Drawn on the cube's outline, whose mean area is 1.5 faces, so
@@ -331,6 +319,30 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
+}
+
+@vertex
+export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = listed(cstart[part.info.z] + ii);
+  const k6 = vi % 6;
+  let k = k6;
+  if (k6 == 3) {
+    k = 0;
+  } else if (k6 == 4) {
+    k = 2;
+  } else if (k6 == 5) {
+    k = 3;
+  }
+  return voxelVertex(e, (e.x >> 24) * 64 + vi / 6, vec2(select(-1., 1., k == 1 || k == 2), select(-1., 1., k >= 2)), false);
+}
+
+// The voxels of a cluster whose voxels are at most a pixel and a half wide: one triangle each (192 vertices an instance),
+// of the same area. At that size no shape shows, and half the vertices do.
+@vertex
+export function vsVoxelFew(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const e = listed(cstart[part.info.x] + ii);
+  const k = vi % 3;
+  return voxelVertex(e, (e.x >> 24) * 64 + vi / 3, vec2(select(select(1.861, 0., k == 1), -1.861, k == 0), select(-1.0745, 2.149, k == 1)), true);
 }
 
 // B3b: a brick of a voxel cluster as one splat (the cut sends a voxel cluster here when its brick projects to two pixels

@@ -23,8 +23,8 @@ const STORE_MAT: Record<string, number> = { bark: 0, trunk_a: 1, twig: 2, dead_b
 /** the store models' parts, by material (the store's part order differs from the source's) */
 const STORE_PARTS: Record<string, number[]> = { fir_tree_01_a_LOD0: [0, 1, 2, 3], fir_tree_01_b_LOD0: [0, 2, 3, 4], fir_tree_01_c_LOD0: [0, 2, 3, 5] };
 /** the finest twig voxel: about the needle's width */
-const TWIG_VOXEL_M = Number(process.env['HERO_TWIG_VOXEL'] ?? 0.008);
-const TWIG_LEVELS = Number(process.env['HERO_TWIG_LEVELS'] ?? 3);
+const TWIG_VOXEL_M = Number(process.env['HERO_TWIG_VOXEL'] ?? 0.0185);
+const TWIG_LEVELS = Number(process.env['HERO_TWIG_LEVELS'] ?? 2);
 /** an aggregate cell of the first level holds CELL_VOXELS voxels a side */
 const CELL_VOXELS = 16;
 const GROUP_BYTES = PAGE_BYTES - HEADER - 2048;

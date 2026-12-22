@@ -31,7 +31,7 @@ class Sel {
   planes: array<vec4, 6>;   // the view's frustum planes, pointing inward
   eye: vec4;                // xyz: the eye; w: pixels a metre at 1 m over the error bound (K / tau)
   opts: vec4;               // x: clustered batches, y: capacity of found, z: number of draws, w: 1 to write `want`
-  mode: vec4;               // x: 0 auto (mesh clusters near, voxels far), 1 mesh (no voxel drawn), 2 voxel (the finest voxel level at any distance); y: capacity of list
+  mode: vec4;               // x: 0 auto (mesh clusters near, voxels far), 1 mesh (no voxel drawn), 2 voxel (the finest voxel level at any distance); y: capacity of list, z: the error bound tau (pixels)
 }
 
 declare const sel: uniform<Sel>;
@@ -189,10 +189,11 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   }
   if (o < u32(sel.opts.y)) {
     // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
-    // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry)
+    // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry); voxels of at
+    // most a pixel and a half go to the draw of one triangle a voxel (3 draws + part)
     const small = poRaw * select(1., 4., edgeErr) <= 2.;
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
-    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(u32(1), u32(2), small), vox);
+    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= 1.5), u32(2), small), vox);
     found[o] = vec4u(ii, e, d, nb | (tag << 8));
     atomicAdd(dcount[d], nb);
   }
@@ -234,11 +235,19 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
     atomicAdd(nfound[1], 1);
   }
   if (ix.x >= 0.) {
+    // the cell's sphere holds its instances: out of the view, none of them is in it
+    const cc = it.p.xyz + quatRotate(it.q, cs.xyz * s);
+    for (let p = 0; p < 6; p++) {
+      const pl = sel.planes[p];
+      if (dot(pl.xyz, cc) + pl.w < -cs.w * s) {
+        return;
+      }
+    }
     // the instance has a cell: its aggregate stands for it (choose) while the cell's error projects to a pixel or less
     if (mode == 2) {
       return;
     }
-    if (mode == 0 && project(it.p.xyz + quatRotate(it.q, cs.xyz * s), cs.w * s, ix.x * s) <= 1.) {
+    if (mode == 0 && project(cc, cs.w * s, ix.x * s) <= 1.) {
       return;
     }
   }
@@ -255,13 +264,13 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
 
 @compute([1, 1, 1])
 export function sort(): void {
-  const nd = u32(sel.opts.z) * 3;   // the triangle and card draws, the voxel draws, the brick draws
+  const nd = u32(sel.opts.z) * 4;   // the triangle and card draws, the voxel draws, the brick draws, the draws of voxels of a pixel
   const cap = u32(sel.mode.y);
   let at: u32 = 0;
   for (let d: u32 = 0; d < nd; d++) {
     const k = atomicLoad(dcount[d]);
     dstart[d] = at;
-    dargs[d * 4] = select(u32(384), u32(6), d >= u32(sel.opts.z) * 2);
+    dargs[d * 4] = select(select(u32(384), u32(6), d >= u32(sel.opts.z) * 2), u32(192), d >= u32(sel.opts.z) * 3);
     dargs[d * 4 + 1] = min(k, cap - min(at, cap));
     dargs[d * 4 + 2] = 0;
     dargs[d * 4 + 3] = 0;

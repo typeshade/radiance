@@ -18,6 +18,7 @@ export interface ProgramBindings {
     readonly vs: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; };
     readonly vsCluster: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
     readonly vsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
+    readonly vsVoxelFew: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
     readonly vsBrick: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly clist: ArrayValue; readonly cfound: ArrayValue; readonly cstart: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; };
     readonly fsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsVoxelShadow: {  };
