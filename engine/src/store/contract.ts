@@ -364,7 +364,8 @@ export const FLAG_EDGE_ERR = 32;
 /** a part of an asset. `lib` (engine-geo/2): a library part, drawn only through an assembly's part instances; its
  *  `model` is empty, and the draw takes the material of the assembly's `part` of each model. */
 export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number; /** a cut-out part: the coarsest texture level (texels a side) that still holds the opacity of its surface */ readonly cut?: number }
-export interface GeoPageRec { readonly p: string; readonly n: number; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
+/** a page file: its stored bytes `n`; `z` 1: stored in the order of src/store/page-codec.ts and deflated (raw), `raw` its bytes inflated */
+export interface GeoPageRec { readonly p: string; readonly n: number; readonly z?: number; readonly raw?: number; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
 /** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
  *  library parts take; `inst`: the instance file (relative to the index), its bytes, instance and cell counts. */
 export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly n: number; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
@@ -415,7 +416,8 @@ export const geoAssetList = (g: GeoIndexDoc): GeoAssetRec[] => Array.isArray(g.a
 /** The faults of a cluster page's bytes against its index record: length, magic, cluster count, each record's
  *  vertices and triangles inside the page, its child page and its part inside the asset's lists. null: none. */
 export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages = Infinity, parts = 256): string | null {
-  if (b.length !== want.n) return `${name}: the page holds ${b.length} B, the index names ${want.n} B`;
+  const size = want.z ? want.raw ?? 0 : want.n;
+  if (b.length !== size) return `${name}: the page holds ${b.length} B, the index names ${size} B`;
   if (b.length > PAGE_BYTES || b.length < 16 || b.length % 4) return `${name}: a page is 16 to ${PAGE_BYTES} B in whole words, this one ${b.length} B`;
   const w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
   if (w[0] !== PAGE_MAGIC) return `${name}: no page magic (0x${(w[0] ?? 0).toString(16)})`;
@@ -439,10 +441,10 @@ export function pageFaults(name: string, b: Uint8Array, want: GeoPageRec, pages 
   return null;
 }
 
-/** The faults of a cluster index and its pages (read: a page file's bytes by its path relative to the index, or null
+/** The faults of a cluster index and its pages (open: a deflated page's own bytes from its stored ones; read: a page file's bytes by its path relative to the index, or null
  *  when it is missing): the format, each asset's grid and parts, each page's dependencies (earlier pages of the asset
  *  are not required, but none may be the page itself or past the list, and page 0 has none) and its bytes. */
-export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | null): string[] {
+export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | null, open?: (b: Uint8Array) => Uint8Array): string[] {
   const bad: string[] = [];
   if (!GEO_FORMATS.includes(g.format)) return [`format: ${JSON.stringify(g.format)}, not one of ${GEO_FORMATS.join(', ')}`];
   for (const a of geoAssetList(g)) {
@@ -458,7 +460,10 @@ export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | 
     a.pages.forEach((p, k) => {
       if (k === 0 && p.deps.length) bad.push(`${a.id} page 0: the root page depends on nothing`);
       for (const d of p.deps) if (!(d >= 0 && d < a.pages.length) || d === k) bad.push(`${a.id} page ${k}: dependency ${d} is not another page of the asset`);
-      const b = read(p.p); if (!b) { bad.push(`${a.id} page ${k}: ${p.p} missing`); return; }
+      const s = read(p.p); if (!s) { bad.push(`${a.id} page ${k}: ${p.p} missing`); return; }
+      if (p.z && s.length !== p.n) { bad.push(`${p.p}: the file holds ${s.length} B, the index names ${p.n} B`); return; }
+      if (p.z && !open) { bad.push(`${p.p}: a deflated page, and no way to open it was given`); return; }
+      let b = s; if (p.z) try { b = open!(s); } catch (e) { bad.push(`${p.p}: ${(e as Error).message}`); return; }
       const f = pageFaults(p.p, b, p, a.pages.length, a.parts.length); if (f) bad.push(f);
     });
   }

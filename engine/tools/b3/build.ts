@@ -5,7 +5,8 @@
 // Source of each part: its finest LOD (LOD 0) in the store. Phase A: opaque mesh parts (materials without alpha).
 // Phase B (voxel clusters for alpha-tested parts and leaf cards) is in voxel.ts.
 import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, deflateRawSync } from 'node:zlib';
+import { filterPage, unfilterPage } from '../../src/store/page-codec.ts';
 import {
   STORE, OUT, REPORT, MAGIC, PAGE_BYTES, HEADER, RECORD, VERTEX, NONE, ROOT_ERR, FLAG_VOXEL, loadCatalog, decodeLod, morton3,
   sphereOfPoints, sphereOfSpheres, TriGrid, type AssetRec, type Sphere, type Catalog,
@@ -505,8 +506,8 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
 /** extra record flags of a cluster (hero builder): ORed into the flags byte of word 13 */
 export const extraFlags = new WeakMap<Cluster, number>();
 /** Units (a group's members; the roots of each part in units of at most 8), pages packed level by level, and the page
- *  files written to OUT/<id>/p<k>.bin. Returns the index's page records and the figures. */
-export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], lo: number[], step: number, outDir = OUT) {
+ *  files written to OUT/<id>/p<k>.bin. deflate: stored in the order of src/store/page-codec.ts and deflated. Returns the index's page records and the figures. */
+export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], lo: number[], step: number, outDir = OUT, deflate = false) {
   // units: each group's members (a group is never split), and the roots of each part in units of at most 8
   const units: Unit[] = [], unitOfCluster = new Int32Array(C.length).fill(-1);
   const gridKey = (s: Sphere) => morton3(...([0, 1, 2].map((a) => Math.min(1023, Math.max(0, Math.floor((s[a]! - lo[a]!) / (step * 65535) * 1023)))) as [number, number, number]));
@@ -563,7 +564,7 @@ export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], 
   // write the pages
   const dir = `${outDir}/${id}`; if (existsSync(dir)) rmSync(dir, { recursive: true }); mkdirSync(dir, { recursive: true });
   const pageOfCluster = (c: number) => pageOfUnit[unitOfCluster[c]!]!;
-  const pagesJson: Record<string, unknown>[] = []; let raw = 0, gz = 0;
+  const pagesJson: Record<string, unknown>[] = []; let raw = 0, gz = 0, stored = 0;
   pages.forEach((P, pi) => {
     const list: number[] = []; for (const u of P.units) list.push(...u.members);
     const buf = new Uint8Array(P.bytes), dv = new DataView(buf.buffer);
@@ -589,14 +590,19 @@ export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], 
       u(13, nv | (nt << 8) | (c.part << 16) | (((c.voxel ? 1 : 0) | (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how === 'voxel' ? 2 : 0) | (c.voxel && c.src >= 0 && G[c.src]!.members.some((m) => !C[m]!.voxel) ? 4 : 0) | (c.cards ? 8 : 0) | (extraFlags.get(c) ?? 0)) << 24)); u(14, c.level); u(15, units[unitOfCluster[ci]!]!.gid);
     });
     if (at !== P.bytes) throw new Error(`${id} page ${pi}: wrote ${at} B, planned ${P.bytes}`);
-    writeFileSync(`${dir}/p${pi}.bin`, buf); raw += buf.length; gz += gzipSync(buf, { level: 9 }).length;
-    pagesJson.push({ p: `${id}/p${pi}.bin`, n: buf.length, clusters: list.length, levels: [Math.min(...lv), Math.max(...lv)], deps: [...P.deps].sort((a, b) => a - b), ...(P.voxel ? { voxel: 1 } : {}) });
+    let file: Uint8Array = buf;
+    if (deflate) {
+      const f = filterPage(buf); if (!Buffer.from(unfilterPage(f)).equals(buf)) throw new Error(`${id} page ${pi}: the stored order does not give the page back`);
+      file = new Uint8Array(deflateRawSync(f, { level: 9 }));
+    }
+    writeFileSync(`${dir}/p${pi}.bin`, file); raw += buf.length; stored += file.length; gz += gzipSync(buf, { level: 9 }).length;
+    pagesJson.push({ p: `${id}/p${pi}.bin`, n: file.length, ...(deflate ? { z: 1, raw: buf.length } : {}), clusters: list.length, levels: [Math.min(...lv), Math.max(...lv)], deps: [...P.deps].sort((a, b) => a - b), ...(P.voxel ? { voxel: 1 } : {}) });
   });
   function pageOfUnitOfGroup(g: number): number { return pageOfCluster(G[g]!.members[0]!); }
   const slots = pages.length, depHist: Record<string, number> = {}; for (const P of pages) depHist[P.deps.size] = (depHist[P.deps.size] ?? 0) + 1;
   const rootPage = 0, rootPages = [...new Set(C.map((c, i) => (c.memberOf < 0 ? pageOfCluster(i) : -1)).filter((p) => p >= 0))].sort((a, b) => a - b);
   if (rootPages[0] !== 0 || pages[0]!.deps.size) throw new Error(`${id}: page 0 is not a root page without dependencies`);
-  return { pagesJson, rootPage, rootPages, slots, raw, gz, depHist };
+  return { pagesJson, rootPage, rootPages, slots, raw, gz, stored, depHist };
 }
 
 // ---------------------------------------------------------------- entry

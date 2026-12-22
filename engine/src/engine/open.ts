@@ -16,6 +16,7 @@ import type { Catalog, ViewRec } from '../store/types.ts';
 import { checkAgainstStore, checkHeightField, decodeInstances, toInternal, TIER_NAMES, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
+import { unfilterPage } from '../store/page-codec.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
 import { sceneUnits, FIRST } from '../units/catalog.ts';
 import { bitmapOf, loadScratch, prepPipelines, TexturePair, type EncodeStats } from '../units/ground.ts';
@@ -186,12 +187,12 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(bcOn ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()) }), info = modelInfo(man, scene, { imp: false });
   // the cluster pages of the clustered models' assets: one unit each, registered parents first (a page's parent is the
   // first page it depends on; the root page of an asset is a first unit)
-  const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>();
+  const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>(), packedPages = new Set<string>();
   { const usedAssets = new Set(clustered.values()); let g = 0;
     geoList.forEach((A, ai) => {
       const k0 = g; g += A.pages.length; if (!usedAssets.has(ai)) return;
       const dep = depthsOf(A), order = A.pages.map((_, k) => k).sort((a, b) => dep[a]! - dep[b]! || a - b);
-      for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: P.n }], gpuBytes: 65536, ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!) } : { first: true }) }); }
+      for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); if (P.z) packedPages.add(id); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: P.n }], gpuBytes: 65536, ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!) } : { first: true }) }); }
     }); }
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
   // picture's files come (and their images decode) meanwhile; a load waits for that setup (`setup`)
@@ -326,7 +327,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       const t = eg.texture({ size: [n, n], format: mixFormat }, 'terrain', u.id); t.write(px); mixTex = t; mixLanded(); return null;
     }
     const pg = pageUnits.get(u.id);
-    if (pg !== undefined) { if (!clusters) return null; const r = clusters.putPage(pg, bytes[0]!, u.id); await eg.check(); return r; }
+    if (pg !== undefined) { if (!clusters) return null; const r = clusters.putPage(pg, packedPages.has(u.id) ? unfilterPage(await inflate(bytes[0]!)) : bytes[0]!, u.id); await eg.check(); return r; }
     const far = units.far.find((p) => u.id === 'first:' + p.file.p);
     if (far || units.tiles.has(u.id)) await heightReady;
     alive();

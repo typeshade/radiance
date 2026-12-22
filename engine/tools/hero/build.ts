@@ -289,17 +289,31 @@ function reduceSamples(S0: Samples, M: Mesh, e: number): Samples {
 // ---------------------------------------------------------------- pages, files, index
 if (existsSync(OUTD + '/' + ID)) rmSync(OUTD + '/' + ID, { recursive: true });
 mkdirSync(OUTD, { recursive: true });
-const pk = packAsset(ID, C, G, meshes, lo, step, OUTD);
+// the finest triangle levels whose error is under FLOOR_M are left out: the group's products become the finest there is.
+// 0.5 mm is a pixel at 1080 lines from 0.47 m: a trunk's source triangles say no more to an eye farther off than that
+const FLOOR_M = Number(process.env['HERO_FLOOR_MM'] ?? 0.5) / 1000;
+for (const f of [0.25, 0.5, 1, 2]) { let b = 0, n = 0; C.forEach((c) => { if (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how !== 'voxel' && G[c.memberOf]!.err <= f / 1000) { b += clusterBytes(c); n++; } }); console.log(`under ${f} mm: ${n} clusters, ${b} B`); }
+{
+  const drop = G.map((g) => g.how !== 'voxel' && g.err <= FLOOR_M), gone = C.map((c) => c.memberOf >= 0 && drop[c.memberOf]!);
+  G.forEach((g, gi) => { if (!drop[gi]) for (const m of g.members) if (gone[m]) throw new Error('a dropped cluster in a kept group'); });
+  const gAt: number[] = [], cAt: number[] = []; let gn = 0, cn = 0; drop.forEach((d) => gAt.push(d ? -1 : gn++)); gone.forEach((d) => cAt.push(d ? -1 : cn++));
+  C.forEach((c) => { if (c.src >= 0 && drop[c.src]) { c.src = -1; c.ownErr = 0; } else if (c.src >= 0) c.src = gAt[c.src]!; if (c.memberOf >= 0) c.memberOf = gAt[c.memberOf]!; });
+  const G2 = G.filter((_, i) => !drop[i]), C2 = C.filter((_, i) => !gone[i]);
+  for (const g of G2) { g.members = g.members.map((c) => cAt[c]!); g.products = g.products.map((c) => cAt[c]!); }
+  figs['floor'] = { mm: FLOOR_M * 1000, groups: G.length - G2.length, clusters: C.length - C2.length, bytes: C.reduce((s, c, i) => s + (gone[i] ? clusterBytes(c) : 0), 0) };
+  C.length = 0; for (const c of C2) C.push(c); G.length = 0; for (const g of G2) G.push(g);
+}
+const pk = packAsset(ID, C, G, meshes, lo, step, OUTD, true);
 for (const a of asm) writeFileSync(`${OUTD}/${ID}/${a.model}.inst`, a.inst);
 const geo = { format: 'engine-geo/2', assets: { [ID]: { id: ID, step, lo, parts: parts.map((p) => p!), pages: pk.pagesJson, root: pk.rootPage, roots: pk.rootPages, assembly: { models: assembly } } } };
 writeFileSync(`${OUTD}/geo.json`, JSON.stringify(geo));
-// stored bytes: pages and instance files, raw, gzip -9, brotli 11 (each file alone, as served)
+// stored bytes: pages (deflated files), instance files and index as they lie, and gzip -9 / brotli 11 of each file alone
 let raw = 0, gz = 0, br = 0;
 const files = [...pk.pagesJson.map((p) => `${OUTD}/${(p as { p: string }).p}`), ...asm.map((a) => `${OUTD}/${ID}/${a.model}.inst`), `${OUTD}/geo.json`];
 for (const f of files) { const b = readFileSync(f); raw += b.length; gz += gzipSync(b, { level: 9 }).length; br += brotliCompressSync(b, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }).length; }
 const byKind: Record<string, number> = { skeleton: 0, library: 0, aggregate: 0 };
 for (const c of C) { const b = clusterBytes(c); const k = c.part >= libFirst ? 'library' : (parts[c.part] as { alpha?: boolean }).alpha ? 'aggregate' : 'skeleton'; byKind[k] = byKind[k]! + b; }
-Object.assign(figs, { pages: pk.slots, pageBytes: pk.raw, fill: pk.raw / (pk.slots * PAGE_BYTES), deps: pk.depHist, stored: { files: files.length, raw, gzip9: gz, brotli11: br }, clusterBytes: byKind, clusters: C.length, groups: G.length,
+Object.assign(figs, { pages: pk.slots, pageBytes: pk.raw, fill: pk.raw / (pk.slots * PAGE_BYTES), deps: pk.depHist, stored: { files: files.length, bytes: raw, inflated: raw + pk.raw - pk.stored, gzip9: gz, brotli11: br }, clusterBytes: byKind, clusters: C.length, groups: G.length,
   assembly: asm.map((a) => ({ model: a.model, instances: a.count, cells: a.cells, instBytes: a.inst.length, levels: a.levels.map((l) => ({ ...l, bytesPerVoxel: l.bytes / Math.max(l.voxels, 1) })) })), seconds: (performance.now() - T0) / 1000 });
 writeFileSync(`${OUTD}/build.json`, JSON.stringify(figs, null, 1));
-console.log(`pages ${pk.slots}, ${pk.raw} B (fill ${(pk.raw / (pk.slots * PAGE_BYTES) * 100).toFixed(1)} %), stored ${files.length} files raw ${raw} gzip ${gz} brotli ${br}; ${((performance.now() - T0) / 1000).toFixed(1)} s`);
+console.log(`pages ${pk.slots}, ${pk.raw} B (fill ${(pk.raw / (pk.slots * PAGE_BYTES) * 100).toFixed(1)} %), stored ${files.length} files ${raw} B, inflated ${raw + pk.raw - pk.stored} gzip ${gz} brotli ${br}; ${((performance.now() - T0) / 1000).toFixed(1)} s`);

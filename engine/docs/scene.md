@@ -129,6 +129,9 @@ The index holds, for each asset: the grid (`step`, `lo`), its parts (scene model
 Each page record holds the file `p`, its bytes `n`, its cluster count and its dependencies `deps`. Page 0 of an asset
 depends on nothing. A page is one file of at most 65,536 B (one page-pool slot): magic `B3P1`, a 16 B header, 64 B
 records, then the vertices (12 B), triangles (3 B) or voxel bricks. The index's `page` field describes each word.
+A page record with `z: 1` names a deflated file: `n` is the file's bytes and `raw` the page's bytes. The page lies in the
+order of `src/store/page-codec.ts` (records and vertex fields by byte plane, differences between neighbours) before the
+deflate. The load inflates the file and restores the page, then checks the page as before.
 
 `checkGeoIndex` (`src/store/contract.ts`) checks the format, each asset's grid and parts, the dependencies and each
 page's bytes (`pageFaults`: length, magic, cluster count, each cluster's data inside the page, child page and part

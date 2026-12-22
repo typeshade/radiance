@@ -12,6 +12,7 @@ import { inflateRawSync } from 'node:zlib';
 import { checkScene, checkAgainstStore, checkHeightField, checkGeoIndex, LIMITS, TIER_NAMES, type GeoIndexDoc, type SceneDoc, type TierName } from '../src/store/contract.ts';
 import { loadScratch } from '../src/units/ground.ts';
 import { decodeHeight } from '../src/store/plants.ts';
+import { unfilterPage } from '../src/store/page-codec.ts';
 
 type Schema = Record<string, unknown>;
 const SCHEMA = JSON.parse(readFileSync(fileURLToPath(new URL('../docs/scene.schema.json', import.meta.url)), 'utf8')) as Schema;
@@ -77,7 +78,7 @@ export function checkFile(file: string, tier?: TierName): string[] {
   if (d.geometry) {
     const at = join(base, d.geometry.index), dir = dirname(at);
     if (!existsSync(at)) out.push(`geometry.index ${d.geometry.index}: missing`);
-    else out.push(...checkGeoIndex(JSON.parse(readFileSync(at, 'utf8')) as GeoIndexDoc, (p) => { const f = join(dir, p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; }).map((f) => 'geometry ' + f));
+    else out.push(...checkGeoIndex(JSON.parse(readFileSync(at, 'utf8')) as GeoIndexDoc, (p) => { const f = join(dir, p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; }, (b) => unfilterPage(new Uint8Array(inflateRawSync(b)))).map((f) => 'geometry ' + f));
   }
   return out;
 }
