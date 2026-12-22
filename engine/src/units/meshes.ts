@@ -152,7 +152,8 @@ export class MeshRaster {
         const b = this.batchBase.length; this.batchBase.push(slots); slots += scene.perModel[mi] ?? 0;
         if ((scene.perModel[mi] ?? 0) > 0) m.parts.forEach((p, pi) => {
           if (p.lods[k]) this.draws.push({ mi, k, pi, b, lod: p.lods[k]!, mat: p.mat, first: false });
-          if (p.cards) this.draws.push({ mi, k, pi, b, card: p.cards, mat: p.mat, first: false });
+          // a clustered model's crown is in its cluster pages (card clusters or an assembly): the store's cards are not drawn too
+          if (p.cards && !o.clustered?.has(mi)) this.draws.push({ mi, k, pi, b, card: p.cards, mat: p.mat, first: false });
         });
       }
     });

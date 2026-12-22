@@ -346,14 +346,27 @@ function voxelHit(f: VOut): bool {
   return b >= max(a, 0.);
 }
 
+interface VoxelOut {
+  color: vec4;
+  mask: builtin<"sample_mask">;
+}
+// The samples a voxel covers: its coverage against four evenly spaced thresholds that its own random number turns round.
+// The mean share of samples is the coverage, and voxels behind each other take samples independently of each other, so
+// the layers of a crown add up to its real opacity. Alpha to coverage does not do that: it gives equal alphas the same
+// samples, so ten layers of 0.3 stay 0.3 and a crown of voxels is a veil. With one sample only the first bit counts.
+function voxelSamples(cov: f32, rnd: f32): u32 {
+  const t = fract(vec4(rnd) + vec4(0., 0.25, 0.5, 0.75));
+  return select(u32(0), u32(1), t.x < cov) | select(u32(0), u32(2), t.y < cov) | select(u32(0), u32(4), t.z < cov) | select(u32(0), u32(8), t.w < cov);
+}
+
 @fragment
-export function fsVoxel(f: VOut): vec4 {
+export function fsVoxel(f: VOut): VoxelOut {
   if (!voxelHit(f)) {
     discard;
   }
   const cov = f.tile.w;
-  // one sample: the voxel is there or not, by its own random number against its coverage (no alpha to coverage there)
-  if (frame.ground.z > 0.5 && cov < f.card.w) {
+  const mask = voxelSamples(cov, f.card.w);
+  if (mask == 0 || (frame.ground.z > 0.5 && (mask & 1) == 0)) {
     discard;
   }
   let n = normalize(f.nrm);
@@ -373,7 +386,7 @@ export function fsVoxel(f: VOut): vec4 {
     const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
   }
-  return vec4(outc, cov);
+  return { color: vec4(outc, 1.), mask: mask };
 }
 
 @fragment
