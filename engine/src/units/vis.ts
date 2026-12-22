@@ -15,6 +15,9 @@ export const depthOf = (): readonly [number, number] => [FAR / (FAR - NEAR), -NE
 /** the bytes of the visibility buffer of a picture */
 export const visBytes = (w: number, h: number, samples: number): number => w * h * samples * 8;
 
+/** the bytes of a phase's tiles of a picture (a word each) */
+export const visTileBytes = (w: number, h: number): number => Math.ceil(w / TILE) * Math.ceil(h / TILE) * 4;
+
 /** the buffers of the camera's cut (clusters.ts) and of the plants (meshes.ts) the programs read */
 export interface VisInputs { readonly frame: GPUBuffer; readonly insts: GPUBuffer; readonly pinst: GPUBuffer; readonly pages: GPUBuffer; readonly found: GPUBuffer; readonly list: GPUBuffer; readonly work: GPUBuffer; readonly dstart: GPUBuffer; readonly dargs: GPUBuffer; readonly disp: GPUBuffer; readonly cbox: GPUBuffer }
 export interface VisLight { readonly smpTile: GPUSampler; readonly shadowMap: GPUTextureView; readonly shadowSmp: GPUSampler; readonly coverTex: GPUTextureView }
@@ -57,7 +60,7 @@ export class VisRaster {
     const [w, h] = size, S = this.o.samples;
     if (this.#vis && this.#size[0] === w && this.#size[1] === h) return;
     if (this.#vis) for (const b of [this.#vis, ...this.#tiles]) this.eg.free(b);
-    this.#tiles = [0, 1].map((k) => this.eg.buffer(Math.ceil(w / TILE) * Math.ceil(h / TILE) * 4, B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility tiles ' + k));
+    this.#tiles = [0, 1].map((k) => this.eg.buffer(visTileBytes(w, h), B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility tiles ' + k));
     this.#vis = this.eg.buffer(visBytes(w, h, S), B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility buffer'); this.#size = [w, h]; this.#bg = null;
   }
   /** rasterise the camera's cut, after it, into the frame's encoder (phase 1: what the second phase added, on top) */

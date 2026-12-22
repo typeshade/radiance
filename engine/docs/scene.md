@@ -168,7 +168,10 @@ What the engine does with it:
   dependencies is a first unit.
 - A page is usable when it and all its dependencies are resident. The GPU cut (`shaders/clusters.shade.ts`) draws a
   cluster when its parent's error projects over `tau` pixels and its own error does not, or when its children's page
-  is not usable. A missing page falls back to its resident ancestor.
+  is not usable. A missing page falls back to its resident ancestor. A group of voxels takes `vtau` times that bound.
+- A record's sphere is the error's. It does not hold the cluster: 11,479 of the 12,361 finest triangle clusters of
+  `out/store_b3b` reach past it, by 2.9 times its radius at the median. The engine makes the box of each cluster from the
+  page's bytes when the page comes (`src/store/cluster-box.ts`). The view test and the occlusion test ask the box.
 - The cut writes, for each page, the largest projected error that wants it. The CPU reads this back every 2 frames.
   The pool may have fewer slots than the view wants. Then the engine holds the pages with the largest errors, each with
   all its dependencies, and the rest is not fetched (README "Resource model", rule S). A page the cut no longer asks for
@@ -209,7 +212,7 @@ model holds a table of part instances. All models of an asset share its library 
   clusters go through the same rule as a plant's, with the instance's transform after the plant's.
 - Voxel error of the hero builder: one voxel edge (a voxel is one pixel where its level is selected), not the B3
   builder's four (a brick). Such a voxel cluster has flag bit 5 (32). The cut's brick-splat test (a brick of at most
-  two pixels) multiplies its projected error by 4.
+  two pixels, whatever the view's bound) multiplies its projected error by 4.
 
 ## Sizes
 

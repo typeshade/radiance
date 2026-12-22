@@ -10,7 +10,8 @@ Unmet goals and shortfalls first (measured 2026-12-16, below):
   draw 2.3x and 6.5x the live page's main-pass triangles; frame time there is 1.5x and 3.1x the live page's.
 - Aerial view fetches 17.2 MB against the live page's 24.6 MB (no far pictures to fetch), but the walk fetches
   12.5 MB (115 requests) against 10.4 MB (94).
-- HZB occlusion is not wired (a 1x1 dummy is bound; the live page's default `occ=0` does not use it either).
+- The depth pyramid culls the camera's clusters only ("Cluster raster"). The culling kernel of the plants and the shadow
+  views do not ask it.
 - Compressed images, GI, clouds, light shafts, TAA and bloom are not ported.
 - Ground streaks: not fixed (see "Picture").
 
@@ -140,7 +141,33 @@ on the CPU (`groundAt`, `groundGrad`) and the GPU (`terrainHeightGrad`). Plants 
 - Pipelines: opaque, double-sided, alpha-tested leaves and leaf cards (alpha-to-coverage), and the shadow
   casters of each (depth-only, each with a fragment stage `fsShadow` and `targets: []`).
 - Native through `ext.ts` `RasterOps` (gap G12); each 'auto' layout gets its own bind group.
-- Not ported: far pictures, HZB occlusion (bound to a 1x1 dummy).
+- Not ported: far pictures. The culling kernel's depth pyramid is a 1x1 dummy.
+
+## Cluster raster (src/units/clusters.ts, vis.ts, pyramid.ts)
+
+Stage vis (PROGRESS.md "Stage vis" has the figures). The cut (`shaders/clusters.shade.ts`) sorts the clusters of a view into
+four kinds of draw: triangles, large voxels, bricks of at most two pixels, and small voxels.
+
+- Compute raster (`shaders/vis.shade.ts`). The camera's bricks and its voxels of at most three pixels go into a visibility
+  buffer, one 64-bit key a sample. The high word is the depth and the low word names the cluster and its voxel.
+  `atomicStoreMax` keeps the nearest one. The device feature is `atomic-vec2u-min-max` (`caps.atomicVec2u`).
+- Resolve (`shaders/mesh.shade.ts` `fsResolve`). It is the first draw of the main pass. It shades each sample once and writes
+  its depth. It draws only the 16 x 16 pixel tiles that a voxel cluster reaches.
+- Hardware raster. The triangles, the leaf cards and the large voxels stay on the hardware, with their opacity test in the
+  fragment stage. Both paths meet in the depth buffer of the main pass. Without the feature, or with `raster=hw`, the
+  hardware draws every voxel.
+- Antialiasing. The buffer holds the 4 samples of the main pass (66 MB at 1920x1080). A voxel's coverage picks its samples
+  with the random number of the hardware draw.
+- Light. A voxel takes the light of a triangle: the mean roughness and occlusion of its material's images stand in for the
+  texel's (`clusters.shade.ts` `mean`, once a material).
+- Occlusion culling, in two phases. A cluster behind last frame's depth pyramid waits. After the main pass the engine makes
+  this frame's pyramid, asks the waiting clusters again and draws those that show. So no hole appears after a camera cut.
+  `occ=auto` keeps the test on only while 6 % or more of the clusters wait. It tries again every 240 frames.
+- Shadow cascades. They have a cut of their own: 4 texels in the near one, 8 in the far one. The hardware draws them.
+  A voxel is dropped or kept in the vertex stage, so the voxel draws have no fragment stage.
+- Switches: `raster=compute|hw`, `occ=auto|1|0`, `tau`, `vtau` (the voxels' bound over `tau`, 1 by default).
+- Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`
+  (camera cuts and walks, culled against not culled).
 
 ## Resource model (src/resources)
 
@@ -310,7 +337,7 @@ wrong kind (`colorTex: 1`, a sampler for a texture, a number for a struct) does 
 | 421-446 | canopy cover | scene/cover.ts |
 | 447-460 | first files | units/catalog.ts (`first`), resources (first units) |
 | 461-507 | shadow map, uniforms | frame/uniforms.ts; shadow map cleared only |
-| 508-537, 627-711 | culling views, HZB, plant pipelines, recorded draws | not ported |
+| 508-537, 627-711 | culling views, HZB, plant pipelines, recorded draws | HZB for the clusters only ("Cluster raster") |
 | 615-626 | terrain and sky | app/main.ts render |
 | 712-770 | camera, targets, read-backs | app/main.ts; frame/graph.ts (`targetSize`) |
 | 771-995 | need estimate (kernel `ns` + CPU) | units/need.ts (CPU estimate only) |

@@ -28,7 +28,8 @@ import { assemblyKey, ClusterRaster, geoAssets, pageId, type AssemblyData, type 
 /** B3: 64 KiB page slots of the cluster page pool by tier (one buffer, made whole at the first page). A scene with fewer
  *  pages gets a slot for each, and the roots always have theirs (resources/slots.ts slotCount). */
 const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256, phone: 128 };
-import { visBytes } from '../units/vis.ts';
+import { visBytes, visTileBytes } from '../units/vis.ts';
+import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
@@ -570,7 +571,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   })());
   const budgetInfo = (() => {
     const [W0, H0] = size(), px = W0 * H0, colour = 4;
-    const targets = px * 4 * S + (S > 1 ? px * colour * S : 0) + (clusters?.vis ? visBytes(W0, H0, S) : 0), canvasB = px * 4 * 3;   // depth32 x S, MSAA colour; the canvas's 3 swap images (eg.sync's estimate)
+    const targets = px * 4 * S + (S > 1 ? px * colour * S : 0) + (clusters?.vis ? visBytes(W0, H0, S) + visTileBytes(W0, H0) * 2 : 0) + (clusters?.pyramid ? pyramidBytes(...pyramidSize(W0, H0)) : 0), canvasB = px * 4 * 3;   // depth32 x S, MSAA colour, the visibility buffer and its tiles, the depth pyramid; the canvas's 3 swap images (eg.sync's estimate)
     const ps = POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, poolMin = mesh.vpool.chunkBytes + mesh.ipool.chunkBytes + ps.instanceStep * 56;
     let big = 0; for (const u of units.specs) if (!u.first) big = Math.max(big, u.gpuBytes + (u.transient ?? 0));
     const fixedB = eg.ledger.total + targets + canvasB + (clusters && !clusters.pool.bytes ? pageSlots * 65536 : 0);   // the page pool, when its first page is not here yet
