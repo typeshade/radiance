@@ -1,46 +1,72 @@
-// Hero tree, part 2 and 3, offline: one tree asset built from parts, from the full-resolution source.
-// usage: bun tools/hero/build.ts <export dir (tools/hero/export_source.py)> [out dir = engine/out/store_hero]
-// Writes <out>/fir_tree_01/p<k>.bin (pages, format B3P1), <out>/fir_tree_01/<model>.inst (part instances, HIN1),
+// Trees built from parts, offline: one asset of a tree's variants, from the full-resolution source.
+// usage: bun tools/hero/build.ts <export dir> [out dir = engine/out/store_hero] [tree = fir]
+// The tree is an entry of tools/hero/trees.json: its materials, the models' parts, the library's levels, the thresholds.
+// The export is that of export_source.py (the fir's glTF) or export_usd.py (every USD tree).
+// Writes <out>/<id>/p<k>.bin (pages, format B3P1), <out>/<id>/<model>.inst (part instances, HIN1),
 // <out>/geo.json (engine-geo/2, docs/scene.md "Assemblies") and <out>/build.json (figures).
-// - skeleton: each variant's bark, trunk and dead branches at full resolution, through the B3 builder (buildPart: clusters
-//   of at most 128 triangles, groups simplified by edge collapse, voxel levels over the roots)
-// - library: each unique twig once, in its own frame: its triangles as clusters (level 0, error 0), then voxel levels
-//   of edge e1, 2 e1, 4 e1 (error = one voxel edge: a voxel is one pixel where its level is selected)
-// - assembly: per variant, the table of twig instances; aggregate voxel levels over the placed twigs, by cells of the
+// - skeleton: each variant's trunk and branches at full resolution, through the B3 builder (buildPart: clusters of at most
+//   128 triangles, groups simplified by edge collapse, voxel levels over the roots)
+// - library: each unique part once, in its own frame. Its triangles as clusters (level 0, error 0), then
+//   - triangle levels at the errors of `triangles_mm`, for parts made of loose pieces (leaves, twig tubes: pieces.ts)
+//   - `voxel_levels` voxel levels of edge e1, 2 e1, 4 e1 (error = one voxel edge: a voxel is one pixel where it is selected)
+// - assembly: per variant, the table of part instances; aggregate voxel levels over the placed parts, by cells of the
 //   crown, starting at the edge above every instance's root error (scaled) and halving to the tree's top
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
 import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, type Cluster, type Group } from '../b3/build.ts';
 import { Samples, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
+import { pieceLevels, type PieceOut } from './pieces.ts';
 import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatEncode, scaleEncode, type GeoIndexDoc } from '../../src/store/contract.ts';
 import { indexText } from '../../src/store/checksum.ts';
 
 const SRC = process.argv[2] ?? 'D:/poc/forest/radiance/engine/out/hero/src';
 const OUTD = process.argv[3] ?? new URL('../../out/store_hero', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-const ID = 'fir_tree_01';
-/** the store's materials of fir_tree_01 (catalog material index by source material) */
-const STORE_MAT: Record<string, number> = { bark: 0, trunk_a: 1, twig: 2, dead_branches: 3, trunk_b: 4, trunk_c: 5 };
-/** the store models' parts, by material (the store's part order differs from the source's) */
-const STORE_PARTS: Record<string, number[]> = { fir_tree_01_a_LOD0: [0, 1, 2, 3], fir_tree_01_b_LOD0: [0, 2, 3, 4], fir_tree_01_c_LOD0: [0, 2, 3, 5] };
-/** the finest twig voxel: about the needle's width */
-const TWIG_VOXEL_M = Number(process.env['HERO_TWIG_VOXEL'] ?? 0.0185);
-const TWIG_LEVELS = Number(process.env['HERO_TWIG_LEVELS'] ?? 2);
-/** an aggregate cell of the first level holds CELL_VOXELS voxels a side */
-const CELL_VOXELS = 16;
+const TREE = process.argv[4] ?? 'fir';
+/** a tree of trees.json */
+interface TreeConf {
+  id: string;
+  /** the store's materials of the asset (catalog material index by name), and each model's parts by material, in the store's order */
+  materials: Record<string, number>; models: Record<string, string[]>;
+  /** the material of the assembly's part: the aggregate and every library part that names no other */
+  crown: string;
+  /** a library part's frame origin on the grid (inside the box, a part's radius from its floor); without it the middle */
+  anchor?: number[];
+  /** library parts stored at the size of their largest instance, so that a part's error is one in the tree */
+  normalise?: boolean;
+  library: Record<string, { alpha: boolean; triangles_mm?: number[] }>;
+  /** the finest voxel of a library part (about a needle's width) and its levels; an aggregate cell holds cell_voxels a side */
+  /** the aggregate starts at this edge or above: broad leaves cost less as triangles than as voxels up to it */
+  aggregate_m?: number;
+  voxel_m: number; voxel_levels: number; cell_voxels: number; floor_mm: number;
+  /** flat sRGB colours that stand for the textures a source does not have */
+  standin?: Record<string, number[]>;
+}
+const CONF = (JSON.parse(readFileSync(new URL('./trees.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'utf8')) as Record<string, TreeConf>)[TREE]!;
+if (!CONF) throw new Error(`tools/hero/trees.json has no tree ${TREE}`);
+const ID = CONF.id, STORE_MAT = CONF.materials;
+const TWIG_VOXEL_M = Number(process.env['HERO_TWIG_VOXEL'] ?? CONF.voxel_m);
+const TWIG_LEVELS = Number(process.env['HERO_TWIG_LEVELS'] ?? CONF.voxel_levels);
+const CELL_VOXELS = CONF.cell_voxels;
+/** the finest triangle levels whose error is under FLOOR_M are left out: the group's products become the finest there is.
+ *  0.5 mm is a pixel at 1080 lines from 0.47 m: a trunk's source triangles say no more to an eye farther off than that */
+const FLOOR_M = Number(process.env['HERO_FLOOR_MM'] ?? CONF.floor_mm) / 1000;
 const GROUP_BYTES = PAGE_BYTES - HEADER - 2048;
 
 interface Meta {
   variants: { mesh: string; node: string; parts: { mat: string; file: string; nv: number; nt: number; uv: string }[]; instances: number; twig_tris: number; lo: number[]; hi: number[] }[];
-  twigs: { id: number; nv: number; nt: number; radius: number; stems: number[]; needles: number }[];
+  twigs: { id: number; nv: number; nt: number; radius: number; mat?: string; scale?: number[] }[];
   textures: Record<string, string>;
 }
 const meta = JSON.parse(readFileSync(`${SRC}/meta.json`, 'utf8')) as Meta;
 const f32 = (f: string) => new Float32Array(readFileSync(`${SRC}/${f}`).buffer.slice(0));
 const u32 = (f: string) => new Uint32Array(readFileSync(`${SRC}/${f}`).buffer.slice(0));
 const texCache = new Map<string, { w: number; h: number; px: Uint8Array }>();
-function tex(name: string) {
+/** a material's colour image: the export's, or one texel of its stand-in colour */
+function tex(mat: string) {
+  const name = mat === CONF.crown && !CONF.standin ? mat : meta.textures[mat] ?? mat;
   let t = texCache.get(name); if (t) return t;
+  const flat = meta.textures[mat] ? undefined : CONF.standin?.[mat]; if (flat) { t = { w: 1, h: 1, px: Uint8Array.from([...flat, 255]) }; texCache.set(name, t); return t; }
   const b = new Uint8Array(readFileSync(`${SRC}/tex_${name}.rgba`)), dv = new DataView(b.buffer);
   t = { w: dv.getUint32(0, true), h: dv.getUint32(4, true), px: b.subarray(8) }; texCache.set(name, t); return t;
 }
@@ -64,8 +90,7 @@ const off = meta.variants.map((v) => [-(v.lo[0]! + v.hi[0]!) / 2, -v.lo[1]!, -(v
 const lo = [0, 1, 2].map((a) => Math.min(...meta.variants.map((v, i) => v.lo[a]! + off[i]![a]!)));
 const hi = [0, 1, 2].map((a) => Math.max(...meta.variants.map((v, i) => v.hi[a]! + off[i]![a]!)));
 const step = Math.max(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 65535;
-/** the library's anchor: a part's frame origin on the grid (inside the box, a part's radius from its floor) */
-const ANCHOR = [0, 1.0, 0];
+const ANCHOR = CONF.anchor ?? lo.map((x) => x + 32768 * step);
 const C: Cluster[] = [], G: Group[] = [], meshes: Mesh[] = [];
 const parts: Record<string, unknown>[] = [], figs: Record<string, unknown> = { step_mm: step * 1000, lo, parts: [] as unknown[] };
 
@@ -156,65 +181,78 @@ function voxelLevel(M: Mesh, ctx: VoxCtx, mem: number[], s: number, part: number
 const T0 = performance.now();
 const sTwig = Math.max(0, Math.round(Math.log2(TWIG_VOXEL_M / step)));
 const twigInfo: { part: number; rootErr: number; uvo: number[]; ctx: VoxCtx; M: Mesh; levels: number[]; bytes: number[]; tris: number }[] = [];
-const libFirst = 3 * 4;   // asset parts: 4 per model (skeleton 3 + the twig part of the aggregate), then the library
+const partBase = meta.variants.map((_, i) => meta.variants.slice(0, i).reduce((s, v) => s + CONF.models[v.node]!.length, 0));
+const libFirst = partBase[partBase.length - 1]! + CONF.models[meta.variants[meta.variants.length - 1]!.node]!.length;   // each model's parts (its skeleton and the aggregate's), then the library
+if (libFirst + meta.twigs.length > 256) throw new Error(`${ID}: ${libFirst + meta.twigs.length} parts, an instance names at most 256`);
+/** a library part's stored size over its source's */
+const norm = meta.twigs.map((t) => (CONF.normalise ? t.scale![1]! : 1));
 for (const tw of meta.twigs) {
-  const part = libFirst + tw.id;
-  const { M, T, uvo } = gridMesh(f32(`twig${tw.id}.pos`), f32(`twig${tw.id}.nrm`), f32(`twig${tw.id}.uv`), u32(`twig${tw.id}.idx`), ANCHOR);
+  const part = libFirst + tw.id, mat = tw.mat ?? CONF.crown, conf = CONF.library[mat]!, own = mat === CONF.crown ? undefined : CONF.models[meta.variants[0]!.node]!.indexOf(mat), t0 = performance.now();
+  if (!conf || own === -1) throw new Error(`${TREE}: library part ${tw.id} is of ${mat}, which the library or the model does not have`);
+  const { M, T, uvo } = gridMesh(f32(`twig${tw.id}.pos`).map((x) => x * norm[tw.id]!), f32(`twig${tw.id}.nrm`), f32(`twig${tw.id}.uv`), u32(`twig${tw.id}.idx`), ANCHOR);
   meshes[part] = M;
-  const ctx = sampleMesh(M, T, uvo, tex('twig'), step * 2 ** sTwig, 2, 77 + tw.id, false);
-  let cur: number[] = [];
-  for (const t of buildClusters(M, T)) {
+  const ctx = sampleMesh(M, T, uvo, tex(mat), step * 2 ** sTwig, 2, 77 + tw.id, false);
+  let cur: number[] = [], rootErr = 0, pc: PieceOut | null = null;
+  if (conf.triangles_mm) {
+    pc = pieceLevels(M, T, part, C, G, { errs: conf.triangles_mm.map((x) => x / 1000).filter((x) => x > FLOOR_M), floor: FLOOR_M, double: conf.alpha, groupBytes: GROUP_BYTES });
+    rootErr = pc.rootErr; cur = pc.blocks.flatMap((b) => b.clusters);
+    // the samples of a whole piece go to the first cluster of its block: a voxel group takes whole blocks
+    if (TWIG_LEVELS) for (const b of pc.blocks) { const l: number[] = []; for (const p of b.pieces) { const s = pc.pieces[p]!; for (let i = 0; i < s.length; i += 3) l.push(...(ctx.triSamples.get(`${s[i]},${s[i + 1]},${s[i + 2]}`) ?? [])); } b.clusters.forEach((c, i) => { C[c]!.smp = Int32Array.from(i ? [] : l); }); }
+  } else for (const t of buildClusters(M, T)) {
     const l: number[] = []; for (let i = 0; i < t.length; i += 3) l.push(...(ctx.triSamples.get(`${t[i]},${t[i + 1]},${t[i + 2]}`) ?? []));
     cur.push(C.length); C.push({ tris: t, level: 0, own: sphereOfPoints(M.pidP, Array.from(t, (v) => M.vpid[v]!)), ownErr: 0, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part, smp: Int32Array.from(l) });
   }
-  let rootErr = 0; const levels: number[] = [], bytes: number[] = [cur.reduce((s, c) => s + clusterBytes(C[c]!), 0)];
+  const levels: number[] = [], bytes: number[] = [cur.reduce((s, c) => s + clusterBytes(C[c]!), 0)];
   for (let k = 0; k < TWIG_LEVELS; k++) {
     const nxt: number[] = [];
-    for (const mem of chunks(cur, 8)) { const r = voxelLevel(M, ctx, mem, sTwig + k, part, k + 1, FLAG_EDGE_ERR, sTwig); if (r) { nxt.push(...r.prods); rootErr = Math.max(rootErr, r.err); } }
+    for (const mem of pc && k === 0 ? pc.blocks.map((b) => b.clusters) : chunks(cur, 8)) { const r = voxelLevel(M, ctx, mem, sTwig + k, part, k + 1, FLAG_EDGE_ERR, sTwig); if (r) { nxt.push(...r.prods); rootErr = Math.max(rootErr, r.err); } }
     levels.push(step * 2 ** (sTwig + k)); bytes.push(nxt.reduce((s, c) => s + clusterBytes(C[c]!), 0)); cur = nxt;
     if (cur.length <= 1) break;
   }
   twigInfo.push({ part, rootErr, uvo, ctx, M, levels, bytes, tris: T.length / 3 });
-  parts[part] = { model: '', part: tw.id, mat: STORE_MAT['twig'], alpha: true, uvo, lib: 1, cut: cutLevel(ctx, M, T, uvo, tex('twig')) };
-  (figs['parts'] as unknown[]).push({ part, twig: tw.id, triangles: T.length / 3, levels_m: levels, bytes, rootErr, roots: cur.length });
-  console.log(`twig ${tw.id}: ${T.length / 3} triangles, voxel levels ${levels.map((e) => (e * 1000).toFixed(1) + ' mm').join(', ')}, bytes ${bytes.join(' / ')}, root error ${(rootErr * 1000).toFixed(1)} mm, ${cur.length} root clusters, cut ${parts[part]!['cut']}`);
+  parts[part] = { model: '', part: tw.id, mat: STORE_MAT[mat], alpha: conf.alpha, uvo, lib: 1, ...(own === undefined ? {} : { matPart: own }), ...(tex(mat).w > 1 ? { cut: cutLevel(ctx, M, T, uvo, tex(mat)) } : {}) };
+  (figs['parts'] as unknown[]).push({ part, twig: tw.id, triangles: T.length / 3, levels_m: levels, bytes, rootErr, roots: cur.length, ...(pc ? { mat, size: norm[tw.id], pieces: pc.pieces.length, triangleLevels: pc.levels } : {}) });
+  if (pc) console.log(`part ${tw.id} ${mat}: ${T.length / 3} triangles, ${pc.pieces.length} pieces, levels ${pc.levels.map((l) => `${l.mm} mm ${l.triangles} tris ${l.bytes} B`).join(', ')}, ${Math.round(performance.now() - t0)} ms`);
+  if (!pc) console.log(`twig ${tw.id}: ${T.length / 3} triangles, voxel levels ${levels.map((e) => (e * 1000).toFixed(1) + ' mm').join(', ')}, bytes ${bytes.join(' / ')}, root error ${(rootErr * 1000).toFixed(1)} mm, ${cur.length} root clusters, cut ${parts[part]!['cut']}`);
 }
 
 // ---------------------------------------------------------------- skeleton and assembly of each variant
 const assembly: Record<string, unknown>[] = [];
 const asm: { model: string; inst: Uint8Array; cells: number; count: number; levels: { edge: number; clusters: number; bricks: number; voxels: number; bytes: number }[] }[] = [];
 for (const [vi, v] of meta.variants.entries()) {
-  const model = v.node, sp = STORE_PARTS[model]!, base = vi * 4;
+  const model = v.node, sp = CONF.models[model]!.map((m) => STORE_MAT[m]!), base = partBase[vi]!, crown = STORE_MAT[CONF.crown]!;
   // skeleton parts, in the store's part order
   const byMat = new Map(v.parts.map((p) => [STORE_MAT[p.mat]!, p]));
   let twigPart = -1;
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < sp.length; k++) {
     const mat = sp[k]!, part = base + k;
-    if (mat === STORE_MAT['twig']) { twigPart = part; continue; }
+    if (mat === crown) { twigPart = part; continue; }
     const p = byMat.get(mat)!; const t0 = performance.now();
     const { M, T, uvo } = gridMesh(f32(p.file + '.pos'), f32(p.file + '.nrm'), f32(p.file + '.uv'), u32(p.file + '.idx'), off[vi]!);
     meshes[part] = M;
-    const ctx = sampleMesh(M, T, uvo, tex(meta.textures[p.mat]!), 0.02, 1, 1000 + part, true);
+    const ctx = sampleMesh(M, T, uvo, tex(p.mat), 0.02, 1, 1000 + part, true);
     const res = buildPart(M, T, part, C, G, ctx, false);
     parts[part] = { model, part: k, mat, alpha: false, uvo };
     (figs['parts'] as unknown[]).push({ part, model, mat: p.mat, triangles: T.length / 3, clusters: res.clusters.length, levels: res.levels, roots: res.roots.length, rootTris: res.roots.reduce((s, r) => s + C[r]!.tris.length / 3, 0), ms: Math.round(performance.now() - t0) });
     console.log(`${model} ${p.mat}: ${T.length / 3} triangles, ${res.clusters.length} clusters, ${res.levels} levels, ${res.roots.length} roots, ${Math.round(performance.now() - t0)} ms`);
   }
-  parts[twigPart] = { model, part: sp.indexOf(STORE_MAT['twig']!), mat: STORE_MAT['twig'], alpha: true, uvo: twigInfo[0]!.uvo };
+  parts[twigPart] = { model, part: sp.indexOf(crown), mat: crown, alpha: CONF.library[CONF.crown]!.alpha, uvo: twigInfo[0]!.uvo };
   // the instances: model = t + R (s x) for x in the twig's own frame (centroid at 0); on the grid x = ANCHOR + frame point,
   // so the stored position is t - R (s ANCHOR)
   const rows = f32(`${model}_inst.f32`), n = rows.length / 9;
   const I = Array.from({ length: n }, (_, i) => {
-    const r = rows.subarray(i * 9, i * 9 + 9), q = [r[2]!, r[3]!, r[4]!, r[5]!], s = r[1]!, t = [r[6]! + off[vi]![0]!, r[7]! + off[vi]![1]!, r[8]! + off[vi]![2]!];
+    const r = rows.subarray(i * 9, i * 9 + 9), q = [r[2]!, r[3]!, r[4]!, r[5]!], s = r[1]! / norm[r[0]!]!, t = [r[6]! + off[vi]![0]!, r[7]! + off[vi]![1]!, r[8]! + off[vi]![2]!];
     const ra = qrot(q, ANCHOR.map((x) => x * s));
     return { twig: r[0]!, s, q, t, p: [t[0]! - ra[0]!, t[1]! - ra[1]!, t[2]! - ra[2]!], cell: -1 };
   });
   // aggregate: the first level's edge is the smallest above every instance's root error (scaled)
   const rootMax = Math.max(...I.map((x) => twigInfo[x.twig]!.rootErr * x.s));
-  let sA = sTwig; while (step * 2 ** sA <= rootMax) sA++;
+  let sA = Math.max(sTwig, CONF.aggregate_m ? Math.round(Math.log2(CONF.aggregate_m / step)) : 0); while (step * 2 ** sA <= rootMax) sA++;
   // placed samples: each twig's samples reduced to its finest-but-one voxel grid (sum of alpha-weighted area, mean colour
   // and normal), placed by each instance
-  const red = twigInfo.map((ti) => reduceSamples(ti.ctx.S, ti.M, step * 2 ** (sTwig + 1)));
+  // (without voxel levels in the library: to its finest, one under the aggregate's)
+  const sFine = TWIG_LEVELS ? sTwig + 1 : sTwig;
+  const red = twigInfo.map((ti) => reduceSamples(ti.ctx.S, ti.M, step * 2 ** sFine));
   const S = new Samples(); const instSmp: Int32Array[] = [];
   for (const x of I) {
     const R0 = red[x.twig]!, s0 = S.n;
@@ -236,8 +274,8 @@ for (const [vi, v] of meta.variants.entries()) {
   const edge1 = step * 2 ** sA;
   for (const [, ids] of [...cells.entries()].sort()) {
     const smp: number[] = []; for (const i of ids) for (const k of instSmp[i]!) smp.push(k);
-    const prodsV = voxelize(S, Int32Array.from(smp), sA, MA, false, sTwig + 1);
-    const gs = enclose(ids.map((i) => [I[i]!.t[0]!, I[i]!.t[1]!, I[i]!.t[2]!, meta.twigs[I[i]!.twig]!.radius * I[i]!.s] as Sphere), edge1 * Math.sqrt(3));
+    const prodsV = voxelize(S, Int32Array.from(smp), sA, MA, false, sFine);
+    const gs = enclose(ids.map((i) => [I[i]!.t[0]!, I[i]!.t[1]!, I[i]!.t[2]!, meta.twigs[I[i]!.twig]!.radius * norm[I[i]!.twig]! * I[i]!.s] as Sphere), edge1 * Math.sqrt(3));
     const err = Math.max(edge1, rootMax * 1.0001), ci = cellRecs.length; cellRecs.push({ sphere: gs, err });
     for (const i of ids) I[i]!.cell = ci;
     for (const pv of prodsV) { const cl: Cluster = { tris: new Int32Array(0), level, own: gs, ownErr: err, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part: twigPart, voxel: pv.vox, smp: pv.smp }; extraFlags.set(cl, FLAG_INST_KIDS | FLAG_EDGE_ERR | 4); cur.push(C.length); C.push(cl); }
@@ -250,7 +288,7 @@ for (const [vi, v] of meta.variants.entries()) {
     sL++; csize *= 2; level++;
     const byCell = new Map<string, number[]>(); for (const c of cur) { const k = cellOf(C[c]!.own, csize); let l = byCell.get(k); if (!l) byCell.set(k, l = []); l.push(c); }
     const nxt: number[] = [];
-    for (const [, ids] of [...byCell.entries()].sort()) for (const mem of chunks(ids, 64)) { const r = voxelLevel(MA, ctxA, mem, sL, twigPart, level, FLAG_EDGE_ERR, sTwig + 1); if (r) nxt.push(...r.prods); }
+    for (const [, ids] of [...byCell.entries()].sort()) for (const mem of chunks(ids, 64)) { const r = voxelLevel(MA, ctxA, mem, sL, twigPart, level, FLAG_EDGE_ERR, sFine); if (r) nxt.push(...r.prods); }
     if (!nxt.length) break;
     lvStat(nxt, step * 2 ** sL);
     if (nxt.length >= cur.length && csize > 64) break;
@@ -267,7 +305,7 @@ for (const [vi, v] of meta.variants.entries()) {
   });
   cellRecs.forEach((c, k) => { const o = 16 + n * 16 + k * 32; c.sphere.forEach((v, j) => dv.setFloat32(o + j * 4, v, true)); dv.setFloat32(o + 16, c.err, true); });
   asm.push({ model, inst: buf, cells: cellRecs.length, count: n, levels: levelsOut });
-  assembly.push({ model, part: sp.indexOf(STORE_MAT['twig']!), inst: { p: `${ID}/${model}.inst`, n: buf.length, count: n, cells: cellRecs.length, lo: plo, size: psize } });
+  assembly.push({ model, part: sp.indexOf(crown), inst: { p: `${ID}/${model}.inst`, n: buf.length, count: n, cells: cellRecs.length, lo: plo, size: psize } });
   console.log(`${model}: ${n} instances, ${cellRecs.length} cells, aggregate from ${(edge1 * 1000).toFixed(1)} mm (instance root error max ${(rootMax * 1000).toFixed(1)} mm): ${levelsOut.map((l) => `${(l.edge * 1000).toFixed(0)} mm ${l.clusters} cl ${l.voxels} vox ${l.bytes} B`).join('; ')}`);
 }
 
@@ -290,9 +328,6 @@ function reduceSamples(S0: Samples, M: Mesh, e: number): Samples {
 // ---------------------------------------------------------------- pages, files, index
 if (existsSync(OUTD + '/' + ID)) rmSync(OUTD + '/' + ID, { recursive: true });
 mkdirSync(OUTD, { recursive: true });
-// the finest triangle levels whose error is under FLOOR_M are left out: the group's products become the finest there is.
-// 0.5 mm is a pixel at 1080 lines from 0.47 m: a trunk's source triangles say no more to an eye farther off than that
-const FLOOR_M = Number(process.env['HERO_FLOOR_MM'] ?? 0.5) / 1000;
 for (const f of [0.25, 0.5, 1, 2]) { let b = 0, n = 0; C.forEach((c) => { if (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how !== 'voxel' && G[c.memberOf]!.err <= f / 1000) { b += clusterBytes(c); n++; } }); console.log(`under ${f} mm: ${n} clusters, ${b} B`); }
 {
   const drop = G.map((g) => g.how !== 'voxel' && g.err <= FLOOR_M), gone = C.map((c) => c.memberOf >= 0 && drop[c.memberOf]!);
