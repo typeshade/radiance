@@ -165,6 +165,10 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
   `occ=auto` keeps the test on only while 6 % or more of the clusters wait. It tries again every 240 frames.
 - Shadow cascades. They have a cut of their own: 4 texels in the near one, 8 in the far one. The hardware draws them.
   A voxel is dropped or kept in the vertex stage, so the voxel draws have no fragment stage.
+- Room of the lists. The cut's lists have fixed sizes (262,144 clusters for the camera, 131,072 for a cascade). When a view asks
+  for more, the same frame measures the cut at 128 steps of a factor and cuts again at the smallest one that fits. The factor
+  raises the voxels' bound. The triangles' bound is a quarter of it, and at least 1. It falls by 2 % a frame while under 75 %
+  of the room is in use. The stats show it: `rise`, `redone`, `overAsked`, and `dropped`, which is over 0 only when no factor fits.
 - Switches: `raster=compute|hw`, `occ=auto|1|0`, `tau`, `vtau` (the voxels' bound over `tau`, 1 by default).
 - Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`
   (camera cuts and walks, culled against not culled).
