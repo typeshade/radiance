@@ -54,6 +54,8 @@ const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;
 /** the occlusion culling's 'auto': the share of the camera's clusters that must wait for the test to pay (measured,
  *  PROGRESS.md "Vis step 4"), the frames of a trial, and the frames from one trial to the next */
 const PAYS = 0.06, TRIAL = 12, TRIAL_EVERY = 240;
+/** the bytes of `found count` a frame starts from zero (the rest, the factor of the error bound, stays) and all of them (clusters.shade.ts nfound) */
+const COUNTS = 36, COUNTS_ALL = (16 + 2 * 128) * 4;
 /** B3b: the cut's modes (`geo=`): auto (mesh clusters near, voxels far), mesh (no voxel drawn), voxel (the finest voxel
  *  level at any distance) */
 export const GEO_MODES = { auto: 0, mesh: 1, voxel: 2 } as const;
@@ -88,11 +90,11 @@ export class ClusterRaster {
   readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean }[] = [];
   /** stats: `inst` (the camera's cut, engine-geo/2): (plant, part instance) pairs, instances tested, instances past the
    *  cell test (their part's clusters go through the cut), aggregate clusters drawn */
-  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, and those of them that were drawn */ occluded: [0, 0] };
+  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, and those of them that were drawn */ occluded: [0, 0], /** per view (the camera, the cascades) when the cut asks for more clusters than its lists hold: the factor of the error bound that fits (1: all fits), the cuts done again for it since the start, the clusters asked for at the last of them, and the clusters not drawn (over 0 only when no factor fits) */ rise: [1, 1, 1], redone: [0, 0, 0], overAsked: [0, 0, 0], dropped: [0, 0, 0] };
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
-  #pipes!: { prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
+  #pipes!: { prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
   #live = false;
   readonly ready: Promise<void>;
   #sel: StructData;
@@ -193,9 +195,9 @@ export class ClusterRaster {
     this.#selBuf = [0, 1, 2, 3].map((s) => eg.buffer(this.#sel.layout.size, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cut ' + s));
     this.#sets = [0, 1, 2].map((s) => ({
       work: eg.buffer((20 + 2 * NC) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'cut work ' + s),
-      disp: eg.buffer(48, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'cut dispatch ' + s),
+      disp: eg.buffer(72, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'cut dispatch ' + s),
       found: eg.buffer(this.#cap[s]! * 16 * (s === 0 && packs.hzb ? 2 : 1), B.STORAGE, 'culling', 'clusters', 'found ' + s),
-      nfound: eg.buffer(32, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'found count ' + s),
+      nfound: eg.buffer(COUNTS_ALL, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'found count ' + s),
       dcount: eg.buffer(ND * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'draw counts ' + s),
       dstart: eg.buffer(ND * 16, B.STORAGE, 'culling', 'clusters', 'draw starts ' + s),
       dargs: eg.buffer(ND * 64, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'draw args ' + s),
@@ -218,7 +220,7 @@ export class ClusterRaster {
     this.#ctable = eg.buffer(4096 * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#ctableN = 4096;
     this.#usableBuf = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'usable pages');
     this.#want = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'wanted pages');
-    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
+    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 60, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
     const M = out.program.module, S = o.samples;
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } });
     // a cut-out part (fsCut) gives its opacity as a sample mask of the triangle's own, an opaque one draws with fs
@@ -230,8 +232,8 @@ export class ClusterRaster {
     // cube; its coverage and random number give the sample mask)
     const voxelOf = (vs: string) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, fragment: { module: M, entryPoint: 'fsVoxel', targets: [{ format: o.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
-    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', false), main('none', false), main('none', true), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean]) => {
-      this.#pipes = { prep, choose, chooseInst, chooseLate, mean, sort, scatter, opaque, double, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
+    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', false), main('none', false), main('none', true), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick]) => {
+      this.#pipes = { prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
     }).then(() => this.vis?.ready).then(() => this.pyramid?.ready).then(() => { this.#stale = true; });
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
@@ -301,7 +303,7 @@ export class ClusterRaster {
         cmodel: { buffer: this.#cmodel }, cbox: { buffer: this.#cbox }, ctable: { buffer: this.#ctable }, usable: { buffer: this.#usableBuf }, pages: { buffer: pool }, work: { buffer: st.work }, disp: { buffer: st.disp }, found: { buffer: st.found }, nfound: { buffer: st.nfound },
         dcount: { buffer: st.dcount }, dstart: { buffer: st.dstart }, dargs: { buffer: st.dargs }, list: { buffer: st.list }, want: { buffer: this.#want },
         pinst: { buffer: this.#pinst }, cinst: { buffer: this.#cinst }, ltable: { buffer: this.#ltable }, lpart: { buffer: this.#lpart } };
-      const P = this.#pipes; into.bg = at === 3 ? { chooseLate: this.#prog.group(P.chooseLate, ['chooseLate'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) } : { prep: this.#prog.group(P.prep, ['prep'], r), choose: this.#prog.group(P.choose, ['choose'], r), chooseInst: this.#prog.group(P.chooseInst, ['chooseInst'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) };
+      const P = this.#pipes; into.bg = at === 3 ? { chooseLate: this.#prog.group(P.chooseLate, ['chooseLate'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) } : { prep: this.#prog.group(P.prep, ['prep'], r), choose: this.#prog.group(P.choose, ['choose'], r), chooseInst: this.#prog.group(P.chooseInst, ['chooseInst'], r), judge: this.#prog.group(P.judge, ['judge'], r), pick: this.#prog.group(P.pick, ['pick'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) };
       const pinst = { buffer: this.#pinst };
       into.draw = this.draws.map((d, i) => {
         const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
@@ -338,6 +340,7 @@ export class ClusterRaster {
     this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
   }
   #texVersion = -1;
+  #warned = false;
   #pipeOf(d: { alpha: boolean; double: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
@@ -364,7 +367,7 @@ export class ClusterRaster {
     });
     const wk = this.#wantBusy[this.#wantAt] ? -1 : this.#wantAt;
     if (wk >= 0) enc.clearBuffer(this.#want);
-    for (let s = 0; s < nsets; s++) { const st = this.#sets[s]!; enc.clearBuffer(st.nfound); enc.clearBuffer(st.dcount); }
+    for (let s = 0; s < nsets; s++) { const st = this.#sets[s]!; enc.clearBuffer(st.nfound, 0, COUNTS); enc.clearBuffer(st.dcount); }
     if (py) enc.clearBuffer(this.#late!.dcount);
     const cp = enc.beginComputePass();
     for (let s = 0; s < nsets; s++) {
@@ -372,7 +375,14 @@ export class ClusterRaster {
       cp.setPipeline(P.prep); cp.setBindGroup(0, bg['prep']!); cp.dispatchWorkgroups(1);
       cp.setPipeline(P.choose); cp.setBindGroup(0, bg['choose']!); cp.dispatchWorkgroupsIndirect(st.disp, 0);
       // engine-geo/2: the part instances of the visible plants of the assembly models (no pairs: a dispatch of 0 x 1)
-      if (this.instances) { cp.setPipeline(P.chooseInst); cp.setBindGroup(0, bg['chooseInst']!); cp.dispatchWorkgroupsIndirect(st.disp, 24); }
+      const inst = (at: number): void => { if (this.instances) { cp.setPipeline(P.chooseInst); cp.setBindGroup(0, bg['chooseInst']!); cp.dispatchWorkgroupsIndirect(st.disp, at); } };
+      inst(24);
+      // more clusters than the lists hold: measure, then the cut again at the bound that fits (else dispatches of none)
+      cp.setPipeline(P.judge); cp.setBindGroup(0, bg['judge']!); cp.dispatchWorkgroups(1);
+      for (const last of [false, true]) {
+        cp.setPipeline(P.choose); cp.setBindGroup(0, bg['choose']!); cp.dispatchWorkgroupsIndirect(st.disp, 48); inst(60);
+        if (!last) { cp.setPipeline(P.pick); cp.setBindGroup(0, bg['pick']!); cp.dispatchWorkgroups(1); }
+      }
       cp.setPipeline(P.sort); cp.setBindGroup(0, bg['sort']!); cp.dispatchWorkgroups(1);
       cp.setPipeline(P.scatter); cp.setBindGroup(0, bg['scatter']!); cp.dispatchWorkgroupsIndirect(st.disp, 12);
     }
@@ -381,6 +391,7 @@ export class ClusterRaster {
     if (wk >= 0 && this.stats.frames % 2 === 0) {
       const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
       for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
+      for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 40, this.#wantBack[wk]!, G4 + 160 + 20 * s, 16);
       if (!py) enc.copyBufferToBuffer(this.#sets[0]!.nfound, 16, this.#wantBack[wk]!, G4 + 128, 16);
       const m0 = this.models[0]; if (m0) enc.copyBufferToBuffer(this.mesh.cullOut.sets[0]!.counts, this.mesh.modelFirst[m0.mi]! * 4, this.#wantBack[wk]!, G4 + 48, 4);
       enc.copyBufferToBuffer(this.#sets[0]!.disp, 0, this.#wantBack[wk]!, G4 + 64, 32); enc.copyBufferToBuffer(this.#sets[0]!.work, 0, this.#wantBack[wk]!, G4 + 96, 32);
@@ -435,6 +446,8 @@ export class ClusterRaster {
       for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && this.plan.isNew(g)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
       this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
       this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!];
+      for (let s = 0; s < 3; s++) { const at = G1 + 40 + 5 * s; this.stats.rise[s] = Math.max(f[at]!, 1); this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
+      if (!this.#warned && this.stats.dropped.some((x) => x > 0)) { this.#warned = true; console.warn(`cluster cut: ${this.stats.dropped.join(', ')} clusters (camera, cascades) are not drawn: the coarsest cut asks for more than the lists hold (${this.#cap.join(', ')})`); }
       if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (this.#pays && share < PAYS * 0.8) this.#trialEnd = this.stats.frames; this.#pays = share > (this.#pays ? PAYS * 0.8 : PAYS); }
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];
       this.stats.inst = [u[G1 + 31]!, u[G1 + 1]!, u[G1 + 2]!, u[G1 + 3]!]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });

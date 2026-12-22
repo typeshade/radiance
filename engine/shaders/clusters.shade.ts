@@ -24,6 +24,13 @@
 //   `found`. The rest is drawn, and the pyramid is made from this frame's depth.
 // - phase 2 (sel.mode.w = 1: chooseLate, sort, scatter): the waiting clusters against this frame's pyramid. What is not
 //   behind it is drawn on top. So a cluster is left out only when this frame's own depth hides it, whatever the camera did.
+// The bound that fits: `found` and `list` have fixed sizes. When the cut asks for more than they hold, nothing is dropped: the
+// same frame's cut runs again at a larger error bound (tau times nfound[10], one factor for each view, kept from frame to frame).
+// - judge (after the cut): it fits, or the counters go back to zero and the redo dispatches run. While it fits the factor goes
+//   back by 2 % a frame when under 75 % is used, so between 75 % and all of the room a still picture keeps its factor.
+// - the redo's first pass (nfound[9] = 1: measure) draws nothing: each cluster adds itself to the steps of the factor at which
+//   it would be drawn. pick takes the smallest step that fits in 90 % of the room.
+// - the redo's second pass is the cut at that factor.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
 import { quatRotate } from "./lib-common.shade.ts";
 
@@ -60,15 +67,19 @@ declare const ltable: storage<array<u32>>;      // the library parts' clusters o
 declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first entry in ltable, y entries
 declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
                                                                    // batch j, [9 + n + j] first pair of batch j
-declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate (indirect: bound by prep and sort only)
+declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose, [15..17] of its chooseInst (indirect: bound by prep, judge and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
-declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn
+declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn,
+                                                                   // [8] list entries asked for; kept from frame to frame: [9] 1 while the redo measures, [10] the bits of the bound's factor, [11] cuts done again, [12] clusters dropped (no factor fits), [13] the clusters asked for at the first try of the last redo;
+                                                                   // [16 + i] and [16 + STEPS + i]: clusters and list entries that start (or end, below zero) at step i of the factor
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
 declare const dargs: storage<array<u32>, "read_write">;           // per draw: vertexCount, instanceCount, firstVertex, firstInstance
 declare const list: storage<array<u32>, "read_write">;            // the entry of `found` << 8 | run of 64 voxels or brick, by draw
 declare const hzb: texture_2d<f32>;             // the depth pyramid (hzb.shade.ts): the farthest depth under a texel
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
+
+const STEPS: u32 = 128;   // steps of the bound's factor, eight an octave
 
 @compute([1, 1, 1])
 export function prep(): void {
@@ -147,8 +158,9 @@ function reachOf(j: u32): f32 {
   return sel.reach[k / 4][k % 4];
 }
 
-function project(c: vec3, r: f32, e: f32): f32 {
-  return e * sel.eye.w / max(length(sel.eye.xyz - c) - r, 0.0001);
+// k: pixels a metre at 1 m over the error bound (sel.eye.w over the view's factor)
+function project(c: vec3, r: f32, e: f32, k: f32): f32 {
+  return e * k / max(length(sel.eye.xyz - c) - r, 0.0001);
 }
 
 @compute([64, 1, 1])
@@ -168,15 +180,19 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const ii = visible[batchBase[cm.x] + (w - work[8 + j])];
   const it = insts[ii];
   const mode = u32(sel.mode.x);
+  const rise = factor();
+  const measure = atomicLoad(nfound[9]) == 1;
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
-    consider(ctable[cm.y + c], cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j));
+    consider(ctable[cm.y + c], cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j), rise, 1e30, measure);
   }
 }
 
 // One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
 // transform takes a point x of the cluster's frame to tp + quatRotate(tq, x * s). base: the global index of the asset's
-// page 0; d0: the batch's first draw.
-function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32): void {
+// page 0; d0: the batch's first draw. rise: the factor of the error bound. lim: the error over the bound under which the whole
+// instance is not drawn. measure: only count (the redo's first pass).
+function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+  const k1 = sel.eye.w / rise;
   const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
   const w13 = pages[r + 13];
   const vox = ((w13 >> 24) & 1) != 0;
@@ -194,8 +210,8 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   // mesh: a voxel cluster is never drawn and always wants its children; a cluster under a voxel group never yields to it.
   // voxel: the voxel clusters made from triangles (or cards) are the leaves; every other voxel cluster wants its children;
   // a triangle or card cluster is drawn only as a root (a part with no voxel level).
-  let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s);
-  let po = project(oc, ow.w * s, oe * s);
+  let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s, k1);
+  let po = project(oc, ow.w * s, oe * s, k1);
   const poRaw = po;
   // a group of voxels has a bound of its own; its members (the parents' side) and the clusters made from it (their own side)
   // read the same bound, so it switches as a whole
@@ -225,14 +241,15 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   if (pp <= 1.) {
     return;
   }
-  if (oe > 0. && po > 1. && sel.opts.w > 0.5 && !instKids) {
+  if (oe > 0. && po > 1. && sel.opts.w > 0.5 && !instKids && !measure) {
     // the camera's cut wants the children's page: to fetch it, or (resident) to keep it
     atomicMax(want[child], bitcast<u32>(min(po, 1e6)));
   }
   if (mode == 1 && vox) {
     return;   // mesh: never a voxel (its children are wanted above; an aggregate's instances are drawn by chooseInst)
   }
-  if (oe > 0. && po > 1. && (instKids || usable[child] != 0)) {
+  const kids = oe > 0. && (instKids || usable[child] != 0);
+  if (kids && po > 1. && !measure) {
     return;   // its children are drawn in its place
   }
   // the view: the box of what the cluster holds (its error's sphere does not hold all of it)
@@ -252,7 +269,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   if (!inside) {
     return;
   }
-  if (instKids) {
+  if (instKids && !measure) {
     atomicAdd(nfound[3], 1);
   }
   // a voxel cluster: its last brick holds the count of its voxels (the first voxel's place and the mask)
@@ -265,10 +282,25 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
     // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry); voxels of at
     // most sel.few.x pixels go to the draw of one triangle a voxel, or to the compute raster (3 draws + part)
-    const small = poRaw * select(1., 4., edgeErr) * sel.mode.z <= 2.;
+    const small = poRaw * select(1., 4., edgeErr) * sel.mode.z * rise <= 2.;
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
-    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), small), vox);
+    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z * rise <= sel.few.x), u32(2), small), vox);
+    if (measure) {
+      // drawn from the step at which its own error fits to the step at which its parent's does
+      const a = stepOf(select(0., po, kids));
+      const b = stepOf(min(pp, lim));
+      if (a < b) {
+        atomicAdd(nfound[16 + a], 1);
+        atomicAdd(nfound[16 + STEPS + a], nb);
+        if (b < STEPS) {
+          atomicSub(nfound[16 + b], 1);
+          atomicSub(nfound[16 + STEPS + b], nb);
+        }
+      }
+      return;
+    }
     const f = vec4u(ii, e, d, nb | (tag << 8));
+    atomicAdd(nfound[8], nb);
     if (sel.occ.x > 0.5 && behind(bc, ax, ay, az, reach)) {
       const l = atomicAdd(nfound[6], 1);
       if (l < u32(sel.opts.y)) {
@@ -278,6 +310,70 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     }
     emit(f, select((w13 >> 8) & 255, u32(0), vox), nv);
   }
+}
+// the first step whose factor (over the one in use) is at least x
+function stepOf(x: f32): u32 {
+  return u32(ceil(clamp(log2(clamp(x, 1., 1e30)) * 8., 0., f32(STEPS))));
+}
+function factor(): f32 {
+  return max(bitcast<f32>(atomicLoad(nfound[10])), 1.);
+}
+// whether the cut fits its lists; if not, the redo's dispatches
+@compute([1, 1, 1])
+export function judge(): void {
+  const cap = sel.opts.y;
+  const lcap = sel.mode.y;
+  const asked = atomicLoad(nfound[0]) + atomicLoad(nfound[6]);
+  const use = max(f32(asked) / cap, f32(atomicLoad(nfound[8])) / lcap);
+  const rise = factor();
+  const redo = use > 1.;
+  for (let k: u32 = 0; k < 3; k++) {
+    disp[12 + k] = select(u32(0), disp[k], redo);
+    disp[15 + k] = select(u32(0), disp[6 + k], redo);
+  }
+  atomicStore(nfound[9], select(u32(0), u32(1), redo));
+  if (!redo) {
+    atomicStore(nfound[12], 0);
+    atomicStore(nfound[10], bitcast<u32>(select(rise, max(rise / 1.02, 1.), use < 0.75)));
+    return;
+  }
+  atomicStore(nfound[13], asked);
+  atomicAdd(nfound[11], 1);
+  for (let k: u32 = 0; k < 9; k++) {
+    atomicStore(nfound[k], 0);
+  }
+  for (let k: u32 = 0; k < 2 * STEPS; k++) {
+    atomicStore(nfound[16 + k], 0);
+  }
+  for (let d: u32 = 0; d < u32(sel.opts.z) * 4; d++) {
+    atomicStore(dcount[d], 0);
+  }
+  if (sel.opts.w > 0.5) {
+    for (let k: u32 = 0; k < want.length; k++) {
+      atomicStore(want[k], 0);
+    }
+  }
+}
+// the smallest factor whose cut fits, from the measure
+@compute([1, 1, 1])
+export function pick(): void {
+  if (atomicLoad(nfound[9]) == 0) {
+    return;
+  }
+  let n: u32 = 0;
+  let m: u32 = 0;
+  let at: u32 = STEPS;
+  for (let i: u32 = 0; i < STEPS; i++) {
+    n = n + atomicLoad(nfound[16 + i]);
+    m = m + atomicLoad(nfound[16 + STEPS + i]);
+    if (at == STEPS && f32(n) <= sel.opts.y * 0.9 && f32(m) <= sel.mode.y * 0.9) {
+      at = i;
+    }
+  }
+  // no step fits: the coarsest cut has more clusters than the list holds, and the rest is counted as dropped
+  atomicStore(nfound[12], select(u32(0), n - min(n, u32(sel.opts.y)), at == STEPS));
+  atomicStore(nfound[10], bitcast<u32>(factor() * exp2(f32(min(at, STEPS - 1)) / 8.)));
+  atomicStore(nfound[9], 0);
 }
 // a cluster to draw, of nt triangles (or cards) or nv voxels
 function emit(f: vec4u, nt: u32, nv: u32): void {
@@ -361,7 +457,10 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const cs = pinst[b + 2];
   const ix = pinst[b + 3];
   const mode = u32(sel.mode.x);
-  if (lid == 0) {
+  const rise = factor();
+  const measure = atomicLoad(nfound[9]) == 1;
+  let lim: f32 = 1e30;
+  if (lid == 0 && !measure) {
     atomicAdd(nfound[1], 1);
   }
   if (ix.x >= 0.) {
@@ -377,18 +476,21 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
     if (mode == 2) {
       return;
     }
-    if (mode == 0 && project(cc, cs.w * s, ix.x * s) * sel.few.y <= 1.) {
-      return;
+    if (mode == 0) {
+      lim = project(cc, cs.w * s, ix.x * s, sel.eye.w / rise) * sel.few.y;
+      if (lim <= 1.) {
+        return;
+      }
     }
   }
-  if (lid == 0) {
+  if (lid == 0 && !measure) {
     atomicAdd(nfound[2], 1);
   }
   const lp = lpart[ci.z + u32(ix.y)];
   const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
   const tq = quatMul(it.q, iq);
   for (let c: u32 = lid; c < lp.y; c = c + 64) {
-    consider(ltable[lp.x + c], cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, ci.x + k + 1, reachOf(j));
+    consider(ltable[lp.x + c], cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, ci.x + k + 1, reachOf(j), rise, lim, measure);
   }
 }
 
