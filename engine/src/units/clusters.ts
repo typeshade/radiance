@@ -47,6 +47,9 @@ const REC = 16, HEAD = 4;
 const BOX = 128 * 32;
 /** the depth at w metres: DEPTH_OF[0] + DEPTH_OF[1] / w (units/vis.ts, the camera's near and far) */
 const DEPTH_OF = depthOf();
+/** the widest voxel (pixels) drawn as one triangle, and as one square of the compute raster (mesh.shade.ts fewPixels: under
+ *  three pixels a voxel is a plain square) */
+const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;
 /** how long a page keeps its score after the camera's cut last asked for it (ms) */
 const HOLD_MS = 10000;
 /** the occlusion culling's 'auto': the share of the camera's clusters that must wait for the test to pay (measured,
@@ -90,7 +93,7 @@ export class ClusterRaster {
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
-  #pipes!: { prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
+  #pipes!: { prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
   #live = false;
   readonly ready: Promise<void>;
   #sel: StructData;
@@ -175,7 +178,7 @@ export class ClusterRaster {
       const qs = new Float32Array(this.#pv.bytes, (i * this.#stride + out.partLayout.fields.find((f) => f.name === 'qstep')!.offset), 4);
       this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
       if (P.cut) new Float32Array(this.#pv.bytes, i * this.#stride + out.partLayout.fields.find((f) => f.name === 'dt')!.offset, 4)[3] = P.cut;
-      this.#pv.put('uvo', P.uvo, i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
+      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [0.7, 0.8, 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)
@@ -219,14 +222,14 @@ export class ClusterRaster {
     // a cut-out part (fsCut) gives its opacity as a sample mask of the triangle's own, an opaque one draws with fs
     const main = (cull: GPUCullMode, cut: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: cut ? 'fsCut' : 'fsCluster', targets: [{ format: o.format }] },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
-    const shadowOf = (vs: string, fs: string) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, fragment: { module: M, entryPoint: fs, targets: [] },
+    const shadowOf = (vs: string, fs: string | null = null) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, ...(fs ? { fragment: { module: M, entryPoint: fs, targets: [] } } : {}),
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
     // B3b part 2: the voxel draws (vsVoxel, one instance a brick; fsVoxel keeps the fragments whose ray meets the voxel's
     // cube; its coverage and random number give the sample mask)
     const voxelOf = (vs: string) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, fragment: { module: M, entryPoint: 'fsVoxel', targets: [{ format: o.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
-    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', false), main('none', false), main('none', true), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxel', 'fsVoxelShadow'), voxelOf('vsBrick'), shadowOf('vsBrick', 'fsVoxelShadow'), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFew', 'fsVoxelShadow'), cc('chooseLate')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate]) => {
-      this.#pipes = { prep, choose, chooseInst, chooseLate, sort, scatter, opaque, double, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
+    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', false), main('none', false), main('none', true), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean]) => {
+      this.#pipes = { prep, choose, chooseInst, chooseLate, mean, sort, scatter, opaque, double, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
     }).then(() => this.vis?.ready).then(() => this.pyramid?.ready).then(() => { this.#stale = true; });
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
@@ -309,21 +312,21 @@ export class ClusterRaster {
         if (d.mat < 0) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        if (s) return out.program.group(P.voxelShadow, ['vsVoxel', 'fsVoxelShadow'], common, 'voxel shadow ' + i);
+        if (s) return out.program.group(P.voxelShadow, ['vsVoxelSun'], common, 'voxel shadow ' + i);
         return out.program.group(P.voxel, ['vsVoxel', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'voxel draw ' + i);
       });
       into.bdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        if (s) return out.program.group(P.brickShadow, ['vsBrick', 'fsVoxelShadow'], common, 'brick shadow ' + i);
+        if (s) return out.program.group(P.brickShadow, ['vsBrickSun'], common, 'brick shadow ' + i);
         return out.program.group(P.brick, ['vsBrick', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'brick draw ' + i);
       });
       into.fdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        if (s) return out.program.group(P.fewShadow, ['vsVoxelFew', 'fsVoxelShadow'], common, 'few shadow ' + i);
+        if (s) return out.program.group(P.fewShadow, ['vsVoxelFewSun'], common, 'few shadow ' + i);
         return out.program.group(P.few, ['vsVoxelFew', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'few draw ' + i);
       });
     });
@@ -336,7 +339,7 @@ export class ClusterRaster {
   #pipeOf(d: { alpha: boolean; double: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
-  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; size: readonly [number, number]; vp: ArrayLike<number> }, shadows: boolean): void {
+  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; /** the camera's voxels: their error bound over tau */ vtau: number; size: readonly [number, number]; vp: ArrayLike<number> }, shadows: boolean): void {
     if (!this.#live || !this.models.length) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
     if (this.#tableDirty) this.#table();
@@ -345,13 +348,14 @@ export class ClusterRaster {
     if (py?.fit(f.size)) this.#stale = true;
     if (this.#stale || this.#bound !== this.mesh.version || this.#texVersion !== this.mesh.texVersion) this.#bind();
     if (this.#stale) return;
+    this.#means(enc);
     const nsets = shadows ? 3 : 1, sel = this.#sel;
     this.#two = !!py; this.#k = f.pixelsAtOne; this.vis?.begin(f.size);
     // phase 1 against last frame's pyramid (none yet: every cluster in view is drawn), phase 2 against this frame's
     [f.planes, f.cascades[0]!, f.cascades[1]!, ...(py ? [f.planes] : [])].forEach((pl, at) => {
       const s = at === 3 ? 0 : at, vp = at === 3 ? f.vp : py?.vp ?? f.vp;
       sel.put('prev', vp); sel.put('occ', [py && (at === 3 || (at === 0 && py.vp)) ? 1 : 0, Math.hypot(vp[0]!, vp[4]!, vp[8]!), Math.hypot(vp[1]!, vp[5]!, vp[9]!), at === 3 ? 1 : 0]);
-      sel.put('pyr', py ? [py.size[0], py.size[1], ...DEPTH_OF] : [1, 1, 0, 0]); sel.put('reach', this.#reach());
+      sel.put('pyr', py ? [py.size[0], py.size[1], ...DEPTH_OF] : [1, 1, 0, 0]); sel.put('reach', this.#reach()); sel.put('few', [s === 0 && this.vis?.on ? FEW_SPLAT : FEW_TRIANGLE, s === 0 ? 1 / f.vtau : 1, 0, 0]);
       pl.forEach((p, i) => sel.put('planes', p, 0, i));
       sel.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.pixelsAtOne / f.tau[s]!]); sel.put('opts', [this.models.length, this.#cap[s]!, this.draws.length, s === 0 ? 1 : 0]); sel.put('mode', [GEO_MODES[this.o.mode ?? 'auto'], this.#lcap[s]!, f.tau[s]!, at === 3 ? 1 : 0]);
       q.writeBuffer(this.#selBuf[at]!, 0, sel.bytes);
@@ -385,6 +389,20 @@ export class ClusterRaster {
   }
   /** pixels a metre spans at 1 m, of this frame's cut */
   #k = 0;
+  /** the mean roughness and occlusion of the materials whose first images came since, into the draws' part values */
+  #meant = new Set<number>(); #mean: GPUBuffer | null = null;
+  #means(enc: GPUCommandEncoder): void {
+    if (this.#meant.size === this.mesh.tex.size) return;
+    const P = this.#pipes.mean, L = this.mesh.cullOut.partLayout, at = L.fields.find((f) => f.name === 'lod')!.offset;
+    this.#mean ??= this.eg.buffer(16, B.STORAGE | B.COPY_SRC, 'culling', 'clusters', 'material mean');
+    for (const [mat, t] of this.mesh.tex) {
+      if (this.#meant.has(mat)) continue;
+      this.#meant.add(mat);
+      const of = this.draws.flatMap((d, i) => d.mat === mat ? [i] : []); if (!of.length) continue;
+      const cp = enc.beginComputePass(); cp.setPipeline(P); cp.setBindGroup(0, this.#prog.group(P, ['mean'], { colorTex: t.color, nraTex: t.nra, roTex: t.ro, meanOut: { buffer: this.#mean } })); cp.dispatchWorkgroups(1); cp.end();
+      for (const i of of) { enc.copyBufferToBuffer(this.#mean, 0, this.#partBuf, i * this.#stride + at, 8); if (this.vis) enc.copyBufferToBuffer(this.#mean, 0, this.vis.parts, i * L.size + at, 8); }
+    }
+  }
   /** how far the wind moves a point of each clustered model (m), its sway and its flutter (lib-common windOffset) */
   #reach(): Float32Array {
     const r = new Float32Array(64);

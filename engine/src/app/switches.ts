@@ -20,6 +20,7 @@ export const SWITCHES = {
   geoindex: { name: 'geoindex', def: '', test: false, what: 'B3: the cluster index (engine-geo/1), relative to the page, in place of the scene document\'s' },
   geocards: { name: 'geocards', def: 0, test: false, what: 'B3b: models with leaf cards from cluster pages too (1): card clusters near, voxels far' },
   tau: { name: 'tau', def: 1, test: false, what: 'B3: the cluster cut\'s error bound, pixels' },
+  vtau: { name: 'vtau', def: 1, test: false, what: 'the error bound of the camera\'s voxels over tau: 1.5 draws half the voxels' },
   raster: { name: 'raster', def: 'compute', test: false, what: 'who rasterises the voxels of about a pixel: compute (a visibility buffer, where the device has atomic-vec2u-min-max), hw (a triangle each)' },
   occ: { name: 'occ', def: 'auto', test: false, what: 'leave out the clusters that the picture\'s own depth hides: auto (while enough of them hide to pay for the test), 1 (always), 0 (never)' },
   res: { name: 'res', def: '', test: true, what: 'a fixed picture size WxH' },

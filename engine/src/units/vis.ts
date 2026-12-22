@@ -23,7 +23,7 @@ export class VisRaster {
   readonly ready: Promise<void>;
   #prog: RasterProgram;
   #pipes: { args: GPUComputePipeline; setup: GPUComputePipeline; voxels: GPUComputePipeline; bricks: GPUComputePipeline; resolve: GPURenderPipeline } | null = null;
-  #set: StructData; #setBuf: GPUBuffer[]; #parts: GPUBuffer; #vargs: GPUBuffer[]; #xf: GPUBuffer;
+  #set: StructData; #setBuf: GPUBuffer[]; /** the cut's part values */ readonly parts: GPUBuffer; #vargs: GPUBuffer[]; #xf: GPUBuffer;
   #vis: GPUBuffer | null = null; #size: readonly [number, number] = [0, 0];
   #in: readonly (VisInputs | null)[] = []; #light: VisLight | null = null;
   #bg: (Groups | null)[] | null = null;
@@ -37,7 +37,7 @@ export class VisRaster {
     this.#prog = new RasterProgram(ops, pack, 'vis');
     this.#set = new StructData(structOf(pack, 'vset'));
     this.#setBuf = [0, 1].map((k) => eg.buffer(this.#set.layout.size, B.UNIFORM | B.COPY_DST, 'culling', 'vis', 'vis set ' + k));
-    this.#parts = eg.buffer(parts.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'vis', 'vis parts'); ops.queue.writeBuffer(this.#parts, 0, parts);
+    this.parts = eg.buffer(parts.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'vis', 'vis parts'); ops.queue.writeBuffer(this.parts, 0, parts);
     this.#vargs = [0, 1].map((k) => eg.buffer(64, B.STORAGE | B.INDIRECT, 'culling', 'vis', 'vis dispatch ' + k));
     this.#xf = eg.buffer(cap * 64, B.STORAGE, 'culling', 'vis', 'vis transforms');
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } }), M = mesh.module;
@@ -75,11 +75,11 @@ export class VisRaster {
   }
   #groups(I: VisInputs, k: number, vis: GPUBuffer): Groups {
     const P = this.#pipes!, b = (buffer: GPUBuffer) => ({ buffer }), g = this.#prog, L = this.#light!, va = b(this.#vargs[k]!), set = b(this.#setBuf[k]!);
-    const r: Record<string, GPUBindingResource> = { frame: b(I.frame), vset: set, parts: b(this.#parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
+    const r: Record<string, GPUBindingResource> = { frame: b(I.frame), vset: set, parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
       vargsOut: va, vargs: va, xfOut: b(this.#xf), xf: b(this.#xf), vis: b(vis) };
     return { args: g.group(P.args, ['args'], r), setup: g.group(P.setup, ['setup'], r),
       voxels: g.group(P.voxels, ['voxels'], r), bricks: g.group(P.bricks, ['bricks'], r),
-      resolve: this.mesh.group(P.resolve, ['vsResolve', 'fsResolve'], { frame: b(I.frame), vset: set, visb: b(vis), parts: b(this.#parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), cfound: b(I.found), ...L }, 'vis resolve') };
+      resolve: this.mesh.group(P.resolve, ['vsResolve', 'fsResolve'], { frame: b(I.frame), vset: set, visb: b(vis), parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), cfound: b(I.found), ...L }, 'vis resolve') };
   }
   /** whether this frame's voxels are in the buffer (else the hardware draws them) */
   get live(): boolean { return this.#wrote[0]!; }

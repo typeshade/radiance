@@ -40,6 +40,7 @@ class Sel {
   prev: mat4;               // world -> clip of the depth pyramid's picture
   occ: vec4;                // x: 1 to test against the pyramid, y, z: clip units a metre spans in x and y (over w), w: 1 when the picture is this frame's (what is past its edge is not seen)
   pyr: vec4;                // x, y: texels of the pyramid's level 0, z, w: the depth at w metres is z + w / metres
+  few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau)
   reach: array<vec4, 16>;   // per clustered batch (four a vec4; the last holds the largest of the rest): how far the wind moves a point (m)
 }
 
@@ -196,6 +197,14 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s);
   let po = project(oc, ow.w * s, oe * s);
   const poRaw = po;
+  // a group of voxels has a bound of its own; its members (the parents' side) and the clusters made from it (their own side)
+  // read the same bound, so it switches as a whole
+  if (vox || voxParent) {
+    pp = pp * sel.few.y;
+  }
+  if (vox) {
+    po = po * sel.few.y;
+  }
   if (mode == 1) {
     if (vox) {
       pp = 1e30;
@@ -255,10 +264,10 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   {
     // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
     // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry); voxels of at
-    // most a pixel and a half go to the draw of one triangle a voxel (3 draws + part)
-    const small = poRaw * select(1., 4., edgeErr) <= 2.;
+    // most sel.few.x pixels go to the draw of one triangle a voxel, or to the compute raster (3 draws + part)
+    const small = poRaw * select(1., 4., edgeErr) * sel.mode.z <= 2.;
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
-    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= 1.5), u32(2), small), vox);
+    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), small), vox);
     const f = vec4u(ii, e, d, nb | (tag << 8));
     if (sel.occ.x > 0.5 && behind(bc, ax, ay, az, reach)) {
       const l = atomicAdd(nfound[6], 1);
@@ -368,7 +377,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
     if (mode == 2) {
       return;
     }
-    if (mode == 0 && project(cc, cs.w * s, ix.x * s) <= 1.) {
+    if (mode == 0 && project(cc, cs.w * s, ix.x * s) * sel.few.y <= 1.) {
       return;
     }
   }
@@ -429,4 +438,27 @@ export function scatter(gid: builtin<"global_invocation_id">): void {
       list[at + k] = (i << 8) | k;
     }
   }
+}
+
+// The mean roughness and occlusion of a material's images over what its opacity keeps: a voxel stands for a piece of that
+// surface, so it is lit with them (mesh.shade.ts voxelLit). Once a material, when its first images are there: 64 x 64 texels.
+declare const colorTex: texture_2d<f32>;
+declare const nraTex: texture_2d<f32>;    // all four planes, or roTex holds roughness and occlusion (mesh.shade.ts planes)
+declare const roTex: texture_2d<f32>;
+declare const meanOut: storage<array<vec4>, "read_write">;
+@compute([1, 1, 1])
+export function mean(): void {
+  const size = textureDimensions(colorTex, 0);
+  const all = textureDimensions(roTex, 0).x < 2;
+  let sum = vec3(0.);
+  for (let y: u32 = 0; y < 64; y++) {
+    for (let x: u32 = 0; x < 64; x++) {
+      const at = vec2u((x * size.x + size.x / 2) / 64, (y * size.y + size.y / 2) / 64);
+      const a = textureLoad(colorTex, at, 0).a;
+      const n = textureLoad(nraTex, at, 0);
+      const ro = select(textureLoad(roTex, select(at, vec2u(0), all), 0).xy, n.zw, all);
+      sum = sum + vec3(ro, 1.) * a;
+    }
+  }
+  meanOut[0] = vec4(sum.xy / max(sum.z, 0.001), 0., 0.);
 }

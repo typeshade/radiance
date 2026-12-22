@@ -156,6 +156,13 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const run = l & 255;
   const vk = run * 64 + lid;
   const m = xf[fi].m;
+  // most of a sparse voxel's samples are empty: whether it draws at all comes first, its place after
+  const f = found[fi];
+  const cov = 1. - (1. - f32(pages[m.z + vk] >> 28) / 15.) ** 0.6667;
+  const mask = voxelSamples(cov, hashU((f.y * 16411 + vk) ^ ((f.w >> 8) * 2654435761) ^ ((f.x | (run << 24)) * 40503)));
+  if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
+    return;
+  }
   const bricks = m.y;
   // the last brick whose first voxel is not after this one
   let lo: u32 = 0;
@@ -176,12 +183,6 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const ix = vk - (b1 >> 16);
   if (ix >= n0 + countOneBits(m1)) {
     return;   // past the cluster's last voxel
-  }
-  const f = found[fi];
-  const cov = 1. - (1. - f32(pages[m.z + vk] >> 28) / 15.) ** 0.6667;
-  const mask = voxelSamples(cov, hashU((f.y * 16411 + vk) ^ ((f.w >> 8) * 2654435761) ^ ((f.x | (run << 24)) * 40503)));
-  if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
-    return;
   }
   const bit = select(32 + nthBit(m1, max(ix, n0) - n0), nthBit(m0, min(ix, n0)), ix < n0);
   const edge = f32(u32(1) << ((m.w >> 8) & 127));

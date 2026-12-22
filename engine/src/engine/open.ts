@@ -69,7 +69,7 @@ export interface OpenOptions {
    *  (default) draws the models the index holds from cluster pages (mesh clusters near, voxels far), 'mesh' the same
    *  with no voxel drawn, 'voxel' the finest voxel level at any distance (B3b); `tau`: the cut's error bound in pixels;
    *  `cards`: models with leaf cards from cluster pages too (B3b) */
-  readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; readonly cards?: boolean;
+  readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the camera's voxels take this many times `tau` (1: the same bound) */ readonly vtau?: number; readonly cards?: boolean;
     /** stage vis: who rasterises the camera's voxels and bricks of about a pixel: 'compute' (the default: a visibility
      *  buffer, where the device has 64-bit atomics) or 'hw' (a triangle each) */
     readonly raster?: 'hw' | 'compute';
@@ -428,7 +428,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- terrain and sky
   // B3 item 0c: the first frames do not wait for the plant pipelines (they draw the terrain and the sky until then)
-  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau ?? 1; void mesh.ready.then(() => stamp('meshPipes'));
+  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau ?? 1, VTAU = o.geometry?.vtau ?? 1; void mesh.ready.then(() => stamp('meshPipes'));
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
@@ -517,7 +517,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const frame = eg.frame();
     mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
-    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 16], size: [W, Hh], vp: fv.vp }, !!R.shadows);
+    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], vtau: VTAU, size: [W, Hh], vp: fv.vp }, !!R.shadows);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, ...(S > 1 ? { msaa: { size: [W, Hh], format: gpu.format, samples: S } } : {}) };
     passOrder = runFrame(PASSES, { frame, values, vp: fv.vp }, transients, pool, off);
     mesh.endFrame(frame.encoder);

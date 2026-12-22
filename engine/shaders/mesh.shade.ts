@@ -339,6 +339,42 @@ export function vsVoxelFew(vi: builtin<"vertex_index">, ii: builtin<"instance_in
 // record, the brick, its voxels (64 at most).
 @vertex
 export function vsBrick(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  return brickVertex(vi, ii);
+}
+
+// The voxels and the bricks in a shadow cascade: squares and triangles of a voxel's mean outline. A voxel is there whole or
+// not at all (its coverage against its random number), so the vertex stage decides it, and the pass has no fragment stage.
+interface DepthOnly {
+  clip: builtin<"position">;
+}
+function voxelSun(e: vec4u, vk: u32, at: vec2): DepthOnly {
+  const base = (e.y >> 8) * 16384;
+  const cov = 1. - (1. - f32(pages[base + pages[base + 4 + (e.y & 255) * 16 + 12] / 4 + vk] >> 28) / 15.) ** 0.6667;
+  if (cov < hashU((e.y * 16411 + vk) ^ (e.z * 2654435761) ^ (e.x * 40503))) {
+    return { clip: vec4(2., 2., 2., 1.) };
+  }
+  const o = voxelVertex(e, vk, at, true);
+  return { clip: o.clip };
+}
+@vertex
+export function vsVoxelFewSun(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): DepthOnly {
+  const e = listed(cstart[part.info.x] + ii);
+  const k = vi % 3;
+  return voxelSun(e, (e.x >> 24) * 64 + vi / 3, vec2(select(select(1.861, 0., k == 1), -1.861, k == 0), select(-1.0745, 2.149, k == 1)));
+}
+@vertex
+export function vsVoxelSun(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): DepthOnly {
+  const e = listed(cstart[part.info.z] + ii);
+  const k = vi % 6;   // corners 0 1 2, 0 2 3
+  return voxelSun(e, (e.x >> 24) * 64 + vi / 6, vec2(select(-1.2247, 1.2247, k == 1 || k == 2 || k == 4), select(-1.2247, 1.2247, k == 2 || k == 4 || k == 5)));
+}
+@vertex
+export function vsBrickSun(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): DepthOnly {
+  const o = brickVertex(vi, ii);
+  return { clip: select(o.clip, vec4(2., 2., 2., 1.), o.tile.w < o.card.w) };
+}
+
+function brickVertex(vi: u32, ii: u32): VOut {
   const e = listed(cstart[part.info.y] + ii);
   const it = insts[e.x & 0xFFFFFF];
   const brick = e.x >> 24;
@@ -422,15 +458,17 @@ interface VoxelOut {
   color: vec4;
   mask: builtin<"sample_mask">;
 }
-// What a voxel shows. through: the light that passes through the part (Part mat.y); many: 1 for a part of leaves (shape.z).
-function voxelLit(f: VOut, through: f32, many: f32): vec3 {
+// What a voxel shows, by the light of a triangle (surface): a voxel stands for a piece of the same surface, so a tree does
+// not change its light where the one takes over from the other. through: the light that passes through the part (Part
+// mat.y); ro: the mean roughness and occlusion of its material, in place of the texel's (Part lod.xy).
+function voxelLit(f: VOut, through: f32, ro: vec2): vec3 {
   let n = normalize(f.nrm);
   // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
   if (dot(n, frame.eye.xyz - f.world) < 0.) {
     n = -n;
   }
   const albedo = f.tile.rgb ** vec3(2.2) * mix(0.82, 1.12, f.misc.z);
-  const l = lightOf(albedo, n, n, f.world, 1., 0.7, through, f.misc.w, 1., 1., 0.3, 0.5 * many, f.misc.x);
+  const l = lightOf(albedo, n, n, f.world, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
@@ -457,16 +495,8 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (frame.opts.y > 27.5) {
     return { color: vec4(1., 0., 1., 1.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
   }
-  const outc = voxelLit(f, part.mat.y, min(part.shape.z, 1.));
+  const outc = voxelLit(f, part.mat.y, part.lod.xy);
   return { color: vec4(outc, 1.), mask: mask };
-}
-
-@fragment
-export function fsVoxelShadow(f: VOut): vec4 {
-  if (!voxelHit(f) || f.tile.w < f.card.w) {
-    discard;
-  }
-  return vec4(0.);
 }
 
 function quatUnpack(w: u32): vec4 {
@@ -1099,5 +1129,5 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
   }
-  return { color: vec4(voxelLit(o, parts[d].mat.y, min(parts[d].shape.z, 1.)), 1.), depth: depth };
+  return { color: vec4(voxelLit(o, parts[d].mat.y, parts[d].lod.xy), 1.), depth: depth };
 }
