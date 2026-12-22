@@ -29,7 +29,7 @@
 // - judge (after the cut): it fits, or the counters go back to zero and the redo dispatches run. While it fits the factor goes
 //   back by 2 % a frame when under 75 % is used, so between 75 % and all of the room a still picture keeps its factor. While
 //   the view stands still it does not go back to a factor that overflowed (nfound[14]), so it comes to rest.
-// - the redo's first pass (nfound[9] = 1: measure) draws nothing: each cluster adds itself to the steps of the factor at which
+// - the redo's first pass (work[4] = 1: measure) draws nothing: each cluster adds itself to the steps of the factor at which
 //   it would be drawn. pick takes the smallest step that fits in 90 % of the room.
 // - the redo's second pass is the cut at that factor.
 // The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
@@ -68,12 +68,12 @@ declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p
 declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first instance in pinst, y instances, z first entry of its asset's parts in lpart
 declare const ltable: storage<array<u32>>;      // the library parts' clusters of usable pages: page slot << 8 | cluster index
 declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first entry in ltable, y entries
-declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
+declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [3] the bits of the bound's factor and [4] 1 while the redo measures (copies: each thread of the cut reads them, and a read beside the atomic counters of nfound is slow), [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
                                                                    // batch j, [9 + n + j] first pair of batch j
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose, [15..17] of its chooseInst (indirect: bound by prep, judge and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
 declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn,
-                                                                   // [8] list entries asked for; kept from frame to frame: [9] 1 while the redo measures, [10] the bits of the bound's factor, [11] cuts done again, [12] clusters dropped (no factor fits), [13] the clusters asked for at the first try of the last redo, [14] the bits of the last factor that overflowed in this view (0: none);
+                                                                   // [8] list entries asked for; kept from frame to frame: [10] the bits of the bound's factor, [11] cuts done again, [12] clusters dropped (no factor fits), [13] the clusters asked for at the first try of the last redo, [14] the bits of the last factor that overflowed in this view (0: none);
                                                                    // [16 + i] and [16 + STEPS + i]: clusters and list entries that start (or end, below zero) at step i of the factor
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
@@ -95,6 +95,8 @@ export function prep(): void {
   }
   work[8 + n] = total;
   work[1] = 0;
+  work[3] = atomicLoad(nfound[10]);
+  work[4] = 0;
   disp[0] = min(total, 65535);
   disp[1] = (total + 65534) / 65535;
   disp[2] = 1;
@@ -184,7 +186,7 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const it = insts[ii];
   const mode = u32(sel.mode.x);
   const rise = factor();
-  const measure = atomicLoad(nfound[9]) == 1;
+  const measure = work[4] == 1;
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
     consider(ctable[cm.y + c], cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j), rise, 1e30, measure);
   }
@@ -320,7 +322,7 @@ function lagged(x: f32, rise: f32): f32 {
   return select(y * LAG, 0., y <= 1.) / rise;
 }
 function factor(): f32 {
-  return max(bitcast<f32>(atomicLoad(nfound[10])), 1.);
+  return max(bitcast<f32>(work[3]), 1.);
 }
 // whether the cut fits its lists; if not, the redo's dispatches
 @compute([1, 1, 1])
@@ -335,7 +337,7 @@ export function judge(): void {
     disp[12 + k] = select(u32(0), disp[k], redo);
     disp[15 + k] = select(u32(0), disp[6 + k], redo);
   }
-  atomicStore(nfound[9], select(u32(0), u32(1), redo));
+  work[4] = select(u32(0), u32(1), redo);
   if (!redo) {
     atomicStore(nfound[12], 0);
     if (sel.few.z > 0.5) {
@@ -366,7 +368,7 @@ export function judge(): void {
 // the smallest factor whose cut fits, from the measure
 @compute([1, 1, 1])
 export function pick(): void {
-  if (atomicLoad(nfound[9]) == 0) {
+  if (work[4] == 0) {
     return;
   }
   let n: u32 = 0;
@@ -381,8 +383,9 @@ export function pick(): void {
   }
   // no step fits: the coarsest cut has more clusters than the list holds, and the rest is counted as dropped
   atomicStore(nfound[12], select(u32(0), n - min(n, u32(sel.opts.y)), at == STEPS));
-  atomicStore(nfound[10], bitcast<u32>(factor() * exp2(f32(min(at, STEPS - 1)) / 8.)));
-  atomicStore(nfound[9], 0);
+  work[3] = bitcast<u32>(factor() * exp2(f32(min(at, STEPS - 1)) / 8.));
+  work[4] = 0;
+  atomicStore(nfound[10], work[3]);
 }
 // a cluster to draw, of nt triangles (or cards) or nv voxels
 function emit(f: vec4u, nt: u32, nv: u32): void {
@@ -467,7 +470,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const ix = pinst[b + 3];
   const mode = u32(sel.mode.x);
   const rise = factor();
-  const measure = atomicLoad(nfound[9]) == 1;
+  const measure = work[4] == 1;
   let lim: f32 = 1e30;
   if (lid == 0 && !measure) {
     atomicAdd(nfound[1], 1);

@@ -65,10 +65,10 @@ export interface ProgramBindings {
     readonly texels: { readonly enc: StructValue; readonly src: TextureValue; readonly out: ArrayValue; };
   };
   readonly clusters: {
-    readonly prep: { readonly sel: StructValue; readonly counts: ArrayValue; readonly cmodel: ArrayValue; readonly cinst: ArrayValue; readonly work: ArrayValue; readonly disp: ArrayValue; };
+    readonly prep: { readonly sel: StructValue; readonly counts: ArrayValue; readonly cmodel: ArrayValue; readonly cinst: ArrayValue; readonly work: ArrayValue; readonly disp: ArrayValue; readonly nfound: ArrayValue; };
     readonly choose: { readonly sel: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly batchBase: ArrayValue; readonly cmodel: ArrayValue; readonly cbox: ArrayValue; readonly ctable: ArrayValue; readonly usable: ArrayValue; readonly pages: ArrayValue; readonly work: ArrayValue; readonly found: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly hzb: TextureValue; readonly want: ArrayValue; };
-    readonly judge: { readonly sel: StructValue; readonly disp: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly want: ArrayValue; };
-    readonly pick: { readonly sel: StructValue; readonly nfound: ArrayValue; };
+    readonly judge: { readonly sel: StructValue; readonly work: ArrayValue; readonly disp: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly want: ArrayValue; };
+    readonly pick: { readonly sel: StructValue; readonly work: ArrayValue; readonly nfound: ArrayValue; };
     readonly chooseLate: { readonly sel: StructValue; readonly insts: ArrayValue; readonly cmodel: ArrayValue; readonly cbox: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; readonly work: ArrayValue; readonly found: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly hzb: TextureValue; };
     readonly chooseInst: { readonly sel: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly batchBase: ArrayValue; readonly cmodel: ArrayValue; readonly cbox: ArrayValue; readonly usable: ArrayValue; readonly pages: ArrayValue; readonly pinst: ArrayValue; readonly cinst: ArrayValue; readonly ltable: ArrayValue; readonly lpart: ArrayValue; readonly work: ArrayValue; readonly found: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly hzb: TextureValue; readonly want: ArrayValue; };
     readonly sort: { readonly sel: StructValue; readonly work: ArrayValue; readonly disp: ArrayValue; readonly nfound: ArrayValue; readonly dcount: ArrayValue; readonly dstart: ArrayValue; readonly dargs: ArrayValue; };
