@@ -66,16 +66,16 @@
   - Root on this Windows machine: format:check (a checkout with LF line ends), check:prose, check:ste and typecheck pass. The root's vitest: 177 pass, 2 fail (a path with a backslash in test/project.test.ts, a 5 s time limit in test/store.test.ts). CI on Linux decides those two.
 - 2026-12-23 fix part 2: the page pool comes to rest. Rule S (`src/resources/manager.ts`) makes the pool a budget of its own: a slot is reserved before the fetch, a page takes the slot of a resident it outranks, and a page with no slot waits with no fetch. `src/resources/slots.ts` chooses the pages when the view wants more than the slots: the largest projected errors first, each with its dependencies. The largest error left out is the threshold the picture stands for. The shaders did not change (`programs.json` is byte-identical).
   - Cause found: the refusal of the full pool put the page back in the queue 250 ms later, for ever. Also found and fixed: a unit the byte budget held back stopped all pages behind it (plain, phone: not settled in 25 s with the first fix), and a view counted as settled while rule E still had units to start (cards, phone: 14 requests after the settle).
-  - Requests in 8 s at rest and settle time (from the page's start), view deep, 1920x1080, Chrome 159, RTX 2080, store_b3b, commit 8fa8eab before and this commit after. One run each. Other work shared the machine, so read a settle time to about 2 s.
+  - Requests in 8 s at rest and settle time (from the page's start), view deep, 1920x1080, Chrome 159, RTX 2080, store_b3b, commit 8fa8eab before and 44735a4 after. One run each. Other work shared the machine, so read a settle time to about 2 s.
 
     | row | slots | pages wanted | requests at rest, before | after | settled, before | after | requests in all, before | after | evictions, after | threshold |
     | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-    | cards, desktop | 512 | 879 | 5,273 | 0 | never (25 s) | 8.0 s | 16,888 | 687 | 0 | 23 |
-    | cards, laptop | 256 | 703 | 3,521 | 0 | never (25 s) | 7.2 s | 13,295 | 466 | 33 | 60 |
-    | cards, phone | 128 | 442 | 4,215 | 0 | never (25 s) | 12.3 s | 15,216 | 347 | 54 | 211 |
-    | plain, desktop | 286 | 138 | 0 | 0 | 8.9 s | 5.7 s | 339 | 339 | 0 | 1 |
+    | cards, desktop | 512 | 879 | 5,273 | 0 | never (25 s) | 6.1 s | 16,888 | 687 | 0 | 23 |
+    | cards, laptop | 256 | 703 | 3,521 | 0 | never (25 s) | 5.9 s | 13,295 | 465 | 28 | 65 |
+    | cards, phone | 128 | 442 | 4,215 | 0 | never (25 s) | 11.5 s | 15,216 | 336 | 40 | 211 |
+    | plain, desktop | 286 | 138 | 0 | 0 | 8.9 s | 5.9 s | 339 | 339 | 0 | 1 |
     | plain, laptop | 256 | 138 | 0 | 0 | 8.5 s | 6.0 s | 339 | 339 | 0 | 1 |
-    | plain, phone | 128 | 138 | 13 | 0 | 14.8 s | 11.9 s | 342 | 317 | 8 | 1.6 |
+    | plain, phone | 128 | 138 | 13 | 0 | 14.8 s | 11.9 s | 342 | 316 | 7 | 1.6 |
 
   - Pool sizes at rest, 0 requests each: forest with cards at 1024, 512, 128, 60 and 42 slots (42 are its roots). Hero tree at 114, 60, 20 and 1 slots (threshold at d25: 1, 2.2, 68, 1535; at tip2: 1, 12, and no bound at 20 and 1, where the eye is inside a sphere that is left out).
   - Growth in steps: not built. The buffer is bound whole, so a step needs a new buffer beside the old one (33.5 + 67.1 MB for a moment on desktop), a copy and new bind groups. `slotCount` gives most of the gain with one line: a scene with fewer pages gets a slot for each. The hero scene takes 7.5 MB in place of 33.5 MB. The forest with cards wants 960 pages at threshold 1, so 1024 slots (67.1 MB, +33.6 MB) hold all of them. That is a decision on the tier's size, not on growth.
@@ -87,7 +87,7 @@
   - Single-bit flips, 3,000 in each kind of file with a fixed seed (`tools/flip_check.ts`). With checksums: pages, instance files and index 3,000 of 3,000 refused on both stores. Without: pages 1,222, instance files 513, index 2,036 of 3,000 (store_hero). The same test runs on a store in memory in `src/store/damage.test.ts`.
   - Cost for the 114 hero pages (4,776,659 B): 1.7 ms in V8 (Node 24.14, the median of 21 passes), 17 ms in a first pass, 0.9 ms in Bun. The field checks take 2.9 ms, the inflate 39 ms (Bun). All 1,185 pages of store_b3b (74.0 MB): 27 ms in V8. The index grows from 16,155 to 17,927 B (hero) and from 208,671 to 226,463 B (b3b).
   - In Chrome, files damaged on their way (`tools/damage_check.cjs`): a page or an index damaged once is fetched again and the scene settles. A page damaged always: two fetches, the parent stays, one warning. A root always: an error that names the file. An instance file or the index always: `open()` stops with the file and the figures.
-  - `tools/add_checksums.ts` made `store_hero_sum` and `store_b3b_sum` from the two stores, which stay as they were. `tools/b3/build.ts` and `tools/hero/build.ts` write the checksums.
+  - `tools/add_checksums.ts` made `store_hero_sum` and `store_b3b_sum` from the two stores, which stay as they were. `tools/b3/build.ts` and `tools/hero/build.ts` write the checksums. A new build of the hero tree from its source gives the pages, instance files and index of `store_hero_sum` byte for byte.
   - `decodeInstances` takes the asset's parts as its third argument, not their count. `scaleEncode` throws for a scale it cannot store.
 
 # Stage vis (visibility buffer, occlusion culling)
