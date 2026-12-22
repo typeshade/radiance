@@ -95,7 +95,7 @@ export class ClusterRaster {
   readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean }[] = [];
   /** stats: `inst` (the camera's cut, engine-geo/2): (plant, part instance) pairs, instances tested, instances past the
    *  cell test (their part's clusters go through the cut), aggregate clusters drawn */
-  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, and those of them that were drawn */ occluded: [0, 0], /** per view (the camera, the cascades) when the cut asks for more clusters than its lists hold: the factor of the error bound that fits (1: all fits), the cuts done again for it since the start, the clusters asked for at the last of them, and the clusters not drawn (over 0 only when no factor fits) */ rise: [1, 1, 1], redone: [0, 0, 0], overAsked: [0, 0, 0], dropped: [0, 0, 0] };
+  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, and those of them that were drawn */ occluded: [0, 0], /** per view (the camera, the cascades) when the cut asks for more clusters than its lists hold: the factor of the error bound that fits (1: all fits), the cuts done again for it since the start, the clusters asked for at the last of them, and the clusters not drawn (over 0 only when no factor fits) */ rise: [1, 1, 1], /** the frame (stats.frames) whose read-back last changed a factor */ riseFrame: 0, redone: [0, 0, 0], overAsked: [0, 0, 0], dropped: [0, 0, 0] };
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
@@ -294,7 +294,7 @@ export class ClusterRaster {
     if (entries.length) q.writeBuffer(this.#ctable, 0, new Uint32Array(entries));
     this.tableSize = entries.length;
     q.writeBuffer(this.#cmodel, 0, cm); q.writeBuffer(this.#usableBuf, 0, u);
-    this.#tableDirty = false;
+    this.#tableDirty = false; this.#tables++;
   }
 
   #bind(): void {
@@ -344,6 +344,9 @@ export class ClusterRaster {
     this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
   }
   #texVersion = -1;
+  /** per view: what its last cut saw (the eye, the planes, the version of the table of resident clusters) */
+  #saw: number[][] = [[], [], []]; #tables = 0;
+  #moved(s: number, now: number[]): boolean { now.push(this.#tables); const was = this.#saw[s]!, same = was.length === now.length && was.every((x, i) => x === now[i]); this.#saw[s] = now; return !same; }
   #warned = false;
   #pipeOf(d: { alpha: boolean; double: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
@@ -364,7 +367,7 @@ export class ClusterRaster {
     [f.planes, f.cascades[0]!, f.cascades[1]!, ...(py ? [f.planes] : [])].forEach((pl, at) => {
       const s = at === 3 ? 0 : at, vp = at === 3 ? f.vp : py?.vp ?? f.vp;
       sel.put('prev', vp); sel.put('occ', [py && (at === 3 || (at === 0 && py.vp)) ? 1 : 0, Math.hypot(vp[0]!, vp[4]!, vp[8]!), Math.hypot(vp[1]!, vp[5]!, vp[9]!), at === 3 ? 1 : 0]);
-      sel.put('pyr', py ? [py.size[0], py.size[1], ...DEPTH_OF] : [1, 1, 0, 0]); sel.put('reach', this.#reach()); sel.put('few', [s === 0 && this.vis?.on ? FEW_SPLAT : FEW_TRIANGLE, s === 0 ? 1 / f.vtau : 1, 0, 0]);
+      sel.put('pyr', py ? [py.size[0], py.size[1], ...DEPTH_OF] : [1, 1, 0, 0]); sel.put('reach', this.#reach()); sel.put('few', [s === 0 && this.vis?.on ? FEW_SPLAT : FEW_TRIANGLE, s === 0 ? 1 / f.vtau : 1, this.#moved(s, [...f.eye, f.pixelsAtOne, ...pl.flat()]) ? 1 : 0, 0]);
       pl.forEach((p, i) => sel.put('planes', p, 0, i));
       sel.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.pixelsAtOne / f.tau[s]!]); sel.put('opts', [this.models.length, this.#cap[s]!, this.draws.length, s === 0 ? 1 : 0]); sel.put('mode', [GEO_MODES[this.o.mode ?? 'auto'], this.#lcap[s]!, f.tau[s]!, at === 3 ? 1 : 0]);
       q.writeBuffer(this.#selBuf[at]!, 0, sel.bytes);
@@ -450,7 +453,7 @@ export class ClusterRaster {
       for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && this.plan.isNew(g)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
       this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
       this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!];
-      for (let s = 0; s < 3; s++) { const at = G1 + 40 + 5 * s; this.stats.rise[s] = Math.max(f[at]!, 1); this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
+      for (let s = 0; s < 3; s++) { const at = G1 + 40 + 5 * s; const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
       if (!this.#warned && this.stats.dropped.some((x) => x > 0)) { this.#warned = true; console.warn(`cluster cut: ${this.stats.dropped.join(', ')} clusters (camera, cascades) are not drawn: the coarsest cut asks for more than the lists hold (${this.#cap.join(', ')})`); }
       if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (this.#pays && share < PAYS * 0.8) this.#trialEnd = this.stats.frames; this.#pays = share > (this.#pays ? PAYS * 0.8 : PAYS); }
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];

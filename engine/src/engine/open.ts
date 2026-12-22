@@ -485,7 +485,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
   const opts = { ...FRAME_DEFAULTS, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
-  let frameNo = 0, rankedFrame = -1, lastPump = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
+  let frameNo = 0, rankedFrame = -1, lastPump = 0, lastRise = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
   const lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
   const track = (now: number) => {
     const f = basis(cam.yaw, cam.pitch).f, L = lead.last;
@@ -548,6 +548,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
     const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; streamFrame = frameNo; }
+    if (clusters && clusters.stats.riseFrame !== lastRise) { lastRise = clusters.stats.riseFrame; changeFrame = frameNo; }   // the cut's error bound still moves
     const was = settled; settled = settle.frame({ owed: rm.owed() + rm.toCome(), pending: st.inFlight, rankedFrame, changeFrame });
     if (settled && !was) settledAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
     caughtUp = catchUp.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, streamFrame });

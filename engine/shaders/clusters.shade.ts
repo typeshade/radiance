@@ -27,10 +27,13 @@
 // The bound that fits: `found` and `list` have fixed sizes. When the cut asks for more than they hold, nothing is dropped: the
 // same frame's cut runs again at a larger error bound (tau times nfound[10], one factor for each view, kept from frame to frame).
 // - judge (after the cut): it fits, or the counters go back to zero and the redo dispatches run. While it fits the factor goes
-//   back by 2 % a frame when under 75 % is used, so between 75 % and all of the room a still picture keeps its factor.
+//   back by 2 % a frame when under 75 % is used, so between 75 % and all of the room a still picture keeps its factor. While
+//   the view stands still it does not go back to a factor that overflowed (nfound[14]), so it comes to rest.
 // - the redo's first pass (nfound[9] = 1: measure) draws nothing: each cluster adds itself to the steps of the factor at which
 //   it would be drawn. pick takes the smallest step that fits in 90 % of the room.
 // - the redo's second pass is the cut at that factor.
+// The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
+// no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
 import { quatRotate } from "./lib-common.shade.ts";
 
@@ -47,7 +50,7 @@ class Sel {
   prev: mat4;               // world -> clip of the depth pyramid's picture
   occ: vec4;                // x: 1 to test against the pyramid, y, z: clip units a metre spans in x and y (over w), w: 1 when the picture is this frame's (what is past its edge is not seen)
   pyr: vec4;                // x, y: texels of the pyramid's level 0, z, w: the depth at w metres is z + w / metres
-  few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau)
+  few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau), z: 1 when the view or the resident pages changed since the last frame
   reach: array<vec4, 16>;   // per clustered batch (four a vec4; the last holds the largest of the rest): how far the wind moves a point (m)
 }
 
@@ -70,7 +73,7 @@ declare const work: storage<array<u32>, "read_write">;            // [0] list en
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose, [15..17] of its chooseInst (indirect: bound by prep, judge and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
 declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn,
-                                                                   // [8] list entries asked for; kept from frame to frame: [9] 1 while the redo measures, [10] the bits of the bound's factor, [11] cuts done again, [12] clusters dropped (no factor fits), [13] the clusters asked for at the first try of the last redo;
+                                                                   // [8] list entries asked for; kept from frame to frame: [9] 1 while the redo measures, [10] the bits of the bound's factor, [11] cuts done again, [12] clusters dropped (no factor fits), [13] the clusters asked for at the first try of the last redo, [14] the bits of the last factor that overflowed in this view (0: none);
                                                                    // [16 + i] and [16 + STEPS + i]: clusters and list entries that start (or end, below zero) at step i of the factor
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
@@ -80,6 +83,7 @@ declare const hzb: texture_2d<f32>;             // the depth pyramid (hzb.shade.
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
 
 const STEPS: u32 = 128;   // steps of the bound's factor, eight an octave
+const LAG: f32 = 4.;
 
 @compute([1, 1, 1])
 export function prep(): void {
@@ -158,9 +162,8 @@ function reachOf(j: u32): f32 {
   return sel.reach[k / 4][k % 4];
 }
 
-// k: pixels a metre at 1 m over the error bound (sel.eye.w over the view's factor)
-function project(c: vec3, r: f32, e: f32, k: f32): f32 {
-  return e * k / max(length(sel.eye.xyz - c) - r, 0.0001);
+function project(c: vec3, r: f32, e: f32): f32 {
+  return e * sel.eye.w / max(length(sel.eye.xyz - c) - r, 0.0001);
 }
 
 @compute([64, 1, 1])
@@ -192,7 +195,6 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
 // page 0; d0: the batch's first draw. rise: the factor of the error bound. lim: the error over the bound under which the whole
 // instance is not drawn. measure: only count (the redo's first pass).
 function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
-  const k1 = sel.eye.w / rise;
   const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
   const w13 = pages[r + 13];
   const vox = ((w13 >> 24) & 1) != 0;
@@ -210,17 +212,14 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   // mesh: a voxel cluster is never drawn and always wants its children; a cluster under a voxel group never yields to it.
   // voxel: the voxel clusters made from triangles (or cards) are the leaves; every other voxel cluster wants its children;
   // a triangle or card cluster is drawn only as a root (a part with no voxel level).
-  let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s, k1);
-  let po = project(oc, ow.w * s, oe * s, k1);
+  let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s);
+  let po = project(oc, ow.w * s, oe * s);
   const poRaw = po;
   // a group of voxels has a bound of its own; its members (the parents' side) and the clusters made from it (their own side)
   // read the same bound, so it switches as a whole
-  if (vox || voxParent) {
-    pp = pp * sel.few.y;
-  }
-  if (vox) {
-    po = po * sel.few.y;
-  }
+  const tri = max(rise / LAG, 1.);
+  pp = select(pp / tri, pp * sel.few.y / rise, vox || voxParent);
+  po = select(po / tri, po * sel.few.y / rise, vox);
   if (mode == 1) {
     if (vox) {
       pp = 1e30;
@@ -282,13 +281,13 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
     // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry); voxels of at
     // most sel.few.x pixels go to the draw of one triangle a voxel, or to the compute raster (3 draws + part)
-    const small = poRaw * select(1., 4., edgeErr) * sel.mode.z * rise <= 2.;
+    const small = poRaw * select(1., 4., edgeErr) * sel.mode.z <= 2.;
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
-    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z * rise <= sel.few.x), u32(2), small), vox);
+    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), small), vox);
     if (measure) {
       // drawn from the step at which its own error fits to the step at which its parent's does
-      const a = stepOf(select(0., po, kids));
-      const b = stepOf(min(pp, lim));
+      const a = stepOf(select(0., select(lagged(po, rise), po, vox), kids));
+      const b = stepOf(min(select(lagged(pp, rise), pp, vox || voxParent), lim));
       if (a < b) {
         atomicAdd(nfound[16 + a], 1);
         atomicAdd(nfound[16 + STEPS + a], nb);
@@ -315,6 +314,11 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
 function stepOf(x: f32): u32 {
   return u32(ceil(clamp(log2(clamp(x, 1., 1e30)) * 8., 0., f32(STEPS))));
 }
+// the factor (over the one in use) at which the error x of a triangle or card cluster, over its bound, comes to 1
+function lagged(x: f32, rise: f32): f32 {
+  const y = x * max(rise / LAG, 1.);
+  return select(y * LAG, 0., y <= 1.) / rise;
+}
 function factor(): f32 {
   return max(bitcast<f32>(atomicLoad(nfound[10])), 1.);
 }
@@ -334,10 +338,15 @@ export function judge(): void {
   atomicStore(nfound[9], select(u32(0), u32(1), redo));
   if (!redo) {
     atomicStore(nfound[12], 0);
-    atomicStore(nfound[10], bitcast<u32>(select(rise, max(rise / 1.02, 1.), use < 0.75)));
+    if (sel.few.z > 0.5) {
+      atomicStore(nfound[14], 0);
+    }
+    const lower = max(rise / 1.02, 1.);
+    atomicStore(nfound[10], bitcast<u32>(select(rise, lower, use < 0.75 && lower > bitcast<f32>(atomicLoad(nfound[14])))));
     return;
   }
   atomicStore(nfound[13], asked);
+  atomicStore(nfound[14], bitcast<u32>(rise));
   atomicAdd(nfound[11], 1);
   for (let k: u32 = 0; k < 9; k++) {
     atomicStore(nfound[k], 0);
@@ -477,7 +486,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
       return;
     }
     if (mode == 0) {
-      lim = project(cc, cs.w * s, ix.x * s, sel.eye.w / rise) * sel.few.y;
+      lim = project(cc, cs.w * s, ix.x * s) * sel.few.y / rise;
       if (lim <= 1.) {
         return;
       }
