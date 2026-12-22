@@ -51,12 +51,12 @@ declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first en
 declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
                                                                    // batch j, [9 + n + j] first pair of batch j
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst (indirect: bound by prep and sort only)
-declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's bricks) | (instance + 1) << 8
-declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn
+declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8
+declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
 declare const dargs: storage<array<u32>, "read_write">;           // per draw: vertexCount, instanceCount, firstVertex, firstInstance
-declare const list: storage<array<u32>, "read_write">;            // the entry of `found` << 8 | brick, by draw (4 B: a tree at 9 m lists a million bricks)
+declare const list: storage<array<u32>, "read_write">;            // the entry of `found` << 8 | run of 64 voxels or brick, by draw
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
 
 @compute([1, 1, 1])
@@ -179,11 +179,19 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     atomicAdd(nfound[3], 1);
   }
   const o = atomicAdd(nfound[0], 1);
+  atomicAdd(nfound[4], select((w13 >> 8) & 255, u32(0), vox));
+  // a voxel cluster: its last brick holds the count of its voxels (the first voxel's place and the mask)
+  let nv: u32 = 0;
+  if (vox) {
+    const lb = (e >> 8) * 16384 + pages[r + 11] / 4 + ((w13 & 255) - 1) * 4;
+    nv = (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
+    atomicAdd(nfound[5], nv);
+  }
   if (o < u32(sel.opts.y)) {
-    // a voxel cluster goes to the part's voxel draw (draws + part: a brick of voxels a list entry), or, when its brick
-    // projects to at most two pixels, to the part's brick draw (2 draws + part: one splat a brick)
-    const nb = select(u32(1), w13 & 255, vox);
+    // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
+    // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry)
     const small = poRaw * select(1., 4., edgeErr) <= 2.;
+    const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
     const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(u32(1), u32(2), small), vox);
     found[o] = vec4u(ii, e, d, nb | (tag << 8));
     atomicAdd(dcount[d], nb);

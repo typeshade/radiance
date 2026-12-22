@@ -76,7 +76,7 @@ export class ClusterRaster {
   readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean }[] = [];
   /** stats: `inst` (the camera's cut, engine-geo/2): (plant, part instance) pairs, instances tested, instances past the
    *  cell test (their part's clusters go through the cut), aggregate clusters drawn */
-  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], inst: [0, 0, 0, 0] };
+  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0] };
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
@@ -156,7 +156,7 @@ export class ClusterRaster {
       work: eg.buffer((20 + 2 * NC) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'cut work ' + s),
       disp: eg.buffer(48, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'cut dispatch ' + s),
       found: eg.buffer(this.#cap[s]! * 16, B.STORAGE, 'culling', 'clusters', 'found ' + s),
-      nfound: eg.buffer(16, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'found count ' + s),
+      nfound: eg.buffer(32, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'found count ' + s),
       dcount: eg.buffer(ND * 12, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'draw counts ' + s),
       dstart: eg.buffer(ND * 12, B.STORAGE, 'culling', 'clusters', 'draw starts ' + s),
       dargs: eg.buffer(ND * 48, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'draw args ' + s),
@@ -176,7 +176,7 @@ export class ClusterRaster {
     this.#ctable = eg.buffer(4096 * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#ctableN = 4096;
     this.#usableBuf = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'usable pages');
     this.#want = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'wanted pages');
-    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 64, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
+    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 80, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
     const M = out.program.module, S = o.samples;
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } });
     // a cut-out part (fsCut) gives its opacity as a sample mask of the triangle's own, an opaque one draws with fs
@@ -316,6 +316,7 @@ export class ClusterRaster {
     if (wk >= 0 && this.stats.frames % 2 === 0) {
       const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
       for (let s = 0; s < nsets; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
+      enc.copyBufferToBuffer(this.#sets[0]!.nfound, 16, this.#wantBack[wk]!, G4 + 128, 16);
       const m0 = this.models[0]; if (m0) enc.copyBufferToBuffer(this.mesh.cullOut.sets[0]!.counts, this.mesh.modelFirst[m0.mi]! * 4, this.#wantBack[wk]!, G4 + 48, 4);
       enc.copyBufferToBuffer(this.#sets[0]!.disp, 0, this.#wantBack[wk]!, G4 + 64, 32); enc.copyBufferToBuffer(this.#sets[0]!.work, 0, this.#wantBack[wk]!, G4 + 96, 32);
       this.#wantPending = wk; this.#wantAt ^= 1;
@@ -329,6 +330,7 @@ export class ClusterRaster {
     const b = this.#wantBack[k]!; this.#wantBusy[k] = true; const t0 = performance.now();
     b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); this.readbackMs = performance.now() - t0;
       for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && !(this.#score[g]! > 0)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
+      this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];
       this.stats.inst = [u[G1 + 31]!, u[G1 + 1]!, u[G1 + 2]!, u[G1 + 3]!]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
   }

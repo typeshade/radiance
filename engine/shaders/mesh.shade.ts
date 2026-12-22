@@ -223,11 +223,13 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
   return o;
 }
 
-// B3b: the voxels of one brick of a voxel cluster (an instance is a brick: the list entry's x holds the brick << 24).
-// Six vertices a voxel slot (64 slots, 384 vertices); an empty slot is one point. A voxel is a square that faces the eye
-// (the sun in a shadow view) and covers the cube's outline; fsVoxel keeps the fragments whose ray meets the cube, so a
-// large voxel shows as its cube and a voxel of a pixel as a point. Reads per voxel: the record, the brick (mask and first),
-// the voxel word: three. The fragment stage reads no cluster data (the varyings carry colour, coverage and the cube).
+// B3b: 64 voxels of a voxel cluster (the list entry's x holds the run << 24; the runs count the cluster's voxels brick by
+// brick, as they are stored). Six vertices a voxel, 384 an instance; past the cluster's last voxel a vertex is one point.
+// Counting voxels, not bricks, keeps the vertices to what is there: a brick of needles holds a few voxels of its 64.
+// A voxel is a square that faces the eye (the sun in a shadow view) and covers the cube's outline; fsVoxel keeps the
+// fragments whose ray meets the cube, so a large voxel shows as its cube and a voxel of a pixel as a point. The voxel's
+// brick is found by halving the brick list (its records hold the place of their first voxel): at most eight reads. The
+// fragment stage reads no cluster data (the varyings carry colour, coverage and the cube).
 // Varyings: tile rgb the colour (gamma, as stored), a the coverage; rect xyz the place on the square from the cube's
 // centre, w the half edge (model units); card xyz the eye from the cube's centre, w a random number of the voxel.
 // A cube of `edge` metres at distance d that is under three pixels wide. The cube test runs once a pixel, at its centre, so
@@ -237,26 +239,59 @@ function fewPixels(edge: f32, d: f32): bool {
   return edge < 3. * select(frame.camUp.w, -frame.camUp.w * d, frame.camUp.w < 0.);
 }
 
+// the place of the n-th set bit (n from 0) of a word that has more than n
+function nthBit(w: u32, n: u32): u32 {
+  let at: u32 = 0;
+  let left = n;
+  for (let h: u32 = 16; h > 0; h = h / 2) {
+    const c = countOneBits((w >> at) & ((u32(1) << h) - 1));
+    if (left >= c) {
+      left = left - c;
+      at = at + h;
+    }
+  }
+  return at;
+}
+
 @vertex
 export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
   const e = listed(cstart[part.info.z] + ii);
   const it = insts[e.x & 0xFFFFFF];
-  const brick = e.x >> 24;
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
   const sh = (pages[r + 13] >> 8) & 255;
-  const bw = base + pages[r + 11] / 4 + brick * 4;
+  const nb = pages[r + 13] & 255;
+  const bricks = base + pages[r + 11] / 4;
+  const vk = (e.x >> 24) * 64 + vi / 6;
+  const k6 = vi % 6;
+  // the last brick whose first voxel is not after this one
+  let lo: u32 = 0;
+  let hi = nb;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) / 2;
+    if ((pages[bricks + mid * 4 + 1] >> 16) <= vk) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const bw = bricks + lo * 4;
   const b0 = pages[bw];
   const b1 = pages[bw + 1];
   const m0 = pages[bw + 2];
   const m1 = pages[bw + 3];
-  const bit = vi / 6;
-  const k6 = vi % 6;
-  const bb = bit & 31;
-  const below = (u32(1) << bb) - u32(1);
-  const on = ((select(m1, m0, bit < 32) >> bb) & 1) != 0;
-  const ix = select(countOneBits(m0) + countOneBits(m1 & below), countOneBits(m0 & below), bit < 32);
-  const vw = pages[base + pages[r + 12] / 4 + (b1 >> 16) + select(u32(0), ix, on)];
+  const n0 = countOneBits(m0);
+  const ix = vk - (b1 >> 16);
+  const on = ix < n0 + countOneBits(m1);
+  let bit: u32 = 0;
+  if (on) {
+    if (ix < n0) {
+      bit = nthBit(m0, ix);
+    } else {
+      bit = 32 + nthBit(m1, ix - n0);
+    }
+  }
+  const vw = pages[base + pages[r + 12] / 4 + select(u32(0), vk, on)];
   const edge = f32(u32(1) << sh);
   const cq = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * edge;
   const centre = part.qmin.xyz + cq * part.qstep.xyz;
@@ -289,7 +324,7 @@ export function vsVoxel(vi: builtin<"vertex_index">, ii: builtin<"instance_index
   // stored: the share of the voxel's face its content covers. Drawn on the cube's outline, whose mean area is 1.5 faces, so
   // the content is spread thinner: the same optical depth over 1.5 times the area (a solid voxel stays solid)
   const cov = 1. - (1. - f32(vw >> 28) / 15.) ** 0.6667;
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU((e.y * 977 + brick * 64 + bit) ^ (e.z * 2654435761) ^ (e.x * 40503))));
+  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU((e.y * 16411 + vk) ^ (e.z * 2654435761) ^ (e.x * 40503))));
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {

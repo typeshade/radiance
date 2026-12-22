@@ -1,7 +1,8 @@
 // Hero tree, part 6: several views of one scene in one page, each settled and written as a PNG (no HUD), for the picture
 // comparisons (requests and bytes come from run.sh, which loads the page afresh).
 // usage (from engine/, through the GPU lane): node tools/hero/shots.cjs <tag> <scene> <port> <WxH> <view[@zoom] ...> [-- query]
-// view@zoom draws the middle of the view `zoom` times larger (same camera, narrower field of view). Writes
+// view@zoom draws the middle of the view `zoom` times larger (same camera, narrower field of view).
+// BENCH=<frames> in the environment benches each view (GPU and wall ms). Writes
 // out/report/hero/shots/<tag>/<view[@zoom]>.png and <tag>/stats.json (per shot: triangles, clusters, plants, pages).
 const { PLAYWRIGHT_CORE } = require('../env.cjs');
 const { chromium } = require(PLAYWRIGHT_CORE);
@@ -29,7 +30,10 @@ const OUT = path.join(E, 'out/report/hero/shots', tag);
       const s = await p.evaluate(() => ({ error: window.__app.error, stats: window.__app.stats }));
       if (s.error) throw new Error(s.error);
       await p.screenshot({ path: path.join(OUT, v + '.png') });
-      stats[v] = { triangles: s.stats.triangles, clusters: s.stats.clusters, gpu: s.stats.gpu.total, frame: s.stats.frame };
+      const q = (x) => { const o = x.slice().sort((m, n) => m - n); return o.length ? { median: +o[o.length >> 1].toFixed(2), p95: +o[Math.floor(o.length * 0.95)].toFixed(2), n: o.length } : null; };
+      const bench = process.env.BENCH ? await p.evaluate((n) => window.__app.bench(n), Number(process.env.BENCH)) : null;
+      if (bench) console.log(tag, v, 'gpu', JSON.stringify(q(bench.gpu)), 'wall', JSON.stringify(q(bench.wall)));
+      stats[v] = { ...(bench ? { gpuMs: q(bench.gpu), wallMs: q(bench.wall) } : {}), triangles: s.stats.triangles, clusters: s.stats.clusters, gpu: s.stats.gpu.total, frame: s.stats.frame };
     }
     fs.writeFileSync(path.join(OUT, 'stats.json'), JSON.stringify({ tag, scene, res, query, msgs, views: stats }, null, 1));
     console.log(tag, 'done', views.length, msgs.slice(0, 5).join(' | '));
