@@ -233,12 +233,13 @@ function mark(g: vec4, r: vec3): void {
 }
 
 // what the threads of a workgroup of `voxels` share
-let brick: workgroup<array<vec4u, 64>>;      // the four words of a brick's record (docs/scene.md "Cluster geometry")
-let corner: workgroup<array<vec3, 64>>;      // its corner in the world, moved by the wind
+// (a workgroup's memory is set to 0 before it runs, and that costs: 4 KB of table in place of 2 KB took 0.8 ms in a wood)
+let brick: workgroup<array<vec2u, 64>>;      // the mask of a brick's voxels (docs/scene.md "Cluster geometry")
+let corner: workgroup<array<vec4, 64>>;      // its corner in the world, moved by the wind, and the bits of the number of its first voxel
 let ends: workgroup<array<u32, 64>>;         // the voxels of the bricks up to it
 let held: workgroup<array<atomic<u32>, 2>>;  // the bricks that wait for phase 2
 let kept: workgroup<atomic<u32>>;            // the voxels that have a sample
-let table: workgroup<array<u32, 1024>>;      // these: brick | voxel of the brick << 6 | samples << 12
+let table: workgroup<array<atomic<u32>, 512>>;   // these, two a word: brick | voxel of the brick << 6 | samples << 12
 
 // The reach of a brick's voxels from its middle in the clip space of the pyramid's picture: x, y and w. rx, ry, rz: the rows of
 // its cluster's transform, half: half a voxel's edge. A voxel's square is up to 1.5 of its half edges wide, its front one near
@@ -286,13 +287,13 @@ function randomOf(f: vec4u, vk: u32): f32 {
 // The middle of voxel ix of brick b in the world
 function middle(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): vec3 {
   const w = brick[b];
-  const n0 = countOneBits(w.z);
-  const bit = select(32 + nthBit(w.w, max(ix, n0) - n0), nthBit(w.z, min(ix, n0)), ix < n0);
+  const n0 = countOneBits(w.x);
+  const bit = select(32 + nthBit(w.y, max(ix, n0) - n0), nthBit(w.x, min(ix, n0)), ix < n0);
   const q = (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * f32(u32(1) << ((m.w >> 8) & 127));
   return corner[b].xyz + vec3(dot(rx, q), dot(ry, q), dot(rz, q));
 }
 function put(fi: u32, b: u32, ix: u32, mask: u32, f: vec4u, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
-  const vk = (brick[b].y >> 16) + ix;
+  const vk = bitcast<u32>(corner[b].w) + ix;
   splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), bitcast<f32>(m.x), mask, randomOf(f, vk));
 }
 // Brick bi of the cluster of entry fi, into place lid of the workgroup: its record, and its corner moved by the wind. Its middle
@@ -306,12 +307,12 @@ function take(lid: u32, bi: u32, fi: u32, m: vec4u, rx: vec4, ry: vec4, rz: vec4
   if (((m.w >> 15) & 1) != 0) {
     c = c + windAt(fi, m.w >> 16, rest);
   }
-  brick[lid] = w;
-  corner[lid] = vec3(dot(rx, o), dot(ry, o), dot(rz, o)) + c - rest;
+  brick[lid] = w.zw;
+  corner[lid] = vec4(vec3(dot(rx, o), dot(ry, o), dot(rz, o)) + c - rest, bitcast<f32>(w.y >> 16));
   return c;
 }
 function voxelsIn(lid: u32): u32 {
-  return countOneBits(brick[lid].z) + countOneBits(brick[lid].w);
+  return countOneBits(brick[lid].x) + countOneBits(brick[lid].y);
 }
 // from the voxels of each brick to those of the bricks up to it (each thread of the workgroup calls it)
 function sumEnds(lid: u32): void {
@@ -390,12 +391,12 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   for (let v: u32 = lid; v < total; v = v + 64) {
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
-    const vk = (brick[b].y >> 16) + ix;
+    const vk = bitcast<u32>(corner[b].w) + ix;
     const mask = voxelSamples(coverage(pages[m.z + vk]), randomOf(f, vk)) & select(u32(1), u32(15), vset.size.z > 1);
     if (mask != 0) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
-        table[k] = b | (ix << 6) | (mask << 12);
+        atomicOr(table[k / 2], (b | (ix << 6) | (mask << 12)) << ((k & 1) * 16));   // (a workgroup's memory starts at 0)
       } else {
         put(fi, b, ix, mask, f, m, rx.xyz, ry.xyz, rz.xyz);
       }
@@ -405,8 +406,8 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   // 3. those
   const n = min(atomicLoad(kept), 1024);
   for (let i: u32 = lid; i < n; i = i + 64) {
-    const t = table[i];
-    put(fi, t & 63, (t >> 6) & 63, t >> 12, f, m, rx.xyz, ry.xyz, rz.xyz);
+    const t = atomicLoad(table[i / 2]) >> ((i & 1) * 16);
+    put(fi, t & 63, (t >> 6) & 63, (t >> 12) & 15, f, m, rx.xyz, ry.xyz, rz.xyz);
   }
 }
 
@@ -458,11 +459,11 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
   for (let v: u32 = lid; v < total; v = v + 64) {
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
-    const vk = (brick[b].y >> 16) + ix;
+    const vk = bitcast<u32>(corner[b].w) + ix;
     if (coverage(pages[m.z + vk]) >= randomOf(f, vk)) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
-        table[k] = b | (ix << 6);
+        atomicOr(table[k / 2], (b | (ix << 6)) << ((k & 1) * 16));
       } else {
         putSun(b, ix, m, rx.xyz, ry.xyz, rz.xyz);
       }
@@ -471,7 +472,8 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
   workgroupBarrier();
   const n = min(atomicLoad(kept), 1024);
   for (let i: u32 = lid; i < n; i = i + 64) {
-    putSun(table[i] & 63, table[i] >> 6, m, rx.xyz, ry.xyz, rz.xyz);
+    const t = atomicLoad(table[i / 2]) >> ((i & 1) * 16);
+    putSun(t & 63, (t >> 6) & 63, m, rx.xyz, ry.xyz, rz.xyz);
   }
 }
 // that map into the cascade's depth texture: the pass's first draw

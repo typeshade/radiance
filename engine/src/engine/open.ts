@@ -86,7 +86,9 @@ export interface OpenOptions {
     readonly raster?: 'hw' | 'compute';
     /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default 'auto': where
      *  enough of them hide to pay for the test */
-    readonly occlusion?: boolean | 'auto' };
+    readonly occlusion?: boolean | 'auto';
+    /** test the camera's triangles one by one before they are drawn (default: on, the phone tier off: 4.7 MB) */
+    readonly trim?: boolean };
 }
 export interface EngineStats {
   readonly ready: boolean;
@@ -143,6 +145,8 @@ export interface Engine {
   setOcclusion(on: boolean | 'auto'): void;
   /** the shadow maps drawn in turn (the default), or both in every frame (an A/B) */
   setShadowTurns(on: boolean): void;
+  /** the test of single triangles (an A/B) */
+  setTrim(on: boolean): void;
   stats(): EngineStats;
   /** the canvas read back (a picture test; needs `readable`) */
   read(): Promise<{ w: number; h: number; data: Uint8Array }>;
@@ -336,7 +340,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { format: gpu.format, samples: tier.samples, sun: FRAME_DEFAULTS.shadowMap, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { format: gpu.format, samples: tier.samples, sun: FRAME_DEFAULTS.shadowMap, trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies }) : null;
   if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
@@ -641,6 +645,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
     setRaster(kind) { if (clusters?.vis) clusters.vis.on = kind !== 'hw'; },
+    setTrim(on) { if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
     setOcclusion(on) { if (clusters) clusters.occlusion = on; },
     stats() {

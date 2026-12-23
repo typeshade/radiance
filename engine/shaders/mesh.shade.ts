@@ -87,8 +87,8 @@ export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
   return place(it, local, n, vec4(part.uvo.xy + v.uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., stay));
 }
 
-// Stage B3: a cluster of a cluster page (clusters.shade.ts chose it). The draw has no vertex buffer: 384 vertices, three a
-// triangle of the cluster's at most 128; a triangle past the cluster's count is one point (no area). A page is 64 KiB
+// Stage B3: a cluster of a cluster page (clusters.shade.ts chose it). The draw has no vertex buffer: 96 vertices an entry of
+// the list, three a triangle; a triangle past the cluster's count is one point (no area). A page is 64 KiB
 // (16384 words) of `pages`: cluster records of 16 words from word 4 (word 11: byte offset of the vertices, 12: of the
 // triangles, 13: vertex count | triangle count << 8 | part << 16), vertices of 12 bytes (x | y << 16; z | normal << 16,
 // octahedral, a byte each; u | v << 16) on the asset's grid (part.qmin, part.qstep), triangles of 3 bytes.
@@ -96,6 +96,7 @@ declare const clist: storage<array<u32>>;     // per drawn cluster or brick: the
 declare const cfound: storage<array<vec4u>>;  // the cut's clusters: x plant, y page slot << 8 | cluster index, w (part instance + 1; 0: none) << 8
 declare const cstart: storage<array<u32>>;    // per cluster draw: the first entry of its run (part.info.w is the draw)
 declare const pages: storage<array<u32>>;
+declare const ctris: storage<array<u32>>;     // the masks of the triangles to draw (clusters.shade.ts tris); a view with none: any buffer
 // engine-geo/2: the part instances of the assemblies, 4 vec4 each: (position in model space, scale), rotation, cell sphere,
 // (cell error, part, 0, 0). A cluster of a part instance is placed by the instance's transform, then the plant's.
 declare const pinst: storage<array<vec4>>;
@@ -139,13 +140,32 @@ function unpacked(c: CVar): VOut {
 
 @vertex
 export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): CVar {
-  const e = listed(cstart[part.info.w] + ii);
+  // a list entry is 32 triangles (or 16 cards): the k-th of its cluster, or (bit 7: clusters.shade.ts trim) of the triangles
+  // that the cluster's mask names
+  const l = clist[cstart[part.info.w] + ii];
+  const some = (l & 128) != 0;
+  const f = cfound[select(l >> 8, ctris[select(u32(0), l >> 8, some)], some)];
+  const e = vec4u(f.x, f.y, f.w >> 8, 0);
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
+  const at = vi + (l & 3) * 96;
   if (((pages[r + 13] >> 24) & 8) != 0) {
-    return packed(clusterCard(insts[e.x & 0xFFFFFF], e, base, r, vi));
+    return packed(clusterCard(insts[e.x & 0xFFFFFF], e, base, r, at));
   }
-  return packed(clusterVertex(e, vi / 3, vi % 3));
+  let t = at / 3;
+  if (some) {
+    const m = ctris.length / 9 + (l >> 8) * 8 + (l & 4);
+    let n = t;
+    let w: u32 = 0;
+    let bits = ctris[m];
+    while (w < 3 && n >= countOneBits(bits)) {
+      n = n - countOneBits(bits);
+      w = w + 1;
+      bits = ctris[m + w];
+    }
+    t = select(u32(255), w * 32 + nthBit(bits, n), n < countOneBits(bits));
+  }
+  return packed(clusterVertex(e, t, vi % 3));
 }
 
 // corner k3 of triangle t0 of a cluster (a triangle past the cluster's count: one point)

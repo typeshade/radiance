@@ -438,3 +438,10 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
   - The voxels of a map go through a compute raster into the memory of the visibility buffer. A picture whose visibility buffer is under 16.8 MB (the phone tier) keeps the hardware draws, so no memory is added.
   - Deep: 8.3 ms a frame before. A frame that draws the near map now takes 1.6 ms, the far one 0.5 ms, and one frame in four draws none.
   - The level of the shadow voxels was right already: an edge is 1.3 to 1.7 texels.
+- Step 4, the main pass (`shaders/clusters.shade.ts` `trim`). The cut's triangle clusters go through a test of single triangles: the picture's edge, the back side, a sample place inside the box, the depth pyramid.
+  - A list entry is now 32 triangles, not a cluster of 128. A mask of 128 bits names those to draw, a second one those that wait for phase 2.
+  - Deep: 8.86 M triangles before, 3.28 M drawn. Main pass 11.4 to 8.2 ms, the test costs 2.6 ms in its two phases.
+  - Room for 131,072 clusters: 4.7 MB. The phone tier does not have it. A cluster past the room is drawn whole.
+  - The memory of a workgroup is set to 0 before it runs. 2 KB less of it made the voxel passes of deep 1.1 ms faster.
+  - The occlusion culling now pays in all seven views, so `occ=auto` starts with it.
+- Pictures. `tools/vis/occlusion.cjs`, 78 frames of deep, canopy and glade: culled against not culled is the noise of two frames (under 15 pixels over 8 of 255) in 74 frames. In the four others the first frame after a move differs from the second. The base does the same with no culling (checked for the two of canopy). With and without the triangle test: 8 and 13 pixels over 8 in deep and glade, noise 4 and 6.

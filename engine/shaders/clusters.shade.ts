@@ -44,6 +44,7 @@
 // no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
 import { quatRotate, windOffset } from "./lib-common.shade.ts";
+import { Part } from "./lib-plant.shade.ts";
 
 class Inst {
   p: vec4;   // xyz position, w scale
@@ -59,9 +60,11 @@ class Sel {
   occ: vec4;                // x: 1 to test against the pyramid, y, z: clip units a metre spans in x and y (over w), w: 1 when the picture is this frame's (what is past its edge is not seen)
   pyr: vec4;                // x, y: texels of the pyramid's level 0, z, w: the depth at w metres is z + w / metres
   few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau), z: 1 when the view or the resident pages changed since the last frame, w: the least distance of an error test (m): in a shadow cascade an error of its floor (texels) or less passes at any distance
-  wind: vec4;               // x: the time (s), y: the wind's strength, z: 1 when the entries of the draws of small voxels are runs of 64 bricks (the compute raster), else of 64 voxels
+  wind: vec4;               // x: the time (s), y: the wind's strength, z: 1 when the entries of the draws of small voxels are runs of 64 bricks (the compute raster), else of 64 voxels, w: 1 when `trim` looks at the triangles of the clusters
   cam: array<vec4, 6>;      // a shadow cascade: the planes of the camera's picture, a little wider
   sweep: vec4;              // a shadow cascade: xyz the way the sunlight goes, w the height of the lowest ground; y 0: every caster is drawn
+  now: mat4;                // world -> clip of this frame's picture (trim)
+  size: vec4;               // x, y: its pixels, z: samples a pixel (trim)
   reach: array<vec4, 16>;   // per clustered batch (four a vec4; the last holds the largest of the rest): how far the wind moves a point (m)
 }
 
@@ -94,7 +97,12 @@ declare const list: storage<array<u32>, "read_write">;            // the entry o
 declare const hzb: texture_2d<f32>;             // the depth pyramid (hzb.shade.ts): the farthest depth under a texel
 declare const want: storage<array<atomic<u32>>, "read_write">;    // per global page: the bits of the largest projected error that wants it
 
+declare const tris: storage<array<u32>, "read_write">;    // the clusters `trim` looks at, of room for a ninth of its words: their entries in found, then 8 words each: the mask of the triangles to draw, and of those that wait (after phase 2: that it draws)
+declare const parts: storage<array<Part>>;                // per draw (info.y: 1 for a two-sided part)
+
 const STEPS: u32 = 128;   // steps of the bound's factor, eight an octave
+const TRIS: u32 = 272;    // the word of nfound that counts the clusters for trim (after the steps)
+const CHUNK: u32 = 32;    // triangles of a list entry (mesh.shade.ts vsCluster): 96 vertices
 const LAG: f32 = 4.;
 const BLOCK: u32 = 14;   // words of a block in ctable (block)
 
@@ -139,12 +147,14 @@ function behind(c: vec3, ax: vec3, ay: vec3, az: vec3, r: f32): bool {
   if (sel.occ.w < 0.5 && (a.x < -1. || a.y < -1. || b.x > 1. || b.y > 1.)) {
     return false;
   }
-  a = clamp(a, vec2(-1.), vec2(1.));
-  b = clamp(b, vec2(-1.), vec2(1.));
-  // texels of level 0, a texel (two pixels at most) wider: a splat's square passes its voxel by less
+  // a texel (two pixels at most) wider: a splat's square passes its voxel by less
+  return covered(a, b, wn, 1.);
+}
+// whether the picture of the pyramid lies in front of w metres everywhere between a and b (its clip space), `wide` texels wider
+function covered(a: vec2, b: vec2, wn: f32, wide: f32): bool {
   const size = sel.pyr.xy;
-  const t0 = clamp(vec2(a.x * 0.5 + 0.5, 0.5 - b.y * 0.5) * size - 1., vec2(0.), size - 1.);
-  const t1 = clamp(vec2(b.x * 0.5 + 0.5, 0.5 - a.y * 0.5) * size + 1., vec2(0.), size - 1.);
+  const t0 = clamp(vec2(a.x * 0.5 + 0.5, 0.5 - b.y * 0.5) * size - wide, vec2(0.), size - 1.);
+  const t1 = clamp(vec2(b.x * 0.5 + 0.5, 0.5 - a.y * 0.5) * size + wide, vec2(0.), size - 1.);
   const span = max(t1.x - t0.x, t1.y - t0.y);
   const lv = u32(ceil(log2(max(span / 3., 1.))));
   const top = textureDimensions(hzb, lv) - vec2u(1, 1);
@@ -360,6 +370,10 @@ function entriesOf(w13: u32, nv: u32, po: f32): u32 {
   const kind = kindOf(w13, po);
   return select(select((nv + 63) / 64, ((w13 & 255) + 63) / 64, kind == 3 && sel.wind.z > 0.5), w13 & 255, kind == 2);
 }
+// the list entries of a triangle or card cluster: 96 vertices each
+function chunksOf(w13: u32): u32 {
+  return (select(((w13 >> 8) & 255) * 3, (w13 & 255) * 6, ((w13 >> 24) & 8) != 0) + 3 * CHUNK - 1) / (3 * CHUNK);
+}
 // a cluster in the steps of the measure: drawn from the step at which its own error fits to the step at which its parent's does
 function step(po: f32, pp: f32, vox: bool, voxParent: bool, kids: bool, lim: f32, rise: f32, nb: u32): void {
   const a = stepOf(select(0., select(lagged(po, rise), po, vox), kids));
@@ -386,7 +400,7 @@ function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: 
     const er = errorsOf(r, w13, tp, tq, s, mode, rise);
     const kids = bitcast<f32>(pages[r + 4]) > 0. && usable[base + pages[r + 10]] != 0;
     if (er.x > 1. && !(mode == 1 && vox) && !(kids && er.y > 1. && !measure) && inView(tp, tq, s, e, reach)) {
-      let nb: u32 = 1;
+      let nb = chunksOf(w13);
       if (vox) {
         nb = entriesOf(w13, voxelsOf(e, r, w13), er.z);
       }
@@ -452,7 +466,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     nv = voxelsOf(e, r, w13);
   }
   {
-    const nb = select(u32(1), entriesOf(w13, nv, poRaw), vox);
+    const nb = select(chunksOf(w13), entriesOf(w13, nv, poRaw), vox);
     const part = d0 + ((w13 >> 16) & 255);
     const d = part + select(u32(0), u32(sel.opts.z) * kindOf(w13, poRaw), vox);
     if (measure) {
@@ -461,8 +475,8 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     }
     const f = vec4u(ii, e, d, nb | (tag << 8));
     atomicAdd(nfound[8], nb);
-    // where the wind has it now. What this phase holds back wrongly, phase 2 draws: no margin
-    if (sel.occ.x > 0.5 && behind(bc + windOf(part, insts[ii], bc, 0.).xyz, ax, ay, az, 0.)) {
+    // where the wind has it now. What this phase holds back wrongly, phase 2 draws: no margin. (trim tests triangles one by one)
+    if (sel.occ.x > 0.5 && (vox || sel.wind.w < 0.5) && behind(bc + windOf(part, insts[ii], bc, 0.).xyz, ax, ay, az, 0.)) {
       const l = atomicAdd(nfound[6], 1);
       if (l < u32(sel.opts.y)) {
         found[u32(sel.opts.y) + l] = f;
@@ -514,6 +528,7 @@ export function judge(): void {
     atomicStore(nfound[14], bitcast<u32>(rise));
   }
   atomicAdd(nfound[11], 1);
+  atomicStore(nfound[TRIS], 0);
   for (let k: u32 = 0; k < 10; k++) {
     atomicStore(nfound[k], 0);
   }
@@ -571,12 +586,20 @@ export function pick(): void {
 // a cluster to draw, of nt triangles (or cards) or nv voxels
 function emit(f: vec4u, nt: u32, nv: u32): void {
   const o = atomicAdd(nfound[0], 1);
-  atomicAdd(nfound[4], nt);
   atomicAdd(nfound[5], nv);
   if (o < u32(sel.opts.y)) {
+    if (nt > 0 && sel.wind.w > 0.5) {
+      const t = atomicAdd(nfound[TRIS], 1);
+      if (t < tris.length / 9) {
+        tris[t] = o;
+        found[o] = vec4u(f.xyz, f.w - (f.w & 255));   // no entry of its own in the list: trim counts them
+        return;
+      }
+    }
     found[o] = f;
     atomicAdd(dcount[f.z], f.w & 255);
   }
+  atomicAdd(nfound[4], nt);
 }
 
 // phase 2: a cluster that lay behind last frame's picture, against this frame's
@@ -765,7 +788,8 @@ export function sort(lid: builtin<"local_invocation_index">): void {
   for (let d = lid * per; d < min((lid + 1) * per, nd); d++) {
     const k = atomicLoad(dcount[d]);
     dstart[d] = at;
-    dargs[d * 4] = select(select(u32(384), u32(6), d >= u32(sel.opts.z) * 2), u32(192), d >= u32(sel.opts.z) * 3);
+    // (vertices an instance: 32 triangles, 64 voxels, a brick, 64 small voxels)
+    dargs[d * 4] = select(select(select(3 * CHUNK, u32(384), d >= u32(sel.opts.z)), u32(6), d >= u32(sel.opts.z) * 2), u32(192), d >= u32(sel.opts.z) * 3);
     dargs[d * 4 + 1] = min(k, cap - min(at, cap));
     dargs[d * 4 + 2] = 0;
     dargs[d * 4 + 3] = 0;
@@ -787,7 +811,7 @@ export function sort(lid: builtin<"local_invocation_index">): void {
   }
   if (!late) {
     work[5] = at;
-    work[work.length - 1] = atomicLoad(nfound[8]);
+    work[work.length - 1] = atomicLoad(nfound[8]) + atomicLoad(nfound[TRIS]);   // (phase 2 of trim may start an entry of its own)
   }
   const total = min(atomicLoad(nfound[0]), u32(sel.opts.y));
   disp[3] = (total - first + 63) / 64;
@@ -815,6 +839,174 @@ export function scatter(gid: builtin<"global_invocation_id">): void {
   for (let k: u32 = 0; k < nb; k++) {
     if (at + k < cap) {
       list[at + k] = (i << 8) | k;
+    }
+  }
+}
+
+// The triangles of the camera's clusters, one by one: a cluster of leaves holds many that no sample sees. trimArgs, then trim
+// (a workgroup a cluster) puts a mask of the triangles to draw into `tris`, then trimList writes the list entries: a chunk of
+// 32 of the mask's triangles each, marked by bit 7. In phase 1 a triangle behind last frame's picture waits (the second mask);
+// phase 2 tests it against this frame's, with the clusters that phase 1 held back.
+@compute([1, 1, 1])
+export function trimArgs(): void {
+  const L = work.length;
+  const first = select(u32(0), work[L - 2], sel.mode.w > 0.5);
+  const n = min(atomicLoad(nfound[TRIS]), tris.length / 9);
+  work[L - 3] = first;
+  work[L - 2] = n;
+  disp[15] = min(n, 1024);
+  disp[16] = (n + 1023) / 1024;
+  disp[17] = 1;
+  disp[18] = (n + 63) / 64;
+  disp[19] = 1;
+  disp[20] = 1;
+}
+let corners: workgroup<array<f32, 768>>;   // x, y, z of each vertex (no vec3: it takes four words, and a workgroup's memory is set to 0 first)
+let draw: workgroup<array<atomic<u32>, 4>>;
+let wait: workgroup<array<atomic<u32>, 4>>;
+
+function cornerOf(i: u32): vec3 {
+  return vec3(corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]);
+}
+// a triangle in the world: 0 no sample of the picture can see it, 1 it is drawn, 2 it lies behind the pyramid's picture
+function seen(pa: vec3, pb: vec3, pc: vec3, two: bool): u32 {
+  const a: vec4 = sel.now * vec4(pa, 1.);
+  const b: vec4 = sel.now * vec4(pb, 1.);
+  const c: vec4 = sel.now * vec4(pc, 1.);
+  if (min(min(a.w, b.w), c.w) < 0.16) {
+    return select(u32(1), u32(0), max(max(a.w, b.w), c.w) < 0.1);
+  }
+  const na = a.xy / a.w;
+  const nb = b.xy / b.w;
+  const nc = c.xy / c.w;
+  const area = (nb.x - na.x) * (nc.y - na.y) - (nb.y - na.y) * (nc.x - na.x);
+  if (area == 0. || (!two && area < 0.)) {
+    return 0;
+  }
+  const lo = min(min(na, nb), nc);
+  const hi = max(max(na, nb), nc);
+  if (lo.x > 1. || lo.y > 1. || hi.x < -1. || hi.y < -1.) {
+    return 0;
+  }
+  // a sample place inside its box (a hundredth of a pixel wider: the raster's own grid is 1/256)
+  const p0 = vec2(lo.x * 0.5 + 0.5, 0.5 - hi.y * 0.5) * sel.size.xy - 0.01;
+  const p1 = vec2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5) * sel.size.xy + 0.01;
+  const four = sel.size.z > 1.5;
+  const sx = select(vec4(0.5), vec4(0.375, 0.875, 0.125, 0.625), four);
+  const sy = select(vec4(0.5), vec4(0.125, 0.375, 0.625, 0.875), four);
+  const hx = ceil(vec4(p1.x) - sx) - ceil(vec4(p0.x) - sx);
+  const hy = ceil(vec4(p1.y) - sy) - ceil(vec4(p0.y) - sy);
+  const hit = min(hx, vec4(1.)) * min(hy, vec4(1.));
+  if (max(max(hit.x, hit.y), max(hit.z, hit.w)) < 0.5) {
+    return 0;
+  }
+  if (sel.occ.x < 0.5) {
+    return 1;
+  }
+  // the pyramid: its own camera in phase 1, this frame's in phase 2
+  let qa = vec3(na, a.w);
+  let qb = vec3(nb, b.w);
+  let qc = vec3(nc, c.w);
+  if (sel.occ.w < 0.5) {
+    const oa: vec4 = sel.prev * vec4(pa, 1.);
+    const ob: vec4 = sel.prev * vec4(pb, 1.);
+    const oc: vec4 = sel.prev * vec4(pc, 1.);
+    if (min(min(oa.w, ob.w), oc.w) < 0.2) {
+      return 1;
+    }
+    qa = vec3(oa.xy / oa.w, oa.w);
+    qb = vec3(ob.xy / ob.w, ob.w);
+    qc = vec3(oc.xy / oc.w, oc.w);
+  }
+  const u = min(min(qa, qb), qc);
+  const v = max(max(qa.xy, qb.xy), qc.xy);
+  if (sel.occ.w < 0.5 && (u.x < -1. || u.y < -1. || v.x > 1. || v.y > 1.)) {
+    return 1;
+  }
+  return select(u32(1), u32(2), covered(u.xy, v, u.z, 0.02));
+}
+
+@compute([64, 1, 1])
+export function trim(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const t = wid.x + wid.y * 1024;
+  const L = work.length;
+  const late = sel.mode.w > 0.5;
+  const again = late && t < work[L - 3];   // a cluster of phase 1: the triangles that waited
+  const m = tris.length / 9 + 8 * t;
+  const f = found[tris[t]];
+  const base = (f.y >> 8) * 16384;
+  const r = base + 4 + (f.y & 255) * 16;
+  const w13 = pages[r + 13];
+  let nt = (w13 >> 8) & 255;
+  if (t >= work[L - 2] || (again && (tris[m + 4] | tris[m + 5] | tris[m + 6] | tris[m + 7]) == 0)) {
+    nt = 0;
+  }
+  const it = insts[f.x];
+  const d = f.z;
+  if (nt > 0) {
+    const tag = f.w >> 8;
+    const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
+    const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
+    const vb = base + pages[r + 11] / 4;
+    for (let v: u32 = lid; v < (w13 & 255); v = v + 64) {
+      const w0 = pages[vb + v * 3];
+      const local = parts[d].qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(pages[vb + v * 3 + 1] & 65535)) * parts[d].qstep.xyz;
+      const p = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, local * ip.w)) * it.p.w);
+      const q = p + windOf(d, it, p, 0.).xyz;
+      corners[v * 3] = q.x;
+      corners[v * 3 + 1] = q.y;
+      corners[v * 3 + 2] = q.z;
+    }
+  }
+  workgroupBarrier();
+  for (let k: u32 = lid; k < nt; k = k + 64) {
+    if (!again || ((tris[m + 4 + k / 32] >> (k & 31)) & 1) != 0) {
+      const ib = pages[r + 12] + k * 3;
+      const i0 = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
+      const i1 = (pages[base + (ib + 1) / 4] >> (((ib + 1) % 4) * 8)) & 255;
+      const i2 = (pages[base + (ib + 2) / 4] >> (((ib + 2) % 4) * 8)) & 255;
+      const how = seen(cornerOf(i0), cornerOf(i1), cornerOf(i2), parts[d].info.y != 0);
+      if (how == 1) {
+        atomicOr(draw[k / 32], u32(1) << (k & 31));
+      } else if (how == 2) {
+        atomicOr(wait[k / 32], u32(1) << (k & 31));
+      }
+    }
+  }
+  workgroupBarrier();
+  if (lid < 4 && t < work[L - 2]) {
+    const own = atomicLoad(draw[lid]);
+    if (again) {
+      tris[m + 4 + lid] = own;
+    } else {
+      tris[m + lid] = own;
+      tris[m + 4 + lid] = select(atomicLoad(wait[lid]), 0, late);
+    }
+    if (lid == 0) {
+      const n = countOneBits(own) + countOneBits(atomicLoad(draw[1])) + countOneBits(atomicLoad(draw[2])) + countOneBits(atomicLoad(draw[3]));
+      atomicAdd(nfound[4], n);
+      atomicAdd(dcount[d], (n + CHUNK - 1) / CHUNK);
+    }
+  }
+}
+@compute([64, 1, 1])
+export function trimList(gid: builtin<"global_invocation_id">): void {
+  const t = gid.x;
+  const L = work.length;
+  if (t >= work[L - 2]) {
+    return;
+  }
+  const second = select(u32(0), u32(4), sel.mode.w > 0.5 && t < work[L - 3]);
+  const m = tris.length / 9 + 8 * t + second;
+  const nb = (countOneBits(tris[m]) + countOneBits(tris[m + 1]) + countOneBits(tris[m + 2]) + countOneBits(tris[m + 3]) + CHUNK - 1) / CHUNK;
+  if (nb == 0) {
+    return;
+  }
+  const d = found[tris[t]].z;
+  const at = dstart[d] + atomicAdd(dcount[d], nb);
+  for (let k: u32 = 0; k < nb; k++) {
+    if (at + k < u32(sel.mode.y)) {
+      list[at + k] = (t << 8) | 128 | second | k;
     }
   }
 }

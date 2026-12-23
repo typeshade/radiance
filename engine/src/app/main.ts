@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   }
   try {
     e = await open(canvas, { scene: sw.scene, ...(sw.pixels ? { maxPixels: sw.pixels * 1e6 } : {}), ...(sw.store ? { store: sw.store } : {}), ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, par: sw.par, par0: sw.par0, ...(hk?.size ? { size: hk.size } : {}), readable: !!hk?.readable, ...(hk?.without.length ? { without: hk.without } : {}), textures: { bc: sw.bc !== 0, check: !!hk?.texCheck },
-      render: { detail: sw.detail, adapt: sw.adapt, debug: hk?.debug || sw.debug }, geometry: { ...(sw.geoindex ? { index: sw.geoindex } : {}), mode: sw.geo === 'lod' || sw.geo === 'mesh' || sw.geo === 'voxel' ? sw.geo : 'auto', tau: sw.tau, ...(sw.vtau ? { vtau: sw.vtau } : {}), cards: sw.geocards === 1, slots: sw.geoslots, raster: sw.raster === 'hw' ? 'hw' : 'compute', occlusion: sw.occ === 'auto' ? 'auto' : sw.occ === '1' } });
+      render: { detail: sw.detail, adapt: sw.adapt, debug: hk?.debug || sw.debug }, geometry: { ...(sw.geoindex ? { index: sw.geoindex } : {}), mode: sw.geo === 'lod' || sw.geo === 'mesh' || sw.geo === 'voxel' ? sw.geo : 'auto', tau: sw.tau, ...(sw.vtau ? { vtau: sw.vtau } : {}), cards: sw.geocards === 1, slots: sw.geoslots, raster: sw.raster === 'hw' ? 'hw' : 'compute', trim: sw.trim !== 0, occlusion: sw.occ === 'auto' ? 'auto' : sw.occ === '1' } });
   } catch (err) { hk?.fail(err); throw err; }
   const view = e.views[sw.view] ? sw.view : e.firstView, v = e.views[view]!;
   const cam = { pos: [...v.pos] as [number, number, number], yaw: v.yaw, pitch: v.pitch, eye: v.pos[1] - e.groundAt(v.pos[0], v.pos[2]), fly: 0 };
