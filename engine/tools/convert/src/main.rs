@@ -38,7 +38,7 @@ options:
   --cache <folder>  keep finished parts, tubes and levels there, so that a stopped run goes on
 options of solid:
   --measure         compare the levels with the source, into build.json
-  --free-borders    an open border may move within the level's error
+  --hold-borders    an open border keeps each of its vertices at every level (default: it moves within the level's error)
   --clusterlod      the scheme of meshoptimizer's clusterlod, for a comparison
   --normal <w>, --slide <w>, --group <n>, --again <n>, --no-update    see SolidOpts";
 
@@ -65,7 +65,7 @@ fn args() -> Result<Args, String> {
             "--threads" => a.threads = value()?.parse().map_err(|_| "--threads needs a number")?,
             "--cache" => a.cache = cache::Cache(Some(value()?.into())),
             "--measure" => a.solid.measure = true,
-            "--free-borders" => a.solid.lock_borders = false,
+            "--hold-borders" => a.solid.lock_borders = true,
             "--no-update" => a.solid.update = false,
             "--clusterlod" => a.solid = solid::SolidOpts { clusterlod: true, lock_borders: false, update: false, normal: 0.5, slide: 0.0, ..a.solid },
             "--normal" => a.solid.normal = value()?.parse().map_err(|_| "--normal needs a number")?,

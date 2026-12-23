@@ -40,7 +40,7 @@ pub struct SolidOpts {
 }
 impl Default for SolidOpts {
     fn default() -> Self {
-        SolidOpts { update: true, lock_borders: true, normal: 0.1, slide: 0.25, again: 3, group: 16, clusterlod: false, measure: false }
+        SolidOpts { update: true, lock_borders: false, normal: 0.1, slide: 0.25, again: 3, group: 16, clusterlod: false, measure: false }
     }
 }
 /// the share of the triangles that a step may leave; more is no progress

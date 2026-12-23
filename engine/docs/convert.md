@@ -44,7 +44,7 @@ How it works (`src/solid.rs`):
 
 Options of `solid`:
 
-- `--free-borders` lets an open border move within the level's error. Without it, each vertex of an open border stays at every level, and the root cannot get smaller than the border.
+- `--hold-borders` keeps each vertex of an open border at every level. The root then cannot get smaller than the border. Without it, a border moves within the level's error. Use it for pieces that share a border line.
 - `--clusterlod` builds the scheme of meshoptimizer's clusterlod demo, written from its description, with its own estimate as the error. It serves as the reference.
 - `--normal`, `--slide`, `--group`, `--again` and `--no-update` set the fields of `SolidOpts`.
 

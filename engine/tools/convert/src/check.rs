@@ -10,6 +10,8 @@ use std::path::Path;
 
 const NONE: u32 = u32::MAX;
 const ROOT: f32 = 3e38;
+/// the cell of a part instance that no aggregate stands for
+const NO_CELL: u32 = 0xff_ffff;
 /// a cluster's record: own sphere and error, parent sphere and error (their bits), child page, group, flags, level
 struct Rec {
     own: [u32; 5],
@@ -186,7 +188,7 @@ fn asset(a: &Value, dir: &Path) -> Vec<String> {
         }
         for i in 0..n as usize {
             let w = u32_at(&b, 16 + i * 16 + 12);
-            if !lib.contains(&(w >> 24)) || !drawn.contains(&(w >> 24)) || w & 0xff_ffff >= cells {
+            if !lib.contains(&(w >> 24)) || !drawn.contains(&(w >> 24)) || (w & 0xff_ffff != NO_CELL && w & 0xff_ffff >= cells) {
                 bad.push(format!("{} instance {i}: part {} or cell {} is not there", m["model"], w >> 24, w & 0xff_ffff));
             }
         }
