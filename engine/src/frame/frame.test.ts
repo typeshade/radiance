@@ -56,8 +56,8 @@ describe('tiers', () => {
 
 describe('the voxels\' bound', () => {
   const of = (name: string) => tierOf({ override: name });
-  test('comes from the tier: desktop 1, laptop 1.5, phone 1.5', () => {
-    expect(['desktop', 'laptop', 'phone'].map((n) => voxelBound(of(n)))).toEqual([1, 1.5, 1.5]);
+  test('comes from the tier: 1.5 on desktop, laptop and phone', () => {
+    expect(['desktop', 'laptop', 'phone'].map((n) => voxelBound(of(n)))).toEqual([1.5, 1.5, 1.5]);
   });
   test('an explicit value wins on every tier', () => {
     for (const n of ['desktop', 'laptop', 'phone']) { expect(voxelBound(of(n), 1)).toBe(1); expect(voxelBound(of(n), 2)).toBe(2); }

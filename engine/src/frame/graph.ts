@@ -74,10 +74,10 @@ export function runFrame<C, T>(passes: readonly PassDecl<C, T>[], ctx: C, transi
 }
 
 /** Device tiers: the target size, MSAA, the shadow map size and the voxels' bound for a class of device. `vtau`: the camera's
- *  voxels take this many times the cluster cut's error bound (1.5: a voxel of 1.5 pixels, about half the voxels). */
+ *  voxels take this many times the cluster cut's error bound (1.5: a voxel of 1.5 pixels, about half the voxels; the owner's choice for every tier). */
 export interface Tier { readonly name: 'desktop' | 'laptop' | 'phone'; readonly maxSide: number; readonly samples: number; readonly shadow: number; readonly cascades: number; readonly budget: number; readonly vtau: number }
 export const TIERS: readonly Tier[] = [
-  { name: 'desktop', maxSide: 3840, samples: 4, shadow: 2048, cascades: 2, budget: 1024e6, vtau: 1 },
+  { name: 'desktop', maxSide: 3840, samples: 4, shadow: 2048, cascades: 2, budget: 1024e6, vtau: 1.5 },
   { name: 'laptop', maxSide: 2560, samples: 4, shadow: 2048, cascades: 2, budget: 640e6, vtau: 1.5 },
   { name: 'phone', maxSide: 1600, samples: 1, shadow: 1024, cascades: 1, budget: 320e6, vtau: 1.5 },
 ];

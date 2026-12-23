@@ -169,7 +169,7 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
   for more, the same frame measures the cut at 128 steps of a factor and cuts again at the smallest one that fits. The factor
   raises the voxels' bound. The triangles' bound is a quarter of it, and at least 1. It falls by 2 % a frame while under 75 %
   of the room is in use. The stats show it: `rise`, `redone`, `overAsked`, and `dropped`, which is over 0 only when no factor fits.
-- Switches: `raster=compute|hw`, `occ=auto|1|0`, `tau`, `vtau` (the voxels' bound over `tau`; without it the tier's: desktop 1, laptop 1.5, phone 1.5).
+- Switches: `raster=compute|hw`, `occ=auto|1|0`, `tau`, `vtau` (the voxels' bound over `tau`; without it the tier's: 1.5 on desktop, laptop and phone).
   The stats show the value in use: `clusters.vtau`.
 - Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`
   (camera cuts and walks, culled against not culled).
