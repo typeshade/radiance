@@ -6,10 +6,11 @@
 // (12 B a vertex, 4 B an index, every LOD). Today (cards): the leaf-card records and palettes of the parts with cards
 // (kept as level 0 of the cards; the voxel levels sit above them).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { sliceOf } from '../../src/store/contract.ts';
 import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
 import { OUT, REPORT, loadCatalog, storeFile, readPage } from './lib.ts';
 
-interface GeoAsset { id: string; parts: { model: string; part: number; voxel: boolean }[]; pages: { p: string; n: number; voxel?: number }[] }
+interface GeoAsset { id: string; parts: { model: string; part: number; voxel: boolean }[]; pages: { p: string; at?: number; n: number; voxel?: number }[] }
 const geo = JSON.parse(readFileSync(`${OUT}/geo.json`, 'utf8')) as { assets: Record<string, GeoAsset> };
 const cat = loadCatalog();
 const gz = (b: Uint8Array) => gzipSync(b, { level: 9 }).length;
@@ -22,7 +23,7 @@ for (const [id, g] of Object.entries(geo.assets)) {
   const A = cat.assets[id]!;
   let raw = 0, gzs = 0, brs = 0, vraw = 0;
   for (const [k, p] of g.pages.entries()) {
-    const b = new Uint8Array(readFileSync(`${OUT}/${p.p}`)); raw += b.length; gzs += gz(b); brs += br(b); if (p.voxel) vraw += b.length;
+    const b = sliceOf(new Uint8Array(readFileSync(`${OUT}/${p.p}`)), p); raw += b.length; gzs += gz(b); brs += br(b); if (p.voxel) vraw += b.length;
     tri.pages += b.length;
     for (const c of readPage(b, k).clusters) {
       tri.records += 64;

@@ -13,8 +13,8 @@
 //   crown, starting at the edge above every instance's root error (scaled) and halving to the tree's top
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
-import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, type Cluster, type Group, type PartOpts } from '../b3/build.ts';
-import { Samples, ownCells, voxelize, type VoxCtx } from '../b3/voxel.ts';
+import { Mesh, buildPart, buildClusters, packAsset, uniqueKey, extraFlags, clusterBytes, type Cluster, type Group, type PartOpts } from '../b3/build.ts';
+import { Samples, ownCells, setMaxBricks, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
 import { pieceLevels, type PieceOut } from './pieces.ts';
 import { fitLevel, trueCover } from './cover.ts';
@@ -47,6 +47,8 @@ interface TreeConf {
   skeleton?: PartOpts & { voxels?: string[] };
   /** a voxel cell of the aggregate belongs to one group (tools/b3/voxel.ts ownCells) */
   own_cells?: boolean;
+  /** the most bricks of a voxel cluster (tools/b3/voxel.ts setMaxBricks) */
+  voxel_bricks?: number;
   /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts) */
   fit_cover?: boolean;
   /** pages hold one tree's own clusters or one library part's, where the level allows it */
@@ -183,7 +185,7 @@ function voxelLevel(M: Mesh, ctx: VoxCtx, mem: number[], s: number, part: number
   if (!all.size) return null;
   const edge = step * 2 ** s, prodsV = voxelize(ctx.S, Int32Array.from(all), s, M, false, fine);
   if (!prodsV.length) return null;
-  const err = Math.max(edge, ...mem.map((c) => C[c]!.ownErr * 1.0001)), gs = enclose(mem.map((c) => C[c]!.own), edge * Math.sqrt(3)), gid = G.length, prods: number[] = [];
+  const gs = enclose(mem.map((c) => C[c]!.own), edge * Math.sqrt(3)), err = uniqueKey(G, gs, Math.max(edge, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
   for (const pv of prodsV) { const cl: Cluster = { tris: new Int32Array(0), level, own: gs, ownErr: err, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }; extraFlags.set(cl, flags); prods.push(C.length); C.push(cl); }
   for (const c of mem) { C[c]!.par = gs; C[c]!.parErr = err; C[c]!.memberOf = gid; }
   G.push({ members: mem, products: prods, sphere: gs, err, level: level - 1, how: 'voxel', part });
@@ -192,6 +194,7 @@ function voxelLevel(M: Mesh, ctx: VoxCtx, mem: number[], s: number, part: number
 
 // ---------------------------------------------------------------- the library: each unique twig
 const T0 = performance.now();
+if (CONF.voxel_bricks) setMaxBricks(CONF.voxel_bricks);
 const sTwig = Math.max(0, Math.round(Math.log2(TWIG_VOXEL_M / step)));
 const twigInfo: { part: number; rootErr: number; uvo: number[]; ctx: VoxCtx; M: Mesh; levels: number[]; bytes: number[]; tris: number }[] = [];
 const partBase = meta.variants.map((_, i) => meta.variants.slice(0, i).reduce((s, v) => s + CONF.models[v.node]!.length, 0));

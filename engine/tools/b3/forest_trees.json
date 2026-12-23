@@ -48,7 +48,7 @@
   },
   "voxel_m": 0.0185,
   "voxel_levels": 1,
-  "cell_voxels": 16,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "skeleton": {
@@ -62,7 +62,8 @@
     "dead_branches"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "pine_sapling_medium": {
   "id": "pine_sapling_medium",
@@ -107,7 +108,7 @@
   },
   "voxel_m": 0.0185,
   "voxel_levels": 1,
-  "cell_voxels": 16,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "skeleton": {
@@ -121,7 +122,8 @@
     "dead_branches"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "fir_sapling_medium": {
   "id": "fir_sapling_medium",
@@ -166,7 +168,7 @@
   },
   "voxel_m": 0.0185,
   "voxel_levels": 1,
-  "cell_voxels": 16,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "skeleton": {
@@ -180,7 +182,8 @@
     "branches_dead"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "fir_sapling": {
   "id": "fir_sapling",
@@ -234,7 +237,8 @@
     "branches"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "pine_sapling_small": {
   "id": "pine_sapling_small",
@@ -288,7 +292,8 @@
     "bark"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "fir_tree_01": {
   "id": "fir_tree_01",
@@ -339,7 +344,7 @@
   },
   "voxel_m": 0.0185,
   "voxel_levels": 1,
-  "cell_voxels": 16,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "skeleton": {
@@ -353,7 +358,8 @@
     "dead_branches"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "island_tree_01": {
   "id": "island_tree_01",
@@ -392,8 +398,8 @@
    }
   },
   "voxel_m": 0.0185,
-  "voxel_levels": 2,
-  "cell_voxels": 16,
+  "voxel_levels": 0,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "fit_cover": true,
@@ -405,7 +411,8 @@
    "better": true,
    "voxels": []
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "island_tree_02": {
   "id": "island_tree_02",
@@ -444,8 +451,8 @@
    }
   },
   "voxel_m": 0.0185,
-  "voxel_levels": 2,
-  "cell_voxels": 16,
+  "voxel_levels": 0,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "fit_cover": true,
@@ -457,7 +464,8 @@
    "better": true,
    "voxels": []
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "island_tree_03": {
   "id": "island_tree_03",
@@ -496,8 +504,8 @@
    }
   },
   "voxel_m": 0.0185,
-  "voxel_levels": 2,
-  "cell_voxels": 16,
+  "voxel_levels": 0,
+  "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,
   "fit_cover": true,
@@ -509,7 +517,8 @@
    "better": true,
    "voxels": []
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "tree_small_02": {
   "id": "tree_small_02",
@@ -557,7 +566,8 @@
     "branches"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  },
  "jacaranda_tree": {
   "id": "jacaranda_tree",
@@ -614,6 +624,7 @@
     "branches"
    ]
   },
-  "own_cells": true
+  "own_cells": true,
+  "voxel_bricks": 96
  }
 }

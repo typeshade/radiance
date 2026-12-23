@@ -320,7 +320,10 @@ function instances(a: Asset): { errors: string[]; out: number; by: number; count
     for (const x of D.inst) {
       count++; if (!a.geo.parts[x.part]?.lib) { errors.push(`${m.model}: an instance of part ${x.part}, which is no library part`); break; }
       const c = D.cells[x.cell]; if (!c) continue;
-      for (const s of [hold.get(x.part)!]) { const r = turn(x.q, [s[0] * x.s, s[1] * x.s, s[2] * x.s]), d = Math.hypot(x.p[0]! + r[0]! - c.sphere[0]!, x.p[1]! + r[1]! - c.sphere[1]!, x.p[2]! + r[2]! - c.sphere[2]!) + s[3] * x.s - c.sphere[3]!; if (d > 1e-3) { out++; by = Math.max(by, d); } }
+      for (const s of [hold.get(x.part)!]) { const r = turn(x.q, [s[0] * x.s, s[1] * x.s, s[2] * x.s]), d = Math.hypot(x.p[0]! + r[0]! - c.sphere[0]!, x.p[1]! + r[1]! - c.sphere[1]!, x.p[2]! + r[2]! - c.sphere[2]!) + s[3] * x.s - c.sphere[3]!; if (d <= 1e-3) continue;
+        // the part's sphere reaches out: its vertices decide
+        let e = -Infinity; finest((k, vx, vy, vz) => { if (k !== x.part) return; const v = turn(x.q, [vx * x.s, vy * x.s, vz * x.s]); e = Math.max(e, Math.hypot(x.p[0]! + v[0]! - c.sphere[0]!, x.p[1]! + v[1]! - c.sphere[1]!, x.p[2]! + v[2]! - c.sphere[2]!) - c.sphere[3]!); });
+        if (e > 1e-3) { out++; by = Math.max(by, e); } }
     }
   }
   return { errors, out, by, count };

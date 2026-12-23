@@ -25,7 +25,9 @@ export interface VoxCluster { bytes: Uint8Array; nBricks: number; s: number; bri
 export interface CardCluster { bytes: Uint8Array; n: number; maxhalf: number }
 export const CARDS_PER_CLUSTER = 64;
 export const ERR_PER_VOXEL = 4;
-const MAX_BRICKS = 32;
+/** the most bricks of a voxel cluster (at most 255: the record holds 8 bits). A build may set another count for its asset */
+let maxBricks = 32;
+export const setMaxBricks = (n: number): void => { if (!(n >= 1 && n <= 255)) throw new Error(`${n} bricks a voxel cluster: 1 to 255`); maxBricks = n; };
 const PY = 'D:/poc/vtex/.venv/Scripts/python.exe';
 
 /** a texture as RGBA8, at most 256 px a side (decoded with PIL) */
@@ -149,7 +151,7 @@ export const setStoreAssets = (s: string) => { storeAssets = s; };
 /** v0 of the cards: the power of two (grid steps) nearest the cards' largest half size */
 export const cardVoxel = (maxhalf: number, step: number): number => Math.max(0, Math.round(Math.log2(maxhalf / step)));
 
-/** voxels of a sample set at edge step x 2^s, cut into clusters of at most MAX_BRICKS bricks (Morton order).
+/** voxels of a sample set at edge step x 2^s, cut into clusters of at most `maxBricks` bricks (Morton order).
  *  fine: with s above it, a voxel's coverage is measured on the columns of edge step x 2^fine through it (the mean of the
  *  three axes), so content that lies in clumps keeps the gaps between them; without it the content counts as spread evenly */
 export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid = false, fine = s): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
@@ -189,7 +191,7 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
   const key = (b: { bx: number; by: number; bz: number }) => morton3(Math.floor(b.bx / mx * 1023), Math.floor(b.by / mx * 1023), Math.floor(b.bz / mx * 1023));
   list.sort((a, b) => key(a) - key(b));
   const out: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] = [];
-  const nC = Math.ceil(list.length / MAX_BRICKS), per = Math.ceil(list.length / nC);
+  const nC = Math.ceil(list.length / maxBricks), per = Math.ceil(list.length / nC);
   for (let k = 0; k < list.length; k += per) {
     const bs = list.slice(k, k + per), nv = bs.reduce((s, b) => s + b.vox.length, 0);
     const buf = new Uint8Array(bs.length * 16 + nv * 4), dv = new DataView(buf.buffer); let first = 0;

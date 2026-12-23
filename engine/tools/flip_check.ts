@@ -5,12 +5,12 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { sumOf } from '../src/store/checksum.ts';
-import { decodeInstances, geoAssetList, pageFaults, readGeoIndex } from '../src/store/contract.ts';
+import { decodeInstances, geoAssetList, pageFaults, readGeoIndex, sliceOf } from '../src/store/contract.ts';
 import { openPage, unfilterPage } from '../src/store/page-codec.ts';
 
 const dir = resolve(process.argv[2] ?? ''), N = Number(process.argv[3] ?? 3000), read = (p: string) => new Uint8Array(readFileSync(join(dir, p)));
 const index = read('geo.json'), g = readGeoIndex(index, 'geo.json'), list = geoAssetList(g);
-const pages = list.flatMap((A) => A.pages.map((P) => ({ A, P, b: read(P.p) }))), insts = list.flatMap((A) => (A.assembly?.models ?? []).map((m) => ({ A, rec: m.inst, b: read(m.inst.p) })));
+const pages = list.flatMap((A) => A.pages.map((P) => ({ A, P, b: sliceOf(read(P.p), P) }))), insts = list.flatMap((A) => (A.assembly?.models ?? []).map((m) => ({ A, rec: m.inst, b: sliceOf(read(m.inst.p), m.inst) })));
 const inflate = (b: Uint8Array) => new Uint8Array(inflateRawSync(b));
 let seed = 20261223; const rnd = (n: number) => Math.floor((seed = (seed * 48271) % 2147483647) / 2147483647 * n);
 const flip = (b: Uint8Array) => { const c = b.slice(); c[rnd(c.length)]! ^= 1 << rnd(8); return c; };

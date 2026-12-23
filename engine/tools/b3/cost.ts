@@ -1,6 +1,6 @@
 // What a view asks of a cluster store, per asset, without a GPU: the camera's cut of shaders/clusters.shade.ts on the CPU
-// over every plant of a scene (auto mode, tau 1, no page missing, no occlusion).
-// usage (from engine/): bun tools/b3/cost.ts <store folder> [scene.json] [view ...] [--top N] [--json file]
+// over every plant of a scene (auto mode, tau 1, the voxels' bound --vtau, no page missing, no occlusion).
+// usage (from engine/): bun tools/b3/cost.ts <store folder> [scene.json] [view ...] [--top N] [--vtau 1.5] [--json file]
 // Per asset: the plants in view, the clusters, triangles, cards and voxels the cut draws, the pages it wants (with every
 // page they depend on), the files that hold them, their stored bytes, and the bytes of those files that no wanted page uses.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ import type { Catalog } from '../../src/store/types.ts';
 import { STORE } from './lib.ts';
 
 const argv = process.argv.slice(2), opt = (n: string) => { const i = argv.indexOf(n); return i < 0 ? undefined : argv.splice(i, 2)[1]; };
-const TOP = Number(opt('--top') ?? 12), JSON_OUT = opt('--json'), [dir = 'out/store_b3b', scenePath = 'out/site/scenes/forest.scene.json', ...views] = argv;
+const TOP = Number(opt('--top') ?? 12), VTAU = Number(opt('--vtau') ?? 1.5), JSON_OUT = opt('--json'), [dir = 'out/store_b3b', scenePath = 'out/site/scenes/forest.scene.json', ...views] = argv;
 const read = (p: string) => new Uint8Array(readFileSync(p));
 const doc = JSON.parse(readFileSync(scenePath, 'utf8')) as SceneDoc, sceneDir = scenePath.replace(/[^/\\]*$/, '');
 const scene = toInternal(doc).scene, man = tables(JSON.parse(readFileSync(STORE + '/assets/catalog.json', 'utf8')) as Catalog, scene);
@@ -81,9 +81,9 @@ function run(view: string) {
       const S = L.sph, M = L.meta;
       for (let c = 0; c < L.n; c++) {
         const a = c * 10, e = S[a + 4]!, pe = S[a + 9]!;
-        if (pe < 1e30) { const pc = tp(S[a + 5]!, S[a + 6]!, S[a + 7]!); if (pe * sc * K / Math.max(Math.hypot(pc[0] - eye[0], pc[1] - eye[1], pc[2] - eye[2]) - S[a + 8]! * sc, 1e-4) <= 1) continue; }
+        if (pe < 1e30) { const pc = tp(S[a + 5]!, S[a + 6]!, S[a + 7]!); if (pe * sc * K / Math.max(Math.hypot(pc[0] - eye[0], pc[1] - eye[1], pc[2] - eye[2]) - S[a + 8]! * sc, 1e-4) <= (M[c * 4 + 3]! & 3 ? VTAU : 1)) continue; }
         const oc = tp(S[a]!, S[a + 1]!, S[a + 2]!), po = e > 0 ? e * sc * K / Math.max(Math.hypot(oc[0] - eye[0], oc[1] - eye[1], oc[2] - eye[2]) - S[a + 3]! * sc, 1e-4) : 0, fl = M[c * 4 + 3]!;
-        if (po > 1) { if (!(fl & 16) && inv(S[a + 3]! * sc + e * sc, oc)) { const ch = M[c * 4 + 1]!; T!.want.set(ch, Math.max(T!.want.get(ch) ?? 0, po)); } continue; }
+        if (po > (fl & 1 ? VTAU : 1)) { if (!(fl & 16) && inv(S[a + 3]! * sc + e * sc, oc)) { const ch = M[c * 4 + 1]!; T!.want.set(ch, Math.max(T!.want.get(ch) ?? 0, po)); } continue; }
         if (!inv(S[a + 3]! * sc, oc)) continue;
         T!.clusters++; if (fl & 1) { T!.voxels += M[c * 4 + 2]!; T!.voxClusters++; } else if (fl & 8) T!.cards += M[c * 4 + 2]!; else { T!.tris += M[c * 4 + 2]!; T!.triClusters++; }
       }
@@ -92,7 +92,7 @@ function run(view: string) {
     const asm = A.rec.assembly?.models.find((x) => x.model === m.name);
     if (asm) {
       let D = inst.get(asm.model); if (!D) inst.set(asm.model, D = decodeInstances(sliceOf(read(`${dir}/${asm.inst.p}`), asm.inst), asm.inst, A.rec.parts));
-      const open = D.cells.map((c) => { const w = wp(...(c.sphere.slice(0, 3) as [number, number, number])); return inv(c.sphere[3] * s, w) && c.err * s * K / Math.max(Math.hypot(w[0] - eye[0], w[1] - eye[1], w[2] - eye[2]) - c.sphere[3] * s, 1e-4) > 1; });
+      const open = D.cells.map((c) => { const w = wp(...(c.sphere.slice(0, 3) as [number, number, number])); return inv(c.sphere[3] * s, w) && c.err * s * K / Math.max(Math.hypot(w[0] - eye[0], w[1] - eye[1], w[2] - eye[2]) - c.sphere[3] * s, 1e-4) > VTAU; });
       for (const x of D.inst) if (x.cell === 0xffffff || open[x.cell]) { T.pairs++; const L = A.parts.get(x.part); if (L) cut(L, (a, b, c) => { const r = rot(...x.q, a * x.s, b * x.s, c * x.s); return wp(x.p[0] + r[0], x.p[1] + r[1], x.p[2] + r[2]); }, s * x.s); }
     }
   }
