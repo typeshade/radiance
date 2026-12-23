@@ -17,6 +17,7 @@ import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, ty
 import { Samples, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
 import { pieceLevels, type PieceOut } from './pieces.ts';
+import { fitLevel, trueCover } from './cover.ts';
 import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatEncode, scaleEncode, type GeoIndexDoc } from '../../src/store/contract.ts';
 import { indexText } from '../../src/store/checksum.ts';
 
@@ -39,6 +40,8 @@ interface TreeConf {
   /** the aggregate starts at this edge or above: broad leaves cost less as triangles than as voxels up to it */
   aggregate_m?: number;
   voxel_m: number; voxel_levels: number; cell_voxels: number; floor_mm: number;
+  /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts) */
+  fit_cover?: boolean;
   /** flat sRGB colours that stand for the textures a source does not have */
   standin?: Record<string, number[]>;
 }
@@ -270,7 +273,7 @@ for (const [vi, v] of meta.variants.entries()) {
   const cells = new Map<string, number[]>(); const c1 = step * 2 ** sA * CELL_VOXELS;
   I.forEach((x, i) => { const k = cellOf(x.t, c1); let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i); });
   const cellRecs: { sphere: Sphere; err: number }[] = [];
-  let cur: number[] = [], level = 10;
+  let cur: number[] = [], level = 10; const byLevel: number[][] = [];
   const edge1 = step * 2 ** sA;
   for (const [, ids] of [...cells.entries()].sort()) {
     const smp: number[] = []; for (const i of ids) for (const k of instSmp[i]!) smp.push(k);
@@ -280,7 +283,7 @@ for (const [vi, v] of meta.variants.entries()) {
     for (const i of ids) I[i]!.cell = ci;
     for (const pv of prodsV) { const cl: Cluster = { tris: new Int32Array(0), level, own: gs, ownErr: err, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part: twigPart, voxel: pv.vox, smp: pv.smp }; extraFlags.set(cl, FLAG_INST_KIDS | FLAG_EDGE_ERR | 4); cur.push(C.length); C.push(cl); }
   }
-  const lvStat = (ids: number[], e: number) => { let b = 0, vx = 0, by = 0; for (const c of ids) { b += C[c]!.voxel!.nBricks; vx += (C[c]!.voxel!.bytes.length - C[c]!.voxel!.brickBytes) / 4; by += clusterBytes(C[c]!); } levelsOut.push({ edge: e, clusters: ids.length, bricks: b, voxels: vx, bytes: by }); };
+  const lvStat = (ids: number[], e: number) => { byLevel.push(ids); let b = 0, vx = 0, by = 0; for (const c of ids) { b += C[c]!.voxel!.nBricks; vx += (C[c]!.voxel!.bytes.length - C[c]!.voxel!.brickBytes) / 4; by += clusterBytes(C[c]!); } levelsOut.push({ edge: e, clusters: ids.length, bricks: b, voxels: vx, bytes: by }); };
   lvStat(cur, edge1);
   // the levels above: octree parents of the cells (chunked to fit a page), edge doubled each level, to one cluster
   let sL = sA, csize = c1;
@@ -293,6 +296,15 @@ for (const [vi, v] of meta.variants.entries()) {
     lvStat(nxt, step * 2 ** sL);
     if (nxt.length >= cur.length && csize > 64) break;
     cur = nxt;
+  }
+  if (CONF.fit_cover) {
+    // the placed parts' triangles at an error of FIT_M (a pixel of the finest level is many times larger)
+    const FIT_M = 0.004, tri: number[] = [], own = twigInfo.map((ti) => C.flatMap((c) => (c.part === ti.part && !c.voxel && c.ownErr <= FIT_M && c.parErr > FIT_M ? Array.from(c.tris, (v) => ti.M.vpid[v]!) : [])));
+    for (const x of I) { const P = twigInfo[x.twig]!.M.pidP; for (const q of own[x.twig]!) { const w = qrot(x.q, [0, 1, 2].map((a) => (P[q * 3 + a]! - ANCHOR[a]!) * x.s)); tri.push(x.t[0]! + w[0]!, x.t[1]! + w[1]!, x.t[2]! + w[2]!); } }
+    const truth = trueCover(Float32Array.from(tri), 0.01);
+    const fits = byLevel.map((ids) => fitLevel(ids.map((c) => C[c]!.voxel!), lo, step, truth));
+    (figs['cover'] ??= {}) as Record<string, unknown>; (figs['cover'] as Record<string, unknown>)[model] = { trueArea_m2: truth, levels: fits.map((f, i) => ({ edge: levelsOut[i]!.edge, ...f })) };
+    console.log(`${model}: cover of the voxel levels over the true one, before the fit and after: ${fits.map((f, i) => `${(levelsOut[i]!.edge * 1000).toFixed(0)} mm ${f.before.toFixed(3)} -> ${f.after.toFixed(3)} (factor ${f.gain.toFixed(2)}, by direction ${Math.min(...f.by).toFixed(3)} to ${Math.max(...f.by).toFixed(3)})`).join('; ')}`);
   }
   // the instance file
   const plo = [0, 1, 2].map((a) => Math.min(...I.map((x) => x.p[a]!))), phi = [0, 1, 2].map((a) => Math.max(...I.map((x) => x.p[a]!))), psize = [0, 1, 2].map((a) => Math.max(phi[a]! - plo[a]!, 1e-6));
