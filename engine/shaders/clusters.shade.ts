@@ -56,7 +56,7 @@ class Sel {
   prev: mat4;               // world -> clip of the depth pyramid's picture
   occ: vec4;                // x: 1 to test against the pyramid, y, z: clip units a metre spans in x and y (over w), w: 1 when the picture is this frame's (what is past its edge is not seen)
   pyr: vec4;                // x, y: texels of the pyramid's level 0, z, w: the depth at w metres is z + w / metres
-  few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau), z: 1 when the view or the resident pages changed since the last frame
+  few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau), z: 1 when the view or the resident pages changed since the last frame, w: the least distance of an error test (m): in a shadow cascade an error of its floor (texels) or less passes at any distance
   reach: array<vec4, 16>;   // per clustered batch (four a vec4; the last holds the largest of the rest): how far the wind moves a point (m)
 }
 
@@ -162,7 +162,7 @@ function reachOf(j: u32): f32 {
 }
 
 function project(c: vec3, r: f32, e: f32): f32 {
-  return e * sel.eye.w / max(length(sel.eye.xyz - c) - r, 0.0001);
+  return e * sel.eye.w / max(length(sel.eye.xyz - c) - r, sel.few.w);
 }
 
 @compute([64, 1, 1])
@@ -211,11 +211,11 @@ function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, 
     const flags = ctable[b + 6];
     const tri = max(rise / LAG, 1.);
     const kp = sel.eye.w * s * select(1. / tri, sel.few.y / rise, flags != 0);
-    if (bitcast<f32>(ctable[b + 2]) * kp <= max(d - bitcast<f32>(ctable[b + 3]) * s, 0.0001)) {
+    if (bitcast<f32>(ctable[b + 2]) * kp <= max(d - bitcast<f32>(ctable[b + 3]) * s, sel.few.w)) {
       return;   // each parent's error is at most its bound: an ancestor is drawn
     }
     const ko = sel.eye.w * s * select(1. / tri, sel.few.y / rise, (flags & 1) != 0);
-    if (bitcast<f32>(ctable[b + 4]) * ko > d + bitcast<f32>(ctable[b + 5]) * s) {
+    if (bitcast<f32>(ctable[b + 4]) * ko > max(d + bitcast<f32>(ctable[b + 5]) * s, sel.few.w)) {
       // each own error is over its bound, and the children are there: they are drawn
       if (sel.opts.w > 0.5) {
         const v = bitcast<u32>(min(most * ko / s / max(d - rad, 0.0001), 1e6));

@@ -13,10 +13,10 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, ViewRec } from '../store/types.ts';
-import { checkAgainstStore, checkHeightField, DamagedFile, decodeInstances, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
+import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
-import { openPage } from '../store/page-codec.ts';
+import { openInstances, openPage } from '../store/page-codec.ts';
 import { slotCount } from '../resources/slots.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
 import { sceneUnits, FIRST } from '../units/catalog.ts';
@@ -182,8 +182,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the instance tables of several assets may lie in one packed file: fetched once
   const once = new Map<string, Promise<Uint8Array>>(), getOnce = (u: string): Promise<Uint8Array> => { let p = once.get(u); if (!p) once.set(u, p = get(u)); return p; };
   /** a file of the cluster store the scene cannot do without: damaged, it is fetched once more past the caches, then the open stops */
-  const getSound = async <T>(u: string, read: (b: Uint8Array) => T, at = ''): Promise<T> => {
-    try { try { return read(await getOnce(u)); } catch (e) { if (!(e instanceof DamagedFile)) throw e; return read(await get(u, true)); } } catch (e) { closeGpu(gpu); throw new Error(at + (e as Error).message); }
+  const getSound = async <T>(u: string, read: (b: Uint8Array) => T | Promise<T>, at = ''): Promise<T> => {
+    try { try { return await read(await getOnce(u)); } catch (e) { if (!(e instanceof DamagedFile)) throw e; return await read(await get(u, true)); } } catch (e) { closeGpu(gpu); throw new Error(at + (e as Error).message); }
   };
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
@@ -202,15 +202,26 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // colour BC1 0.5 or BC3 1, the planes two BC5 2), and its load holds the encode scratch for a while (ground.ts
   // loadScratch): both go into the unit's figures
   const bcOn = gpu.caps.bc && o.textures?.bc !== false;
-  const man = tables(cat, scene);
+  let man = tables(cat, scene);
   // B3: the scene's models the cluster store holds (asset id and model name), each with its asset's place in the index
   const clustered = new Map<number, number>(), geoList = geo ? geoAssets(geo) : [];
   if (geo) man.models.forEach((m, mi) => { if (!((scene.perModel[mi] ?? 0) > 0)) return; const ai = geoList.findIndex((a) => a.id === m.asset); if (ai >= 0 && clusterable(m, geoList[ai]!, !!o.geometry?.cards)) clustered.set(mi, ai); });
+  // the first images of the clustered assets and of the grounds come from the index's one file, when it has one: their files in
+  // the store also hold the coarsest LOD and the cards, which are then not drawn. The models keep their order
+  const firstFile = geo?.first && geoAt ? { p: new URL(geo.first.p, new URL('./', geoAt)).href, n: geo.first.n, ...(geo.first.h !== undefined ? { h: geo.first.h } : {}) } : null;
+  if (geo?.first && firstFile) {
+    const lod = new Set(man.models.filter((_, mi) => (scene.perModel[mi] ?? 0) > 0 && !clustered.has(mi)).map((m) => m.asset)), assets = { ...cat.assets };
+    for (const [id, im] of Object.entries(geo.first.images)) {
+      const A = assets[id]; if (!A || lod.has(id) || im.length !== A.materials.length) continue;
+      assets[id] = { ...A, files: [...A.files, firstFile], materials: A.materials.map((m, k) => { const r = im[k]; return r ? { ...m, first: { ...m.first, f: A.files.length, c: [r[0], r[1]], n: [r[2], r[3]] } } : m; }) };
+    }
+    man = tables({ ...cat, assets }, scene);
+  }
   // engine-geo/2: the part-instance files of the clustered models' assemblies (small: fetched with the index, decoded here)
   const assemblies = new Map<string, AssemblyData>();
   if (geoAt) await Promise.all([...clustered].map(async ([mi, ai]) => {
     const A = geoList[ai]!, name = man.models[mi]!.name, rec = A.assembly?.models.find((x) => x.model === name); if (!rec) return;
-    assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => decodeInstances(sliceOf(b, rec.inst), rec.inst, A.parts), `cluster index ${geoAt}, asset ${A.id}: `));
+    assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => openInstances(sliceOf(b, rec.inst), rec.inst, A.parts, inflate), `cluster index ${geoAt}, asset ${A.id}: `));
   }));
   const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(bcOn ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()) }), info = modelInfo(man, scene, { imp: false });
   // the cluster pages of the clustered models' assets: one unit each, registered parents first (a page's parent is the
@@ -230,7 +241,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let setupDone: () => void = () => {}; const setup = new Promise<void>((ok) => { setupDone = ok; });
   let ledgerNow = (): number => 0;
   const gm = man.ground.map((g) => man.materials[g.mat]!);
-  const firstOfGround = new Map<number, number>(); gm.forEach((m, i) => firstOfGround.set(m.first.f, i));
+  const firstOfGround = new Map<number, number[]>(); gm.forEach((m, i) => firstOfGround.set(m.first.f, [...(firstOfGround.get(m.first.f) ?? []), i]));
   const pairsOfFirst = new Map<number, string[]>(); for (const t of units.pairs) { const f = man.materials[t.mat]!.first.f; pairsOfFirst.set(f, [...(pairsOfFirst.get(f) ?? []), t.key]); }
   type H = TexturePair | MeshRun | InstanceRun | PageRun | null;
   const records = [...man.files, scene.height.file, scene.mix?.map?.file ?? null, ...scene.plants.files.filter(Boolean)];
@@ -247,7 +258,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   for (const sp of units.specs) {
     if (units.images.has(sp.id) || units.ground.has(sp.id)) for (const f of sp.files) cutsOf.set(f.url, whole);
     const f = fileIx.get(sp.id); if (f === undefined) continue;
-    const ms = [...(firstOfGround.has(f) ? [gm[firstOfGround.get(f)!]!] : []), ...(pairsOfFirst.get(f) ?? []).map((key) => man.materials[units.pairs.find((t) => t.key === key)!.mat]!)];
+    const ms = [...(firstOfGround.get(f) ?? []).map((i) => gm[i]!), ...(pairsOfFirst.get(f) ?? []).map((key) => man.materials[units.pairs.find((t) => t.key === key)!.mat]!)];
     if (ms.length) cutsOf.set(sp.files[0]!.url, ms.flatMap((m) => [m.first.c, m.first.n]));
   }
   const deflated = (url: string) => [...recOf.entries()].some(([k, r]) => !!r.z && url.endsWith('/' + k));
@@ -372,11 +383,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const tile = units.tiles.get(u.id);
     if (tile) { const d = decodePlants(bytes[0]!, tile.from, tile.span, tile.file.p); return mesh.putInstances(d.words, d.runs, u.id, tile.file.p); }
     if (u.first) {
-      const f = fileIx.get(u.id)!;
+      const f = fileIx.get(u.id)!; if (firstFile && u.files[0]!.url === firstFile.p) checkStored(bytes[0]!, firstFile);
       if (man.pieces[f]!.length) mesh.putMeshFile(f, bytes[0]!, u.id);
       const two = (m: { first: { c: readonly [number, number]; n: readonly [number, number] } }) => Promise.all([bitmap(bytes[0]!, m.first.c), bitmap(bytes[0]!, m.first.n)]);
-      const gi = firstOfGround.get(f), puts: Promise<void>[] = [];
-      if (gi !== undefined) { const m = gm[gi]!; puts.push(two(m).then((b) => groundPairs.get(FIRST)!.put(prep, m, gi, b, gainsAt(m, FIRST))).then(() => { if (++groundLayers === gm.length) groundLanded(); })); }
+      const puts: Promise<void>[] = [];
+      for (const gi of firstOfGround.get(f) ?? []) { const m = gm[gi]!; puts.push(two(m).then((b) => groundPairs.get(FIRST)!.put(prep, m, gi, b, gainsAt(m, FIRST))).then(() => { if (++groundLayers === gm.length) groundLanded(); })); }
       for (const key of pairsOfFirst.get(f) ?? []) { const m = man.materials[units.pairs.find((t) => t.key === key)!.mat]!; puts.push(two(m).then((b) => firstPair.get(key)!.put(prep, m, 0, b, gainsAt(m, FIRST))).then(() => showPair(key))); }
       await Promise.all(puts); await eg.check(); return null;
     }
@@ -538,7 +549,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const frame = eg.frame();
     mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
-    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], vtau: VTAU, size: [W, Hh], vp: fv.vp }, !!R.shadows);
+    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp }, !!R.shadows);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, ...(S > 1 ? { msaa: { size: [W, Hh], format: gpu.format, samples: S } } : {}) };
     passOrder = runFrame(PASSES, { frame, values, vp: fv.vp }, transients, pool, off);
     mesh.endFrame(frame.encoder);

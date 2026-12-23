@@ -69,6 +69,8 @@ const REC = 16, HEAD = 4;
 const BOX = 128 * 32;
 /** the depth at w metres: DEPTH_OF[0] + DEPTH_OF[1] / w (units/vis.ts, the camera's near and far) */
 const DEPTH_OF = depthOf();
+/** pixels a metre at 1 m, 1080 lines high with the frame's field of view (frame/uniforms.ts floorOf) */
+const PX1080 = 1080 / (2 * Math.tan(Math.PI / 6));
 /** the widest voxel (pixels) drawn as one triangle, and as one square of the compute raster (mesh.shade.ts fewPixels: under
  *  three pixels a voxel is a plain square) */
 const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;   // (a shadow cascade draws every voxel as one triangle: it is a few texels wide)
@@ -372,7 +374,7 @@ export class ClusterRaster {
   #pipeOf(d: { alpha: boolean; double: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
-  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; /** the camera's voxels: their error bound over tau */ vtau: number; size: readonly [number, number]; vp: ArrayLike<number> }, shadows: boolean): void {
+  select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; /** by view set: the distance at which the casters' least detail is a pixel at 1080 lines (frameValues().floor), as the mesh LOD path takes it */ floor: readonly number[]; /** the camera's voxels: their error bound over tau */ vtau: number; size: readonly [number, number]; vp: ArrayLike<number> }, shadows: boolean): void {
     if (!this.#live || !this.models.length) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
     if (this.#tableDirty) this.#table();
@@ -393,7 +395,7 @@ export class ClusterRaster {
     [f.planes, f.cascades[0]!, f.cascades[1]!, ...(py ? [f.planes] : [])].forEach((pl, at) => {
       const s = at === 3 ? 0 : at, vp = at === 3 ? f.vp : py?.vp ?? f.vp;
       sel.put('prev', vp); sel.put('occ', [py && (at === 3 || (at === 0 && py.vp)) ? 1 : 0, Math.hypot(vp[0]!, vp[4]!, vp[8]!), Math.hypot(vp[1]!, vp[5]!, vp[9]!), at === 3 ? 1 : 0]);
-      sel.put('pyr', py ? [py.size[0], py.size[1], ...DEPTH_OF] : [1, 1, 0, 0]); sel.put('reach', this.#reach()); sel.put('few', [s ? 1e9 : this.vis?.on ? FEW_SPLAT : FEW_TRIANGLE, s === 0 ? 1 / f.vtau : 1, this.#moved(s, [...f.eye, f.pixelsAtOne, ...pl.flat()]) ? 1 : 0, 0]);
+      sel.put('pyr', py ? [py.size[0], py.size[1], ...DEPTH_OF] : [1, 1, 0, 0]); sel.put('reach', this.#reach()); sel.put('few', [s ? 1e9 : this.vis?.on ? FEW_SPLAT : FEW_TRIANGLE, s === 0 ? 1 / f.vtau : 1, this.#moved(s, [...f.eye, f.pixelsAtOne, ...pl.flat()]) ? 1 : 0, s ? Math.max(f.floor[s]! * f.pixelsAtOne / PX1080 / f.tau[s]!, 1e-4) : 1e-4]);
       pl.forEach((p, i) => sel.put('planes', p, 0, i));
       sel.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.pixelsAtOne / f.tau[s]!]); sel.put('opts', [this.models.length, this.#cap[s]!, this.draws.length, s === 0 ? 1 : 0]); sel.put('mode', [GEO_MODES[this.o.mode ?? 'auto'], this.#lcap[s]!, f.tau[s]!, at === 3 ? 1 : 0]);
       q.writeBuffer(this.#selBuf[at]!, 0, sel.bytes);

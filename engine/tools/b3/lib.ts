@@ -25,7 +25,7 @@ export interface LodRec { nv: number; ni: number; f: number; v: [number, number]
 export interface PartRec { mat: number; uvo: number[]; umax: number; sway: number; lods: (LodRec | null)[]; cards?: CardsRec }
 export interface CardsRec { n: number; npal: number; counts: number[]; src: number; lo: number[]; size: number[]; maxhalf: number; pal: { f: number; o: [number, number] }; tiers: { at: number; n: number; f: number; o: [number, number] }[] }
 export interface ModelRec { name: string; lo: number[]; size: number[]; sphere: number[]; pmax: number; nlod: number; parts: PartRec[] }
-export interface MaterialRec { name: string; alpha: boolean; double?: boolean; cutoff?: number; c: number; n: number }
+export interface MaterialRec { name: string; alpha: boolean; double?: boolean; cutoff?: number; c: number; n: number; size?: number; first?: { f: number; size: number; c: [number, number]; n: [number, number] } }
 export interface AssetRec { kind: string; files: FileRec[]; materials: MaterialRec[]; models?: ModelRec[] }
 export interface Catalog { format: number; assets: Record<string, AssetRec> }
 

@@ -251,10 +251,19 @@ index's own checksum covers the same bytes as before. A file is at most 25 MiB, 
 
 `tools/b3/store.ts` packs a store. Its files are:
 
-- `packs/first-<k>`: the root pages of every asset, in runs of at most 512 KB. Each view asks for all of them.
-- `packs/inst-<k>`: the part-instance tables.
-- `packs/<asset>-<k>`: the other pages of one asset in the index's order (coarse to fine). A run is at most 256 KB, and a new
-  one starts where the finest level starts. A view that wants one page of a run fetches the run.
+- `packs/first`: the first image of every material of the store's assets and grounds (an eighth of its size). The index
+  names it in `first`: the file `p`, its bytes `n`, its checksum `h`, and in `images`, by asset and in the order of the
+  catalog's materials, the places of the colour and the normal image. The catalog's own first files also hold the
+  coarsest mesh LOD and the leaf cards. An asset whose models all draw from clusters reads this file in their place.
+- `packs/roots-<k>`: the root pages of every asset, in runs of at most 1 MB. Each view asks for all of them.
+- `packs/inst-<k>`: the part-instance tables. With `z: 1` on its record, a table is stored by byte plane and deflated
+  (`src/store/page-codec.ts`, first word "HIN2"). `count` and `cells` give the length that it opens to.
+- `packs/<asset>-<k>`: the other pages of one asset, in runs of at most 256 KB. The pages are sorted by the largest error
+  that a cluster of the page takes the place of, so by the distance from which a view asks for the page. A view that
+  wants one page of a run fetches the run.
+
+The tool also rounds what the picture does not need. A vertex's texture coordinates go to a quarter of a texel of the
+largest image, and a voxel's normal to 4 bits a component.
 
 The host serves whole files, so a run is the smallest thing that a view can fetch. The engine keeps the bytes of the last
 runs (`src/resources/packs.ts`, 32 MB on a desktop, 16 on a laptop, 8 on a phone). So a run is one request, whichever of its

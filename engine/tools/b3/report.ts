@@ -1,16 +1,18 @@
 // Stage B3, offline, phase C: stored bytes of the cluster pages against today's store, per asset.
 // usage: bun engine/tools/b3/report.ts
-// New: the pages of engine/out/store_b3 (raw = the GPU bytes, gzip -9 and brotli 11 per page, as each page is fetched alone).
+// New: the pages of engine/out/store_b3 (raw = the GPU bytes, gzip -9 and brotli 11 per page, as each page is fetched alone;
+// a page that is stored deflated counts its stored bytes, and so do the part-instance tables).
 // Today (a): the byte ranges of the mesh LODs of the same parts in the store's files (meshopt-coded; "stored" = the range
 // times the file's deflate ratio, gzip and brotli of the ranges of each file), and the GPU bytes they decode to
 // (12 B a vertex, 4 B an index, every LOD). Today (cards): the leaf-card records and palettes of the parts with cards
 // (kept as level 0 of the cards; the voxel levels sit above them).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { sliceOf } from '../../src/store/contract.ts';
-import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
+import { unfilterPage } from '../../src/store/page-codec.ts';
+import { gzipSync, brotliCompressSync, constants, inflateRawSync } from 'node:zlib';
 import { OUT, REPORT, loadCatalog, storeFile, readPage } from './lib.ts';
 
-interface GeoAsset { id: string; parts: { model: string; part: number; voxel: boolean }[]; pages: { p: string; at?: number; n: number; voxel?: number }[] }
+interface GeoAsset { id: string; parts: { model: string; part: number; voxel: boolean; lib?: number }[]; pages: { p: string; at?: number; n: number; z?: number; voxel?: number }[]; assembly?: { models: { inst: { n: number } }[] } }
 const geo = JSON.parse(readFileSync(`${OUT}/geo.json`, 'utf8')) as { assets: Record<string, GeoAsset> };
 const cat = loadCatalog();
 const gz = (b: Uint8Array) => gzipSync(b, { level: 9 }).length;
@@ -23,7 +25,7 @@ for (const [id, g] of Object.entries(geo.assets)) {
   const A = cat.assets[id]!;
   let raw = 0, gzs = 0, brs = 0, vraw = 0;
   for (const [k, p] of g.pages.entries()) {
-    const b = sliceOf(new Uint8Array(readFileSync(`${OUT}/${p.p}`)), p); raw += b.length; gzs += gz(b); brs += br(b); if (p.voxel) vraw += b.length;
+    const f = sliceOf(new Uint8Array(readFileSync(`${OUT}/${p.p}`)), p), b = p.z ? unfilterPage(new Uint8Array(inflateRawSync(f))) : f; raw += b.length; gzs += p.z ? f.length : gz(b); brs += p.z ? f.length : br(b); if (p.voxel) vraw += b.length;
     tri.pages += b.length;
     for (const c of readPage(b, k).clusters) {
       tri.records += 64;
@@ -31,10 +33,12 @@ for (const [id, g] of Object.entries(geo.assets)) {
       tri.vertices += c.nv * 12; tri.plain += (c.nt * 3 + 3) & ~3; tri.packed += (Math.ceil(c.nt * 3 * Math.max(1, Math.ceil(Math.log2(c.nv))) / 8) + 3) & ~3;
     }
   }
+  for (const m of g.assembly?.models ?? []) { gzs += m.inst.n; brs += m.inst.n; }
   // today's ranges per file
   const mesh = new Map<number, [number, number][]>(), cards = new Map<number, [number, number][]>(); let gpu = 0;
   const add = (m: Map<number, [number, number][]>, f: number, o: [number, number]) => { let l = m.get(f); if (!l) m.set(f, l = []); l.push(o); };
   for (const gp of g.parts) {
+    if (gp.lib) continue;   // a library part stands in an assembly: the model's own part is on the list
     const m = A.models!.find((x) => x.name === gp.model)!, p = m.parts[gp.part]!;
     for (const l of p.lods) if (l && l.ni) { add(mesh, l.f, l.v); add(mesh, l.f, l.i); gpu += l.nv * 12 + l.ni * 4; }
     if (p.cards) { add(cards, p.cards.pal.f, p.cards.pal.o); for (const t of p.cards.tiers) add(cards, t.f, t.o); }

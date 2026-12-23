@@ -504,7 +504,7 @@
    }
   },
   "voxel_m": 0.0185,
-  "voxel_levels": 1,
+  "voxel_levels": 0,
   "cell_voxels": 32,
   "floor_mm": 3,
   "library_floor_mm": 1,

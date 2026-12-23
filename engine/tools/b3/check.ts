@@ -315,7 +315,7 @@ function instances(a: Asset): { errors: string[]; out: number; by: number; count
   const turn = (q: readonly number[], v: readonly number[]) => { const t = [2 * (q[1]! * v[2]! - q[2]! * v[1]!), 2 * (q[2]! * v[0]! - q[0]! * v[2]!), 2 * (q[0]! * v[1]! - q[1]! * v[0]!)]; return [v[0]! + q[3]! * t[0]! + (q[1]! * t[2]! - q[2]! * t[1]!), v[1]! + q[3]! * t[1]! + (q[2]! * t[0]! - q[0]! * t[2]!), v[2]! + q[3]! * t[2]! + (q[0]! * t[1]! - q[1]! * t[0]!)]; };
   for (const m of a.geo.assembly?.models ?? []) {
     const b = sliceOf(file(m.inst.p), m.inst); if (m.inst.h !== undefined && sumOf(b) !== m.inst.h) errors.push(`${m.model}: instance checksum`);
-    const D = decodeInstances(b, m.inst, a.geo.parts as unknown as Parameters<typeof decodeInstances>[2]);
+    const D = decodeInstances(b, m.inst, a.geo.parts as unknown as Parameters<typeof decodeInstances>[2], (b) => unfilterPage(new Uint8Array(inflateRawSync(b))));
     if (D.inst.length !== m.inst.count) errors.push(`${m.model}: ${D.inst.length} instances, index names ${m.inst.count}`);
     for (const x of D.inst) {
       count++; if (!a.geo.parts[x.part]?.lib) { errors.push(`${m.model}: an instance of part ${x.part}, which is no library part`); break; }

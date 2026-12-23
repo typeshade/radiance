@@ -7,7 +7,9 @@
 // A page whose stored header begins with VOXEL_ORDER in place of the page magic has its voxels ordered too: the bricks of
 // all its voxel clusters by byte plane (corner: the difference from the brick before; first voxel: the difference from
 // the count of the mask bits before it), then the voxels of all of them by byte plane.
-import { checkStored, DamagedFile, PAGE_BYTES, PAGE_MAGIC, pageFaults, type GeoPageRec } from './contract.ts';
+// A part-instance table (`z` on its record) is stored the same way: its header, then its instances (16 B) and its cells
+// (32 B), each by byte plane. Its first word is INST_ORDER in place of the table's magic.
+import { checkStored, DamagedFile, decodeInstances, INST_MAGIC, PAGE_BYTES, PAGE_MAGIC, pageFaults, type GeoAssemblyModelRec, type GeoPageRec } from './contract.ts';
 
 const VB = 12, REC = 64, HEAD = 16;
 const fault = (n: number, w1: number) => { if (n < HEAD || n > PAGE_BYTES || HEAD + w1 * REC > n) throw new Error(`a stored page of ${n} B with ${w1} clusters`); };
@@ -98,9 +100,31 @@ export function filterPage(b: Uint8Array, voxels = false): Uint8Array {
   return out;
 }
 
-/** the page's own bytes from its stored order */
+/** the first word of a stored part-instance table ("HIN2"; opened, the table has "HIN1") */
+export const INST_ORDER = 0x324e4948;
+const INST = 16, CELL = 32;
+/** a part-instance table between its own order and the stored one (`back`: out of it) */
+function instanceOrder(b: Uint8Array, back: boolean): Uint8Array {
+  const dv = new DataView(b.buffer, b.byteOffset, b.length), n = dv.getUint32(4, true), m = dv.getUint32(8, true), out = b.slice();
+  if (HEAD + n * INST + m * CELL !== b.length) throw new Error(`a table of ${b.length} B with ${n} instances and ${m} cells`);
+  for (const [s, k, w] of [[HEAD, n, INST], [HEAD + n * INST, m, CELL]] as const) for (let p = 0; p < w; p++) for (let i = 0; i < k; i++) { const t = s + i * w + p, z = s + p * k + i; if (back) out[t] = b[z]!; else out[z] = b[t]!; }
+  new DataView(out.buffer).setUint32(0, back ? INST_MAGIC : INST_ORDER, true);
+  return out;
+}
+/** a part-instance table in the stored order (before the deflate) */
+export const filterInstances = (b: Uint8Array): Uint8Array => instanceOrder(b, false);
+/** a part-instance table ready for the engine from its stored bytes, deflated (`z`) or not */
+export async function openInstances(b: Uint8Array, rec: GeoAssemblyModelRec['inst'], parts: Parameters<typeof decodeInstances>[2], inflate: (b: Uint8Array) => Promise<Uint8Array> | Uint8Array): Promise<ReturnType<typeof decodeInstances>> {
+  if (!rec.z) return decodeInstances(b, rec, parts);
+  checkStored(b, rec); let raw: Uint8Array;
+  try { raw = await inflate(b); } catch (e) { throw new DamagedFile(`${rec.p}: the stored table does not open (${(e as Error).message})`); }
+  return decodeInstances(b, rec, parts, () => unfilterPage(raw));
+}
+
+/** the own bytes of a page or a part-instance table from the stored order */
 export function unfilterPage(b: Uint8Array): Uint8Array {
   if (b.length < HEAD) throw new Error(`a stored page of ${b.length} B`);
+  if (new DataView(b.buffer, b.byteOffset, b.length).getUint32(0, true) === INST_ORDER) return instanceOrder(b, true);
   const n = new DataView(b.buffer, b.byteOffset, b.length).getUint32(4, true); fault(b.length, n);
   const out = b.slice(); let o = HEAD;
   for (let k = 0; k < REC; k++) for (let c = 0; c < n; c++) out[HEAD + c * REC + k] = b[o++]!;

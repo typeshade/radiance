@@ -337,6 +337,8 @@ export function pieceLevels(M: Mesh, T: Int32Array, part: number, C: Cluster[], 
       const bytes = b.clusters.reduce((s, c) => s + clusterBytes(C[c]!), 0); if (bytes > o.groupBytes) throw new Error(`part ${part}: a group of ${b.pieces.length} pieces, ${b.tris} triangles, ${bytes} B is over a page`);
       const gs = sphereOfSpheres(b.clusters.map((c) => C[c]!.own)), err = Math.max(...b.pieces.map((p) => lv[p]![k]!.err), ...b.clusters.map((c) => C[c]!.ownErr * 1.0001), 1e-6), gid = G.length;
       const products = add(b.pieces, k, () => ({ own: gs, ownErr: err, src: gid }));
+      // a leaf's polygon may reach out of its triangles by more than the level's error: the sphere holds it
+      const out = Math.max(...products.flatMap((c) => Array.from(C[c]!.tris, (v) => { const q = M.vpid[v]! * 3; return Math.hypot(M.pidP[q]! - gs[0], M.pidP[q + 1]! - gs[1], M.pidP[q + 2]! - gs[2]); }))) - gs[3] - err; if (out > 0) gs[3] += out;
       for (const c of b.clusters) { C[c]!.par = gs; C[c]!.parErr = err; C[c]!.memberOf = gid; }
       G.push({ members: b.clusters, products, sphere: gs, err, level: k - 1, how: 'collapse', part }); rootErr = Math.max(rootErr, err);
       return { clusters: products, pieces: b.pieces, tris: n };

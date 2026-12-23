@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { filterPage, unfilterPage, VOXEL_ORDER } from './page-codec.ts';
-import { checkGeoIndex, PAGE_MAGIC, GEO_FORMAT, type GeoIndexDoc } from './contract.ts';
+import { filterInstances, filterPage, INST_ORDER, openInstances, unfilterPage, VOXEL_ORDER } from './page-codec.ts';
+import { sumOf } from './checksum.ts';
+import { checkGeoIndex, decodeInstances, INST_MAGIC, PAGE_MAGIC, GEO_FORMAT, quatEncode, scaleEncode, type GeoIndexDoc } from './contract.ts';
 
 /** a page of `n` clusters over one shared vertex pool (as the builder writes it), every third cluster a voxel cluster */
 function page(n: number): Uint8Array {
@@ -33,6 +34,18 @@ describe('page codec', () => {
   });
   test('the stored order compresses smaller than the page as it is', () => {
     const b = page(60); expect(pack(b).length).toBeLessThan(deflateRawSync(b, { level: 9 }).length * 0.8);
+  });
+  test('a part-instance table opens to the same instances and cells, and a damaged one is refused with its name', async () => {
+    const n = 300, m = 7, b = new Uint8Array(16 + n * 16 + m * 32), dv = new DataView(b.buffer); [INST_MAGIC, n, m, 0].forEach((x, i) => dv.setUint32(i * 4, x, true));
+    for (let i = 0; i < n; i++) { const o = 16 + i * 16, a = i * 0.1; dv.setUint32(o, ((i * 211) & 0xffff) | (((i * 97) & 0xffff) << 16), true); dv.setUint32(o + 4, ((i * 53) & 0xffff) | (scaleEncode(1 + i / 1000) << 16), true); dv.setUint32(o + 8, quatEncode([0, Math.sin(a), 0, Math.cos(a)]), true); dv.setUint32(o + 12, (i % m) | (1 << 24), true); }
+    for (let c = 0; c < m; c++) [c, 1, 2, 3, 0.05].forEach((x, k) => dv.setFloat32(16 + n * 16 + c * 32 + k * 4, x, true));
+    const parts = [{ model: 'm', part: 0 }, { model: '', part: 0, lib: 1 }], z = new Uint8Array(deflateRawSync(filterInstances(b))), box = { count: n, cells: m, lo: [0, 0, 0], size: [4, 4, 4] }, rec = { p: 'a/m.inst', n: z.length, z: 1, h: sumOf(z), ...box }, inflate = (x: Uint8Array) => new Uint8Array(inflateRawSync(x));
+    expect(new DataView(filterInstances(b).buffer).getUint32(0, true)).toBe(INST_ORDER); expect(z.length).toBeLessThan(b.length * 0.8);
+    const plain = decodeInstances(b, { p: 'a/m.inst', n: b.length, ...box }, parts); expect(plain.inst.length).toBe(n);
+    expect(await openInstances(z, rec, parts, inflate)).toEqual(plain); expect(decodeInstances(z, rec, parts, open)).toEqual(plain);
+    expect(() => decodeInstances(z, rec, parts)).toThrow('a/m.inst: a deflated table, and no way to open it was given');
+    const d = z.slice(); d[50]! ^= 4; await expect(openInstances(d, rec, parts, inflate)).rejects.toThrow("a/m.inst: the file's checksum is");
+    const short = new Uint8Array(deflateRawSync(filterInstances(b).subarray(0, b.length - 32))); await expect(openInstances(short, { ...rec, n: short.length, h: sumOf(short) }, parts, inflate)).rejects.toThrow(`a/m.inst: the stored table does not open (a table of ${b.length - 32} B with ${n} instances and ${m} cells)`);
   });
   test('refuses bytes that cannot be a page', () => {
     expect(() => unfilterPage(new Uint8Array(8))).toThrow('a stored page of 8 B');

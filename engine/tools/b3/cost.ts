@@ -91,7 +91,7 @@ function run(view: string) {
     A.rec.parts.forEach((p, k) => { if (p.model === m.name && !p.lib) { const L = A.parts.get(k); if (L) cut(L, wp, s); } });
     const asm = A.rec.assembly?.models.find((x) => x.model === m.name);
     if (asm) {
-      let D = inst.get(asm.model); if (!D) inst.set(asm.model, D = decodeInstances(sliceOf(read(`${dir}/${asm.inst.p}`), asm.inst), asm.inst, A.rec.parts));
+      let D = inst.get(asm.model); if (!D) inst.set(asm.model, D = decodeInstances(sliceOf(read(`${dir}/${asm.inst.p}`), asm.inst), asm.inst, A.rec.parts, (b) => unfilterPage(new Uint8Array(inflateRawSync(b)))));
       const open = D.cells.map((c) => { const w = wp(...(c.sphere.slice(0, 3) as [number, number, number])); return inv(c.sphere[3] * s, w) && c.err * s * K / Math.max(Math.hypot(w[0] - eye[0], w[1] - eye[1], w[2] - eye[2]) - c.sphere[3] * s, 1e-4) > VTAU; });
       for (const x of D.inst) if (x.cell === 0xffffff || open[x.cell]) { T.pairs++; const L = A.parts.get(x.part); if (L) cut(L, (a, b, c) => { const r = rot(...x.q, a * x.s, b * x.s, c * x.s); return wp(x.p[0] + r[0], x.p[1] + r[1], x.p[2] + r[2]); }, s * x.s); }
     }

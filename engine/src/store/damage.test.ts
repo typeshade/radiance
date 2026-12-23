@@ -9,6 +9,18 @@ import { filterPage, openPage, unfilterPage } from './page-codec.ts';
 const rng = (seed: number) => (n: number) => Math.floor((seed = (seed * 48271) % 2147483647) / 2147483647 * n);
 const bytes = (t: string) => new TextEncoder().encode(t);
 
+/** an index of one page with a file of first images */
+const withFirst = (images: unknown, n = 100): GeoIndexDoc => ({ format: 'engine-geo/2', assets: { a: { id: 'a', step: 0.001, lo: [0, 0, 0], parts: [{ model: 'm', part: 0, mat: 0, uvo: [0, 0, 1, 1] }], pages: [{ p: 'a/p0.bin', n: 1000, clusters: 1, deps: [] }] } }, first: { p: 'packs/first.bin', n, images } } as unknown as GeoIndexDoc);
+test('the file of first images: its places, its checksum in the index, and a damaged file', () => {
+  expect(geoIndexFaults(withFirst({ a: [[0, 40, 40, 60], null] }))).toEqual([]);
+  expect(geoIndexFaults(withFirst({ a: [[0, 40, 41, 60]] }))).toEqual(['first: the images of a are not places in a file of 100 B']);
+  expect(geoIndexFaults(withFirst({ a: [[0, 40, 40]] }))).toEqual(['first: the images of a are not places in a file of 100 B']);
+  const img = Uint8Array.from({ length: 100 }, (_, i) => i * 7), pg = page(1), doc = withFirst({ a: [[0, 40, 40, 60]] }), p0 = (doc.assets as Record<string, GeoAssetRec>)['a']!.pages[0] as { n: number }; p0.n = pg.length;
+  const read = (b: Uint8Array) => (p: string) => (p === 'packs/first.bin' ? b : pg), g = readGeoIndex(bytes(indexText(doc, read(img))), 'geo.json');
+  expect(g.first!.h).toBe(sumOf(img)); expect(checkGeoIndex(g, read(img))).toEqual([]);
+  const bad = img.slice(); bad[7]! ^= 1; expect(checkGeoIndex(g, read(bad))).toEqual([`packs/first.bin: the file's checksum is ${sumOf(bad)}, the index names ${sumOf(img)}`]);
+});
+
 /** a page of `n` clusters of 6 vertices and 4 triangles, each child page one of `kids` */
 function page(n: number, kids: readonly number[] = []): Uint8Array {
   const at = 16 + n * 64, per = 6 * 12 + 12, b = new Uint8Array(at + n * per), dv = new DataView(b.buffer), rnd = rng(n * 77 + 5);

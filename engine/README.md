@@ -163,7 +163,8 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
 - Occlusion culling, in two phases. A cluster behind last frame's depth pyramid waits. After the main pass the engine makes
   this frame's pyramid, asks the waiting clusters again and draws those that show. So no hole appears after a camera cut.
   `occ=auto` keeps the test on only while 6 % or more of the clusters wait. It tries again every 240 frames.
-- Shadow cascades. They have a cut of their own: 4 texels in the near one, 8 in the far one. The hardware draws them.
+- Shadow cascades. They have a cut of their own: an error of 4 pixels of the picture in the near one, 8 in the far one. An error of 1
+  texel (near) or 2 (far) passes at any distance, as in the mesh LOD path. The hardware draws them.
   A voxel is dropped or kept in the vertex stage, so the voxel draws have no fragment stage.
 - Room of the lists. The cut's lists have fixed sizes (262,144 clusters for the camera, 131,072 for a cascade). When a view asks
   for more, the same frame measures the cut at 128 steps of a factor and cuts again at the smallest one that fits. The factor

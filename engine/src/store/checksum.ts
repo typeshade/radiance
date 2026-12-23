@@ -40,7 +40,7 @@ export function indexText(g: GeoIndexDoc, read: (p: string) => Uint8Array): stri
   const one = (a: GeoAssetRec): GeoAssetRec => ({ ...a, pages: a.pages.map((p) => ({ ...p, h: sumOf(sliceOf(read(p.p), p)) })),
     ...(a.assembly ? { assembly: { ...a.assembly, models: a.assembly.models.map((m) => ({ ...m, inst: { ...m.inst, h: sumOf(sliceOf(read(m.inst.p), m.inst)) } })) } } : {}) });
   const assets = Array.isArray(g.assets) ? (g.assets as readonly GeoAssetRec[]).map(one) : Object.fromEntries(Object.entries(g.assets as Readonly<Record<string, GeoAssetRec>>).map(([id, a]) => [id, one(a)]));
-  const { format, sum: _, assets: __, ...rest } = g as GeoIndexDoc & Record<string, unknown>;
-  const text = JSON.stringify({ format, sum: ZERO, assets, ...rest });
+  const { format, sum: _, assets: __, first: f, ...rest } = g as GeoIndexDoc & Record<string, unknown>, first = f as GeoIndexDoc['first'];
+  const text = JSON.stringify({ format, sum: ZERO, assets, ...(first ? { first: { ...first, h: sumOf(read(first.p)) } } : {}), ...rest });
   return text.replace(`"sum":"${ZERO}"`, () => `"sum":"${sumOf(new TextEncoder().encode(text))}"`);
 }
