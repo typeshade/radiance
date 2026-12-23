@@ -3,7 +3,7 @@
 // The ground of a scene: a grid with no vertex buffer (position from the vertex index), lifted by the scene's height samples
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
-import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, tonemap, shadeLight } from "./lib-common.shade.ts";
+import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, tonemap, shadeLight, shadowTaps } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 
 class Ground {
@@ -51,21 +51,33 @@ export function vs(vi: builtin<"vertex_index">): VOut {
   return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: terrainNormal(heightTex, xz, frame.ground.x) };
 }
 
-function sunShadow(world: vec3, n: vec3): f32 {
+function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
   const far = distance(world, frame.eye.xyz) > frame.shadowInfo.x;
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
   const wp = vec4(world + n * (texel * 1.8), 1.);
   const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
   const uv = c.xy * vec2(0.5, -0.5) + 0.5;
   const layer: i32 = select(0, 1, far);
-  const o = 0.6 / frame.shadowInfo.w;
   const ref = c.z - frame.fog.w;
-  let s = textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(-o, -o), layer, ref);
-  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(o, -o), layer, ref);
-  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(-o, o), layer, ref);
-  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(o, o), layer, ref);
+  // Far slopes seen from low: a pixel spans many texels one way, and a few reads in its middle leave dots along a shadow's
+  // edge. Eight reads over what the pixel spans (a, b: its sides in the map).
+  const a = select((frame.shadow0 * vec4(dx, 0.)).xy, (frame.shadow1 * vec4(dx, 0.)).xy, far) * vec2(0.5, -0.5);
+  const b = select((frame.shadow0 * vec4(dy, 0.)).xy, (frame.shadow1 * vec4(dy, 0.)).xy, far) * vec2(0.5, -0.5);
+  let s: f32 = 0.;
+  if (max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w > 2.) {
+    for (let k: u32 = 0; k < 8; k++) {
+      const q = vec2(f32((k * 5) & 7), f32(k)) / 8. - 0.4375;
+      s = s + 0.125 * textureSampleCompareLevel(shadowMap, shadowSmp, uv + a * q.x + b * q.y, layer, ref);
+    }
+  } else {
+    const t = shadowTaps(uv, frame.shadowInfo.w);
+    s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
+    s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
+    s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
+    s = s + t.w.w * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zw, layer, ref);
+  }
   const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
-  return mix(1., select(1., s * 0.25, inside), frame.sun.w);
+  return mix(1., select(1., s, inside), frame.sun.w);
 }
 
 @fragment
@@ -171,7 +183,7 @@ export function fs(f: VOut): vec4 {
   const V = normalize(frame.eye.xyz - f.world);
   const ndl = max(dot(n, L), 0.);
   const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  const lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, distance(f.world, frame.eye.xyz)));
+  const lit = sunShadow(f.world, ng, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, distance(f.world, frame.eye.xyz)));
   const rough = max(nra.z, 0.08);
   const h = normalize(L + V);
   const a2 = rough * rough * rough * rough;

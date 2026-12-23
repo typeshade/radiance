@@ -109,6 +109,30 @@ export function quatRotate(q: vec4, v: vec3): vec3 {
   return v + q.w * t + cross(q.xyz, t);
 }
 
+// One axis of a cubic B-spline over four texels, as two reads between texels: x, y the places (texels), z the weight of the
+// first. x: the place that is asked for (texels, centres at .5).
+function splineAxis(x: f32): vec3 {
+  const i = floor(x - 0.5);
+  const f = x - 0.5 - i;
+  const e = 1. - f;
+  const a = e * e * e / 6.;
+  const g = a + (3. * f * f * f - 6. * f * f + 4.) / 6.;
+  const d = f * f * f / 6.;
+  return vec3(i + 0.5 - a / g, i + 1.5 + d / (1. - g), g);
+}
+
+// The four places (parts of the map) and weights that read a shadow map through a cubic B-spline. A texel then has no
+// edge in the picture: four reads at fixed places show the texels as squares on a surface near the eye.
+export class ShadowTaps {
+  p: vec4;   // x0, y0, x1, y1
+  w: vec4;   // of (x0, y0), (x1, y0), (x0, y1), (x1, y1)
+}
+export function shadowTaps(uv: vec2, size: f32): ShadowTaps {
+  const u = splineAxis(uv.x * size);
+  const v = splineAxis(uv.y * size);
+  return { p: vec4(u.x, v.x, u.y, v.y) / size, w: vec4(u.z * v.z, (1. - u.z) * v.z, u.z * (1. - v.z), (1. - u.z) * (1. - v.z)) };
+}
+
 // How far a point is from a plant, for the choice of its LOD: the distance to the upright cylinder round the model.
 // p: the plant's position and scale, q: its rotation; cyl.x: the radius of the cylinder, cyl.y and cyl.z: its lowest and
 // its highest point, in the model's frame. (A sphere round a tall tree reaches far past its branches: under the trees

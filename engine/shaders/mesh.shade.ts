@@ -3,7 +3,7 @@
 // Every plant, rock and log of a scene: one instanced draw per (model, LOD, material). The instance list of the draw
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
-import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
+import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight, ShadowTaps, shadowTaps } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 
@@ -602,22 +602,29 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   return place(it, local, n, vec4((vec2(su, tv) * 0.5 + 0.5) * reps, mean, rnd), vec4(part.uvo.xy + r0, r1 - r0), vec4(su, sv, wide, 1.));
 }
 
-// Share of the sun that reaches the point: two cascades, four comparison taps each.
-function sunShadow(world: vec3, n: vec3): f32 {
-  const far = distance(world, frame.eye.xyz) > frame.shadowInfo.x;
+// Share of the sun that reaches the point: two cascades, four comparison taps each. spline: near the eye they go
+// through a cubic B-spline, so a texel does not show as a square.
+function sunShadow(world: vec3, n: vec3, spline: bool): f32 {
+  const away = distance(world, frame.eye.xyz);
+  const far = away > frame.shadowInfo.x;
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
   const wp = vec4(world + n * (texel * 1.8), 1.);
   const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
   const uv = c.xy * vec2(0.5, -0.5) + 0.5;
   const layer: i32 = select(0, 1, far);
-  const o = 0.6 / frame.shadowInfo.w;
   const ref = c.z - frame.fog.w;
-  let s = textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(-o, -o), layer, ref);
-  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(o, -o), layer, ref);
-  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(-o, o), layer, ref);
-  s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(o, o), layer, ref);
+  // (where a texel is under one and a half pixels wide its square does not show)
+  const o = 0.6 / frame.shadowInfo.w;
+  let t: ShadowTaps = { p: vec4(uv - o, uv + o), w: vec4(0.25) };
+  if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {
+    t = shadowTaps(uv, frame.shadowInfo.w);
+  }
+  let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
+  s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
+  s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
+  s = s + t.w.w * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zw, layer, ref);
   const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
-  return mix(1., select(1., s * 0.25, inside), frame.sun.w);
+  return mix(1., select(1., s, inside), frame.sun.w);
 }
 
 // Where a fragment is among the rectangles of its card. A card that stands for many repeats its rectangle, and rows and
@@ -710,8 +717,9 @@ function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2)
 // more for a point that stands for many leaves, which do not all face one way); many: 0 for one surface, toward 1 for a
 // leaf card that stands for many leaves: they face every way, so the sun on them is the mean over every way, whatever
 // way the card faces. occ: how open the surface's small shapes leave it (the texture's occlusion); open: how open the
-// plant's own shape leaves the point to the light around (the occlusion of the vertex; shadeLight).
-function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32): vec4 {
+// plant's own shape leaves the point to the light around (the occlusion of the vertex; shadeLight). spline: a smooth read of
+// the shadow map (sunShadow). Only a material with a look asks for it: for every material it costs half a millisecond.
+function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32, spline: bool): vec4 {
   const L = frame.sun.xyz;
   const toEye = frame.eye.xyz - world;
   const V = normalize(toEye);
@@ -719,7 +727,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   // the crowns above hide the sky, and beyond the shadow maps they stand in for the shadow
   const cover = textureSampleLevel(coverTex, smpTile, world.xz / frame.ground.x + 0.5, 0.).r * under;
   const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  const lit = mix(1., sunShadow(world, ng), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
+  const lit = mix(1., sunShadow(world, ng, spline), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
   // light through thin leaves: the far side glows when the sun is behind it
   const through = thr * max(-ndl, 0.) * (0.55 + 0.9 * max(dot(V, -L), 0.) ** 3.);
