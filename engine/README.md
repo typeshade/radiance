@@ -167,8 +167,10 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
   A voxel is dropped or kept in the vertex stage, so the voxel draws have no fragment stage.
 - Room of the lists. The cut's lists have fixed sizes (262,144 clusters for the camera, 131,072 for a cascade). When a view asks
   for more, the same frame measures the cut at 128 steps of a factor and cuts again at the smallest one that fits. The factor
-  raises the voxels' bound. The triangles' bound is a quarter of it, and at least 1. It falls by 2 % a frame while under 75 %
-  of the room is in use. The stats show it: `rise`, `redone`, `overAsked`, and `dropped`, which is over 0 only when no factor fits.
+  raises the voxels' bound. The triangles' bound is a quarter of it, and at least 1. It falls by 2 to 10 % a frame while
+  under 75 % of the room is in use. Under 25 %, or after a view that no factor fits, it is measured again in the same frame.
+  Its largest value is 2^15.9. The stats show it: `rise`, `redone`, `overAsked`, and `dropped`, the clusters or list entries
+  that the lists did not hold.
 - Switches: `raster=compute|hw`, `occ=auto|1|0`, `tau`, `vtau` (the voxels' bound over `tau`; without it the tier's: 1.5 on desktop, laptop and phone).
   The stats show the value in use: `clusters.vtau`.
 - Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`

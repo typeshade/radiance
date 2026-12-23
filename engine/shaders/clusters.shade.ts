@@ -27,12 +27,17 @@
 //   behind it is drawn on top. So a cluster is left out only when this frame's own depth hides it, whatever the camera did.
 // The bound that fits: `found` and `list` have fixed sizes. When the cut asks for more than they hold, nothing is dropped: the
 // same frame's cut runs again at a larger error bound (tau times nfound[10], one factor for each view, kept from frame to frame).
-// - judge (after the cut): it fits, or the counters go back to zero and the redo dispatches run. While it fits the factor goes
-//   back by 2 % a frame when under 75 % is used, so between 75 % and all of the room a still picture keeps its factor. While
-//   the view stands still it does not go back to a factor that overflowed (nfound[14]), so it comes to rest.
+// - judge (after the cut): it fits, or the counters go back to zero and the redo dispatches run. While it fits and under 75 %
+//   is used, the factor falls by 2 to 10 % a frame, so between 75 % and all of the room a still picture keeps its factor. Under
+//   25 %, or when the last view had no factor that fits, the redo runs too: the factor of a denser view is gone in the same
+//   frame. While the view stands still the factor
+//   does not go back to one that is known not to fit (nfound[14]), so it comes to rest.
 // - the redo's first pass (work[4] = 1: measure) draws nothing: each cluster adds itself to the steps of the factor at which
-//   it would be drawn. pick takes the smallest step that fits in 90 % of the room.
+//   it would be drawn. The steps start at a factor of 1, whatever the factor in use, so the answer is the view's alone.
+//   pick takes the smallest step that fits in 90 % of the room.
 // - the redo's second pass is the cut at that factor.
+// - no step fits (the coarsest cut asks for more than the room): pick takes the smallest step whose cut is as small as the
+//   last one's. What the lists do not hold is not drawn, and nfound[12] counts it. A still view then keeps that factor.
 // The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
 // no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
@@ -73,8 +78,8 @@ declare const work: storage<array<u32>, "read_write">;            // [0] list en
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose, [15..17] of its chooseInst (indirect: bound by prep, judge and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
 declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn,
-                                                                   // [8] list entries asked for; kept from frame to frame: [10] the bits of the bound's factor, [11] cuts done again, [12] clusters dropped (no factor fits), [13] the clusters asked for at the first try of the last redo, [14] the bits of the last factor that overflowed in this view (0: none);
-                                                                   // [16 + i] and [16 + STEPS + i]: clusters and list entries that start (or end, below zero) at step i of the factor
+                                                                   // [8] list entries asked for; kept from frame to frame: [10] the bits of the bound's factor, [11] cuts done again, [12] clusters (or list entries, when more) dropped, [13] the clusters asked for at the first try of the last redo, [14] the bits of the largest factor that is known not to fit in this view (0: none; the factor in use: no factor fits), [15] 1: no factor fitted at the last redo;
+                                                                   // [16 + i] and [16 + STEPS + i]: clusters and list entries that start (or end, below zero) at the factor 2^(i / 8)
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
 declare const dargs: storage<array<u32>, "read_write">;           // per draw: vertexCount, instanceCount, firstVertex, firstInstance
@@ -369,7 +374,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     emit(f, select((w13 >> 8) & 255, u32(0), vox), nv);
   }
 }
-// the first step whose factor (over the one in use) is at least x
+// the first step whose factor is at least x (measure: the factor in use is 1)
 function stepOf(x: f32): u32 {
   return u32(ceil(clamp(log2(clamp(x, 1., 1e30)) * 8., 0., f32(STEPS))));
 }
@@ -387,25 +392,30 @@ export function judge(): void {
   const cap = sel.opts.y;
   const lcap = sel.mode.y;
   const asked = atomicLoad(nfound[0]) + atomicLoad(nfound[6]);
-  const use = max(f32(asked) / cap, f32(atomicLoad(nfound[8])) / lcap);
+  const listed = atomicLoad(nfound[8]);
+  const use = max(f32(asked) / cap, f32(listed) / lcap);
   const rise = factor();
-  const redo = use > 1.;
+  if (sel.few.z > 0.5) {
+    atomicStore(nfound[14], 0);   // another view or other pages: nothing is known
+  }
+  const known = bitcast<f32>(atomicLoad(nfound[14]));
+  const redo = (use > 1. && rise > known) || ((use < 0.25 || atomicLoad(nfound[15]) == 1) && rise > 1.1 * max(known, 1.));
   for (let k: u32 = 0; k < 3; k++) {
     disp[12 + k] = select(u32(0), disp[k], redo);
     disp[15 + k] = select(u32(0), disp[6 + k], redo);
   }
   work[4] = select(u32(0), u32(1), redo);
   if (!redo) {
-    atomicStore(nfound[12], 0);
-    if (sel.few.z > 0.5) {
-      atomicStore(nfound[14], 0);
-    }
-    const lower = max(rise / 1.02, 1.);
-    atomicStore(nfound[10], bitcast<u32>(select(rise, lower, use < 0.75 && lower > bitcast<f32>(atomicLoad(nfound[14])))));
+    atomicStore(nfound[12], lost(asked, listed));
+    const lower = max(rise * clamp(sqrt(use / 0.75), 0.9, 0.98), 1.);
+    atomicStore(nfound[10], bitcast<u32>(select(rise, lower, use < 0.75 && lower > known)));
     return;
   }
+  work[3] = bitcast<u32>(f32(1.));
   atomicStore(nfound[13], asked);
-  atomicStore(nfound[14], bitcast<u32>(rise));
+  if (use > 1.) {
+    atomicStore(nfound[14], bitcast<u32>(rise));
+  }
   atomicAdd(nfound[11], 1);
   for (let k: u32 = 0; k < 9; k++) {
     atomicStore(nfound[k], 0);
@@ -421,6 +431,10 @@ export function judge(): void {
       atomicStore(want[k], 0);
     }
   }
+}
+// what the lists do not hold of n clusters and m list entries
+function lost(n: u32, m: u32): u32 {
+  return max(n - min(n, u32(sel.opts.y)), m - min(m, u32(sel.mode.y)));
 }
 // the smallest factor whose cut fits, from the measure
 @compute([1, 1, 1])
@@ -438,11 +452,27 @@ export function pick(): void {
       at = i;
     }
   }
-  // no step fits: the coarsest cut has more clusters than the list holds, and the rest is counted as dropped
-  atomicStore(nfound[12], select(u32(0), n - min(n, u32(sel.opts.y)), at == STEPS));
-  work[3] = bitcast<u32>(factor() * exp2(f32(min(at, STEPS - 1)) / 8.));
+  const fits = at < STEPS;
+  if (!fits) {
+    // the smallest step whose cut is as small as the coarsest one's (n, m)
+    let a: u32 = 0;
+    let b: u32 = 0;
+    for (let i: u32 = 0; i < STEPS; i++) {
+      a = a + atomicLoad(nfound[16 + i]);
+      b = b + atomicLoad(nfound[16 + STEPS + i]);
+      if (at == STEPS && a <= n && b <= m) {
+        at = i;
+      }
+    }
+  }
+  atomicStore(nfound[12], select(lost(n, m), 0, fits));
+  atomicStore(nfound[15], select(u32(1), 0, fits));
+  const rise = exp2(f32(at) / 8.);
+  work[3] = bitcast<u32>(rise);
   work[4] = 0;
   atomicStore(nfound[10], work[3]);
+  // the step before this one does not fit (step 0 has none); when none fits, neither does this one
+  atomicStore(nfound[14], bitcast<u32>(select(rise, max(bitcast<f32>(atomicLoad(nfound[14])), select(0., rise / 1.0905, at > 0)), fits)));
 }
 // a cluster to draw, of nt triangles (or cards) or nv voxels
 function emit(f: vec4u, nt: u32, nv: u32): void {
