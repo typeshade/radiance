@@ -9,8 +9,10 @@ import { FakeClock, FakeNet, settle } from './testing.ts';
 
 const median = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1]!;
 
-// par 6 is the page's limit of files in flight; par 1e9 (the verifier's) starts or aborts a fetch for every changed unit at once
-for (const par of [6, 1e9]) for (const N of [16000, 100000]) for (const mode of ['groups', 'budget-refuses', 'children-wait'] as const) test(`cost with ${N} units, ${mode}, par ${par}`, () => {
+type Mode = 'groups' | 'budget-refuses' | 'children-wait';
+/** a manager with N units and a view of every third one of them, ranked once. `moved(k)`: the change k of the view, `n` units
+ *  leave it and n others enter; `timed`: the ms of one update with a change */
+const world = (N: number, mode: Mode, par: number) => {
   const clock = new FakeClock(), net = new FakeNet();
   const high = mode === 'budget-refuses' ? 50 : 1e12;
   const m = new ResourceManager({ fetch: net.fetch, clock, par, load: () => {}, unload: () => {}, budget: { high, low: high * 0.9 } });
@@ -23,28 +25,49 @@ for (const par of [6, 1e9]) for (const N of [16000, 100000]) for (const mode of 
   // the view: every third unit, scores 1..7
   const vi: number[] = [], vs: number[] = [];
   for (let k = 0; k < ids.length; k += 3) { vi.push(ids[k]!); vs.push(1 + (k % 7)); }
-  let t = performance.now(); m.applyNeeds(vi, vs); m.pump(); const first = performance.now() - t;
-  // a standing view: no change
-  const stand: number[] = [];
-  for (let k = 0; k < 20; k++) { t = performance.now(); m.applyNeeds([], []); m.pump(); stand.push(performance.now() - t); }
+  const timed = (ci: number[], cs: number[]) => { const t = performance.now(); m.applyNeeds(ci, cs); m.pump(); return performance.now() - t; };
+  const first = timed(vi, vs);
+  // unit 3q is in the view and 3q + 1 is not: a change swaps the two of n places spread over all units, and never the same place twice
+  const places = Math.floor(ids.length / 3) - 1; let at = 0;
+  const moved = (n: number): [number[], number[]] => {
+    const ci: number[] = [], cs: number[] = [], step = Math.max(1, Math.floor(places / n));
+    for (let j = 0; j < n; j++) { const q = (j * step + at) % places; ci.push(ids[3 * q]!, ids[3 * q + 1]!); cs.push(0, 5); }
+    at++; return [ci, cs];
+  };
+  return { m, first, timed, moved, places, ids };
+};
+
+// The requirement in ms holds on a quiet desktop (stage A3) and is printed here, not asserted: another program's load moves it.
+// par 6 is the page's limit of files in flight; par 1e9 (the verifier's) starts or aborts a fetch for every changed unit at once
+for (const par of [6, 1e9]) for (const N of [16000, 100000]) for (const mode of ['groups', 'budget-refuses', 'children-wait'] as const) test(`cost with ${N} units, ${mode}, par ${par}`, () => {
+  const w = world(N, mode, par), stand: number[] = [], moving: number[] = [], wrapStand: number[] = [];
+  for (let k = 0; k < 20; k++) stand.push(w.timed([], []));
   // a moving view: 2 % of the wanted units change each update (1 % leave, 1 % enter elsewhere)
-  const moving: number[] = [];
-  let wanted = new Set(vi);
-  for (let k = 0; k < 10; k++) {
-    const ci: number[] = [], cs: number[] = [];
-    let c = 0;
-    for (const ix of wanted) { if (c++ % 100 === k % 100) { ci.push(ix); cs.push(0); const pos = mode === "children-wait" ? ix - N / 4 : ix, n = ids[(pos + 1 + k) % ids.length]!; if (!wanted.has(n)) { ci.push(n); cs.push(5); } } }
-    t = performance.now(); m.applyNeeds(ci, cs); m.pump(); moving.push(performance.now() - t);
-    const w2 = new Set(wanted); for (let j = 0; j < ci.length; j++) { if (cs[j]! > 0) w2.add(ci[j]!); else w2.delete(ci[j]!); } wanted = w2;
+  for (let k = 0; k < 10; k++) moving.push(w.timed(...w.moved(Math.floor(w.places / 100))));
+  // the full-map wrapper, standing: a view of the units 3q + 2
+  const full = new Map<string, number>(); for (let k = 2; k < w.ids.length; k += 3) full.set('u' + k, 5);
+  w.m.setNeeds(full); w.m.pump();
+  for (let k = 0; k < 10; k++) { const t = performance.now(); w.m.setNeeds(full); w.m.pump(); wrapStand.push(performance.now() - t); }
+  const st = w.m.stats();
+  console.log(`${mode} N=${N} par=${par}: first ranking ${w.first.toFixed(1)} ms; applyNeeds+pump standing ${median(stand).toFixed(3)} ms (max ${Math.max(...stand).toFixed(3)}), 2 % changed ${median(moving).toFixed(2)} ms (max ${Math.max(...moving).toFixed(2)}); setNeeds (full map, diffed)+pump standing ${median(wrapStand).toFixed(2)} ms; deferred ${st.deferred} inflight ${st.inFlight}`);
+}, 60000);
+
+// The property behind the requirement, without a clock's limit: an update costs what it changes, not what there is. The same
+// change (none, or 2 units) runs on 16k and on 128k units in turn. The least of many short runs is one that no other program
+// disturbed, so the ratio of the two is the code's own. Work for each unit would give up to 8. Slower memory gives up to 2.
+for (const mode of ['groups', 'budget-refuses', 'children-wait'] as const) test(`an update's cost does not grow with the units, ${mode}`, () => {
+  const small = world(16000, mode, 6), large = world(128000, mode, 6);
+  // an update takes less than the clock's step: 200 standing ones, or 10 with a change, are one run
+  const run = (w: typeof small, l: [number[], number[]][]) => { const t = performance.now(); for (const [ci, cs] of l) w.timed(ci, cs); return (performance.now() - t) / l.length; };
+  const none = Array.from({ length: 200 }, (): [number[], number[]] => [[], []]);
+  const least = { stand: [Infinity, Infinity], moving: [Infinity, Infinity] };
+  for (let k = 0; k < 150; k++) for (const [i, w] of [small, large].entries()) {
+    if (k < 40) least.stand[i] = Math.min(least.stand[i]!, run(w, none));
+    least.moving[i] = Math.min(least.moving[i]!, run(w, Array.from({ length: 10 }, () => w.moved(1))));
   }
-  // the full-map wrapper, standing and moving
-  const full = new Map<string, number>(); for (const ix of wanted) full.set(mode === 'children-wait' ? 'u' + (ix - N / 4) : 'u' + ix, 5);
-  m.setNeeds(full); m.pump();
-  const wrapStand: number[] = [];
-  for (let k = 0; k < 10; k++) { t = performance.now(); m.setNeeds(full); m.pump(); wrapStand.push(performance.now() - t); }
-  const st = m.stats();
-  console.log(`${mode} N=${N} par=${par}: first ranking ${first.toFixed(1)} ms; applyNeeds+pump standing ${median(stand).toFixed(3)} ms (max ${Math.max(...stand).toFixed(3)}), 2 % changed ${median(moving).toFixed(2)} ms (max ${Math.max(...moving).toFixed(2)}); setNeeds (full map, diffed)+pump standing ${median(wrapStand).toFixed(2)} ms; deferred ${st.deferred} inflight ${st.inFlight}`);
-  if (N === 100000 && par === 6) { expect(median(stand)).toBeLessThanOrEqual(1); expect(median(moving)).toBeLessThanOrEqual(3); }
+  const ratio = (a: number[]) => a[1]! / a[0]!;
+  console.log(`${mode}, 128k against 16k units: standing ${(least.stand[1]! * 1e3).toFixed(2)} us, x${ratio(least.stand).toFixed(2)}; 2 units changed ${(least.moving[1]! * 1e3).toFixed(1)} us, x${ratio(least.moving).toFixed(2)}`);
+  expect(ratio(least.stand)).toBeLessThan(3); expect(ratio(least.moving)).toBeLessThan(3);
 }, 60000);
 
 // One admission that evicts, with R units that have really landed (instant network, the budget full):
