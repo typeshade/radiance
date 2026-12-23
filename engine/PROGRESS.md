@@ -161,3 +161,66 @@
   - The picture did not change: 200 trees against bb3c507 MAD 0.74 / 1.10 / 0.74 / 1.14, the noise of two loads. Still camera: 162 / 44 / 113 / 136 pixels. Culled against not culled: 0 pixels over 40 in 128 frames. The compiled programs grew by 91,819 B since 23cbe6b (12,204 B with gzip).
 - 2026-12-23 vtau by device tier (owner's decision): desktop 1, laptop 1.5, phone 1.5 (`TIERS`, src/frame/graph.ts). A `vtau=` switch or `geometry.vtau` wins. Check, view glade 1280x720, store_b3b without cards: `stats.clusters.vtau` 1 / 1.5 / 1.5, and 1 with `tier=phone&vtau=1`. The camera's clusters: 58,079 / 53,189 / 53,189 / 54,708. 0 GPU errors.
 - 2026-12-23 vtau 1.5 on desktop too (owner's decision; it replaces the 1 of the line above). All three tiers use 1.5. `vtau=1` gives the old bound. Reason, from an independent check of commit a39a2ac (200 trees, 1920x1080, in200 / tip8 / d25 / d80): 7.10 / 7.53 / 6.82 / 5.29 ms with 1.5 against 9.52 / 9.12 / 7.82 / 5.89 with 1. The target of 8 ms is met in all four views. There is less flicker. No difference shows at 17 and 25 m. At 9 m and 4x zoom the needles are slightly clumpier. Check, view glade 1280x720, store_b3b_sum without cards: `stats.clusters.vtau` 1.5 / 1.5 / 1.5 on the three tiers and 1 with `tier=desktop&vtau=1` (camera's clusters 53,189 and 58,079). 0 GPU errors. `bun test src` 214 pass, 0 fail.
+
+# Stage trees (broad-leaved trees from USD: maple, beech, oak)
+
+Measured on 2026-12-23, RTX 2080, 1920x1080, 4 samples. The page is commit e82afc3 where no other commit is named. The maple's store is built by efd18bb. Sources, stores and pictures are not in git.
+
+- Tools: `tools/hero/trees.json` holds one entry for each tree. `export_usd.py` writes plain arrays from USD, `check_export.py` compares them with the USD, `build.ts` builds, `standins.py` writes flat materials, `make_scenes.ts` writes the scenes, `cover.py` and `tree_bytes.py` measure. Steps: docs/scene.md "Trees from USD".
+- Export of 12 trees: triangles equal the source, bounds within 0.19 mm, sampled points within 0.85 mm of USD's own transforms. No transform is mirrored. The scales of the three axes differ by 0.13 % at most, so one scale is stored.
+- The fir is byte-identical (118 files by SHA-256) after each change of the builder. Four forest assets too (94 files).
+- Leaves: each connected surface is simplified alone, with its outline and area kept. A maple leaf of 570 triangles has 237 / 135 / 69 / 41 / 30 / 26 / 19 at 0.5 / 1 / 2 / 4 / 8 / 16 / 32 mm. A part of 325,428 B at the source has 65,312 B at 2 mm and 9,620 B at 32 mm. The crown's voxels start at 61 mm. Voxels from 30 mm cost 49 % more stored bytes at about the same GPU time (-0.2 to +0.25 ms).
+- Cover fit (`cover.ts`): without it the maple's voxels cover 0.88 of the true outline at 69 and 80 m.
+- Shelves: all trees of an asset stand on one spot, so a page held clusters of several trunks. `packAsset` takes an optional shelf (one a tree, one a library part). Requests and mesh MB, before / after, page efd18bb:
+
+  | view | maple | beech | oak |
+  | --- | --- | --- | --- |
+  | one tree tip2 | 109 / 91, 3.71 / 3.01 | 142 / 120, 5.12 / 4.17 | 368 / 229, 14.30 / 8.46 |
+  | one tree tip8 | 77 / 63, 2.46 / 1.87 | 127 / 104, 4.52 / 3.54 | 302 / 180, 11.59 / 6.52 |
+  | one tree d25 | 65 / 57, 1.56 / 1.21 | 169 / 128, 5.90 / 4.18 | 217 / 145, 7.73 / 4.74 |
+  | one tree d80 | 60 / 53, 1.43 / 1.13 | 158 / 119, 5.46 / 3.84 | 173 / 125, 5.99 / 4.01 |
+  | 200 trees in200 | 76 / 74, 1.79 / 1.69 | 198 / 192, 6.95 / 6.68 | 286 / 276, 10.42 / 9.99 |
+  | 200 trees tip8 | 91 / 74, 2.79 / 2.07 | 192 / 188, 7.07 / 6.89 | 324 / 284, 12.37 / 10.68 |
+  | 200 trees d25 | 77 / 77, 1.83 / 1.82 | 206 / 197, 7.30 / 6.90 | 337 / 298, 12.49 / 10.88 |
+  | 200 trees d80 | 73 / 73, 1.56 / 1.56 | 193 / 188, 6.66 / 6.43 | 239 / 223, 8.42 / 7.74 |
+
+- Stored bytes (pages deflated, with instance files and index):
+
+  | asset | source files | source triangles drawn, A to D | pages | stored | build |
+  | --- | --- | --- | --- | --- | --- |
+  | fir (3 trees) | | | 114 | 4,855,754 B | 195 s |
+  | maple (4) | 31,250,175 B | 5.90 M, 6.57 M, 0.27 M, 0.06 M | 108 | 4,417,839 B | 338 s |
+  | beech (4) | 53,674,393 B | 46.1 M, 52.5 M, 3.8 M, 3.6 M | 295 | 11,878,761 B | 921 s |
+  | oak (4) | 443,829,969 B | 14.2 M, 21.6 M, 16.6 M, 3.7 M | 1,327 | 51,733,764 B | 2,375 s |
+
+- Crown cover over a reference of source triangles at 3840x2160 (s9 / s17 / d25 / s35 / s69 / d80, limit 0.02):
+  - Maple: 1.005 / 1.003 / 1.000 / 0.999 / 1.011 / 1.007. At efd18bb with `vtau=1`: 1.005 / 1.003 / 1.000 / 0.999 / 1.007 / 1.003. At 300 m, outside the limit's range: 0.87.
+  - Oak, efd18bb, `vtau=1`, reference of triangles at 0.5 mm: 0.991 / 0.987 / 0.984 / 0.981 / 1.001 / 0.992.
+  - Beech, the same: 0.991 / 0.981 / 0.976 / 0.972 / 1.055 / 1.056. Missed from 25 m on. The triangle levels alone give 0.969 at 69 and 80 m, so its small leaves lose about 3 % of their cover. The voxels are 5.6 % too dense in this direction, on both raster paths, while their mean over the fit's 12 directions is 1.000.
+- GPU time, median of 100 frames in ms, `quiet=yes`, in200 / tip8 / d25 / d80 (GPU 52 to 57 C before, 57 to 77 C after a run):
+
+  | 200 trees | e82afc3 (`vtau` 1.5) | efd18bb (`vtau` 1) |
+  | --- | --- | --- |
+  | maple | 4.37 / 5.20 / 4.37 / 3.65 | 5.07 / 5.85 / 4.94 / 4.42 |
+  | 100 firs, 100 maples | 4.54 / 5.35 / 5.39 / 4.40 | 5.10 / 6.29 / 6.27 / 5.01 |
+  | fir | 7.00 / 7.46 / 6.92 / 4.93 | 9.92 / 9.96 / 8.52 / 5.95 |
+  | oak | 9.42 / 10.63 / 9.70 / 7.17 | 12.60 / 14.07 / 12.37 / 10.97 |
+  | beech | 12.28 / 16.53 / 17.75 / 6.40 | 22.02 / 25.21 / 25.89 / 15.67 |
+
+  One maple tip2 / tip8 / d25 / d80: 2.74 / 2.76 / 2.69 / 2.50.
+- Requests, mesh MB and GPU MB: one maple tip2 91, 3.01, 263.5, and d80 45, 0.80, 277.0. 200 maples in200 / tip8 / d25 / d80: 74 / 74 / 77 / 73, 1.69 / 2.07 / 1.82 / 1.56, 278 / 264 / 278 / 278. Mixed: 154 / 154 / 161 / 158, 5.00 / 5.38 / 5.12 / 5.06, 305 / 291 / 305 / 305. 0 requests at rest and 0 GPU errors in each. `check_scene` holds.
+- Beech and oak, limits: 24 and 44 of 256 parts, 295 and 1,327 pages (512 slots, at most 305 in use). 200 beeches at 25 m ask for 291,170 clusters with `vtau=1`. The list holds 262,144, so the engine made their voxels 1.19 times coarser. They draw 20.6 million voxels, 200 maples 1.4 million.
+- Oak, open: 81.4 of its 85.3 MB (inflated) are trunks, 0.6 to 1.0 million triangles each. 37 MB are the finest level alone. A larger `floor_mm` leaves the finest levels out. Computed from the built pages, not built:
+
+  | `floor_mm` | store about | a pixel at 1080 lines from |
+  | --- | --- | --- |
+  | 0.5 (now) | 51.5 MB | 0.47 m |
+  | 1 | 43.3 MB | 0.94 m |
+  | 2 | 28.8 MB | 1.87 m |
+  | 3 | 20.4 MB | 2.81 m |
+  | 4 | 16.5 MB | 3.74 m |
+
+  Other options, on 144 of the pages: brotli 11 in place of deflate -8.4 %. Positions of 0.54 mm, uv of 12 bits and normals of 6 bits together -11.4 %. No stored uv -22 %. No stored normals -19 %.
+- `tools/b3/check.ts` on the maple: 0 format errors, 0 overlaps, 0 holes, 0 cracks in 20 cuts. It reports FAIL for two columns. "Swap" counts 164 groups whose open edges change: a leaf's free outline is simplified. "Outside their cell" counts 92 of 1,185 instances: it tests a sphere about each part. Tested by their vertices, 0 instances of the four assets leave their cell.
+- The leaves and the bark have flat colours, because the USD files name no texture. They are stand-ins. The median leaf of maple A is 438 cm2 in the source, 1.5 to 2 times as wide as a real one. The wind skeleton of the USD files is not read.
+- Seen in the pictures, open: at 80 m the maple's crown is softer than the reference. Shadow edges under the beeches show square voxel steps.
