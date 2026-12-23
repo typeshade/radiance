@@ -232,6 +232,8 @@ model holds a table of part instances. All models of an asset share its library 
 
 ### The store of a whole forest (`tools/b3/store.ts`)
 
+The converter in Rust makes the same pages in less time (`docs/convert.md`).
+
 1. Run `tools/b3/export_parts.py` for each tree of `tools/b3/forest_trees.json`. It writes the parts and the instances.
 2. Set `HERO_TREES` to `tools/b3/forest_trees.json`.
 3. Run `bun tools/hero/build.ts <export dir> <built dir>/<tree> <tree>` for each tree.

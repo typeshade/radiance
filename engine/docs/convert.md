@@ -10,7 +10,7 @@ Rust converter uses a stronger setting of deflate for a tree.
 
 ## Build the tool
 
-The crate needs Rust 1.97 and the MSVC linker. `Cargo.lock` pins its dependencies.
+The crate needs Rust 1.97, the MSVC linker and a processor with AVX2 (`x86-64-v3`). `Cargo.lock` pins its dependencies.
 
 1. Set `CARGO_HOME` and `CARGO_TARGET_DIR` to folders with enough room. The build output takes about 300 MB.
 2. Go to `engine/tools/convert`. The file `.cargo/config.toml` there holds the build flags.
@@ -62,4 +62,7 @@ The export is that of `tools/hero/export_source.py`, `tools/hero/export_usd.py` 
   depends on its last bit.
 - The levels of one large piece use speculation. Threads test the next collapses together, and one thread accepts them in
   order. A test is done again when an accepted collapse has changed its neighbourhood.
+- A piece of more than 300,000 triangles (`LONG` in `pieces.rs`) has one rule of its own. A collapse that waits for room in
+  the piece's area comes back when the room is there. The TypeScript converter tries all of them again at each turn of the
+  area, which takes hours on the oak's trunk. The two rules gave the same oak.
 - Clusters and groups lie in flat arrays. A step that makes many of them returns lists, and the caller joins them in order.
