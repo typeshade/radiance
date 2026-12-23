@@ -73,6 +73,8 @@ export interface FrameIn {
   readonly cascades: readonly (readonly (readonly number[])[])[];
   readonly floor: readonly number[];
   readonly eye: readonly number[];
+  /** by cascade: whether it is drawn this frame, and world -> clip of the picture its casters are chosen for (frame/cascades.ts) */
+  readonly redraw: readonly boolean[]; readonly wide: readonly Float32Array[];
   readonly lodScale: number;
   readonly lead: number;
   readonly sunDir: readonly number[];
@@ -414,15 +416,16 @@ export class MeshRaster {
     [f.planes, f.cascades[0]!, f.cascades[1]!].forEach((pl, s) => {
       pl.forEach((p, i) => vv.put('planes', p, 0, i)); (s ? pl : f.needPlanes).forEach((p, i) => vv.put('need', p, 0, i));
       vv.put('lead', [f.lead * f.lodScale, 0, 0, 0]); vv.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.lodScale]); vv.put('opts', [s ? 1 : 0, N, s ? view.sshift : 0, f.floor[s]!]);
-      vv.put('prev', f.vp); vv.put('cam', f.vp); vv.put('sweep', [-f.sunDir[0]!, -f.sunDir[1]!, -f.sunDir[2]!, this.scene.height.min]);
+      vv.put('prev', f.vp); vv.put('cam', s ? f.wide[s - 1]! : f.vp); vv.put('sweep', [-f.sunDir[0]!, -f.sunDir[1]!, -f.sunDir[2]!, this.scene.height.min]);
       vv.put('occ', s ? [view.socc > 0 ? 1 : 0, 0, 0, 5 * (f.sets[s]!['camUp']![3] ?? 0)] : [0, 0, 0, 0]);
       q.writeBuffer(this.#view[s]!, 0, vv.bytes);
     });
-    const nsets = view.shadows ? 3 : 1, ND = this.draws.length;
-    for (const st of this.#sets) { enc.clearBuffer(st.counts); enc.clearBuffer(st.needs); }
+    // a cascade that is not drawn this frame keeps its counts and its needs
+    const run = [0, 1, 2].filter((s) => !s || f.redraw[s - 1]), nsets = view.shadows ? 3 : 1, ND = this.draws.length;
+    for (const s of view.shadows ? run : [0, 1, 2]) { const st = this.#sets[s]!; enc.clearBuffer(st.counts); enc.clearBuffer(st.needs); }
     const ts = ops.timestamps, cp = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts, beginningOfPassWriteIndex: 0 } } : {});
-    if (N > 0) for (let s = 0; s < nsets; s++) { cp.setBindGroup(0, this.#sets[s]!.bg!); cp.setPipeline(this.#cullPipe); cp.dispatchWorkgroups(Math.ceil(N / 64)); cp.setBindGroup(0, this.#sets[s]!.bgF!); cp.setPipeline(this.#finishPipe); cp.dispatchWorkgroups(Math.max(Math.ceil(ND / 64), 1)); }
-    else for (let s = 0; s < nsets; s++) { cp.setBindGroup(0, this.#sets[s]!.bgF!); cp.setPipeline(this.#finishPipe); cp.dispatchWorkgroups(Math.max(Math.ceil(ND / 64), 1)); }
+    if (N > 0) for (const s of run) { cp.setBindGroup(0, this.#sets[s]!.bg!); cp.setPipeline(this.#cullPipe); cp.dispatchWorkgroups(Math.ceil(N / 64)); cp.setBindGroup(0, this.#sets[s]!.bgF!); cp.setPipeline(this.#finishPipe); cp.dispatchWorkgroups(Math.max(Math.ceil(ND / 64), 1)); }
+    else for (const s of run) { cp.setBindGroup(0, this.#sets[s]!.bgF!); cp.setPipeline(this.#finishPipe); cp.dispatchWorkgroups(Math.max(Math.ceil(ND / 64), 1)); }
     cp.end();
     const nk = this.#needBusy[this.#needAt] ? -1 : this.#needAt, NB = this.NM * NW * 4;
     if (nk >= 0) { for (let s = 0; s < 3; s++) { if (s < nsets) enc.copyBufferToBuffer(this.#sets[s]!.needs, 0, this.#needBack[nk]!, s * NB, NB); } if (nsets < 3) enc.clearBuffer(this.#needBack[nk]!, nsets * NB); this.#needAt ^= 1; this.#pendingNeed = nk; }

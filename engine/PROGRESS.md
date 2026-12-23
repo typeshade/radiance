@@ -425,3 +425,16 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
   - The crowns are darker than the stand-ins, and grey-green from 25 m. The mean leaf is (64, 82, 31) for the beech, where the stand-in was (84, 110, 38).
   - The oak's trunk shows stretched texels on the walls of its relief. The source's uv is stretched there: 1.29 in the median, 4.34 at the 99th percentile.
   - The voxels are still shaded once a sample (`fsResolve`). They fetch no image of the material, so the images do not add to it.
+
+# Stage forest-fast (the cluster path of the whole forest against the LOD path)
+Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, store `out/store_f1` (not in git, unchanged by this stage), desktop tier, `vtau` 1.5. Times are GPU milliseconds of the exclusive lane, with the GPU temperature. Date 2026-12-23. The base is commit e89589f.
+- Step 1 and 2, voxels of a pixel (`shaders/vis.shade.ts` `voxels`). The unit of the list is now a run of 64 bricks, not of 64 voxels. A brick is the page's own record of 4x4x4 voxels, so no byte of the store changes.
+  - A workgroup tests its bricks against the picture's edge and the depth pyramid, with the wind that moves the brick in this frame. It then reads the voxels of the bricks that are left, drops those whose sample mask is empty, and draws the rest from a packed table.
+  - The empty masks are 48 % of the voxels. The mask is a random choice by coverage (1 of 15 for 30 % of the voxels), so no brick or cluster can know it. What can be saved is the work after it.
+  - Clusters are tested at their real displacement (`windOf`), with no margin in phase 1. Phase 2 adds a bound of the slope of the wind over the box.
+  - Deep, voxel pass: 10.6 ms before, 9.2 ms with no occlusion, 6.5 ms with it (4.8 + 1.7).
+- Step 3, shadows (`src/frame/cascades.ts`). The near map is drawn every second frame, the far one every fourth. A turn over 0.09 rad, a move over 0.5 m or another lens draws both at once.
+  - A caster whose shadow cannot fall into the picture is left out (`throws`): 41,693 clusters of the near map in place of 55,002.
+  - The voxels of a map go through a compute raster into the memory of the visibility buffer. A picture whose visibility buffer is under 16.8 MB (the phone tier) keeps the hardware draws, so no memory is added.
+  - Deep: 8.3 ms a frame before. A frame that draws the near map now takes 1.6 ms, the far one 0.5 ms, and one frame in four draws none.
+  - The level of the shadow voxels was right already: an edge is 1.3 to 1.7 texels.

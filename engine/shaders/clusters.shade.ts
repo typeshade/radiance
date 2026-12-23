@@ -43,7 +43,7 @@
 // The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
 // no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
-import { quatRotate } from "./lib-common.shade.ts";
+import { quatRotate, windOffset } from "./lib-common.shade.ts";
 
 class Inst {
   p: vec4;   // xyz position, w scale
@@ -59,6 +59,9 @@ class Sel {
   occ: vec4;                // x: 1 to test against the pyramid, y, z: clip units a metre spans in x and y (over w), w: 1 when the picture is this frame's (what is past its edge is not seen)
   pyr: vec4;                // x, y: texels of the pyramid's level 0, z, w: the depth at w metres is z + w / metres
   few: vec4;                // x: the widest voxel (pixels) whose shape does not show, y: 1 / the voxels' error bound (in units of the bound tau), z: 1 when the view or the resident pages changed since the last frame, w: the least distance of an error test (m): in a shadow cascade an error of its floor (texels) or less passes at any distance
+  wind: vec4;               // x: the time (s), y: the wind's strength, z: 1 when the entries of the draws of small voxels are runs of 64 bricks (the compute raster), else of 64 voxels
+  cam: array<vec4, 6>;      // a shadow cascade: the planes of the camera's picture, a little wider
+  sweep: vec4;              // a shadow cascade: xyz the way the sunlight goes, w the height of the lowest ground; y 0: every caster is drawn
   reach: array<vec4, 16>;   // per clustered batch (four a vec4; the last holds the largest of the rest): how far the wind moves a point (m)
 }
 
@@ -67,7 +70,7 @@ declare const insts: storage<array<Inst>>;
 declare const counts: storage<array<u32>>;      // the culling kernel's plants a batch
 declare const visible: storage<array<u32>>;     // the culling kernel's plant lists
 declare const batchBase: storage<array<u32>>;   // first slot of each batch in `visible`
-declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first block in ctable, z blocks, w first draw | the global index of its asset's page 0 << 12
+declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first block in ctable, z blocks, w first draw | the global index of its asset's page 0 << 12; after them per draw the wind of its part (floats): x 1 / the model's height (below zero: a stem), y 1 / its radius, z sway, w flutter (both 0: rigid)
 declare const cbox: storage<array<vec4>>;       // per page slot and cluster (128 a slot), 2 vec4: the centre and the half sides of the box of its triangles, cards or voxels, in the cluster's frame (m)
 declare const ctable: storage<array<u32>>;      // the clusters of usable pages in blocks (src/units/blocks.ts): per block BLOCK words, and at the places these name the clusters (page slot << 8 | cluster index) and the global pages of their children
 declare const usable: storage<array<u32>>;      // per global page: 1 when it and its dependencies are resident
@@ -157,6 +160,39 @@ function behind(c: vec3, ax: vec3, ay: vec3, az: vec3, r: f32): bool {
   }
   return sel.pyr.z + sel.pyr.w / wn > far;
 }
+// Whether a caster's shadow may lie in the camera's picture: the caster of radius r at c, and all that lies between it and
+// the lowest ground down the sunlight. A cascade leaves the other casters out
+function throws(c: vec3, r: f32): bool {
+  if (sel.sweep.y >= 0.) {
+    return true;
+  }
+  const way = max(c.y + r - sel.sweep.w, 0.) / max(-sel.sweep.y, 0.05);
+  for (let k = 0; k < 6; k++) {
+    const pl = sel.cam[k];
+    if (dot(pl.xyz, c) + pl.w + max(dot(pl.xyz, sel.sweep.xyz) * way, 0.) < -r) {
+      return false;
+    }
+  }
+  return true;
+}
+// How far the wind moves the point p of a plant in draw d this frame, as mesh.shade.ts placeWith does (xyz), and how much more
+// or less a point of the same part within rad metres may move (w): the slope of windOffset, at most twice its reach.
+function windOf(d: u32, it: Inst, p: vec3, rad: f32): vec4 {
+  const k = cmodel[u32(sel.opts.x) + d];
+  const sway = bitcast<f32>(k.z);
+  const flutter = bitcast<f32>(k.w);
+  if (sel.wind.y * (sway + flutter) <= 0.) {
+    return vec4(0.);
+  }
+  const high = bitcast<f32>(k.x);
+  const local = quatRotate(vec4(-it.q.xyz, it.q.w), p - it.p.xyz) / it.p.w;
+  const h = clamp(local.y * abs(high), 0., 1.);
+  const r = clamp(length(local.xz) * bitcast<f32>(k.y), 0., 1.);
+  const free = select(h ** 1.3 * (0.55 + 0.45 * r), h ** 1.6 * (0.5 + 0.5 * r), high < 0.);
+  const slope = sway * (2.42 * (1.6 * abs(high) + 0.5 * bitcast<f32>(k.y)) / it.p.w + 0.15);
+  const more = min(rad * slope, 2.42 * sway) + min(rad * 6., 2.92) * flutter;
+  return vec4(windOffset(p, free, it.m.y, flutter, sel.wind.x, sway) * sel.wind.y, more * sel.wind.y);
+}
 // how far the wind may move a point of batch j's plants (m)
 function reachOf(j: u32): f32 {
   const k = min(j, 63);
@@ -229,6 +265,9 @@ function shut(b: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f
       return -1.;
     }
   }
+  if (!throws(c, rad)) {
+    return -1.;
+  }
   if (mode == 0 && !measure) {
     const d = length(sel.eye.xyz - c);
     const flags = ctable[b + 6];
@@ -246,7 +285,7 @@ function shut(b: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f
   return 0.;
 }
 
-// whether the box of cluster e, grown by r, touches the view
+// whether the box of cluster e, grown by r, touches the view (a cascade: and throws a shadow into the picture)
 function inView(tp: vec3, tq: vec4, s: f32, e: u32, r: f32): bool {
   const bx = ((e >> 8) * 128 + (e & 255)) * 2;
   const bc = tp + quatRotate(tq, cbox[bx].xyz * s);
@@ -260,7 +299,7 @@ function inView(tp: vec3, tq: vec4, s: f32, e: u32, r: f32): bool {
       return false;
     }
   }
-  return true;
+  return throws(bc, length(bh) + r);
 }
 
 // The projected errors of the cluster at word r, over their bounds: x its parent's, y its own, z its own before the bound (pixels
@@ -309,6 +348,18 @@ function voxelsOf(e: u32, r: u32, w13: u32): u32 {
   const lb = (e >> 8) * 16384 + pages[r + 11] / 4 + ((w13 & 255) - 1) * 4;
   return (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
 }
+// The kind of draw that takes a voxel cluster whose error projects to po times the bound tau: 1 the part's voxel draw (draws +
+// part), 2 its brick draw (2 draws + part: a brick projects to at most two pixels), 3 the draw of one triangle a voxel, or the
+// compute raster (3 draws + part: voxels of at most sel.few.x pixels)
+function kindOf(w13: u32, po: f32): u32 {
+  const edgeErr = ((w13 >> 24) & 32) != 0;     // its error is one voxel edge, not a brick's four (the hero builder)
+  return select(select(u32(1), u32(3), po * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), po * select(1., 4., edgeErr) * sel.mode.z <= 2.);
+}
+// its list entries, of nv voxels: its runs of 64 voxels, its bricks (kind 2), or (kind 3 of the compute raster) its runs of 64 bricks
+function entriesOf(w13: u32, nv: u32, po: f32): u32 {
+  const kind = kindOf(w13, po);
+  return select(select((nv + 63) / 64, ((w13 & 255) + 63) / 64, kind == 3 && sel.wind.z > 0.5), w13 & 255, kind == 2);
+}
 // a cluster in the steps of the measure: drawn from the step at which its own error fits to the step at which its parent's does
 function step(po: f32, pp: f32, vox: bool, voxParent: bool, kids: bool, lim: f32, rise: f32, nb: u32): void {
   const a = stepOf(select(0., select(lagged(po, rise), po, vox), kids));
@@ -337,7 +388,7 @@ function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: 
     if (er.x > 1. && !(mode == 1 && vox) && !(kids && er.y > 1. && !measure) && inView(tp, tq, s, e, reach)) {
       let nb: u32 = 1;
       if (vox) {
-        nb = select((voxelsOf(e, r, w13) + 63) / 64, w13 & 255, er.z * select(1., 4., ((w13 >> 24) & 32) != 0) * sel.mode.z <= 2.);
+        nb = entriesOf(w13, voxelsOf(e, r, w13), er.z);
       }
       if (measure) {
         step(er.y, er.x, vox, ((w13 >> 24) & 2) != 0, kids, lim, rise, nb);
@@ -359,7 +410,6 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   const vox = ((w13 >> 24) & 1) != 0;
   const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
   const instKids = ((w13 >> 24) & 16) != 0;    // an aggregate's first level: its children are part instances, always usable
-  const edgeErr = ((w13 >> 24) & 32) != 0;     // its error is one voxel edge, not a brick's four (the hero builder)
   const oe = bitcast<f32>(pages[r + 4]);
   const child = base + select(pages[r + 10], u32(0), instKids);
   const er = errorsOf(r, w13, tp, tq, s, mode, rise);
@@ -402,19 +452,17 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     nv = voxelsOf(e, r, w13);
   }
   {
-    // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
-    // at most two pixels, to the part's brick draw (2 draws + part: one splat a brick, a brick a list entry); voxels of at
-    // most sel.few.x pixels go to the draw of one triangle a voxel, or to the compute raster (3 draws + part)
-    const small = poRaw * select(1., 4., edgeErr) * sel.mode.z <= 2.;
-    const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
-    const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), small), vox);
+    const nb = select(u32(1), entriesOf(w13, nv, poRaw), vox);
+    const part = d0 + ((w13 >> 16) & 255);
+    const d = part + select(u32(0), u32(sel.opts.z) * kindOf(w13, poRaw), vox);
     if (measure) {
       step(po, pp, vox, voxParent, kids, lim, rise, nb);
       return;
     }
     const f = vec4u(ii, e, d, nb | (tag << 8));
     atomicAdd(nfound[8], nb);
-    if (sel.occ.x > 0.5 && behind(bc, ax, ay, az, reach)) {
+    // where the wind has it now. What this phase holds back wrongly, phase 2 draws: no margin
+    if (sel.occ.x > 0.5 && behind(bc + windOf(part, insts[ii], bc, 0.).xyz, ax, ay, az, 0.)) {
       const l = atomicAdd(nfound[6], 1);
       if (l < u32(sel.opts.y)) {
         found[u32(sel.opts.y) + l] = f;
@@ -550,15 +598,8 @@ export function chooseLate(gid: builtin<"global_invocation_id">): void {
   const c = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w);
   const tq = quatMul(it.q, iq);
   const bh = cbox[bx + 1].xyz * (ip.w * it.p.w);
-  // the batch of the draw: the last whose first draw is not after it
-  const d = f.z % u32(sel.opts.z);
-  let j: u32 = 0;
-  for (let k: u32 = 1; k < u32(sel.opts.x); k++) {
-    if ((cmodel[k].w & 4095) <= d) {
-      j = k;
-    }
-  }
-  if (behind(c, quatRotate(tq, vec3(bh.x, 0., 0.)), quatRotate(tq, vec3(0., bh.y, 0.)), quatRotate(tq, vec3(0., 0., bh.z)), reachOf(j))) {
+  const wind = windOf(f.z % u32(sel.opts.z), it, c, length(bh));
+  if (behind(c + wind.xyz, quatRotate(tq, vec3(bh.x, 0., 0.)), quatRotate(tq, vec3(0., bh.y, 0.)), quatRotate(tq, vec3(0., 0., bh.z)), wind.w)) {
     return;
   }
   let nv: u32 = 0;
@@ -746,6 +787,7 @@ export function sort(lid: builtin<"local_invocation_index">): void {
   }
   if (!late) {
     work[5] = at;
+    work[work.length - 1] = atomicLoad(nfound[8]);
   }
   const total = min(atomicLoad(nfound[0]), u32(sel.opts.y));
   disp[3] = (total - first + 63) / 64;

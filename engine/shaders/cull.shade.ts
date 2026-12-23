@@ -30,7 +30,7 @@ class View {
   opts: vec4;               // x: 1 for a shadow view (uses the shadow distance), y: number of instances, z: LODs coarser than the main view,
                             // w: the least distance the LOD is chosen for (a shadow map shows no more than its texels do)
   prev: mat4;               // world -> clip of the camera's picture the depth pyramid is from
-  cam: mat4;                // world -> clip of the camera's picture of this frame (a shadow view: is the shadow in it at all)
+  cam: mat4;                // world -> clip of the camera's picture of this frame (a shadow view: the picture its casters are chosen for, src/frame/cascades.ts: is the shadow in it at all)
   occ: vec4;                // x: 1: leave out what the camera cannot see, y: levels of the pyramid (a shadow view: 0 when there is none to use),
                             // z: 1: a box that reaches over the edge of that picture is tested on the part inside it (0: it is drawn),
                             // w: metres added to the box (a shadow view: the reach of the shadow filter)
@@ -86,6 +86,7 @@ function hidden(c: vec3, q: vec4, ext: vec3, shift: vec3, count: i32): bool {
   let offB: bool = offL;
   let offT: bool = offL;
   let offN: bool = offL;
+  let offF: bool = offL;
   for (let k: i32 = 0; k < count; k++) {
     const sx: f32 = select(-1., 1., k % 2 == 1);
     const sy: f32 = select(-1., 1., (k / 2) % 2 == 1);
@@ -97,6 +98,7 @@ function hidden(c: vec3, q: vec4, ext: vec3, shift: vec3, count: i32): bool {
     offB = offB && g.y < -g.w;
     offT = offT && g.y > g.w;
     offN = offN && g.z < 0.;
+    offF = offF && g.z > g.w;
     const p: vec4 = view.prev * vec4(w, 1.);
     if (p.w < 0.2) {
       front = false;
@@ -107,7 +109,7 @@ function hidden(c: vec3, q: vec4, ext: vec3, shift: vec3, count: i32): bool {
       near = min(near, n.z);
     }
   }
-  if (offL || offR || offB || offT || offN) {
+  if (offL || offR || offB || offT || offN || offF) {
     return true;
   }
   if (!front || view.occ.y < 0.5) {

@@ -736,7 +736,6 @@ function surface(f: VOut, front: bool, samples: bool, look: bool): vec4 {
   const gs = min(1., min(f.rect.z, f.rect.w) * size / (3. * max(max(length(du1), length(du2)), 0.00000001))) * levelCap(max(length(du1), length(du2)) / size);
   const foot = max(length(dpdx(tl)), length(dpdy(tl)));   // rectangles per pixel
   const c0 = textureSampleGrad(colorTex, smp, uv, du1 * (gs / size), du2 * (gs / size));
-  const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
   const aw = fwidth(c0.a);
 
   let alpha = 1.;
@@ -760,6 +759,8 @@ function surface(f: VOut, front: bool, samples: bool, look: bool): vec4 {
     return vec4(0.);
   }
 
+  // after the test of the opacity: most fragments of a crown of needles end there
+  const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
   let col = c0.rgb;                       // gamma-encoded, as stored
   let nxy = (n0.xy * 255. - 128.) / 127.5;
   const rho = log2(max(max(length(du1), length(du2)), 0.00000001));   // stored texels per pixel as a power of two
