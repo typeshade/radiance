@@ -43,7 +43,8 @@ export class Part {
 // The colour of a voxel in linear light. The builder mixes the flat colours of a tree's two materials by their area, so the
 // place between the two is the share of the second: the voxel shows the same mix of the images' means.
 export function voxelColour(p: Part, c: vec3): vec3 {
-  return select(c ** vec3(2.2), mix(p.voxP.xyz, p.voxQ.xyz, voxelLeaf(p, c)), p.voxA.w > 0.);
+  if (p.voxA.w <= 0.) { return c ** vec3(2.2); }
+  return mix(p.voxP.xyz, p.voxQ.xyz, voxelLeaf(p, c));
 }
 // The share of the second material (the leaves) in a voxel: the light that passes through counts for that share only.
 export function voxelLeaf(p: Part, c: vec3): f32 {

@@ -378,3 +378,50 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
   - hero200, view in200, `geo=mesh&tau=1000000`, 8,192 clusters of room. The cut asks for 2,247,753 clusters. Before: 740,267 reported as dropped. Now: 2,239,561, which is 2,247,753 less 8,192.
   - The same with 65,536 and 2,097,152 of room: 2,182,217 and 150,601, as before. maple200 with 1,024 to 1,048,576: 0 dropped, the factor of the bound 32 to 1.
   - At the shipped room no run is past it, so the frame does the work of before. Lowest of three in ms, base and new: beech200 11.04 and 11.19 (in200), 11.23 and 11.30 (d25). maple200 3.78 and 3.80, 3.86 and 3.88.
+
+# Stage tex-trees (bark and leaf images of beech, oak and maple)
+
+Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit 09ed54b with the flat stand-ins. The pages are those of store_beech, store_oak and store_maple. All figures are of 2026-12-23.
+
+- The sources, proved from the data. The normal is in R and G everywhere. Oak and beech bark: B is the occlusion, A the height. Maple bark: B is the normal's z, A the occlusion, and there is no height. Leaves: B is the translucency.
+- The uv fit. Share of the leaf area with an alpha over 0.5: beech 0.9985, maple 0.9694. The oak's alpha is constant, so its check is the overlay: each outline lies on its leaf. The leaf alpha is not stored.
+- Stored bytes, all images of a tree: beech 975,998, oak 1,167,422, maple 917,229. The aim was 1.5 MB for each.
+- The format, at 0.5 m against the 4096 source. F is the mean FLIP, the angle is of the normal. Bytes of the oak's bark, then F of the oak and the beech:
+
+  | form of the bark | oak KB | F oak | F beech | angle oak |
+  | --- | --- | --- | --- | --- |
+  | WebP 4096, quality 82 | 13,320 | 0.063 | 0.079 | 1.7 |
+  | AVIF 4096, quality 50 | 5,208 | 0.090 | 0.102 | 3.5 |
+  | AVIF 4096, quality 35 | 2,436 | 0.123 | 0.133 | 5.5 |
+  | ETC1S 2048, level 255 | 2,264 | 0.149 | 0.146 | 7.3 |
+  | AVIF 2048, quality 50 | 1,379 | 0.150 | 0.157 | 7.5 |
+  | AVIF 2048, quality 35 | 672 | 0.190 | 0.188 | 9.6 |
+  | AVIF 1024, quality 50 | 393 | 0.233 | 0.214 | 12.6 |
+
+  - UASTC with rate-distortion and zstd takes 5,581 to 6,953 KB for the beech at 2048, F 0.095 to 0.120. ETC1S on the maple and UASTC on the oak did not run.
+  - Chosen: AVIF 2048 and a detail tile of 29 to 34 KB. The tile brings the energy of the fine detail at 0.3 to 1 m from 0.33 to 0.60 of the source to 0.91 to 0.96. F gets worse by 0.03 to 0.04, because the detail is of the same kind and not in the same place.
+  - Leaves: 2048 at a low quality beats 1024 at equal bytes. F 0.026 to 0.042 at 229 to 287 KB.
+- Decode in Chrome, one image: 45 to 73 ms for a colour of 2048, 99 to 179 ms for its planes. All eight of a tree at once: 118 to 129 ms.
+- Requests and bytes of the tree's own images. The stand-ins took 6 requests and 492 B:
+
+  | view | beech | oak | maple |
+  | --- | --- | --- | --- |
+  | 2 m | 6, 921,932 | 8, 1,112,679 | 6, 859,153 |
+  | 8 m | 6, 664,777 | 3, 76,168 | 3, 48,466 |
+  | 25 m | 1, 15,187 | 1, 21,425 | 1, 15,784 |
+  | 80 m | 1, 15,187 | 1, 21,425 | 1, 15,784 |
+  | in 200 trees | 6, 921,932 | 6, 1,088,101 | 8, 891,835 |
+
+  - The beech at 8 m asks for the full bark, because a branch hangs over the camera.
+  - 0 requests at rest in every view.
+- GPU ms, medians of 200 frames, the builds in turn, quiet lane. Base with flat colours, this build with flat colours, this build with images: beech200 in200 11.05 and 11.15, 11.14 and 11.15, 11.10 and 11.08 (82 C). oak200 8.78 and 8.79, 8.81 and 8.82, 8.72 and 8.73. hero200 (fir) 6.27 and 6.27, 6.27 and 6.28. At 0.5 m of the leaves, before the entry of its own: beech 3.34 and 3.04, maple 2.68 and 2.42.
+  - A first form had the look in the entry of every material. It cost the others 0.1 ms (fir) to 0.33 ms (flat beech). So a look has its own entry, `fsClusterLook`.
+  - The leaves are opaque now, not cut out. That pays for the images.
+- GPU memory: 14 MB for each full pair, 1.5 MB for a tile, so 29.4 MB for a tree at 2 m. The peak while an image loads is 412 to 427 MB, 90 to 98 MB over the stand-ins'.
+- Voxels: the mean albedo of the pixels of the crown at 80 m, triangles and voxels forced: beech 114, 125, 102 and 118, 121, 99. Oak 121, 128, 107 and 118, 120, 102. Maple 88, 99, 70 and 91, 95, 72. No page was built again.
+- Checks: 0 errors with `raster=compute`, `raster=hw`, `without=atomicVec2u`, on the laptop and the phone tier. A flipped bit in a colour image and in a tile: the file is refused by its checksum, and the coarse step stays. In the first file: the engine stops with the file's name. Forest scene, deep and trunk: equal to the base in each pixel. Fir at 25 m: 0.15 of 255 from the base, and the base differs from itself by 0.15.
+- Not proved, a plain reading of the material values: a tint of 0.5 is neutral, the second control is the brightness, the contrast is not read. The roughness curve and the strength of the light through a leaf are our own numbers. A comparison with the source's own renderer is open.
+- Open:
+  - The crowns are darker than the stand-ins, and grey-green from 25 m. The mean leaf is (64, 82, 31) for the beech, where the stand-in was (84, 110, 38).
+  - The oak's trunk shows stretched texels on the walls of its relief. The source's uv is stretched there: 1.29 in the median, 4.34 at the 99th percentile.
+  - The voxels are still shaded once a sample (`fsResolve`). They fetch no image of the material, so the images do not add to it.

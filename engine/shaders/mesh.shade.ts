@@ -720,7 +720,7 @@ function levelCap(g: f32): f32 {
 
 // what a fragment of a mesh, a leaf card or a triangle cluster shows: its colour and its opacity (cut out: discarded, and
 // not shaded). samples: its opacity goes into samples of its own (fsCut): one that covers none is discarded too
-function surface(f: VOut, front: bool, samples: bool): vec4 {
+function surface(f: VOut, front: bool, samples: bool, look: bool): vec4 {
   // every screen derivative first
   const dp1 = dpdx(f.world);
   const dp2 = dpdy(f.world);
@@ -793,7 +793,7 @@ function surface(f: VOut, front: bool, samples: bool): vec4 {
   // the tile: what the source holds and the stored image does not, from one patch of it that repeats. Its strength follows the
   // image (gainTex: the strength of the source's detail there), so a smooth place stays smooth and the repeat does not show.
   // Its own mip levels end it with the distance: from about two texels of the image a pixel it is nothing.
-  if (part.tile.w > 0. && frame.opts.x > 0.5 && rho < 1.) {
+  if (look && part.tile.w > 0. && frame.opts.x > 0.5 && rho < 1.) {
     const k = part.tile.x / size;
     const d = (textureSampleGrad(tileTex, smp, uvu * part.tile.x, 0, du1 * k, du2 * k).xyz * 255. - 128.) / 127.;
     const gain = textureSampleLevel(gainTex, smp, uv, 0, 0.).rg * part.tile.yz;
@@ -804,8 +804,8 @@ function surface(f: VOut, front: bool, samples: bool): vec4 {
   let albedo = col ** vec3(2.2);
   let rough = n0.z;
   let occ = n0.w;
-  let thr = throughOf(part.mat.y, part.look.w, part.thru.xyz);
-  if (part.look.w > 0.) {
+  let thr = throughOf(part.mat.y, select(0., part.look.w, look), part.thru.xyz);
+  if (look) {
     // the image's third plane is 0 at full size and grows in the mips, where normals that disagree are one texel (texprep)
     const r0 = clamp(part.rough.x + part.rough.y * dot(col, vec3(0.299, 0.587, 0.114)), part.rough.z, part.rough.w);
     rough = min(sqrt(r0 * r0 + n0.z * n0.z), 1.);
@@ -853,12 +853,18 @@ function surface(f: VOut, front: bool, samples: bool): vec4 {
 
 @fragment
 export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
-  return surface(f, front, false);
+  return surface(f, front, false, false);
 }
 // the opaque triangle clusters
 @fragment
 export function fsCluster(c: CVar, front: builtin<"front_facing">): vec4 {
-  return surface(unpacked(c), front, false);
+  return surface(unpacked(c), front, false, false);
+}
+// the same for a material with a look: an entry of its own, so that the others do not pay for what they do not have (0.1 to
+// 0.3 ms in a wood of 200 trees)
+@fragment
+export function fsClusterLook(c: CVar, front: builtin<"front_facing">): vec4 {
+  return surface(unpacked(c), front, false, true);
 }
 
 // The cut-out triangle clusters: the opacity as samples of the triangle's own (voxelSamples; tile.w is its random number),
@@ -867,7 +873,7 @@ export function fsCluster(c: CVar, front: builtin<"front_facing">): vec4 {
 @fragment
 export function fsCut(v: CVar, front: builtin<"front_facing">): VoxelOut {
   const f = unpacked(v);
-  const c = surface(f, front, true);
+  const c = surface(f, front, true, false);
   return { color: vec4(c.rgb, 1.), mask: select(voxelSamples(c.a, f.tile.w), u32(15), frame.ground.z > 0.5) };
 }
 

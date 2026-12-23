@@ -277,6 +277,8 @@ of the pages.
 ### The look of a material
 
 A material may hold `look`, `tile`, `aniso` and `trunk` (`src/store/types.ts`). A material without them is drawn as before.
+A material with a look has no alpha, and its model comes from cluster pages. Its clusters have a fragment entry of their own
+(`fsClusterLook`).
 
 | field | meaning |
 |---|---|
