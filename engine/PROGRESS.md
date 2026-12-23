@@ -334,8 +334,21 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, de
 
   - Missed: bytes in six of seven views. Deep fetches 17.9 MB of packs, where the LOD path takes 10.6 MB of ranges and cards. About a fifth of a view's pack bytes are pages that the view does not want. The rest is detail: the crowns here are the real sprays, the LOD path draws merged cards.
   - With `vtau` 1 the factors are 1.54 in deep, 1.54 in glade and 1.30 in aerial. So the target of 1.0 at `vtau` 1 is missed there.
-- Step 6, GPU median ms on the quiet lane, in turns: LOD 18.03, clusters 42.21, LOD 20.46, clusters 39.54 in deep (82 to 84 C). Glade 32.10, 26.21, 32.37, 25.20 (84 to 85 C). So glade is 20 % faster and deep takes 2.1 times as long.
-  - Cause in deep: 78.5 million voxels are drawn for 2.1 million pixels of 4 samples. Porous crowns lie behind each other, and the occlusion test holds back too few clusters to pay (`occ=1`: 12 %, -1.4 ms, measured before this store). In glade it holds back 76,000 of 174,000. Deep by pass, at 53 to 65 C on an earlier pack: voxels 10.1, main 9.9, shadows 8.7 of 31.8 ms.
+- Step 6, GPU median ms on the quiet lane, 81 to 85 C at the end of each view. Deep in turns: LOD 18.03, clusters 42.21, LOD 20.46, clusters 39.54 (pack of 13:06, before the jacaranda's rebuild. Deep holds none). The others on the final pack:
+
+  | view | LOD | clusters |
+  | --- | --- | --- |
+  | deep | 18.0 to 20.5 | 39.5 to 42.2 |
+  | glade, fresh page | 18.2, 22.3 | 26.3, 26.3 |
+  | glade, after deep in the same page | 31.9 to 32.4 | 25.2 to 26.2 |
+  | aerial | 40.0 | 15.4 |
+  | trunk | 21.9 | 42.1 |
+  | floor | 29.3 | 34.6 |
+  | canopy | 32.2 | 59.2 |
+  | stream | 31.5 | 35.5 |
+
+  - So the clusters win in aerial (2.6 times faster) and miss in the other six views. The LOD path's glade gets slower by 10 to 14 ms after deep. Cause not looked for. Aerial to stream were drawn one after the other in one page, once for each path.
+  - Cause in deep: 78.5 million voxels are drawn for 2.1 million pixels of 4 samples. Porous crowns lie behind each other, and the occlusion test holds back too few clusters to pay (`occ=1`: 12 %, -1.4 ms, measured before this store). In glade after deep it holds back 76,000 of 250,000. On a fresh page `occ=auto` leaves it off there. Deep by pass, at 53 to 65 C on an earlier pack: voxels 10.1, main 9.9, shadows 8.7 of 31.8 ms.
   - The cut of a shadow cascade now stops at errors of 1 and 2 texels, as the LOD path's does. That took the far cascade from 3.68 to 1.60 ms.
 - Step 6, a moving camera, 30 s, desktop tier. LOD and clusters, 512 slots of pages; then clusters with `geoslots=768`:
 
@@ -350,9 +363,9 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, de
   - store_b3b at the same moves: 1,658 and 4,645 page fetches, 132 and 322 MB, 50 requests in a sway.
   - The pool of 512 slots is the cause of the repeats: a view wants up to 486 pages. 768 slots cost 16.8 MB of GPU memory more. `PAGE_SLOTS` is unchanged, for the owner to decide.
   - Laptop (256 slots, pack of 12:03): 44 requests, 4.4 MB, 3 repeats at 3.2 m/s, and 76, 6.7 MB, 1 at 16 m/s. Phone (128 slots, the same pack): 216 requests, 36.1 MB, 86 repeats, and 844, 96.4 MB, 166. With 256 slots the phone still repeats 203 files at 16 m/s. The LOD path on the phone tier: 113, 12.5 MB, 0, and 154, 15.3 MB, 2. So the cluster path misses on the phone. Cause not found.
-- Step 6, a camera cut from glade to deep. The first frame at 243 to 287 ms (0.5 to 1.0 MB) shows whole trees and no cubes. The picture reaches its final state, up to the wind and the exposure, after 435 to 612 ms and 2.1 to 2.6 MB. The LOD path: 499 ms and 5.8 MB.
+- Step 6, a camera cut from glade to deep. The first frame at 243 to 287 ms (0.5 to 1.0 MB) shows whole trees and no cubes, but the small ground plants and a rock are missing. The picture reaches its final state, up to the wind and the exposure, after 435 to 612 ms and 2.1 to 2.6 MB. The LOD path: 499 ms and 5.8 MB.
 - Step 6, picture. Cover against the mesh drawn at 16 times the pixels, at the distances just past each switch: tree 1.02 / 1.04 / 1.08 / 1.08 (before `share` 1.02 / 1.04 / 1.12 / 1.16), grass 1.06 / 1.07 / 1.07, fern 1.06 / 1.09, shrub 1.19 / 1.30 / 1.55, rock 1.23 (before 1.74).
   - The reference of thin leaves is itself too small: its alpha test loses cover in the smaller texture levels. Against 256 times the pixels, in the middle of the view: grass 1.01 / 1.05 / 1.03, fern 1.05 / 1.04, shrub 1.14 / 1.17 / 1.15.
   - The target of 0.97 to 1.03 is met at the first switch of the tree only, and for grass at two of three distances against the finer reference. Cause of the shrub's surplus not found: its levels are fitted to 1.00 to 1.02 offline.
   - Mean colour of the pixels that the plant covers whole, mesh / automatic: pine at 30 m 54, 57, 56 / 61, 63, 56, at 79 m 85, 92, 95 / 98, 104, 103. Grass 71, 76, 68 / 80, 85, 69. Rock 150, 157, 162 / 151, 157, 162. So far crowns are no longer grey, but 8 to 13 levels brighter than the mesh.
-- Step 7: the cluster path stays behind `geocards=1` and is not the default. It wins on stored bytes, on requests in five of seven views (aerial is equal, glade asks for one more), on bytes while the camera moves, and on time in glade. It loses on bytes of a still view, on time in deep, on GPU memory and on the phone tier.
+- Step 7: the cluster path stays behind `geocards=1` and is not the default. It wins on stored bytes, on requests in five of seven views (aerial is equal, glade asks for one more), on bytes while the camera moves, and on time in aerial. It loses on bytes of a still view, on time in the other six views, on GPU memory and on the phone tier.
