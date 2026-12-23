@@ -130,7 +130,7 @@ impl Page {
 
 /// The pages of an asset, written to <dir>/<id>/p<k>.bin in the stored order, deflated. shelf: inside a level the units of one
 /// shelf come together, so a page does not mix trees that stand on one spot
-pub fn pack_asset(id: &str, d: &Dag, meshes: &[Mesh], lo: V3, step: f64, dir: &Path, shelf: Option<&dyn Fn(u16) -> u32>) -> std::io::Result<Packed> {
+pub fn pack_asset(id: &str, d: &Dag, meshes: &[&Mesh], lo: V3, step: f64, dir: &Path, shelf: Option<&dyn Fn(u16) -> u32>) -> std::io::Result<Packed> {
     let code = |s: [f64; 4]| {
         let q = [0, 1, 2].map(|a| ((s[a] - lo[a]) / (step * 65535.0) * 1023.0).floor().max(0.0).min(1023.0) as i32);
         morton3(q[0], q[1], q[2])
@@ -432,7 +432,7 @@ mod tests {
         build_part(&mut m, &t, 0, &mut d, None, false, &PartOpts::default());
         let dir = std::env::temp_dir().join(format!("convert_pages_{}", std::process::id()));
         let (lo, step) = (m.lo, m.step);
-        let p = pack_asset("x", &d, &[m], lo, step, &dir, None).unwrap();
+        let p = pack_asset("x", &d, &[&m], lo, step, &dir, None).unwrap();
         let mut n = 0;
         for (k, r) in p.pages.iter().enumerate() {
             let z = std::fs::read(dir.join(r["p"].as_str().unwrap())).unwrap();

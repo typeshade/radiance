@@ -6,14 +6,17 @@ mod codec;
 mod cover;
 mod forest;
 mod geom;
+mod gltf;
 mod input;
 mod mesh;
+mod near;
 mod num;
 mod pages;
 mod pieces;
 mod sample;
 mod simplify;
 mod skeleton;
+mod solid;
 mod store;
 mod tree;
 mod voxel;
@@ -24,14 +27,20 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: convert [options] <command>
   tree <tree> <export folder> <out folder>    a tree of trees.json, from its full-resolution export
   forest <out folder> [asset ...]             the other assets, from LOD 0 of the forest's store (default: all of them)
-  store <out folder> <built folder> ...       one store from the folders that the other two write
+  solid <id> <file.gltf|glb> <out folder>     a solid scanned mesh (rock, cave wall)
+  store <out folder> <built folder> ...       one store from the folders that the others write
   check <store folder>                        reads a store back and checks it
 options:
   --check           read the result of a tree or of a store back
   --trees <file>    the trees (default: tools/hero/trees.json)
   --source <folder> the forest's store (default: the variable ENGINE_STORE, or D:/poc/forest/site)
   --threads <n>     at most n threads (default: one for each processor)
-  --cache <folder>  keep finished parts, tubes and levels there, so that a stopped run goes on";
+  --cache <folder>  keep finished parts, tubes and levels there, so that a stopped run goes on
+options of solid:
+  --measure         compare the levels with the source, into build.json
+  --free-borders    an open border may move within the level's error
+  --clusterlod      the scheme of meshoptimizer's clusterlod, for a comparison
+  --normal <w>, --slide <w>, --group <n>, --again <n>, --no-update    see SolidOpts";
 
 struct Args {
     words: Vec<String>,
@@ -40,11 +49,12 @@ struct Args {
     threads: usize,
     cache: cache::Cache,
     check: bool,
+    solid: solid::SolidOpts,
 }
 fn args() -> Result<Args, String> {
     let tools = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let source = std::env::var("ENGINE_STORE").unwrap_or("D:/poc/forest/site".into()).into();
-    let mut a = Args { words: vec![], trees: tools.join("hero/trees.json"), source, threads: 0, cache: cache::Cache(None), check: false };
+    let mut a = Args { words: vec![], trees: tools.join("hero/trees.json"), source, threads: 0, cache: cache::Cache(None), check: false, solid: Default::default() };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         let mut value = || it.next().ok_or(format!("{x} needs a value"));
@@ -54,6 +64,14 @@ fn args() -> Result<Args, String> {
             "--source" => a.source = value()?.into(),
             "--threads" => a.threads = value()?.parse().map_err(|_| "--threads needs a number")?,
             "--cache" => a.cache = cache::Cache(Some(value()?.into())),
+            "--measure" => a.solid.measure = true,
+            "--free-borders" => a.solid.lock_borders = false,
+            "--no-update" => a.solid.update = false,
+            "--clusterlod" => a.solid = solid::SolidOpts { clusterlod: true, lock_borders: false, update: false, normal: 0.5, slide: 0.0, ..a.solid },
+            "--normal" => a.solid.normal = value()?.parse().map_err(|_| "--normal needs a number")?,
+            "--slide" => a.solid.slide = value()?.parse().map_err(|_| "--slide needs a number")?,
+            "--again" => a.solid.again = value()?.parse().map_err(|_| "--again needs a number")?,
+            "--group" => a.solid.group = value()?.parse().map_err(|_| "--group needs a number")?,
             _ if x.starts_with("--") => return Err(format!("no option {x}\n{USAGE}")),
             _ => a.words.push(x),
         }
@@ -72,6 +90,10 @@ fn run() -> tree::Res<()> {
             out
         }
         ["forest", out, ref ids @ ..] => return forest::run(&a.source, Path::new(out), ids, &a.cache),
+        ["solid", id, src, out] => {
+            solid::build(&solid::SolidJob { src: src.into(), out: out.into(), id: id.into(), o: a.solid })?;
+            out
+        }
         ["store", out, ref from @ ..] if !from.is_empty() => {
             store::build(&a.source, Path::new(out), from)?;
             out

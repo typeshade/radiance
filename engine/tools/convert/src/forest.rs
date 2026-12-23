@@ -340,7 +340,7 @@ pub fn build(s: &Source, id: &str, out: &Path) -> Res<()> {
         notes.push(n);
         meshes.push(r.mesh);
     }
-    let pk = pack_asset(id, &dag, &meshes, lo, step, out, None)?;
+    let pk = pack_asset(id, &dag, &meshes.iter().collect::<Vec<_>>(), lo, step, out, None)?;
     let seconds = start.elapsed().as_secs_f64();
     let r = json!({
         "rec": { "id": id, "step": step, "lo": lo, "parts": parts, "pages": pk.pages, "root": 0, "roots": pk.roots },

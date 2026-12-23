@@ -891,7 +891,7 @@ pub fn build(job: &TreeJob) -> Res<()> {
     let floor = json!({ "mm": conf.floor * 1000.0, "groups": groups - dag.g.len(), "clusters": clusters - dag.c.len() });
     // a shelf for each tree, and one for each library part (it serves several trees)
     let shelf = |part: u16| if part as usize >= lib_first { part as u32 } else { base.iter().rposition(|&b| b <= part as usize).unwrap() as u32 };
-    let pk = pack_asset(&conf.id, &dag, &meshes, lo, step, &job.out, if is(t, "shelves") { Some(&shelf) } else { None })?;
+    let pk = pack_asset(&conf.id, &dag, &meshes.iter().collect::<Vec<_>>(), lo, step, &job.out, if is(t, "shelves") { Some(&shelf) } else { None })?;
     for (p, b) in &files {
         std::fs::write(job.out.join(p), b)?;
     }
