@@ -447,7 +447,7 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
 - Pictures. `tools/vis/occlusion.cjs`, 78 frames of deep, canopy and glade: culled against not culled is the noise of two frames (under 15 pixels over 8 of 255) in 74 frames. In the four others the first frame after a move differs from the second. The base does the same in the same four frames with no culling, when the views are visited in the same order (deep, canopy, glade). With and without the triangle test: 8 and 13 pixels over 8 in deep and glade, noise 4 and 6.
 - Step 5, leaves (`shaders/mesh.shade.ts` `fsCutDepth`, `fsCutLit`). With more than one sample a pixel, the cut-out clusters are drawn twice: their depth and samples first, then their colour where the depth is equal. A leaf behind another is not shaded.
   - The leaves of canopy: 9.4 ms before, 6.4 ms after. Deep: 3.9 and 3.1 ms. Trunk: 3.1 and 2.4 ms. One-sample tiers draw as before.
-- Result, build of commit e36aa91 against the base, interleaved, three rounds each, mean GPU ms. LOD is the path without clusters. (cool): 62 to 75 C for all three. In the other rows the slower paths heated the GPU to 80 to 85 C, so their gain is overstated by the heat.
+- Result against the base. Canopy, the trees and the sun ran on commit e36aa91, the other rows on 68e4c49 (they differ only in when `occ=auto` switches off). The runs are interleaved, three rounds each, mean GPU ms. LOD is the path without clusters. (cool): 62 to 75 C for all three. In the other rows the slower paths heated the GPU to 80 to 85 C, so their gain is overstated by the heat.
 
 | view | LOD | clusters, base | clusters, now | GPU temperature (LOD / base / now) |
 |---|---|---|---|---|
