@@ -56,7 +56,7 @@ export class PostChain {
   readonly ready: Promise<void>;
   readonly formats: readonly GPUTextureFormat[];
   /** the least weight of a frame in the filter's result, how far (sigmas) a colour of the history may lie from the mean round its pixel, how sharp the current frame is read */
-  tune = { weight: 0.1, box: 1.25, kernel: 2.29, sharp: 0.35, cubic: 0.8, off: 0.4, hide: 0.2, split: 0.5, wide: 1.5, texture: 1, turn: 1, motion: 1 };
+  tune = { weight: 0.1, box: 1.25, kernel: 3, sharp: 0.25, cubic: 0.8, off: 0.5, hide: 0.2, split: 0.5, wide: 1.5, texture: 1, turn: 1, motion: 1 };
   /** a test: `alone` shows each frame's own samples (their mean over many frames is the picture to compare with), `still` leaves out the shift too */
   test: '' | 'alone' | 'still' = '';
   #prog: RasterProgram; #pipes: Record<'join' | 'fs' | 'plain', GPURenderPipeline> | null = null; #set: StructData; #buf: GPUBuffer; #lin: GPUSampler;
