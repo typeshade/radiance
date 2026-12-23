@@ -242,7 +242,7 @@ Configuration: RTX 2080, Chrome headless, 4 samples, `store_b3b_sum` and `store_
   - Time of parts 1 and 2 alone, vtau 1, in200 / tip8 / d25 / d80: 9.94 / 9.63 / 8.29 / 5.85 before and 9.99 / 9.65 / 8.29 / 5.83 ms after (61 to 75 C).
   - Side effect in the hardware path: 63 steps are 0.25 m at 100 m and 2.3 m at 300 m, so far voxels of one crown change places in depth.
 - 2026-12-23 part 3, 4K (commit 7100a9e). The desktop tier draws at most 2560 x 1440 pixels (`TIERS` `maxPixels`), and the browser enlarges the canvas. `pixels=8.3` draws a 4K page whole. A page of 1920x1080 at a pixel ratio of 2 falls under the cap too.
-  - Options at 3840x2160, vtau 1.5, commit eab0557 (74 to 85 C). Memory in MB for 200 trees in200 / forest deep; then the difference to the whole 4K picture (MAD of 255) and the mean step between neighbour pixels, in in200:
+  - Options at 3840x2160, vtau 1.5, commit eab0557 (68 to 78 C). Memory in MB for 200 trees in200 / forest deep; then the difference to the whole 4K picture (MAD of 255) and the mean step between neighbour pixels, in in200:
 
     | option | memory | ms, in200 | MAD | step |
     | --- | --- | --- | --- | --- |
@@ -252,7 +252,7 @@ Configuration: RTX 2080, Chrome headless, 4 samples, `store_b3b_sum` and `store_
     | 3200x1800, enlarged | 571 / 728 | 18.3 | 4.38 | 3.65 |
     | 2560x1440, enlarged (chosen) | 413 / 570 | 13.0 | 5.36 | 3.01 |
 
-  - Longer lists push the forest to the ceiling: its images fall from 110 to 52 MB, and glade does not settle. WebGPU has no 2-sample targets, so 2 samples save the visibility buffer's half only. Drawing in tiles was not built: it repeats the voxel raster for each tile and saves the same buffer.
+  - Longer lists push the forest to the ceiling: in glade its images fall from 115 to 52 MB and the view does not settle. WebGPU has no 2-sample targets, so 2 samples save the visibility buffer's half only. Drawing in tiles was not built: it repeats the voxel raster for each tile and saves the same buffer.
   - On a 4K page at 321d870, vtau 1.5: whole / capped, with the temperature. 200 trees in200 24.45 (73 C) / 10.91 ms (68 C), d25 19.52 (76 C) / 9.45 (70 C), 766 / 415 to 427 MB. Forest deep 57.4 (82 C) / 29.5 (74 C), glade 61.1 (82 C) / 36.3 (80 C), 921 to 944 / 570 to 579 MB. Factor 1 in all but the whole glade (2.38). With vtau 1 the whole 200 trees need 1.30 and glade 3.36.
   - Price: the enlarged picture is softer. It keeps 50 to 53 % of the mean step between neighbour pixels of the whole 4K picture.
   - Open: `pixels=8.3` holds 944 MB of 1,024 MB in glade.
