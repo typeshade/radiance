@@ -627,12 +627,9 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   const lv = run.a.x;
   const w = vec3<i32>(i32(gid.x & 63), i32((gid.x >> 6) & 31), i32(gid.x >> 11));
   const at = cellAt(lv, w);
-  const st = cells[at];
-  if ((st >> 31) == 0) {
-    outA[gid.x] = 0;
-    outB[gid.x] = 0;
-    return;
-  }
+  // a cell in rock takes the light of the open ones round it with a small weight: it shows only where a read finds no open cell
+  const open = (cells[at] >> 31) != 0;
+  const st = select(u32(134217727), cells[at], open);
   let j = vec3(0.);
   let d = vec3(0.);
   let s = 0.;
@@ -650,6 +647,7 @@ export function spread(gid: builtin<"global_invocation_id">): void {
     d = d + unpack4x8snorm(r.y).xyz * lum(l);
     s = s + 1.;
   }
-  outA[gid.x] = pack9e5(j / s);
-  outB[gid.x] = pack4x8snorm(vec4(d / max(lum(j), 0.0000001), 1.));
+  const have = select(0.06, 1., open) * min(s, 1.);
+  outA[gid.x] = pack9e5(j * (have / max(s, 1.)));
+  outB[gid.x] = pack4x8snorm(vec4(d / max(lum(j), 0.0000001), 1.) * have);
 }

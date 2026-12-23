@@ -876,13 +876,15 @@ The scene is the grey cave (proxies of the pieces, one opening). The reference i
 | view | light | bias | mean absolute error | median error | p95 |
 |---|---|---|---|---|---|
 | main | `gi=0` | +277 % | 281 % | 371 % | 2042 % |
-| main | `gi=1` | +12 % | 28 % | 20 % | 184 % |
+| main | `gi=1` | +12 % | 27 % | 20 % | 179 % |
 | passage | `gi=0` | +1153 % | 1155 % | 5533 % | 44020 % |
-| passage | `gi=1` | +25 % | 43 % | 67 % | 753 % |
+| passage | `gi=1` | +21 % | 39 % | 67 % | 702 % |
 
-- The error is in the dark places: +152 % in the darkest class of the main view. The light of one cell differs from the reference by 1.7 % in the mean (3000 cells, one bounce of the sun).
+- The error is in the dark places: +139 % in the darkest class of the main view and +604 % in that of the passage. The light of one cell differs from the reference by 1.7 % in the mean (3000 cells, one bounce of the sun).
 - What is left comes from the size of a cell (0.5 m) and the mean over 27 cells. A hollow between rocks is too bright.
 - Four causes of an earlier bias of +34 % were found and removed: rock under the terrain that the sun lit, openings that lost half a voxel a side, the colour of rough walls, and an offset of the sun's test across the wall.
+- With `gi=0` the picture is that of commit efac2fa. The views `main` of the cave, `tip2` of the 200 beeches and `deep` of the forest differ between the two builds by no more than between two runs of one build. The engine is not exact from frame to frame (the dither of the last pass, and the order of equal depths), so a comparison bit for bit is not possible.
+- In the forest view `deep` the shade of `gi=1` is nearly black. This is not yet compared with a reference, and it looks too dark.
 - Open: frame times at 1920 x 1080, the time after a jump of the sun, flicker, leaks through a wall, and every forest view.
 
 ## Stage: rocks, textures (2026-12-24)

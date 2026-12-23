@@ -2,7 +2,7 @@
 
 // The indirect light of gi=1 (docs/gi.md), what its kernels (gi.shade.ts) and the draws share. Two box-shaped volumes round the camera, a
 // fine and a coarse one, hold in each cell the light that comes to the cell's place from every side: a texel (light: rgb, the mean over all
-// directions, times the weight) and a texel (way: xyz, where it comes from, times the weight, w the weight). A cell in rock has the weight 0,
+// directions, times the weight) and a texel (way: xyz, where it comes from, times the weight, w the weight). A cell in rock has almost no weight,
 // so a read between cells takes the light of the open ones alone. The volumes wrap: the place decides the texel, whatever the camera does.
 
 /** cells of a volume */
@@ -13,7 +13,7 @@ export const GCZ: f32 = 64.;
 export class GiLight {
   j: vec3;      // the mean light over all directions
   way: vec3;    // where it comes from: 0 from every side alike, length 1 from one side alone
-  w: f32;       // 0: no cell knows this place, 1: the light is known
+  w: f32;       // 0: the place is outside the volumes, 1: inside (a place that no cell knows is dark)
 }
 
 /** how far inside the volume with its middle at mid the place p is: 0 at its edge, 1 from two cells inside on */
@@ -35,9 +35,12 @@ export function giRead(p: vec3, n: vec3, gi: vec4, mid0: vec3, mid1: vec3, a0: t
     b = textureSampleLevel(b0, smp, uv, 0.) * e0;
   }
   const have = min(b.w * 4., 1.);
+  let inside = have;
   if (have < 1.) {
     const p1 = p + n * (gi.w * gi.z);
-    const k = insideOf(p1, mid1, gi.z) * (1. - have);
+    const e1 = insideOf(p1, mid1, gi.z);
+    const k = e1 * (1. - have);
+    inside = max(have, e1);
     if (k > 0.) {
       const uv = p1 / (gi.z * dims);
       a = a + textureSampleLevel(a1, smp, uv, 0.).rgb * k;
@@ -45,7 +48,7 @@ export function giRead(p: vec3, n: vec3, gi: vec4, mid0: vec3, mid1: vec3, a0: t
     }
   }
   const inv = 1. / max(b.w, 0.0001);
-  return { j: a * inv, way: b.xyz * inv, w: min(b.w * 8., 1.) };
+  return { j: a * inv, way: b.xyz * inv, w: inside };
 }
 
 // The light that a plain surface facing n gets (its irradiance over pi), from the mean and the way: a curve that is right for light from all
