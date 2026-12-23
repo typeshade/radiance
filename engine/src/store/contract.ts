@@ -78,6 +78,8 @@ export const LIMITS = {
    *  (39 materials), 512 (11) and 256 (27): max, p99 and median 1024. An image of side S holds 2 x S^2 x 4/3 texels
    *  on the GPU (4 B a texel, or 1 B with block compression) and its load holds ground.ts loadScratch(S) for a while */
   imageSide: { desktop: 2048, laptop: 1024, phone: 1024 },
+  /** the 64 KiB slots of the cluster page pool that a scene may ask for (geometry.slots): 256 MiB, one storage buffer */
+  pageSlots: 4096,
 } as const;
 
 /** the device tiers the limits name (frame/graph.ts TIERS) */
@@ -113,7 +115,7 @@ export interface SceneDoc {
   /** B3 (optional): cluster geometry. `index`: the cluster store's index (format engine-geo/1, docs/scene.md "Cluster
    *  geometry"), relative to the document. The models it holds are drawn from its cluster pages in place of their LOD
    *  files. Absent: every model from its LOD files. */
-  readonly geometry?: { readonly index: string };
+  readonly geometry?: { readonly index: string; /** the 64 KiB slots of the page pool that the scene asks for on a desktop; a laptop takes half of them and a phone a quarter. Absent: the tier's */ readonly slots?: number };
 }
 
 export class SceneError extends Error {}
@@ -213,6 +215,7 @@ export function checkScene(d: unknown): string[] {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);
     if (!x || typeof x !== 'object' || !pos(x.fixed) || !pos(x.min) || !pos(x.max) || !(x.stops === undefined || isNum(x.stops)) || (x.min ?? 0) > (x.max ?? Infinity)) bad.push('exposure: { fixed, min, max } over 0, min <= max, stops a number');
   }
+  if (o.geometry?.slots !== undefined && (!Number.isInteger(o.geometry.slots) || o.geometry.slots < 1 || o.geometry.slots > LIMITS.pageSlots)) bad.push(`geometry.slots: a whole number 1..${LIMITS.pageSlots}`);
   if (!o.views || typeof o.views !== 'object' || !Object.keys(o.views).length) bad.push('views: at least one');
   else for (const [k, v] of Object.entries(o.views)) if (!v || !isVec(v.pos, 3) || !isNum(v.yaw) || !isNum(v.pitch)) bad.push(`views.${k}: { pos, yaw, pitch }`);
   if (typeof o.firstView !== 'string' || !o.views || typeof o.views !== 'object' || !(o.firstView in o.views)) bad.push(`firstView: ${JSON.stringify(o.firstView)} is not the name of a view${o.views && typeof o.views === 'object' ? ` (${Object.keys(o.views).slice(0, 8).join(', ')})` : ''}`);

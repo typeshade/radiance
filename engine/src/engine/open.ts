@@ -17,7 +17,7 @@ import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, 
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
 import { openInstances, openPage } from '../store/page-codec.ts';
-import { slotCount } from '../resources/slots.ts';
+import { slotCount, slotsOf } from '../resources/slots.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
 import { sceneUnits, FIRST } from '../units/catalog.ts';
 import { bitmapOf, loadScratch, prepPipelines, TexturePair, type EncodeStats } from '../units/ground.ts';
@@ -25,9 +25,6 @@ import type { PagePoolStats } from '../gpu/pool.ts';
 import { MeshRaster, POOL_SIZES, type MeshRun, type InstanceRun } from '../units/meshes.ts';
 import { assemblyKey, ClusterRaster, geoAssets, pageId, type AssemblyData, type GeoAsset, type GeoIndex, type PageRun } from '../units/clusters.ts';
 
-/** B3: 64 KiB page slots of the cluster page pool by tier (one buffer, made whole at the first page). A scene with fewer
- *  pages gets a slot for each, and the roots always have theirs (resources/slots.ts slotCount). */
-const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256, phone: 128 };
 /** megabytes of packed files (several cluster pages each) kept in the CPU's memory by tier (resources/packs.ts) */
 const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16, phone: 8 };
 import { PackCache } from '../resources/packs.ts';
@@ -93,7 +90,7 @@ export interface OpenOptions {
    *  with no voxel drawn, 'voxel' the finest voxel level at any distance (B3b); `tau`: the cut's error bound in pixels;
    *  `cards`: models with leaf cards from cluster pages too (B3b) */
   readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the camera's voxels take this many times `tau`, in place of the tier's (frame/graph.ts TIERS) */ readonly vtau?: number; readonly cards?: boolean;
-    /** the page pool's slots, in place of the tier's (at least the scene's root pages, at most its pages) */
+    /** the page pool's slots, in place of the scene document's or the tier's (at least the scene's root pages, at most its pages) */
     readonly slots?: number;
     /** stage vis: who rasterises the camera's voxels and bricks of about a pixel: 'compute' (the default: a visibility
      *  buffer, where the device has 64-bit atomics) or 'hw' (a triangle each) */
@@ -140,7 +137,7 @@ export interface EngineStats {
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
   /** B3: the cluster pages (null: no cluster geometry): models drawn from them, pages in the index, resident, usable */
-  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's voxels take this many times the cut's bound */ readonly vtau: number; /** the camera's clusters that lay behind last frame's picture, and those of them the second phase drew */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; /** the page pool: its slots, the wanted pages left out, and the largest projected error they leave in the picture, in units of tau (1: none left out) */ readonly slots: number; readonly leftOut: number; readonly threshold: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
+  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's voxels take this many times the cut's bound */ readonly vtau: number; /** the camera's clusters that lay behind last frame's picture, those of them the second phase drew, and the clusters hidden triangle by triangle */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; /** the page pool: its slots, the wanted pages left out, and the largest projected error they leave in the picture, in units of tau (1: none left out) */ readonly slots: number; readonly leftOut: number; readonly threshold: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
     /** engine-geo/2: part instances on the GPU, library clusters in their table, and the camera's cut: [(plant, instance)
      *  pairs, instances tested, instances past the cell test, aggregate clusters drawn] */
     readonly instances: number; readonly libTable: number; readonly inst: readonly number[] } | null;
@@ -268,7 +265,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       const dep = depthsOf(A), order = A.pages.map((_, k) => k).sort((a, b) => dep[a]! - dep[b]! || a - b);
       for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); pageRecs.set(id, [P, A]); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: packBytes.get(P.p)! }], gpuBytes: 65536, pool: 'pages', ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!), needs: P.deps.map((d) => pageId(A.id, d)) } : { first: true }) }); }
     }); }
-  const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(o.geometry?.slots || (PAGE_SLOTS[tier.name] ?? 512), pageList.filter((p) => !p.deps.length).length, pageList.length);
+  const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(o.geometry?.slots || slotsOf(tier.name, doc.geometry?.slots), pageList.filter((p) => !p.deps.length).length, pageList.length);
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
   // picture's files come (and their images decode) meanwhile; a load waits for that setup (`setup`)
   let setupDone: () => void = () => {}; const setup = new Promise<void>((ok) => { setupDone = ok; });

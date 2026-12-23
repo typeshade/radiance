@@ -126,6 +126,10 @@ Stage B3 adds one optional field: `geometry: { "index": "<path>" }`. The path is
 names a cluster index, format `engine-geo/1`, that `tools/b3/build.ts` writes (`out/store_b3/geo.json`). The
 `geoindex=<path>` switch gives an index without a scene field.
 
+A scene may also name `slots`: the 64 KiB slots of the page pool that it needs on a desktop (1 to 4,096). A laptop takes half of
+them and a phone takes a quarter. Without the field, the tiers hold 512, 256 and 128 slots. The `geoslots=<n>` switch comes
+before the scene's number. A pool that is too small leaves pages out, and `stats().clusters.leftOut` counts them.
+
 The index holds, for each asset: the grid (`step`, `lo`), its parts (scene model name, part, `uvo`) and its pages.
 Each page record holds the file `p`, its bytes `n`, its cluster count and its dependencies `deps`. Page 0 of an asset
 depends on nothing. A page is one file of at most 65,536 B (one page-pool slot): magic `B3P1`, a 16 B header, 64 B

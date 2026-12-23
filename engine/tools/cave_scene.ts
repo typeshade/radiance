@@ -3,8 +3,8 @@
 // assembly of the scene (docs/scene.md "Assemblies"): its parts are library parts, its places are the part instances, and one
 // instance of the assembly stands in the scene. The sand map becomes the terrain. The layout's plain walls that keep the
 // light out become one more piece.
-// usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--mark]
-//   --scans: the pieces that take an error of two pixels in place of one (a pattern of ids, default ^khs_)
+// usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--slots=<n>] [--mark]
+//   --scans: the pieces that take an error of two pixels in place of one (a pattern of ids, default ^khs_)     --slots: the 64 KiB page slots the scene asks for (default 1536)
 //   <store dir>: from tools/rock_store.ts     --mark: the plain walls are red, so a picture shows where they can be seen
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
@@ -94,7 +94,7 @@ export function terrainOf(s: Layout['sand'], h: Uint16Array): { n: number; size:
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [layoutPath, store, out] = process.argv.slice(2).filter((x) => !x.startsWith('--')).map((x) => x.replace(/\\/g, '/').replace(/\/$/, ''));
   if (!layoutPath || !store || !out) { console.log('usage: bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--mark]'); process.exit(1); }
-  const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_');
+  const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_'), slots = Number(process.argv.find((x) => x.startsWith('--slots='))?.slice(8) || 1536);
   const J = JSON.parse(readFileSync(layoutPath, 'utf8')) as Layout, L: Layout = { ...J, instances: J.instances.map((x) => ({ ...x, piece: J.pieces?.[x.piece]?.light_version_of ?? x.piece })) }, up = relative(out, store).replace(/\\/g, '/') || '.', name = out.split('/').at(-1)!;
   const cat = JSON.parse(readFileSync(store + '/assets/catalog.json', 'utf8')) as Catalog, geo = new Map(geoAssetList(JSON.parse(readFileSync(store + '/geo.json', 'utf8')) as GeoIndexDoc).map((a) => [a.id, a]));
   mkdirSync(out + '/places', { recursive: true });
@@ -139,7 +139,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const doc: SceneDoc = {
     format: 'engine-scene/1', name, store: './', terrain: { size: T.size, height, grounds: ['plain_ground'] }, meshes: meshes.map((m) => ({ id: `${m}/${m}`, params: { ...params, smin: 1 / (units.get(m) ?? 1), smax: 1 / (units.get(m) ?? 1) } })),
     instances: [{ kind: 'list', items: meshes.map((_, i) => [i, 0, 0, 0, 1, 0.5] as const) }],
-    sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json' },
+    sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json', slots },
   } as SceneDoc;
   // the assemblies hang at height 0 of the layout: the engine stands an instance on the ground, so it sinks by the ground there
   const ground = groundAt(T.h, toInternal(doc).scene, mid, mid), final: SceneDoc = { ...doc, meshes: doc.meshes.map((m) => ({ ...m, params: { ...m.params, sink: ground / m.params.smin } })) }, bad = checkScene(final);

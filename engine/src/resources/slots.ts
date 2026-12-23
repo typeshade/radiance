@@ -99,5 +99,11 @@ export class SlotPlan {
   }
 }
 
+/** B3: 64 KiB page slots of the cluster page pool by tier (one buffer, made whole at the first page). A scene with fewer
+ *  pages gets a slot for each, and the roots always have theirs (slotCount). */
+const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256, phone: 128 };
+/** the slots a scene document asks for (`geometry.slots`, a number for a desktop) on a tier, or the tier's own */
+export function slotsOf(tier: string, asked?: number): number { const t = PAGE_SLOTS[tier] ?? 512; return asked ? Math.max(1, Math.round(asked * t / 512)) : t; }
+
 /** The slots of a pool: the tier's, at least the roots (they never leave), at most the units there are. */
 export function slotCount(tier: number, roots: number, units: number): number { return Math.max(1, Math.min(Math.max(tier, roots), units)); }

@@ -19,7 +19,7 @@ export const SWITCHES = {
   geo: { name: 'geo', def: 'auto', test: false, what: 'B3 geometry: auto (the models the cluster index holds from cluster pages: mesh clusters near, voxels far), mesh (cluster pages, no voxel drawn), voxel (cluster pages, the finest voxel level at any distance), lod (every model from its LOD files)' },
   geoindex: { name: 'geoindex', def: '', test: false, what: 'B3: the cluster index (engine-geo/1), relative to the page, in place of the scene document\'s' },
   geocards: { name: 'geocards', def: 0, test: false, what: 'B3b: models with leaf cards from cluster pages too (1): card clusters near, voxels far' },
-  geoslots: { name: 'geoslots', def: 0, test: false, what: 'the 64 KiB slots of the cluster page pool (0: the tier\'s)' },
+  geoslots: { name: 'geoslots', def: 0, test: false, what: 'the 64 KiB slots of the cluster page pool (0: the scene document\'s, else the tier\'s)' },
   tau: { name: 'tau', def: 1, test: false, what: 'B3: the cluster cut\'s error bound, pixels' },
   vtau: { name: 'vtau', def: 0, test: false, what: 'the error bound of the camera\'s voxels over tau: 1.5 draws half the voxels (0: the tier\'s)' },
   pixels: { name: 'pixels', def: 0, test: false, what: 'the most pixels to draw, in millions; the browser enlarges the canvas to the page (0: the tier\'s, 3.69 on a desktop; 8.3 draws a 4K page whole)' },

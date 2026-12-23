@@ -1,7 +1,7 @@
 // Rule S (manager.ts) and the slot plan (slots.ts), without a GPU: a pool of N slots, a view that wants M > N pages.
 import { describe, expect, test } from 'bun:test';
 import { ResourceManager } from './manager.ts';
-import { SlotPlan, slotCount } from './slots.ts';
+import { SlotPlan, slotCount, slotsOf } from './slots.ts';
 import { FakeClock, FakeNet, settle } from './testing.ts';
 import type { UnitSpec } from './types.ts';
 
@@ -168,6 +168,10 @@ describe('the slot plan', () => {
   test('a lost page and what needs it are left out; the rest takes the slots', () => {
     const p = new SlotPlan({ deps: [[], [0], [1], [0]], roots: [0], slots: 3 }); p.lose(1); p.update([0, 9, 8, 2], 0);
     expect([...p.score]).toEqual([2, 0, 0, 2]); expect(p.threshold).toBe(9);
+  });
+  test('a scene asks for the slots of a desktop; the smaller tiers take their share', () => {
+    expect([slotsOf('desktop'), slotsOf('laptop'), slotsOf('phone')]).toEqual([512, 256, 128]);
+    expect([slotsOf('desktop', 1536), slotsOf('laptop', 1536), slotsOf('phone', 1536), slotsOf('phone', 1)]).toEqual([1536, 768, 384, 1]);
   });
   test('refuses fewer slots than roots; slotCount holds the roots and no more slots than pages', () => {
     expect(() => new SlotPlan({ deps: [[], []], roots: [0, 1], slots: 1 })).toThrow('a pool of 1 slots does not hold its 2 root units');

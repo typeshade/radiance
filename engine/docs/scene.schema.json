@@ -105,9 +105,9 @@
     },
     "firstView": { "type": "string" },
     "geometry": {
-      "description": "B3 and the hero step: cluster geometry. index: the cluster store's index (engine-geo/1 or engine-geo/2 with assemblies), relative to the document; checkGeoIndex in src/store/contract.ts validates it and its pages.",
+      "description": "B3 and the hero step: cluster geometry. index: the cluster store's index (engine-geo/1 or engine-geo/2 with assemblies), relative to the document; checkGeoIndex in src/store/contract.ts validates it and its pages. slots: the 64 KiB slots of the page pool on a desktop (a laptop takes half, a phone a quarter); absent: the tier's.",
       "type": "object", "required": ["index"], "additionalProperties": false,
-      "properties": { "index": { "type": "string", "minLength": 1 } }
+      "properties": { "index": { "type": "string", "minLength": 1 }, "slots": { "type": "integer", "minimum": 1, "maximum": 4096 } }
     }
   },
   "$defs": {
