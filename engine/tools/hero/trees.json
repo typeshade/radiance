@@ -104,7 +104,9 @@
   "voxel_levels": 0,
   "aggregate_m": 0.06,
   "cell_voxels": 16,
-  "floor_mm": 0.5,
+  "floor_mm": 2,
+  "skeleton_stretch": 2,
+  "library_floor_mm": 0.5,
   "standin": { "bark": [84, 77, 68], "leaves": [84, 110, 38] },
   "usd": {
    "dir": "D:/Assets/tree_english_oak_forest_01_usd",
