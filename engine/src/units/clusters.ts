@@ -75,7 +75,7 @@ const PX1080 = 1080 / (2 * Math.tan(Math.PI / 6));
  *  three pixels a voxel is a plain square) */
 const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;   // (a shadow cascade draws every voxel as one triangle: it is a few texels wide)
 /** the occlusion culling's 'auto': the share of the camera's clusters that must wait for the test to pay (measured,
- *  PROGRESS.md "Stage forest-fast"), the frames of a trial, and the frames from one trial to the next */
+ *  PROGRESS.md, the stage of the bricks), the frames of a trial, and the frames from one trial to the next */
 const PAYS = 0.04, TRIAL = 12, TRIAL_EVERY = 120;
 /** the bytes of `found count` a frame starts from zero (the rest, the factor of the error bound, stays) and all of them (clusters.shade.ts nfound) */
 const COUNTS = 40, COUNTS_ALL = (16 + 2 * 128 + 1) * 4;

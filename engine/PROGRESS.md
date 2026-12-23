@@ -443,7 +443,24 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
   - Deep: 8.86 M triangles before, 3.28 M drawn. Main pass 11.4 to 8.2 ms, the test costs 2.6 ms in its two phases.
   - Room for 131,072 clusters: 4.7 MB. The phone tier does not have it. A cluster past the room is drawn whole.
   - The memory of a workgroup is set to 0 before it runs. 2 KB less of it made the voxel passes of deep 1.1 ms faster.
-  - The occlusion culling now pays in all seven views, so `occ=auto` starts with it.
-- Pictures. `tools/vis/occlusion.cjs`, 78 frames of deep, canopy and glade: culled against not culled is the noise of two frames (under 15 pixels over 8 of 255) in 74 frames. In the four others the first frame after a move differs from the second. The base does the same with no culling (checked for the two of canopy). With and without the triangle test: 8 and 13 pixels over 8 in deep and glade, noise 4 and 6.
+  - The occlusion culling now pays in all seven views, so `occ=auto` starts with it. It is switched off only in a calm view, under 3.2 % of hidden clusters. The canopy hides 5.1 % and gains 4.6 ms. The trees of 200 copies hide at most 2.9 %, and there it costs 0.1 to 1 ms.
+- Pictures. `tools/vis/occlusion.cjs`, 78 frames of deep, canopy and glade: culled against not culled is the noise of two frames (under 15 pixels over 8 of 255) in 74 frames. In the four others the first frame after a move differs from the second. The base does the same in the same four frames with no culling, when the views are visited in the same order (deep, canopy, glade). With and without the triangle test: 8 and 13 pixels over 8 in deep and glade, noise 4 and 6.
 - Step 5, leaves (`shaders/mesh.shade.ts` `fsCutDepth`, `fsCutLit`). With more than one sample a pixel, the cut-out clusters are drawn twice: their depth and samples first, then their colour where the depth is equal. A leaf behind another is not shaded.
   - The leaves of canopy: 9.4 ms before, 6.4 ms after. Deep: 3.9 and 3.1 ms. Trunk: 3.1 and 2.4 ms. One-sample tiers draw as before.
+- Result, build of commit e36aa91 against the base, interleaved, three rounds each, mean GPU ms. LOD is the path without clusters. (cool): 62 to 75 C for all three. In the other rows the slower paths heated the GPU to 80 to 85 C, so their gain is overstated by the heat.
+
+| view | LOD | clusters, base | clusters, now | GPU temperature (LOD / base / now) |
+|---|---|---|---|---|
+| deep (cool) | 14.8 | 33.7 | 19.4 | 66-77 / 67-76 / 64-71 |
+| canopy (cool) | 17.6 | 39.5 | 24.1 | 65-71 / 67-74 / 64-72 |
+| trunk (cool, base hot) | 12.9 | 38.2 | 15.7 | 64-70 / 82-84 / 62-66 |
+| aerial | 27.4 | 15.1 | 12.5 | 69-82 / 62-69 / 61-66 |
+| glade | 28.1 | 26.6 | 15.7 | 80-84 / 71-80 / 65-72 |
+| floor | 29.6 | 26.6 | 14.9 | 83-84 / 78-83 / 68-75 |
+| stream | 32.3 | 28.9 | 15.5 | 84-85 / 82-84 / 73-81 |
+
+- Trees of 200 copies, base and now, ms (in200, tip8, d25, d80): beech 10.9, 11.5, 12.5, 6.0 and 9.2, 9.3, 10.0, 4.8. Oak 8.7, 9.7, 8.9, 6.6 and 6.7, 7.5, 7.1, 5.0. Maple 4.4, 4.3, 4.0, 3.8 and 3.9, 3.8, 3.6, 3.5.
+- A sun that moves, ms (still, 0.6 degrees a second, 6 degrees a second), one page, temperature rises from 60 to 84 C over the row: deep 18.7, 18.8, 19.2. Glade 16.3, 16.4, 17.8.
+- Memory: 4.7 MB more in deep, 10.6 MB more in canopy, where the base had not made the depth pyramid. Phone tier: the fixed budget is 12 KB smaller. The memory in use is 2.8 MB more, because the pyramid (already in that budget) is now made at the start.
+- Network: 0 requests at rest, 0 dropped clusters in the seven views. The page's own programs are 45 KB more (not compressed). The store is the same.
+- Open: deep, canopy and trunk are slower than the LOD path by 4.6, 6.5 and 2.8 ms. In deep the main pass is 7.3 ms, the voxels 5.3 ms and the triangle test 2.7 ms.
