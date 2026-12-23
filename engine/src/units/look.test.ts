@@ -5,7 +5,7 @@ import { tables } from '../store/catalog.ts';
 import type { Catalog, Scene } from '../store/types.ts';
 import { checkUnitSizes, type SceneDoc } from '../store/contract.ts';
 import { sceneUnits, tileBytes } from './catalog.ts';
-import { ANISO, kernelNeeds, PIX, texelAt, type KernelWord, type NeedContext } from './need.ts';
+import { ANISO, kernelNeeds, needs, OG, PIX, texelAt, type Camera, type KernelWord, type NeedContext } from './need.ts';
 
 const files = ['c', 'n', 'c4', 'n4', 'first', 'tile', 'lod', 'far'].map((p, i) => ({ p: 'a/' + p, n: 100 + i }));
 const plain = { name: 'm', size: 2048, alpha: false, double: false, cutoff: 0, texel_mm: 0.28, first: { f: 4, size: 256, c: [0, 1], n: [1, 1] }, c: 0, n: 1, d: -1, steps: [{ div: 4, c: 2, n: 3 }] };
@@ -53,4 +53,14 @@ test('the kernel\'s word asks for the step a view needs, and for no image becaus
   expect(ask(look, edge + 0.5, edge + 0.5)).toEqual(['4']); expect(ask(look, edge - 0.5, edge - 0.5)).toEqual(['1']);
   expect(ask(look, Infinity, Infinity, 1)).toEqual([]);
   expect(ANISO).toBe(8);
+});
+
+test('a material with a look waits for the kernel\'s word: the bound of a plant in the camera\'s own cell asks for no image of it', () => {
+  const ask = (m: object, heard: boolean) => {
+    const ctx = { man: man(m), scene: { ...scene, size: 320, modelParams: [{ smin: 1, smax: 1, far: 500, lean: 0, sink: 0 }] }, units: unitsOf(m), info: [{ lodDist: [], cyl: [1, 1, 1], reach: 0 }], cells: [Array.from({ length: OG * OG }, (_, c) => c)], tileBox: new Map(), ground: new Float64Array(OG * OG * 4) } as unknown as NeedContext;
+    const cam: Camera = { pos: [1, 1.6, 1], yaw: 0, pitch: 0, fov: 0.9, eye: 1.6, aspect: 16 / 9, height: 1080 } as Camera;
+    return [...needs(ctx, cam, { metres: 0, angle: 0 }, heard).keys()].filter((k) => k.startsWith('img:')).length;
+  };
+  expect(ask(plain, false)).toBe(1); expect(ask(plain, true)).toBe(1);
+  expect(ask(look, false)).toBe(0); expect(ask(look, true)).toBe(1);
 });

@@ -553,7 +553,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const sent = new Map<string, number>();
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
-    const now = needs(ctx, c, lead);
+    const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * FRAME_DEFAULTS.shadowFar / SHN]);
     clusters?.needs(now, performance.now(), rm.stats().inFlight);
     const ids: number[] = [], scores: number[] = [];

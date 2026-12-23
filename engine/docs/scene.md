@@ -294,8 +294,17 @@ of the pages.
   eighth stand before them. All first images of a tree are in one file.
 - A leaf is a mesh, so its images have no alpha. The space between the leaves holds the mean colour of the leaves near
   it. It costs few bytes, and a mip level keeps the leaf's colour.
-- The fourth plane of a leaf is its translucency, not the occlusion. The tool scales it to a mean of 0.5.
-- The roughness plane is empty. The shader works the roughness out of the colour (`look.rough`).
+- The colour is stored as the source's material shows it. The tool applies `controls` (saturation, factor, power) to the
+  linear colour. It then lays `tint` over the result as an overlay, where 0.5 is neutral. So `look.tint` and `look.sat`
+  are 1.
+- The fourth plane of a leaf is not the occlusion. It is the share of a texel's own colour that passes through the leaf,
+  scaled to a mean of 0.5. `look.thin` holds the rest of the transmission. A leaf passes the sun by the cosine, as the
+  source's path tracer shows it. So `PASS` only takes out the engine's own factor of 0.55.
+- `look.leaf` holds two numbers of a thin leaf. `f0` in `textures.json` is the first: the reflectance straight on. The
+  tool computes the second from the mesh: the share of the light around that comes through the crown to a leaf
+  (`openness`). It weighs each leaf by how open it is, because the eye sees the open ones.
+- The roughness plane is empty. The shader works the roughness out of the colour (`look.rough`). The tool computes the
+  source's roughness from the red channel and the occlusion, fits the four numbers to it, and prints the error of the fit.
 - A bark picture is a sheet of strips. `strips` names the size that each strip needs. A strip with fine texels keeps
   only what a pixel at 0.5 m shows.
 - `tile` asks for a detail tile. See the next section.
@@ -312,12 +321,17 @@ A material with a look has no alpha, and its model comes from cluster pages. Its
 | `look.normal` | factor on the slope of the normal image |
 | `look.rough` | roughness = r0 + r1 x the grey value of the colour, held between r2 and r3 |
 | `look.thin` | a thin leaf: the colour of the light that passes through, beside the leaf's own colour |
+| `look.leaf` | a thin leaf: its reflectance straight on, and the share of the light around that comes through its crown |
 | `look.mean` | the mean roughness and occlusion, for the voxels |
 | `look.voxels` | `from`: the two flat colours that the builder gave the voxels (sRGB). `to`: the two mean colours of the images (linear) |
 | `tile` | the detail tile: a patch of 512 x 512 texels and its strength over the image (128 x 128), in one file |
 | `aniso` | how much finer than a pixel the images are asked for. Absent: 8 |
 | `trunk` | the texel size on the trunk and the trunk's radius |
 
+- Light: `look.leaf` switches the light of a thin leaf on (`lightOf` in `shaders/mesh.shade.ts`). The leaf passes the
+  sun by the cosine. It passes the sky and the ground light from its back. Its highlight is a microfacet lobe with a
+  rise at the edge. The light around is weaker by the share of the crown. Without the field the leaf keeps the light of
+  a material without a look. Triangles and voxels take the same light.
 - Voxels: a voxel of the store holds a mix of the two flat colours. The shader takes the place between the two as the
   share of leaves, and mixes the two mean colours with it. So a new image needs no new build of the pages. The `standin`
   colours of `tools/hero/trees.json` must stay as they are, because `from` names them.
@@ -326,6 +340,8 @@ A material with a look has no alpha, and its model comes from cluster pages. Its
 - Trunk: a trunk repeats its image a few times, a twig many times. So the trunk has the widest texels. The culling kernel
   gives the way to the plant's axis, and `units/need.ts` asks for the images by it.
 - Shadows: a leaf with a look casts the shadow of its mesh. The shadow asks for no image.
+- First frame: a material with a look asks for no image until the culling kernel has answered. Before that, only a bound
+  is known, and the bound may be 0 m for a plant in the camera's own cell.
 - Tiers: an image of a material with a look may have 2048 texels a side. A laptop or a phone makes it 1024 at the load.
 - Checksums: a file of the catalog may hold `h`. The engine refuses a file with another sum, and the coarser step stays.
 

@@ -18,7 +18,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 Image.MAX_IMAGE_PIXELS = None
-SRC, GN, PASS = 4096, 128, 1.6
+SRC, GN = 4096, 128
+# mesh.shade.ts lightOf passes P.through (0.55) times `thin` times the leaf's own colour, by the cosine, as the source's path
+# tracer does with its transmission colour. PASS takes the 0.55 out.
+PASS = 1 / 0.55
 
 
 def xxh32(b):
@@ -108,6 +111,65 @@ def surface(src, meta, mat):
         uvs.append(uv[ix])
         areas.append(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2 * k)
     return np.concatenate(uvs), np.concatenate(areas)
+
+
+def turned(q, p):
+    t = 2 * np.cross(q[:3], p)
+    return p + q[3] * t + np.cross(q[:3], t)
+
+
+def openness(src, meta, cell=0.1, dense=300, points=1500, ways=48):
+    """the share of the light around that comes through the crown to a leaf, as the eye sees the leaves: every tree variant as area
+    on a grid, rays from points on its leaves, a point counted by how open it is itself (so much of it is seen)"""
+    rng, total = np.random.default_rng(1), [0.0, 0.0]
+    leafy = {t['id'] for t in meta['twigs'] if t.get('mat') == 'leaves'}
+
+    def load(path):
+        pos, _, ix = triangles(path)
+        p = pos[ix].astype(np.float64)
+        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        a = np.linalg.norm(n, axis=1)
+        return p, n / np.maximum(a, 1e-20)[:, None], a / 2
+
+    def spread(t, k):
+        p, n, a = t
+        i, u = rng.choice(len(a), k, p=a / a.sum()), rng.random((2, k, 1))
+        u = np.where(u.sum(0) > 1, 1 - u, u)
+        return p[i, 0] + u[0] * (p[i, 1] - p[i, 0]) + u[1] * (p[i, 2] - p[i, 0]), n[i], a.sum() / k
+
+    for v in meta['variants']:
+        got = []   # place, normal, area, 1 for a leaf
+        rows = np.fromfile(f"{src}/{v['node']}_inst.f32", '<f4').reshape(-1, 9).astype(np.float64)
+        lib = {i: load(f'{src}/twig{i}') for i in np.unique(rows[:, 0]).astype(int)}
+        for r in rows:
+            t, i = lib[int(r[0])], int(r[0])
+            k = max(int(dense * t[2].sum() * r[1] ** 2 / 0.4), 24)
+            p, n, a = spread(t, k)
+            got.append((turned(r[2:6], p * r[1]) + r[6:9], turned(r[2:6], n), np.full(k, a * r[1] ** 2), np.full(k, i in leafy)))
+        for part in v['parts']:
+            p, n, a = spread(load(f"{src}/{part['file']}"), 40000)
+            got.append((p, n, np.full(len(p), a), np.full(len(p), part['mat'] == 'leaves')))
+        p, n, a, leaf = (np.concatenate(k) for k in zip(*got))
+        lo = p.min(0) - cell
+        dim = np.ceil((p.max(0) + cell - lo) / cell).astype(int)
+        at = np.ravel_multi_index(np.floor((p - lo) / cell).astype(int).T, dim)
+        # area across a ray in a volume: a half of a flat leaf turned any way, a quarter of a round twig's surface
+        grid = np.bincount(at, a * np.where(leaf, 0.5, 0.25), minlength=dim.prod()).reshape(dim) / cell ** 3
+        i = rng.choice(np.flatnonzero(leaf), points, p=a[leaf] / a[leaf].sum())
+        d = rng.normal(size=(points, ways, 3))
+        d /= np.linalg.norm(d, axis=-1, keepdims=True)
+        w, deep = np.abs((d * n[i][:, None]).sum(-1)), np.zeros((points, ways))
+        for s in np.arange(cell, 40, cell):
+            q = np.floor((p[i][:, None] + d * s - lo) / cell).astype(int)
+            inside = ((q >= 0) & (q < dim)).all(-1)
+            if not inside.any():
+                break
+            q = np.where(inside[..., None], q, 0)
+            deep += np.where(inside, grid[q[..., 0], q[..., 1], q[..., 2]], 0) * cell
+        seen = (np.exp(-deep) * w).sum(1) / w.sum(1)
+        total[0] += a[leaf].sum() * (seen ** 2).sum()
+        total[1] += a[leaf].sum() * seen.sum()
+    return total[0] / total[1]
 
 
 def outline(uv, s):
@@ -213,22 +275,62 @@ def tile(c, n, cb, nb, size, conf, strips):
     return tb, gb, {'size': T, 'per': SRC // T, 'gain': [round(float(amount * top[0] / rms[0]), 5), round(float(amount * top[1] / rms[1:].mean()), 5)], 'axis': [round(float(v), 4) for v in ax]}
 
 
-def look(conf):
-    """the source's material values as factors. A plain reading, not the source's own graph: a tint of 0.5 is neutral, the
-    controls are saturation, brightness, contrast (contrast is not read), the normal strength scales the slope"""
-    sat, bright = conf['controls'][:2]
-    t = [round(2 * v * bright, 4) for v in conf['tint']]
-    o = {'tint': t, 'sat': sat, 'normal': conf['normal'], 'rough': conf['rough']}
-    if 'thin' in conf:
-        # a broad leaf lets through about as much as it reflects: PASS sets that, the tint gives only the colour
-        o['thin'] = [round(PASS * v / max(conf['thin']), 4) for v in conf['thin']]
-    return o
+def srgb(c):
+    c = np.asarray(c, np.float32) / 255
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def shown(c, tint, sat):
-    c = c * np.asarray(tint, np.float32)
-    y = (c * np.asarray([0.2126, 0.7152, 0.0722], np.float32)).sum(-1, keepdims=True)
-    return np.maximum(y + (c - y) * sat, 0)
+def adjusted(c, controls, tint, amount=1):
+    """a colour (linear light) as the source's material shows it: the controls are saturation, factor and power, and the tint
+    lies over the result as an overlay (0.5: neutral)"""
+    sat, k, p = controls
+    y = (c * np.asarray([0.3, 0.59, 0.11], np.float32)).sum(-1, keepdims=True)
+    c = np.clip((y + (c - y) * sat) * k, 0, None) ** p
+    return over(c, tint, amount)
+
+
+def over(c, tint, amount):
+    t = np.asarray(tint, np.float32)
+    return np.clip(c + (np.where(c < 0.5, 2 * c * t, 1 - 2 * (1 - c) * (1 - t)) - c) * amount, 0, 1)
+
+
+def material(c, e, m):
+    """the picture's colour as the material shows it (stored so: the shader has nothing left to do), and for a leaf the light it
+    lets through (three channels, linear). In bands: the pictures are large"""
+    out, thru = np.empty_like(c), np.empty(c.shape, np.float16) if 'thin' in m else None
+    for y in range(0, SRC, 512):
+        a = adjusted(srgb(c[y:y + 512]), m['controls'], m['tint'])
+        if 'noise' in m:
+            a = over(a, m['noise']['tint'], m['noise']['amount'])
+        out[y:y + 512] = u8(gam(a))
+        if thru is not None:
+            sat, k, p = m['thin']['controls']
+            thru[y:y + 512] = adjusted(a * (e[y:y + 512, :, None] / 255 * k), [sat, 1, p], m['thin']['tint'])
+    return out, thru
+
+
+def roughness(red, occ, r):
+    v = np.clip(np.clip(srgb(red) * 2.1 * r['strength'] + (1 - occ / 255) * r.get('ao', 0), 0, None) ** r['contrast'], 0, 1)
+    return np.clip(r['min'] + (r['max'] - r['min']) * v, 0.08, 1)
+
+
+def fitted(grey, want):
+    """the roughness as the shader has it, clamp(a + b x the grey of the stored colour, low, high), nearest to what is wanted"""
+    low, high = (float(v) for v in np.quantile(want, (0.02, 0.98)))
+    best = None
+    for lo in np.linspace(low, high, 6):
+        for hi in np.linspace(lo, high, 6):
+            b, a = np.polyfit(grey, want, 1)
+            for _ in range(8):   # only where the line is not cut off
+                v = a + b * grey
+                k = (v > lo) & (v < hi)
+                if k.sum() < 100 or np.ptp(grey[k]) < 1e-3:
+                    break
+                b, a = np.polyfit(grey[k], want[k], 1)
+            rms = float(np.sqrt(np.mean((np.clip(a + b * grey, lo, hi) - want) ** 2)))
+            if best is None or rms < best[0]:
+                best = (rms, [round(float(v), 3) for v in (a, b, lo, hi)])
+    return best
 
 
 def main():
@@ -258,27 +360,41 @@ def main():
         c, na = read('c')[..., :3].copy(), read('n')
         n, e = na[..., :2].copy(), na[..., m['extra']].astype(np.float32)
         n[..., 1] = 255 - n[..., 1]
-        del na
+        occ = na[..., m['rough'].get('from', m['extra'])]   # what the source's roughness takes for the occlusion
         uv, area = surface(src, meta, name)
+        # places spread over what the tree shows of this material: its surface, not the picture
+        pick = np.random.default_rng(1).choice(len(area), 400000, p=area / area.sum())
+        mid = uv[pick].mean(1)
+        x, y = (np.floor((mid[:, k] - np.floor(mid[:, k])) * SRC).astype(int) % SRC for k in (0, 1))
+        want = roughness(c[y, x, 0], occ[y, x].astype(np.float32), m['rough'])
+        del na, occ
+        c, thru = material(c, e, m)
+        rms, rough = fitted((c[y, x] / 255 * np.asarray([0.299, 0.587, 0.114])).sum(-1), want)
+        note.append((name + ': roughness wanted (mean, spread), fit, its error', (round(float(want.mean()), 3), round(float(want.std()), 3), rough, round(rms, 3))))
         leaf = None
         if m.get('leaf'):
             leaf = outline(uv, SRC)
-            mean = float((e * leaf).sum() / leaf.sum())
+            # the fourth plane: how much of its own colour a texel lets through, scaled to a mean of a half; `thin` has the rest
+            own, through = lin(c[y, x]), thru[y, x].astype(np.float32)
+            grey = np.asarray([0.2126, 0.7152, 0.0722], np.float32)
+            for b in range(0, SRC, 512):
+                e[b:b + 512] = (thru[b:b + 512].astype(np.float32) * grey).sum(-1) / np.maximum((lin(c[b:b + 512]) * grey).sum(-1), 1e-3)
+            mean = float((e[y, x] * (own * grey).sum(-1)).sum() / (own * grey).sum())
             e = np.minimum(e * (127.5 / mean), 255)
+            thin = PASS * through.mean(0) / (own * (e[y, x] / 127.5)[:, None]).mean(0)
+            del thru
             note.append((name + ': share of the picture inside the outlines', round(float(leaf.mean()), 3)))
         else:
             c, n = lowpass(c, m['strips'], True), lowpass(n, m['strips'], False)
             e = lowpass(u8(e)[..., None], m['strips'], False)[..., 0].astype(np.float32)
-        L = look(m)
-        # the mean of what the tree shows: over its surface, not over the picture
-        pick = np.random.default_rng(1).choice(len(area), 400000, p=area / area.sum())
-        mid = uv[pick].mean(1)
-        x, y = (np.floor((mid[:, k] - np.floor(mid[:, k])) * 512).astype(int) % 512 for k in (0, 1))
+        L = {'tint': [1, 1, 1], 'sat': 1, 'normal': m['normal'], 'rough': rough}
+        if leaf is not None:
+            L['thin'] = [round(float(v), 4) for v in thin]
+            L['leaf'] = [m['f0'], round(float(openness(src, meta)), 3)]
+        x, y = x // 8, y // 8
         small, _, _ = levels(c, n, e, 512, leaf)
-        own = shown(lin(small[y, x]), L['tint'], L['sat']).mean(0)
-        grey = float((small[y, x] / 255 * np.asarray([0.299, 0.587, 0.114])).sum(-1).mean())
-        r = L['rough']
-        L['mean'] = [round(min(max(r[0] + r[1] * grey, r[2]), r[3]), 3), 1 if leaf is not None else round(float(box(e, 8)[y, x].mean()) / 255, 3)]
+        own = lin(small[y, x]).mean(0)
+        L['mean'] = [round(float(want.mean()), 3), 1 if leaf is not None else round(float(box(e, 8)[y, x].mean()) / 255, 3)]
         means[name] = own
         rec = {'size': m['size'], 'alpha': False, 'double': leaf is not None, 'cutoff': 0, 'texel_mm': round(m['mm'] * SRC / m['size'], 4), 'aniso': m['aniso'], 'd': -1, 'look': L}
         if 'trunk' in m:

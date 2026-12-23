@@ -87,6 +87,9 @@ export interface LookRec {
   readonly thin?: readonly number[];
   /** the mean roughness and occlusion, for its voxels */
   readonly mean: readonly [number, number];
+  /** a thin leaf's own light: its reflectance straight on (F0), and the share of the light around that comes through its
+   *  crown. Absent: the light of a material without a look */
+  readonly leaf?: readonly [number, number];
   /** the voxels of its asset: the two flat colours (sRGB, 0 to 255) the store's builder gave them, and the two colours
    *  (linear light) in their place */
   readonly voxels?: { readonly from: readonly (readonly number[])[]; readonly to: readonly (readonly number[])[] };

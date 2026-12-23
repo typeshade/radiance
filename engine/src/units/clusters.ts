@@ -212,7 +212,7 @@ export class ClusterRaster {
       const qs = new Float32Array(this.#pv.bytes, (i * this.#stride + out.partLayout.fields.find((f) => f.name === 'qstep')!.offset), 4);
       this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
       if (P.cut) new Float32Array(this.#pv.bytes, i * this.#stride + out.partLayout.fields.find((f) => f.name === 'dt')!.offset, 4)[3] = P.cut;
-      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(man.materials[Math.max(d.mat, 0)]!.look?.mean ?? [0.7, 0.8]), 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
+      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(man.materials[Math.max(d.mat, 0)]!.look?.mean ?? [0.7, 0.8]), ...(man.materials[Math.max(d.mat, 0)]!.look?.leaf ?? [0, 1])], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)

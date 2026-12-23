@@ -26,7 +26,8 @@ export class Part {
   clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for
   csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
   lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD.
-                 // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean)
+                 // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean); z, w: a thin leaf's
+                 // reflectance straight on and the share of the light around that comes through its crown (mesh.shade.ts lightOf; 0, 1: none)
   info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
   // The look of a material that the catalog gives as numbers (docs/scene.md, "The look of a material"). look.w 0: none of it.
   look: vec4;    // rgb: factor on the image's colour (linear light), w: 1 an opaque surface, 2 a thin leaf (the image's fourth plane is its translucency)

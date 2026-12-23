@@ -79,7 +79,9 @@ export function tileBoxes(man: Tables, scene: Scene, info: readonly ModelInfo[],
 // the step that is loaded now: a loaded step keeps its score while the view wants it, so the budget
 // does not take it for unwanted, and an evicted step is not wanted more than before (no thrash). The
 // manager does not fetch a step no finer than the loaded one (spent).
-export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, angle: 0 }): Map<string, number> {
+// heard: the culling kernel has said how near the plants are. This bound takes the nearest corner of a cell, which may be the
+// camera's own cell. So a material with a look, whose first image is small and always here, waits for the kernel's word.
+export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, angle: 0 }, heard = true): Map<string, number> {
   const { man, scene, units, info } = ctx, out = new Map<string, number>(), scale = lodScaleOf(cam, ctx.lodBias ?? 1);
   const planes = needPlanes(cam, lead), NM = man.models.length;
   // near plants: their box in the view within the draw distance, or their shadow's box within the shadow distance
@@ -119,6 +121,7 @@ export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, a
   // images: the step a view needs, by the pixels a texel of the shown step is wide on the nearest plant
   for (const [id, I] of units.images) {
     const m = man.materials[I.pair.mat]!, ms = [...I.pair.models];
+    if (m.look && !heard) continue;
     const px = (div: number) => {
       let n = 0;
       for (const mi of ms) {

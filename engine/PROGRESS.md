@@ -457,7 +457,7 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
 
 - The sources, proved from the data. The normal is in R and G everywhere. Oak and beech bark: B is the occlusion, A the height. Maple bark: B is the normal's z, A the occlusion, and there is no height. Leaves: B is the translucency.
 - The uv fit. Share of the leaf area with an alpha over 0.5: beech 0.9985, maple 0.9694. The oak's alpha is constant, so its check is the overlay: each outline lies on its leaf. The leaf alpha is not stored.
-- Stored bytes, all images of a tree: beech 975,998, oak 1,167,422, maple 917,229. The aim was 1.5 MB for each.
+- Stored bytes, all images of a tree: beech 988,460, oak 1,176,906, maple 928,910. The aim was 1.5 MB for each.
 - The format, at 0.5 m against the 4096 source. F is the mean FLIP, the angle is of the normal. Bytes of the oak's bark, then F of the oak and the beech:
 
   | form of the bark | oak KB | F oak | F beech | angle oak |
@@ -478,11 +478,11 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
 
   | view | beech | oak | maple |
   | --- | --- | --- | --- |
-  | 2 m | 6, 921,932 | 8, 1,112,679 | 6, 859,153 |
-  | 8 m | 6, 664,777 | 3, 76,168 | 3, 48,466 |
-  | 25 m | 1, 15,187 | 1, 21,425 | 1, 15,784 |
-  | 80 m | 1, 15,187 | 1, 21,425 | 1, 15,784 |
-  | in 200 trees | 6, 921,932 | 6, 1,088,101 | 8, 891,835 |
+  | 2 m | 6, 932,768 | 8, 1,120,328 | 6, 869,207 |
+  | 8 m | 6, 691,371 | 3, 77,918 | 3, 50,897 |
+  | 25 m | 1, 15,507 | 1, 21,340 | 1, 16,596 |
+  | 80 m | 1, 15,507 | 1, 21,340 | 1, 16,596 |
+  | in 200 trees | 6, 932,768 | 6, 1,096,611 | 8, 903,508 |
 
   - The beech at 8 m asks for the full bark, because a branch hangs over the camera.
   - 0 requests at rest in every view.
@@ -492,9 +492,15 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
 - GPU memory: 14 MB for each full pair, 1.5 MB for a tile, so 29.4 MB for a tree at 2 m. The peak while an image loads is 412 to 427 MB, 90 to 98 MB over the stand-ins'.
 - Voxels: the mean albedo of the pixels of the crown at 80 m, triangles and voxels forced: beech 114, 125, 102 and 118, 121, 99. Oak 121, 128, 107 and 118, 120, 102. Maple 88, 99, 70 and 91, 95, 72. No page was built again.
 - Checks: 0 errors with `raster=compute`, `raster=hw`, `without=atomicVec2u`, on the laptop and the phone tier. A flipped bit in a colour image and in a tile: the file is refused by its checksum, and the coarse step stays. In the first file: the engine stops with the file's name. Forest scene, deep and trunk: equal to the base in each pixel. Fir at 25 m: 0.15 of 255 from the base, and the base differs from itself by 0.15.
-- Not proved, a plain reading of the material values: a tint of 0.5 is neutral, the second control is the brightness, the contrast is not read. The roughness curve and the strength of the light through a leaf are our own numbers. A comparison with the source's own renderer is open.
+- The material values. The first form was a plain reading. The formulas are now those of the source's own material graphs, read in Unreal 5.8:
+  - The controls are saturation, factor and power, and the tint is an overlay. The mean colours moved little, but the beech's bark got darker: (131, 128, 109) before, (122, 119, 101) now.
+  - The roughness comes from the red channel and the occlusion. Wanted mean, spread, and error of the fit: beech bark 0.94, 0.07, 0.02. Oak bark 0.86, 0.13, 0.07. Maple bark 0.77, 0.09, 0.09. Beech leaves 0.53, 0.07, 0.03. Oak leaves 0.49, 0.09, 0.02. Maple leaves 0.65, 0.16, 0.06. So on the maple's bark the fit is no better than one constant.
+  - The transmission is the leaf's colour times the B channel, with its own controls and tint. It is about 0.6 of the first form's strength.
+  - The season and the health of a leaf do nothing at the source's default values.
+  - Known differences. The source varies the oak's leaf colour with a noise that we have not read, so we take half of it everywhere. The maple's back of the leaf has a tint of about 5 percent in the source, and we leave it out. The source's lobe is 1.5 times ours straight against the sun, at equal light in the mean. The specular strength of the leaves is not read.
+  - A comparison with a picture of the source's renderer is open.
 - Open:
-  - The crowns are darker than the stand-ins, and grey-green from 25 m. The mean leaf is (64, 82, 31) for the beech, where the stand-in was (84, 110, 38).
+  - The crowns are darker than the stand-ins, and grey-green from 25 m. The mean leaf is (65, 82, 36) for the beech, where the stand-in was (84, 110, 38). This is what the source's material gives.
   - The oak's trunk shows stretched texels on the walls of its relief. The source's uv is stretched there: 1.29 in the median, 4.34 at the 99th percentile.
   - The voxels are still shaded once a sample (`fsResolve`). They fetch no image of the material, so the images do not add to it.
 

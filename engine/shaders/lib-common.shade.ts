@@ -217,6 +217,20 @@ export function shadeLight(n: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32,
   return base * open + sunCol.rgb * (through * (0.5 + 0.5 * open) + thrown * open);
 }
 
+// shadeLight of a thin leaf, from one evaluation: the light on the side n faces, and thr times the light on its back
+export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32): vec3 {
+  const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * 0.7);
+  const ground = vec3(0.18, 0.16, 0.10);
+  const both = 1. + thr;
+  const less = 1. - thr;
+  const base = ((ground + sky) * both + (sky - ground) * (less * n.y)) * (0.5 * sunCol.w * (1. - 0.55 * cover));
+  const s = dot(n, sun.xyz);
+  const through = vec3(0.120, 0.160, 0.117) * (k * cover) * (0.12 * both + 0.55 * (max(s + 0.6, 0.) + thr * max(0.6 - s, 0.)));
+  const gap = 1. - cover;
+  const thrown = vec3(0.105, 0.085, 0.045) * (back.w * gap * gap) * (0.5 * both + (0.5 * dot(n, back.xyz)) * less);
+  return base * open + sunCol.rgb * (through * (0.5 + 0.5 * open) + thrown * open);
+}
+
 // toe: frame.expo.w. 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a
 // picture in the sun. An eye in the shade sees into the dark parts: the host raises the toe as the eye adapts (main.js).
 export function tonemap(c: vec3, toe: f32): vec3 {
