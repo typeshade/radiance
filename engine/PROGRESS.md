@@ -378,6 +378,78 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
   - hero200, view in200, `geo=mesh&tau=1000000`, 8,192 clusters of room. The cut asks for 2,247,753 clusters. Before: 740,267 reported as dropped. Now: 2,239,561, which is 2,247,753 less 8,192.
   - The same with 65,536 and 2,097,152 of room: 2,182,217 and 150,601, as before. maple200 with 1,024 to 1,048,576: 0 dropped, the factor of the bound 32 to 1.
   - At the shipped room no run is past it, so the frame does the work of before. Lowest of three in ms, base and new: beech200 11.04 and 11.19 (in200), 11.23 and 11.30 (d25). maple200 3.78 and 3.80, 3.86 and 3.88.
+- 2026-12-23 fault 1, the triangles of the beech. Commit "Trees: levels down to one triangle a leaf and three sides a branch".
+  - Leaves (`tools/hero/coarse.ts`): after the levels of the edge collapse come four, two and one triangles. Before, the coarsest leaf kept about 19. A search places the corners, and the mean cover over 16 directions stays that of the source. The corners take the uv of the nearest vertex of the source leaf.
+  - Branch tubes of the library: a prism of three sides, and one open sheet where a tube is narrower than half of the level's error.
+  - The skeleton (`tools/hero/skeleton.ts`): the builder of the forest assets keeps the borders of its groups, so a thin tube never lost its last triangles. The large beech kept 309 clusters at an error of 32 mm and 245 at 64 mm. Now each tube is simplified alone, and a group is a box of space: 52 and 34 clusters.
+  - hero200, camera cut, base 9b5271c with the old pages and the images, then this stage:
+
+    | view | clusters | triangles | voxels |
+    | --- | --- | --- | --- |
+    | d25 | 124,535 to 44,465 | 8.93 M to 1.17 M | 6.78 M, 6.78 M |
+    | in200 | 117,629 to 40,544 | 8.53 M to 1.00 M | 6.16 M, 6.16 M |
+    | tip8 | 122,915 to 35,870 | 9.75 M to 1.24 M | 4.41 M, 4.41 M |
+    | d80 | 47,284 to 33,252 | 1.21 M to 0.24 M | 7.44 M, 7.44 M |
+
+  - GPU ms, base 3c0b0bf with the old pages and the images, then this stage. Medians of three (beech) and four (maple) runs in turn, each from 70 C, quiet lane:
+
+    | view | beech | maple |
+    | --- | --- | --- |
+    | d25 | 10.13 to 6.25 | 3.61 to 3.52 |
+    | in200 | 9.45 to 6.16 | 3.40 to 3.30 |
+    | tip8 | 9.64 to 5.60 | 3.57 to 3.60 |
+    | d80 | 4.93 to 4.45 | 3.05 to 2.99 |
+
+  - The two directions on the beech, same build and place (bytes are pages, tables and index). Library voxels start at 26 mm, in two levels:
+
+    | store | d25 | in200 | tip8 | d80 | clusters d25 | triangles d25 | bytes |
+    | --- | --- | --- | --- | --- | --- | --- | --- |
+    | neither | 10.30 | 9.68 | 9.96 | 4.45 | 114,990 | 8.21 M | 11,458,215 |
+    | coarse triangles | 6.25 | 6.16 | 5.60 | 4.45 | 44,465 | 1.17 M | 11,234,780 |
+    | library voxels | 7.14 | 6.50 | 6.90 | 4.99 | 72,142 | 0.82 M | 9,635,922 |
+    | both | 7.39 | 6.52 | 6.36 | 4.87 | 69,007 | 0.73 M | 9,409,050 |
+
+  - The coarse triangles alone are kept. Library voxels save 1.8 MB, but every view is slower. Their cover is off too: 1.12 at 25 m from the side and 0.91 at 35 m from 40 degrees. The likely cause: the cover of a library part is fitted alone, not in the crown.
+  - `tools/hero/pieces.ts`: the queue of the collapses is in plain arrays. With an object for each entry the oak's trunk (966,000 triangles) took more than 6 GB. The levels are the same for all 115 tubes of two maple skeletons, triangle by triangle. A whole store was not built twice to compare.
+- 2026-12-23 fault 2, a cover that depends on the direction. Commit "Voxels: a cover for each axis of a cluster".
+  - Each voxel cluster holds a factor for each axis of its grid, in the three free bytes of word 14 of its record. The page keeps its size. The factors come from how the leaves of the cluster lie. One correction for each axis of a whole level is fitted to the true cover from 12 directions (0, 20, 40 and 60 degrees).
+  - The factor of a direction is `(h^p + (fy |vy|)^p)^(1/p)`. A sum of squares alone (p = 2) is 6 % too low between the axes for leaves that all lie level.
+  - The eye's direction is taken once for a cluster, in `setup` of `shaders/vis.shade.ts`. The shadow map takes the sun's. Code 0 means no factor, so the pages of the fir and of the forest assets draw as before.
+  - Offline, at four elevations that the fit did not see (8, 30, 50 and 75 degrees), the levels of the large trees are within 0.01.
+  - Cover against all source triangles, 6 azimuths, 9, 17, 25, 35, 69 and 80 m. The range over the distances, before and after:
+
+    | tree | 8 degrees | 40 degrees |
+    | --- | --- | --- |
+    | beech, large (a) | 0.977 to 1.071, now 0.994 to 0.998 | 0.925 to 0.997, now 0.993 to 0.999 |
+    | beech b | now 0.991 to 1.000 | now 0.990 to 0.999 |
+    | beech c | now 0.987 to 1.000 | now 0.989 to 0.997 |
+    | beech, small (d) | now 0.981 to 0.995 | now 0.993 to 1.000 |
+    | maple, large (a) | to 1.031, now 0.995 to 1.002 | now 0.993 to 1.001 |
+    | maple b | now 0.986 to 1.001 | now 0.991 to 1.001 |
+    | maple c | now 0.978 to 0.995 | now 0.964 to 0.999 |
+    | maple, small (d) | now 0.946 to 1.013 | now 0.930 to 0.998 |
+
+    The two smallest maples and beeches were 11 to 19 % too dense from the side and 9 to 20 % too thin from above.
+  - Open: the smallest trees far away. The random numbers depend on the place of a cluster in memory, so each cover has a draw in it. Over three seeds and the repeated runs the small beech (d, 700 to 1,000 pixels at 69 and 80 m) gives 0.968 to 0.995 from the side. The small maple (d, 64 pixels at 80 m from the side, 95 from 40 degrees) gives 0.930 to 0.978 from 40 degrees and 0.946 to 0.986 from the side at 80 m. The maple c (366 pixels) gives 0.964 to 1.004. The means are under 1, so there is a small loss as well as the draw.
+  - A sequence of low discrepancy in place of the random number took the noise away, and gave 2 to 2.7 % too much, because voxels behind each other then no longer cover independently. It is not used.
+- 2026-12-23 fault 3, the places of the branches. Commit "Trees: a branch keeps its point of attachment".
+  - The rotation has 10 bits a component, and the frame of a part lies up to 16 m from the part. A turn of 2 mrad then moved a branch 30 mm. Now the builder works the position out from the stored rotation and scale, so that the point where the branch leaves the trunk lands exactly. The table keeps its size.
+  - Error at that point, the largest median and the largest error over the four models: maple 10.1 and 23.1 mm, now 0.12 and 0.20 mm. Beech 17.5 and 51.9 mm, now 0.20 and 0.34 mm. The farthest vertex of a branch is off by 6.6 mm at most, from the turn alone.
+  - The fir has the same fault, 3.3 mm at most. Its store is not built again.
+- 2026-12-23 fault 4, the size of the oak. Open: `trees.json` still has `floor_mm` 0.5 for the oak, and no oak store is built with the new code of this stage in its shipped form.
+  - A trial with a floor of 2 mm gave 7,474,432 bytes in place of 51,733,764 (184 pages in place of 1,327). It is under the estimate of 28.8 MB because each tube is now simplified whole.
+  - It is not taken. The bark's uv stretched more: 99th percentile by area 12.64, where the old store has 3.27 and the source 3.02. Pictures at 1, 2 and 4 m look alike, and a loss of detail was not measured.
+  - `skeleton_stretch` bounds the stretch of a level. On 0.6 m of the large trunk a bound of 2 gives 3.72 at the 99th percentile, where the source has 5.01 and no bound 8.81. It costs 19 % more triangles at the floor.
+  - The build with the bound did not finish. The largest trunk is one tube of 724,142 triangles. It takes 4 GB and more than 20 minutes, and the free memory of the machine ran out. The time grows faster than the triangles: 50 s for 50,108 and 343 s for 141,354. The collapses that wait for the area bound are pushed again at each change of sign, 0.3 and 2.2 million times.
+- 2026-12-23 fault 6, the shadows. Commit "Shadows: a smooth read near the eye and an even one on far slopes".
+  - Dots on far slopes: a pixel of a slope seen from low spans many texels of the map, and four reads in its middle miss most of them. The ground now takes eight reads over what the pixel spans, where that is more than 1.4 texels.
+  - Steps on near trunks: a texel of the near map is 20 mm, 9 pixels at 2 m, and four fixed reads show it as a square. Now the four reads go through a cubic B-spline. The coarse leaf levels of fault 1 also take the place of voxels in the shadow cut.
+  - Neither the voxels nor the bias cause them. With triangles alone in the maps (`geo=mesh`, where the lists drop clusters) and with five times the bias, the dots and the squares stay.
+  - Cost: 0.36 ms at most on 200 beeches. In the forest scene it was 0.5 ms, so only a material with a look asks for the smooth read, and the forest pays about 0.1 ms.
+  - The forest scene, base 9b5271c and now, GPU ms: trunk 19.53 and 19.66, aerial 12.90 and 12.95, glade 17.75 and 17.83, deep 23.73 and 25.61 (its lowest of four runs: 23.04 and 23.44). A picture of the forest differs from the base by 5.3 of 255 in the mean, and two pictures of the base differ by 6.1: the order in which the pages arrive sets the random numbers.
+- Checks on store_beech_g and store_maple_g: `tools/b3/check.ts` 0 format errors, 0 overlaps, 0 holes and 0 cracks in 20 cuts. `tools/flip_check.ts`: 3,000 of 3,000 (beech) and 1,500 of 1,500 (maple) flips refused in the pages, the tables and the index. `tools/damage_check.cjs` on the beech: a damaged page is left out, and a damaged root, table or index stops the open. 0 GPU errors with `raster=compute`, `raster=hw` and `without=atomicVec2u`. 0 requests at rest, 0 dropped.
+- The covers, the pictures, the cost of the shadows and the forest times are from the base 9b5271c. On 3c0b0bf the cover of the large beech was taken again (3 azimuths, all distances): 0.993 to 1.000. The forest times were not.
+- Not recorded before: stage f1 above holds the shadow cut (step 6) and the store format (steps 4 to 6) of commit 1899366, but does not name the commit.
 
 # Stage tex-trees (bark and leaf images of beech, oak and maple)
 
