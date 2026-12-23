@@ -663,24 +663,55 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
 
 # Stage convert-rust (the offline converter in Rust)
 Configuration: `tools/convert`, Rust 1.97.1, bun 1.4.2, Ryzen 7 2700X (8 cores, 16 threads), 2026-12-24. The reference is the TypeScript converter of commit 8e7cea5. How to run the tool: `docs/convert.md`.
-- The Rust converter makes the same decision at each step as the TypeScript converter. A page, once inflated, is equal byte for byte. So are the part instances and the records of the index. The levels, their errors, the cover and the cut are then those of the reference, and they were not measured again.
+- Result: all 49 assets match, that is the beech, the maple, the oak and the 46 assets of the forest. A page, once inflated, is equal byte for byte. So are the part instances and the records of the index.
+  - The levels, their errors, the clusters, the cover and the cut are then those of the reference. They were not measured again.
+  - The forest's store: the TypeScript chain (`build.ts`, `forest.ts`, `store.ts`) and the Rust chain write the same 125 files and the same index.
 - The gain comes from flat arrays, a tree of boxes for the distances, and threads. A large trunk tests its next collapses on several threads and accepts them in the order of one thread.
-- Time and peak committed memory, from an empty cache, at below-normal priority. The other agents used 6 to 8 of the 16 threads in every row.
+- Time and peak committed memory, from an empty cache, at below-normal priority. Other agents used 5 to 15 of the 16 threads, so the times spread.
 
-  | input | TypeScript | Rust, 8 threads | factor |
-  | --- | --- | --- | --- |
-  | beech | 936 s, 3.68 GB | 58 s, 0.37 GB | 16 |
-
-  The beech with 1 thread: 291 s. With 16 threads: 53 s.
-- The threads change nothing: the beech is equal byte for byte with 1, 8 and 16 threads (all files but `build.json`, which holds the seconds).
-- Stored bytes, raw bytes and equal pages, TypeScript against Rust:
-
-  | input | raw | stored, TypeScript | stored, Rust | equal pages |
+  | input | TypeScript | Rust, 8 threads | factor | threads of others (TypeScript, Rust) |
   | --- | --- | --- | --- | --- |
-  | beech | 17,685,800 | 11,097,982 | 10,671,843 | 291 of 291 |
-  | maple | 6,135,100 | 4,015,250 | 3,858,445 | 99 of 99 |
-  | 35 assets of `tools/b3/forest.ts` | 12,683,784 | 7,690,487 | 7,324,850 | 226 of 226 |
+  | beech | 936 s, 3.68 GB | 46 s, 0.37 GB | 20 | 8.1, 8.2 |
+  | maple | 335 s, 1.48 GB | 11 s, 0.10 GB | 29 | 8.8, 7.8 |
+  | oak, trunks at 2 mm, no bound of the stretch | 1,775 s (an earlier record) | 214 s, 1.17 GB | 8 | not known, 7.4 |
+  | 11 trees of the forest | 924 s, 3.52 GB | 54 s, 0.38 GB | 17 | 10 to 15, 5 to 12 |
+  | 35 other assets of the forest | 200 s, 1.05 GB | 21 s, 0.10 GB | 9 | 11.1, 6.5 |
 
-- The packing of the forest's store: from the same built folders, `convert store` writes the 125 files and the index of `store_f1` byte for byte.
-- Checks: `cargo test` 32 pass. `convert check` and `tools/b3/check.ts` pass on the beech. The page with the Rust store has 0 GPU errors.
-- Pictures of 200 beeches (three loads of each store, `d25`, `in200`, `tip8`, `d80`): two loads of one store differ by a mean of 2.2 to 4.6 of 255. The two stores differ by 2.5 to 4.1. The differences between two loads are the open item of stage frame-gap.
+  - The TypeScript time of the oak is that of its `build.json`. A run of this stage was stopped after 891 s, because the free memory of the machine fell to 4 GB. The Rust oak was compared with the store of that record.
+  - The shipped oak (`skeleton_stretch` 2): 255 s and 1.17 GB with 8 threads, while others used 7 threads. The TypeScript converter did not finish it. The store is equal byte for byte to that of commit b5dee14, which stage tree-fix checked.
+  - The oak's trunk of 724,142 triangles: 378 s in the first version, 56 s now.
+  - Beech with 1 thread: 291 s in the first version.
+- The threads change nothing. These stores were made with two or three numbers of threads and are equal byte for byte: beech (1, 8, 16), maple (1, 8), oak (8, 16), 35 assets (1, 6, 16). Only `build.json` differs, which holds the seconds.
+- A stop: the oak was stopped inside its trunk, after the first level. The next run went on from there and gave the same store.
+- Bytes of a tree's pages, TypeScript against Rust. Raw bytes are equal. The stored bytes are less because the tool deflates with libdeflate at level 12.
+
+  | input | raw | stored, TypeScript | stored, Rust |
+  | --- | --- | --- | --- |
+  | beech | 17,685,800 | 11,097,982 | 10,671,843 |
+  | maple | 6,135,100 | 4,015,250 | 3,858,445 |
+  | oak | 11,261,588 | 7,375,918 | 7,075,404 |
+
+- Pictures of 200 trees (three loads of each store, `d25`, `in200`, `tip8`, `d80`), mean difference of 255. The differences between two loads are the open item of stage frame-gap.
+
+  | tree | two loads of one store | TypeScript store and Rust store |
+  | --- | --- | --- |
+  | beech | 2.2 to 4.6 | 2.5 to 4.1 |
+  | maple | 0.05 to 0.20 | 0.06 to 0.16 |
+  | oak | 0.3 to 2.7 | 0.9 to 1.7 |
+
+  The forest's demo (three views, two loads of each store): 5.4 to 7.7 between two loads, 5.5 to 9.1 between the stores. Its frame time was not measured.
+
+- GPU ms, mean of three medians, the stores in turn, TypeScript and Rust:
+
+  | tree | `d25` | `in200` | `tip8` | `d80` |
+  | --- | --- | --- | --- | --- |
+  | beech | 6.80, 6.93 | 6.44, 6.50 | 6.09, 6.45 | 4.93, 5.09 |
+  | maple | 4.11, 4.10 | 3.97, 3.90 | 4.32, 4.34 | 3.43, 3.54 |
+  | oak | 4.50, 4.50 | 4.18, 4.19 | 4.59, 4.62 | 3.60, 3.71 |
+
+  The beech ran at 63 to 85 C, the maple at 61 to 84 C, the oak at 55 to 82 C. The rows over 80 C are not comparable. The two stores hold the same pages, so no difference is expected.
+- Checks: `cargo test` 33 pass. `convert check` finds no fault in the stores of the three trees and of the forest. `tools/b3/check.ts` gives PASS for the beech, the maple, the oak and the 46 assets.
+- Not ported: the exports (Python and Blender), the textures, the scenes. The images are read with Python and PIL, as before.
+- Open:
+  - The TypeScript converter stays. It can go when the owner agrees, because all assets match.
+  - 50 s of the oak and 20 s of the beech go into the coarsest shapes of the leaves (`coarse.rs`). Next: fewer steps of the search, which changes the result.
