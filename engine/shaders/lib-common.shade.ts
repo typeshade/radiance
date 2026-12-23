@@ -22,6 +22,25 @@ export class Frame {
                       // shade under the crowns (0 the open .. 1 closed crowns, times the adapt option; applyFog),
                       // w: the toe of the tone curve (tonemap)
   shade: vec4;        // xyz: where the sunlight comes from that the surroundings throw back (unit), w: how strong it is (shadeLight)
+  // the temporal filter (post.shade.ts); 0 in a shadow map, and all but texLod in a picture without the filter
+  jit: vec4;          // xy: how far this frame's picture is shifted (clip space), z: how far every random number of the coverage is turned in
+                      // this frame (rndNow), w: factor on the footprint of a texture read (1: as it is; under 1: sharper, for a picture that is enlarged)
+  was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion)
+  prevProj: mat4;     // world -> clip of the frame before, without its shift
+}
+
+// How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the
+// wind's offset now, last: the wind's offset then. What the camera did is not in it: the filter knows that from the depth.
+export function windMotion(prevProj: mat4, world: vec3, swung: vec3, last: vec3): vec2 {
+  const a = prevProj * vec4(world, 1.);
+  const b = prevProj * vec4(world - swung + last, 1.);
+  return b.xy / max(b.w, 0.05) - a.xy / max(a.w, 0.05);
+}
+
+// The random number of a surface in this frame. With the temporal filter every frame turns the numbers (frame.jit.z), so what is
+// there in a share of the frames is there by that share in the picture. 0: the number itself.
+export function rndNow(r: f32, turn: f32): f32 {
+  return fract(r + turn);
 }
 
 export function hash21(p: vec2): f32 {
@@ -236,11 +255,11 @@ export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f3
   return all + one + thr * (all - one);
 }
 
-// toe: frame.expo.w. 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a
-// picture in the sun. An eye in the shade sees into the dark parts: the host raises the toe as the eye adapts (main.js).
-export function tonemap(c: vec3, toe: f32): vec3 {
-  // ACES fitted (Narkowicz), then display gamma
-  const x = c * 0.72;
-  const m = (x * (2.51 * x + toe)) / (x * (2.43 * x + 0.59) + 0.14);
-  return clamp(m, vec3(0.), vec3(1.)) ** vec3(1. / 2.2);
+// What a draw writes: the light toward the eye (post.shade.ts exposes it, blooms it and puts it through the tone curve), or, in a debug view,
+// the colour of the screen as it is (view: frame.opts.y).
+export function lightOut(c: vec3, view: f32): vec3 {
+  if (view > 0.5) {
+    return clamp(c, vec3(0.), vec3(1.)) ** vec3(1. / 2.2);
+  }
+  return c;
 }

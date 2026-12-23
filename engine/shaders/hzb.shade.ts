@@ -52,6 +52,29 @@ export function firstOne(gid: builtin<"global_invocation_id">): void {
   textureStore(dst, gid.xy, vec4(far, 0., 0., 1.));
 }
 
+// Level 0 for the next frame's first phase, of a picture that the temporal filter shifts by a part of a pixel every frame: the
+// farthest depth of this frame, or of the last ones while it fades. The next picture sees through other small holes than this
+// one, and what it sees there was mostly in sight in one of the last frames. A guess that is too near or too far costs time
+// and no pixel: the second phase tests what waited against the frame's own depth.
+declare const held: texture_2d<f32>;                                 // this level as the last frame left it (0 after a cut)
+@compute([8, 8, 1])
+export function keep(gid: builtin<"global_invocation_id">): void {
+  const hs: vec2u = textureDimensions(dst);
+  if (gid.x >= hs.x || gid.y >= hs.y) {
+    return;
+  }
+  const ps: vec2u = textureDimensions(depthOne);
+  const x1: u32 = ((gid.x + 1) * ps.x + hs.x - 1) / hs.x;
+  const y1: u32 = ((gid.y + 1) * ps.y + hs.y - 1) / hs.y;
+  let far: f32 = 0.;
+  for (let y: u32 = gid.y * ps.y / hs.y; y < y1; y++) {
+    for (let x: u32 = gid.x * ps.x / hs.x; x < x1; x++) {
+      far = max(far, textureLoad(depthOne, vec2u(x, y), 0).x);
+    }
+  }
+  textureStore(dst, gid.xy, vec4(max(far, mix(textureLoad(held, gid.xy, 0).x, far, 0.04)), 0., 0., 1.));
+}
+
 @compute([8, 8, 1])
 export function next(gid: builtin<"global_invocation_id">): void {
   const hs: vec2u = textureDimensions(dst);

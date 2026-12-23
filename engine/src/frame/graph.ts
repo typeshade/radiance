@@ -41,34 +41,41 @@ export class TargetPool<T> {
   readonly #idle = new Map<string, T[]>();
   #made = 0;
   #dropped = 0;
+  /** the last frame's targets that a pass reads as `name@prev` */
+  readonly prev = new Map<string, { d: TargetDesc; t: T }>();
   constructor(private readonly make: (d: TargetDesc) => T, private readonly drop: (t: T) => void) {}
   take(d: TargetDesc): T { const l = this.#idle.get(keyOf(d)); const t = l?.pop(); if (t !== undefined) return t; this.#made++; return this.make(d); }
   give(d: TargetDesc, t: T): void { const k = keyOf(d); const l = this.#idle.get(k) ?? []; l.push(t); this.#idle.set(k, l); }
   /** drop the idle targets of every description not in `keep` (the size changed) */
-  trim(keep: ReadonlySet<string>): void { for (const [k, l] of this.#idle) if (!keep.has(k)) { for (const t of l) { this.drop(t); this.#dropped++; } this.#idle.delete(k); } }
+  trim(keep: ReadonlySet<string>): void { for (const [k, l] of this.#idle) if (!keep.has(k)) { for (const t of l) { this.drop(t); this.#dropped++; } this.#idle.delete(k); }
+    for (const [r, p] of this.prev) if (!keep.has(keyOf(p.d))) { this.drop(p.t); this.#dropped++; this.prev.delete(r); }
+  }
   get made(): number { return this.#made; }
   get dropped(): number { return this.#dropped; }
   get idle(): number { let n = 0; for (const l of this.#idle.values()) n += l.length; return n; }
 }
 
 /** Run a frame: order the passes, lease each transient target from the first pass that uses it to the
- *  last, record the passes in order. Returns the order (for the HUD and tests). */
+ *  last, record the passes in order. A transient that a pass reads as `name@prev` is held for the next frame. In the first
+ *  frame, or after its description has changed, `name@prev` is the target of this frame. Returns the order (for the HUD and tests). */
 export function runFrame<C, T>(passes: readonly PassDecl<C, T>[], ctx: C, transients: Readonly<Record<string, TargetDesc>>, pool: TargetPool<T>, off: ReadonlySet<string> = new Set()): string[] {
   const names = order(passes as readonly PassDecl<never>[], off), byName = new Map(passes.map((p) => [p.name, p]));
-  const last = new Map<string, number>();
+  const last = new Map<string, number>(), keep = new Set(names.flatMap((n) => byName.get(n)!.reads.filter((r) => r.endsWith('@prev') && r.slice(0, -5) in transients).map((r) => r.slice(0, -5))));
   names.forEach((n, i) => { const p = byName.get(n)!; for (const r of [...p.reads, ...p.writes]) if (r in transients) last.set(r, i); });
   const held = new Map<string, T>();
   names.forEach((n, i) => {
     const p = byName.get(n)!;
     const target = (r: string): T => {
+      if (r.endsWith('@prev') && p.reads.includes(r)) { const b = r.slice(0, -5), was = pool.prev.get(b); return was && keyOf(was.d) === keyOf(transients[b]!) ? was.t : target(b); }
       if (!(r in transients)) throw new Error(`pass ${n}: ${r} is not a transient target`);
       if (!p.reads.includes(r) && !p.writes.includes(r)) throw new Error(`pass ${n} did not declare ${r}`);
       let t = held.get(r); if (t === undefined) { t = pool.take(transients[r]!); held.set(r, t); }
       return t;
     };
     p.record?.(ctx, target);
-    for (const [r, t] of held) if (last.get(r) === i) { pool.give(transients[r]!, t); held.delete(r); }
+    for (const [r, t] of held) if (last.get(r) === i && !keep.has(r)) { pool.give(transients[r]!, t); held.delete(r); }
   });
+  for (const r of keep) { const t = held.get(r), was = pool.prev.get(r); if (t === undefined) continue; if (was) pool.give(was.d, was.t); pool.prev.set(r, { d: transients[r]!, t }); }
   pool.trim(new Set(Object.values(transients).map(keyOf)));
   return names;
 }

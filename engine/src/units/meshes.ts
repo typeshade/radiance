@@ -151,7 +151,7 @@ export class MeshRaster {
   readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView; gain: GPUTextureView; tile: GPUTextureView }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
-    readonly o: { format: GPUTextureFormat; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
     const ops = eg.raster, models = man.models; this.NM = models.length;
     for (const mi of o.clustered ?? []) for (const p of models[mi]!.parts) for (const l of p.lods) if (l) this.#clusteredLods.add(l);
     // ---- tables: batches (model x LOD) and draws (model x LOD x part: a mesh, leaf cards or both)
@@ -180,7 +180,7 @@ export class MeshRaster {
     this.#placePipe = this.#place.compute('place');   // synchronous: the first units' instances are placed before the first frame
     const vlayout: GPUVertexBufferLayout[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
     const M = this.#mesh.module, S = o.samples;
-    const main = (cull: GPUCullMode, a2c: boolean, card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fs', targets: [{ format: o.format }] },
+    const main = (cull: GPUCullMode, a2c: boolean, card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fs', targets: o.formats.map((format) => ({ format })) },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S, alphaToCoverageEnabled: a2c && S > 1 } });   // WebGPU refuses alpha to coverage with one sample (the phone tier)
     // shadow casters: depth only, but with a fragment stage and no colour target (WebKit; see the top)
     const shadow = (card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fsShadow', targets: [] },

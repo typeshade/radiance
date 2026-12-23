@@ -21,6 +21,7 @@ export function hooks(q: URLSearchParams): Hooks {
       app['setCamera'] = (p: { pos: readonly [number, number, number]; yaw: number; pitch: number }) => { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; cam.eye = p.pos[1] - e.groundAt(p.pos[0], p.pos[2]); };
       // the field of view in radians: a narrow one draws the middle of a view larger (the supersampled references of tools/hero)
       app['setRaster'] = (kind: 'hw' | 'compute') => { e.setRaster(kind); };
+      app['setPost'] = (p: Parameters<Engine['setPost']>[0]) => { e.setPost(p); };
       app['setTrim'] = (on: boolean) => { e.setTrim(on); };
       app['setShadowTurns'] = (on: boolean) => { e.setShadowTurns(on); };
       app['setOcclusion'] = (on: boolean | 'auto') => { e.setOcclusion(on); };
