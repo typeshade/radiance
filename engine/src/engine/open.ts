@@ -39,7 +39,7 @@ import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
 import { Adapt, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
-import { runFrame, targetSize, tierOf, TargetPool, type PassDecl, type TargetDesc } from '../frame/graph.ts';
+import { runFrame, targetSize, tierOf, TargetPool, voxelBound, type PassDecl, type TargetDesc } from '../frame/graph.ts';
 import { Settle, CaughtUp, Window } from '../metrics/metrics.ts';
 import type { Category } from '../gpu/ledger.ts';
 
@@ -72,7 +72,7 @@ export interface OpenOptions {
    *  (default) draws the models the index holds from cluster pages (mesh clusters near, voxels far), 'mesh' the same
    *  with no voxel drawn, 'voxel' the finest voxel level at any distance (B3b); `tau`: the cut's error bound in pixels;
    *  `cards`: models with leaf cards from cluster pages too (B3b) */
-  readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the camera's voxels take this many times `tau` (1: the same bound) */ readonly vtau?: number; readonly cards?: boolean;
+  readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the camera's voxels take this many times `tau`, in place of the tier's (frame/graph.ts TIERS) */ readonly vtau?: number; readonly cards?: boolean;
     /** the page pool's slots, in place of the tier's (at least the scene's root pages, at most its pages) */
     readonly slots?: number;
     /** stage vis: who rasterises the camera's voxels and bricks of about a pixel: 'compute' (the default: a visibility
@@ -115,7 +115,7 @@ export interface EngineStats {
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
   /** B3: the cluster pages (null: no cluster geometry): models drawn from them, pages in the index, resident, usable */
-  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's clusters that lay behind last frame's picture, and those of them the second phase drew */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; /** the page pool: its slots, the wanted pages left out, and the largest projected error they leave in the picture, in units of tau (1: none left out) */ readonly slots: number; readonly leftOut: number; readonly threshold: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
+  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's voxels take this many times the cut's bound */ readonly vtau: number; /** the camera's clusters that lay behind last frame's picture, and those of them the second phase drew */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; /** the page pool: its slots, the wanted pages left out, and the largest projected error they leave in the picture, in units of tau (1: none left out) */ readonly slots: number; readonly leftOut: number; readonly threshold: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
     /** engine-geo/2: part instances on the GPU, library clusters in their table, and the camera's cut: [(plant, instance)
      *  pairs, instances tested, instances past the cell test, aggregate clusters drawn] */
     readonly instances: number; readonly libTable: number; readonly inst: readonly number[] } | null;
@@ -437,7 +437,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- terrain and sky
   // B3 item 0c: the first frames do not wait for the plant pipelines (they draw the terrain and the sky until then)
-  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau ?? 1, VTAU = o.geometry?.vtau ?? 1; void mesh.ready.then(() => stamp('meshPipes'));
+  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau ?? 1, VTAU = voxelBound(tier, o.geometry?.vtau); void mesh.ready.then(() => stamp('meshPipes'));
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
@@ -602,7 +602,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
         pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null },
-        clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null };
+        clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null };
     },
     read() { alive(); return held(readOnce()); },
     bench(n) { alive(); return held(benchRun(n)); },

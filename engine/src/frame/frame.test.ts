@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { order, runFrame, targetSize, tierOf, TargetPool, TIERS, type PassDecl } from './graph.ts';
+import { order, runFrame, targetSize, tierOf, TargetPool, TIERS, voxelBound, type PassDecl } from './graph.ts';
 
 describe('pass graph', () => {
   test('the order follows the declared reads and writes, not the declaration order', () => {
@@ -51,5 +51,15 @@ describe('tiers', () => {
   test('target sizes', () => {
     expect(targetSize([1920, 1080], 1, TIERS[0]!, 8192)).toEqual([1920, 1080]);
     expect(targetSize([1000, 2000], 3, TIERS[2]!, 8192)).toEqual([800, 1600]);
+  });
+});
+
+describe('the voxels\' bound', () => {
+  const of = (name: string) => tierOf({ override: name });
+  test('comes from the tier: desktop 1, laptop 1.5, phone 1.5', () => {
+    expect(['desktop', 'laptop', 'phone'].map((n) => voxelBound(of(n)))).toEqual([1, 1.5, 1.5]);
+  });
+  test('an explicit value wins on every tier', () => {
+    for (const n of ['desktop', 'laptop', 'phone']) { expect(voxelBound(of(n), 1)).toBe(1); expect(voxelBound(of(n), 2)).toBe(2); }
   });
 });
