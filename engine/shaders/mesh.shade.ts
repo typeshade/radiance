@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visInvW, voxelSamples } from "./lib-plant.shade.ts";
 
 
 declare const frame: uniform<Frame>;
@@ -242,6 +242,12 @@ function fewPixels(edge: f32, d: f32): bool {
   return edge < 3. * select(frame.camUp.w, -frame.camUp.w * d, frame.camUp.w < 0.);
 }
 
+// Two voxels at one stored depth: the first drawn stays, and the draws follow the cut's list, whose order changes from frame
+// to frame. So each voxel stands up to 63 steps of the depth buffer (2^-24 each) behind its place, by its random number.
+function apart(clip: vec4, rnd: f32): vec4 {
+  return clip + vec4(0., 0., f32(u32(rnd * 16777216.) & 63) * 0.000000059604645 * clip.w, 0.);
+}
+
 // a vertex of voxel vk of the cluster of list entry e: at `at` half edges to the right and up of the cube's front; plain: a
 // shape of the mean outline's area with no cube test (fewPixels)
 function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
@@ -302,6 +308,7 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   // the content is spread thinner: the same optical depth over 1.5 times the area (a solid voxel stays solid)
   const cov = 1. - (1. - f32(vw >> 28) / 15.) ** 0.6667;
   let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU((e.y * 16411 + vk) ^ (e.z * 2654435761) ^ (e.x * 40503))));
+  o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
@@ -427,6 +434,7 @@ function brickVertex(vi: u32, ii: u32): VOut {
   const cov = 1. - exp(-depth / 24.);
   n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
   let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, -half), vec4(eyeL - centre, hashU((e.y * 977 + brick) ^ ((e.x & 0xFFFFFF) * 40503))));
+  o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
@@ -1026,7 +1034,7 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
 }
 
 // ---- the visibility buffer's resolve (stage vis)
-// vis.shade.ts keeps the nearest voxel (or brick) of each sample as a key: y the bits of 1 / w, x the entry of the cut's
+// vis.shade.ts keeps the nearest voxel (or brick) of each sample as a key: y holds 1 / w (visInvW), x the entry of the cut's
 // clusters << 14 | the voxel. This pass runs once a sample over the tiles that a cluster of it reaches, first in the main pass: it makes the
 // voxel's place, colour, normal and coverage again from its cluster page, shades it as fsVoxel does, and writes its depth, so
 // the terrain and the hardware draws after it test against it.
@@ -1064,7 +1072,7 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   if (k.y == 0 || (k.y & 1) != u32(vset.depth.w)) {
     discard;
   }
-  const depth = vset.depth.x + vset.depth.y * bitcast<f32>(k.y);
+  const depth = vset.depth.x + vset.depth.y * visInvW(k.y);
   if (frame.opts.y > 27.5) {
     return { color: vec4(1., 0., 1., 1.), depth: depth };   // 28 (mask), as fsVoxel
   }

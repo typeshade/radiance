@@ -39,6 +39,18 @@ export class VisSet {
 /** the side (pixels) of the picture's tiles that vis.shade.ts marks and mesh.shade.ts vsResolve draws */
 export const VIS_TILE: u32 = 16;
 
+// The high word of a sample's key: 1 / w in its 23 highest bits (the nearest is the largest), then 8 bits that decide between
+// voxels at one depth, then the phase. The low word names an entry of the cut's list, whose order changes from frame to
+// frame, so without those bits the winner would change too. `tie`: the voxel's random number (0..1), which does not change.
+// 1 / w: the float's bits less those of 2^-12, without the lowest four (two millionths of the distance).
+export function visKey(w: f32, tie: f32, phase: u32): u32 {
+  return (((bitcast<u32>(1. / min(w, 4000.)) - 964689920) >> 4) << 9) | ((u32(tie * 16777216.) & 255) << 1) | phase;
+}
+/** 1 / w of a key's high word */
+export function visInvW(key: u32): f32 {
+  return bitcast<f32>(((key >> 9) << 4) + 964689920);
+}
+
 // A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
 export function hashU(x: u32): f32 {
   let h: u32 = x * 747796405 + 2891336453;

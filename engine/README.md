@@ -149,7 +149,7 @@ Stage vis (PROGRESS.md "Stage vis" has the figures). The cut (`shaders/clusters.
 four kinds of draw: triangles, large voxels, bricks of at most two pixels, and small voxels.
 
 - Compute raster (`shaders/vis.shade.ts`). The camera's bricks and its voxels of at most three pixels go into a visibility
-  buffer, one 64-bit key a sample. The high word is the depth and the low word names the cluster and its voxel.
+  buffer, one 64-bit key a sample. The high word is the depth, then 8 bits of the voxel's random number, which decide between voxels at one depth. The low word names the cluster and its voxel.
   `atomicStoreMax` keeps the nearest one. The device feature is `atomic-vec2u-min-max` (`caps.atomicVec2u`).
 - Resolve (`shaders/mesh.shade.ts` `fsResolve`). It is the first draw of the main pass. It shades each sample once and writes
   its depth. It draws only the 16 x 16 pixel tiles that a voxel cluster reaches.

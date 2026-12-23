@@ -2,8 +2,8 @@
 
 // Stage vis: the compute rasteriser of the camera's view. The cut (clusters.shade.ts) lists the voxels and the bricks that
 // are about a pixel wide; the hardware spends a triangle's setup on each of them, and this program writes them into the
-// visibility buffer instead: one 64-bit key a sample, kept by atomicStoreMax. High word: the bits of 1 / w (the nearest is the
-// largest), the lowest one the phase of the occlusion culling. Low word: the entry of `found` << 14 | the voxel (or brick) of its
+// visibility buffer instead: one 64-bit key a sample, kept by atomicStoreMax. High word: 1 / w (the nearest is the
+// largest), a tie break, the phase of the occlusion culling (lib-plant.shade.ts visKey). Low word: the entry of `found` << 14 | the voxel (or brick) of its
 // cluster. No voxel is shaded here:
 // mesh.shade.ts fsResolve shades each sample's nearest one, once, and writes its depth for the hardware draws.
 // - args (one thread): the dispatches of `voxels` and `bricks` from the cut's draw records.
@@ -13,7 +13,7 @@
 // The samples of a pixel are those of WebGPU's 4-sample targets, and a voxel's coverage takes them as in the hardware draw
 // (voxelSamples, the same random number), so the two paths give the same crown.
 import { Frame, quatRotate, windOffset } from "./lib-common.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visKey, voxelSamples } from "./lib-plant.shade.ts";
 
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
@@ -143,8 +143,8 @@ function windAt(fi: u32, d: u32, world: vec3): vec3 {
 
 // A cube of half edge `half` at `centre` as a square of its mean outline's area (1.5 faces), into the samples of `mask`: the
 // depth is that of its front. The hardware draw's shape faces the eye; its picture grows with the angle off the view's axis,
-// and so does the square here.
-function splat(id: u32, centre: vec3, half: f32, mask: u32): void {
+// and so does the square here. tie: the voxel's random number, which decides between voxels at one depth.
+function splat(id: u32, centre: vec3, half: f32, mask: u32, tie: f32): void {
   const c = frame.viewProj * vec4(centre, 1.);
   const w = c.w - half;
   if (w < 0.15) {
@@ -156,8 +156,8 @@ function splat(id: u32, centre: vec3, half: f32, mask: u32): void {
   if (p.x < -h || p.y < -h || p.x > size.x + h || p.y > size.y + h) {
     return;
   }
-  // the lowest bit of the depth: the phase that wrote it (each phase's resolve shades its own samples)
-  const key = vec2u(id, (bitcast<u32>(1. / w) & 4294967294) | u32(vset.depth.w));
+  // the lowest bit: the phase that wrote it (each phase's resolve shades its own samples)
+  const key = vec2u(id, visKey(w, tie, u32(vset.depth.w)));
   const ns = vset.size.z;
   // the sample places of a pixel (one sample: its middle)
   const sx = select(vec4(0.5), vec4(0.375, 0.875, 0.125, 0.625), ns > 1);
@@ -193,7 +193,8 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   // most of a sparse voxel's samples are empty: whether it draws at all comes first, its place after
   const f = found[fi];
   const cov = 1. - (1. - f32(pages[m.z + vk] >> 28) / 15.) ** 0.6667;
-  const mask = voxelSamples(cov, hashU((f.y * 16411 + vk) ^ ((f.w >> 8) * 2654435761) ^ ((f.x | (run << 24)) * 40503)));
+  const rnd = hashU((f.y * 16411 + vk) ^ ((f.w >> 8) * 2654435761) ^ ((f.x | (run << 24)) * 40503));
+  const mask = voxelSamples(cov, rnd);
   if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
     return;
   }
@@ -225,7 +226,7 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   if (((m.w >> 15) & 1) != 0) {
     centre = centre + windAt(fi, m.w >> 16, centre);
   }
-  splat((fi << 14) | vk, centre, bitcast<f32>(m.x), mask);
+  splat((fi << 14) | vk, centre, bitcast<f32>(m.x), mask, rnd);
 }
 
 // a brick that projects to two pixels at most, as one square: its voxels' optical depths over its outline
@@ -248,7 +249,8 @@ export function bricks(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
     depth = depth - log(1. - min(f32(pages[m.z + (b1 >> 16) + i] >> 28) / 15., 0.967));
   }
   const f = found[fi];
-  const mask = voxelSamples(1. - exp(-depth / 24.), hashU((f.y * 977 + brick) ^ (f.x * 40503)));
+  const rnd = hashU((f.y * 977 + brick) ^ (f.x * 40503));
+  const mask = voxelSamples(1. - exp(-depth / 24.), rnd);
   if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
     return;
   }
@@ -258,5 +260,5 @@ export function bricks(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   if (((m.w >> 15) & 1) != 0) {
     centre = centre + windAt(fi, m.w >> 16, centre);
   }
-  splat((fi << 14) | brick, centre, 4. * bitcast<f32>(m.x), mask);
+  splat((fi << 14) | brick, centre, 4. * bitcast<f32>(m.x), mask, rnd);
 }
