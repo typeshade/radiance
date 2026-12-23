@@ -22,6 +22,7 @@ export const SWITCHES = {
   geoslots: { name: 'geoslots', def: 0, test: false, what: 'the 64 KiB slots of the cluster page pool (0: the tier\'s)' },
   tau: { name: 'tau', def: 1, test: false, what: 'B3: the cluster cut\'s error bound, pixels' },
   vtau: { name: 'vtau', def: 0, test: false, what: 'the error bound of the camera\'s voxels over tau: 1.5 draws half the voxels (0: the tier\'s)' },
+  pixels: { name: 'pixels', def: 0, test: false, what: 'the most pixels to draw, in millions; the browser enlarges the canvas to the page (0: the tier\'s, 3.69 on a desktop; 8.3 draws a 4K page whole)' },
   raster: { name: 'raster', def: 'compute', test: false, what: 'who rasterises the voxels of about a pixel: compute (a visibility buffer, where the device has atomic-vec2u-min-max), hw (a triangle each)' },
   occ: { name: 'occ', def: 'auto', test: false, what: 'leave out the clusters that the picture\'s own depth hides: auto (while enough of them hide to pay for the test), 1 (always), 0 (never)' },
   res: { name: 'res', def: '', test: true, what: 'a fixed picture size WxH' },

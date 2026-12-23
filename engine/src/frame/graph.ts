@@ -74,12 +74,13 @@ export function runFrame<C, T>(passes: readonly PassDecl<C, T>[], ctx: C, transi
 }
 
 /** Device tiers: the target size, MSAA, the shadow map size and the voxels' bound for a class of device. `vtau`: the camera's
- *  voxels take this many times the cluster cut's error bound (1.5: a voxel of 1.5 pixels, about half the voxels; the owner's choice for every tier). */
-export interface Tier { readonly name: 'desktop' | 'laptop' | 'phone'; readonly maxSide: number; readonly samples: number; readonly shadow: number; readonly cascades: number; readonly budget: number; readonly vtau: number }
+ *  voxels take this many times the cluster cut's error bound (1.5: a voxel of 1.5 pixels, about half the voxels; the owner's choice for every tier). `maxPixels`: the most pixels the engine draws; the
+ *  browser enlarges the canvas to the page (2560 x 1440 on a 4K display: every buffer of the picture is 2.25 times smaller). */
+export interface Tier { readonly name: 'desktop' | 'laptop' | 'phone'; readonly maxSide: number; readonly maxPixels: number; readonly samples: number; readonly shadow: number; readonly cascades: number; readonly budget: number; readonly vtau: number }
 export const TIERS: readonly Tier[] = [
-  { name: 'desktop', maxSide: 3840, samples: 4, shadow: 2048, cascades: 2, budget: 1024e6, vtau: 1.5 },
-  { name: 'laptop', maxSide: 2560, samples: 4, shadow: 2048, cascades: 2, budget: 640e6, vtau: 1.5 },
-  { name: 'phone', maxSide: 1600, samples: 1, shadow: 1024, cascades: 1, budget: 320e6, vtau: 1.5 },
+  { name: 'desktop', maxSide: 3840, maxPixels: 2560 * 1440, samples: 4, shadow: 2048, cascades: 2, budget: 1024e6, vtau: 1.5 },
+  { name: 'laptop', maxSide: 2560, maxPixels: Infinity, samples: 4, shadow: 2048, cascades: 2, budget: 640e6, vtau: 1.5 },
+  { name: 'phone', maxSide: 1600, maxPixels: Infinity, samples: 1, shadow: 1024, cascades: 1, budget: 320e6, vtau: 1.5 },
 ];
 /** the voxels' bound in use: the one asked for, or the tier's */
 export const voxelBound = (tier: Tier, asked?: number): number => (asked !== undefined && asked > 0 ? asked : tier.vtau);
@@ -106,10 +107,12 @@ export function tierOf(o: TierSignals): Tier {
   return by('desktop')!;
 }
 
-/** The size of the picture: the canvas in device pixels (at most 2 per CSS pixel), capped by the tier and the device. */
-export function targetSize(css: readonly [number, number], dpr: number, tier: Tier, maxTexture: number): [number, number] {
+/** The size of the picture: the canvas in device pixels (at most 2 per CSS pixel), capped by the tier and the device. `asked`: a
+ *  cap on the pixels in place of the tier's. */
+export function targetSize(css: readonly [number, number], dpr: number, tier: Tier, maxTexture: number, asked?: number): [number, number] {
   const d = Math.min(dpr || 1, 2), cap = Math.min(tier.maxSide, maxTexture);
   let w = Math.max(1, Math.round(css[0] * d)), h = Math.max(1, Math.round(css[1] * d));
-  const s = Math.min(1, cap / Math.max(w, h)); w = Math.max(1, Math.floor(w * s)); h = Math.max(1, Math.floor(h * s));
+  const pixels = asked !== undefined && asked > 0 ? asked : tier.maxPixels, s = Math.min(1, cap / Math.max(w, h), Math.sqrt(pixels / (w * h)));
+  w = Math.max(1, Math.floor(w * s + 1e-6)); h = Math.max(1, Math.floor(h * s + 1e-6));
   return [w, h];
 }

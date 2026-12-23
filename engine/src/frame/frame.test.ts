@@ -52,6 +52,14 @@ describe('tiers', () => {
     expect(targetSize([1920, 1080], 1, TIERS[0]!, 8192)).toEqual([1920, 1080]);
     expect(targetSize([1000, 2000], 3, TIERS[2]!, 8192)).toEqual([800, 1600]);
   });
+  test('a 4K page on a desktop is drawn at 2560 x 1440; an asked number of pixels wins; no side passes the tier\'s', () => {
+    expect(targetSize([3840, 2160], 1, TIERS[0]!, 8192)).toEqual([2560, 1440]);
+    expect(targetSize([1920, 1080], 2, TIERS[0]!, 8192)).toEqual([2560, 1440]);
+    expect(targetSize([2560, 1440], 1, TIERS[0]!, 8192)).toEqual([2560, 1440]);
+    expect(targetSize([3840, 2160], 1, TIERS[0]!, 8192, 3840 * 2160)).toEqual([3840, 2160]);
+    expect(targetSize([7680, 4320], 1, TIERS[0]!, 8192, 1e9)).toEqual([3840, 2160]);
+    const [w, h] = targetSize([5120, 1440], 1, TIERS[0]!, 8192); expect(w * h).toBeLessThanOrEqual(2560 * 1440); expect(w / h).toBeCloseTo(5120 / 1440, 2);
+  });
 });
 
 describe('the voxels\' bound', () => {

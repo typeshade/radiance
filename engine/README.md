@@ -173,6 +173,9 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
   that the lists did not hold.
 - Switches: `raster=compute|hw`, `occ=auto|1|0`, `tau`, `vtau` (the voxels' bound over `tau`; without it the tier's: 1.5 on desktop, laptop and phone).
   The stats show the value in use: `clusters.vtau`.
+- Picture size. The desktop tier draws at most 2560 x 1440 pixels (`TIERS` `maxPixels`) and the browser enlarges the canvas to
+  the page. A 4K page drawn whole takes 531 MB of targets and 764 to 944 MB in all, near the tier's 1,024 MB, and 1.9 to 2.8
+  times the frame time. The price is a softer picture on a 4K page. `pixels=8.3` (millions; `open()`: `maxPixels`) draws it whole.
 - Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`
   (camera cuts and walks, culled against not culled).
 

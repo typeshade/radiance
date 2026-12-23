@@ -62,6 +62,8 @@ export interface OpenOptions {
   readonly par0?: number;
   /** a fixed picture size (otherwise the canvas's client size times the device pixel ratio, capped by the tier) */
   readonly size?: readonly [number, number];
+  /** the most pixels to draw, in place of the tier's (frame/graph.ts TIERS); the browser enlarges the canvas to the page */
+  readonly maxPixels?: number;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number };
   /** images: block-compress on load when the adapter can (`bc`, default on), and measure each image's error (`check`, a test) */
@@ -468,7 +470,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const cam = { pos: [...v0.pos] as [number, number, number], yaw: v0.yaw, pitch: v0.pitch, fov: Math.PI / 3, eye: v0.pos[1] - groundAt(HM, scene, v0.pos[0], v0.pos[2]) };
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
-  const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D);
+  const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
   type Ctx = { frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array };
   const PASSES: PassDecl<Ctx, Texture>[] = [
     { name: 'resolve', kind: 'render', reads: ['msaa'], writes: ['canvas'], optional: true, record: (c, t) => resolve(c.frame.encoder, t('msaa').texture, canvasView(gpu)) },
