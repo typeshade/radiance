@@ -1,5 +1,6 @@
 # The C runtime is linked in. Its pow is then the one that bun links, so a build gives the bytes of the TypeScript tools.
+# x86-64-v3: a processor of 2013 or later. Rust joins no multiplication and addition by itself, so the results stay.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "target-cpu=x86-64-v3"]
 [build]
 jobs = 6

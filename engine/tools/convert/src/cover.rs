@@ -32,12 +32,14 @@ pub const DOME: [Dir; 12] = four([0.0, 20.0, 40.0, 60.0], 10.0);
 pub const CHECK: [Dir; 12] = four([8.0, 30.0, 50.0, 75.0], 15.0);
 const PI: f64 = std::f64::consts::PI;
 /// 16 directions, even over the sphere
-pub fn sphere_dirs() -> Vec<Dir> {
-    (0..16).map(|i| ((i as f64 * 137.50776) % 360.0, ((i as f64 + 0.5) / 16.0).asin() * 180.0 / PI)).collect()
+pub fn sphere_dirs() -> Vec<Axes> {
+    (0..16).map(|i| ((i as f64 * 137.50776) % 360.0, ((i as f64 + 0.5) / 16.0).asin() * 180.0 / PI)).map(axes).collect()
 }
 /// the share of its optical depth that the runtime gives a voxel's square of 1.5 faces
 const THIN: f64 = 2.0 / 3.0;
-fn axes(d: Dir) -> (V3, V3) {
+/// the two axes of the picture along a direction
+pub type Axes = (V3, V3);
+fn axes(d: Dir) -> Axes {
     let (a, e) = (d.0 * PI / 180.0, d.1 * PI / 180.0);
     ([a.cos(), 0.0, -a.sin()], [-a.sin() * e.sin(), e.cos(), -a.cos() * e.sin()])
 }
@@ -50,8 +52,7 @@ pub fn sum(l: &[f64]) -> f64 {
 }
 
 /// the area (m^2) that triangles (nine numbers each) cover seen along one direction, on pixels of `px` metres
-fn cover_of(tri: &[f32], px: f64, d: Dir) -> f64 {
-    let (u, v) = axes(d);
+fn cover_of(tri: &[f32], px: f64, (u, v): Axes) -> f64 {
     let n = tri.len() / 3;
     if n == 0 {
         return 0.0;
@@ -70,8 +71,15 @@ fn cover_of(tri: &[f32], px: f64, d: Dir) -> f64 {
     }
     let (ox, oy) = (x0.floor() - 1.0, y0.floor() - 1.0);
     let (w, h) = ((x1.ceil() - ox) as usize + 2, (y1.ceil() - oy) as usize + 2);
-    let mut on = vec![false; w * h];
-    let mut sum = 0u64;
+    // a bit for each pixel. A leaf's few triangles need no memory of their own
+    let words = w.div_ceil(64);
+    let (mut few, mut many) = ([0u64; 128], vec![]);
+    let on: &mut [u64] = if words * h <= few.len() {
+        &mut few[..words * h]
+    } else {
+        many.resize(words * h, 0);
+        &mut many
+    };
     for i in (0..n).step_by(3) {
         let [(ax, ay), (bx, by), (cx, cy)] = [at(i), at(i + 1), at(i + 2)].map(|(x, y)| (x as f32 as f64 - ox, y as f32 as f64 - oy));
         let s = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
@@ -81,25 +89,61 @@ fn cover_of(tri: &[f32], px: f64, d: Dir) -> f64 {
         let g = if s > 0.0 { 1.0 } else { -1.0 };
         let (ja, jb) = ((ay.min(by).min(cy) - 0.5).ceil() as i64, (ay.max(by).max(cy) - 0.5).floor() as i64);
         let (ia, ib) = ((ax.min(bx).min(cx) - 0.5).ceil() as i64, (ax.max(bx).max(cx) - 0.5).floor() as i64);
+        let edge = [(ax, ay, bx - ax, by - ay), (bx, by, cx - bx, cy - by), (cx, cy, ax - cx, ay - cy)].map(|(x, y, dx, dy)| (x, y, dx, dy, dx / dy));
         for j in ja..=jb {
             let y = j as f64 + 0.5;
-            let row = [(bx - ax) * (y - ay), (cx - bx) * (y - by), (ax - cx) * (y - cy)];
-            for k in ia..=ib {
-                let o = j as usize * w + k as usize;
-                if on[o] {
+            // each edge leaves a half of the row. The rounding keeps the order of the pixels, so its end is found near where it
+            // should be, by the test itself
+            let (mut from, mut to) = (ia, ib);
+            for (px, py, dx, dy, slope) in edge {
+                let row = dx * (y - py);
+                let inside = |k: i64| g * (row - dy * (k as f64 + 0.5 - px)) >= 0.0;
+                if dy == 0.0 {
+                    if !inside(from) {
+                        to = from - 1;
+                    }
                     continue;
                 }
-                let x = k as f64 + 0.5;
-                if g * (row[0] - (by - ay) * (x - ax)) >= 0.0 && g * (row[1] - (cy - by) * (x - bx)) >= 0.0 && g * (row[2] - (ay - cy) * (x - cx)) >= 0.0 {
-                    on[o] = true;
-                    sum += 1;
+                let mut k = ((px + slope * (y - py)) as i64).clamp(from, to + 1);
+                if g * dy < 0.0 {
+                    while k > from && inside(k - 1) {
+                        k -= 1;
+                    }
+                    while k <= to && !inside(k) {
+                        k += 1;
+                    }
+                    from = k;
+                } else {
+                    while k > from && !inside(k - 1) {
+                        k -= 1;
+                    }
+                    while k <= to && inside(k) {
+                        k += 1;
+                    }
+                    to = k - 1;
+                }
+                if from > to {
+                    break;
+                }
+            }
+            if from <= to {
+                let (a, b) = (from as usize, to as usize);
+                let row = &mut on[j as usize * words..];
+                for k in a / 64..=b / 64 {
+                    let low = if k == a / 64 { !0 << (a % 64) } else { !0 };
+                    let high = if k == b / 64 { !0 >> (63 - b % 64) } else { !0 };
+                    row[k] |= low & high;
                 }
             }
         }
     }
+    let sum: u64 = on.iter().map(|x| x.count_ones() as u64).sum();
     sum as f64 * px * px
 }
 pub fn true_cover(tri: &[f32], px: f64, ring: &[Dir]) -> Vec<f64> {
+    cover_by(tri, px, &ring.iter().map(|&d| axes(d)).collect::<Vec<_>>())
+}
+pub fn cover_by(tri: &[f32], px: f64, ring: &[Axes]) -> Vec<f64> {
     over(tri.len() > 90_000, ring.len(), |i| cover_of(tri, px, ring[i]))
 }
 
@@ -360,6 +404,40 @@ pub fn fit_directions(vox: &[&Vox], ax: &[V3], lo: V3, step: f64, truth: &[f64],
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_row_ends_where_the_test_of_each_pixel_does() {
+        let mut x = 1u64;
+        let mut next = |n: u64| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) % n
+        };
+        for i in 0..4000 {
+            // corners on a lattice of half pixels as well, where edges pass through the middles of pixels
+            let t: Vec<f32> = (0..18)
+                .map(|k| {
+                    if k % 3 == 2 {
+                        0.0
+                    } else if i % 2 == 0 {
+                        next(40) as f32 / 2.0
+                    } else {
+                        next(1 << 20) as f32 / 50000.0
+                    }
+                })
+                .collect();
+            let mut n = 0;
+            for j in -2..24 {
+                for k in -2..24 {
+                    n += t.chunks_exact(9).any(|t| {
+                        let p = [0, 1, 2].map(|c| (t[c * 3] as f64 + 1.0, t[c * 3 + 1] as f64 + 1.0));
+                        let (x, y) = (k as f64 + 0.5, j as f64 + 0.5);
+                        let s = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[1].1 - p[0].1) * (p[2].0 - p[0].0);
+                        s != 0.0 && (0..3).all(|c| s.signum() * ((p[(c + 1) % 3].0 - p[c].0) * (y - p[c].1) - (p[(c + 1) % 3].1 - p[c].1) * (x - p[c].0)) >= 0.0)
+                    }) as u32;
+                }
+            }
+            assert_eq!(cover_by(&t, 1.0, &[([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])]), [n as f64]);
+        }
+    }
     use crate::voxel::*;
     #[test]
     fn directions() {

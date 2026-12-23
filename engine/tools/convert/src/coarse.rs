@@ -49,7 +49,7 @@ pub struct Leaf {
     w: f64,
     cover: Vec<f64>,
     px: f64,
-    dirs: Vec<Dir>,
+    dirs: Vec<Axes>,
     from: Vec<u32>,
     /// points of the surface, and the surface
     src: Vec<V3>,
@@ -117,7 +117,7 @@ pub fn leaf_frame(m: &Over, t: &[u32]) -> Option<Leaf> {
     }
     let dirs = sphere_dirs();
     let side = |x: V3| (12.0 * dot(x, mul(x)).max(0.0) / area).sqrt();
-    Some(Leaf { c, u, v, n: w, l: side(u), w: side(v), cover: true_cover(&s, px, &dirs), px, dirs, from: unique(t.iter().copied()), src, tree: Bvh::new(tri.into_iter().map(|x| x.0).collect()) })
+    Some(Leaf { c, u, v, n: w, l: side(u), w: side(v), cover: cover_by(&s, px, &dirs), px, dirs, from: unique(t.iter().copied()), src, tree: Bvh::new(tri.into_iter().map(|x| x.0).collect()) })
 }
 
 /// the shapes a leaf may take: points (the long axis in halves of L, the side axis in halves of W) and triangles
@@ -194,7 +194,7 @@ pub fn coarse_leaf(m: &mut Over, f: &Leaf, count: usize, measure: &dyn Fn(&Over,
         let sized = |x: &[f64]| {
             let (mut y, mut by) = (x.to_vec(), vec![]);
             for i in 0..2 {
-                by = true_cover(&tri(&place(&y)), f.px, &f.dirs);
+                by = cover_by(&tri(&place(&y)), f.px, &f.dirs);
                 let s = (goal / mean(&by).max(1e-12)).sqrt();
                 if i == 0 || (s - 1.0).abs() > 0.02 {
                     y.iter_mut().for_each(|v| *v *= s);
@@ -254,7 +254,7 @@ pub fn same_cover(m: &mut Over, f: &Leaf, t: &[u32]) -> Option<Vec<u32>> {
     let mut s = 1.0;
     for _ in 0..2 {
         let at: Vec<f32> = s0.iter().enumerate().map(|(i, &x)| (f.c[i % 3] + (x as f64 - f.c[i % 3]) * s) as f32).collect();
-        s *= (mean(&f.cover) / mean(&true_cover(&at, f.px, &f.dirs)).max(1e-12)).sqrt();
+        s *= (mean(&f.cover) / mean(&cover_by(&at, f.px, &f.dirs)).max(1e-12)).sqrt();
     }
     if (s - 1.0f64).abs() < 0.002 {
         return None;
