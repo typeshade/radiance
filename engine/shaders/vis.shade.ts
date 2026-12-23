@@ -20,13 +20,13 @@
 // The samples of a pixel are those of WebGPU's 4-sample targets, and a voxel's coverage takes them as in the hardware draw
 // (voxelSamples, the same random number), so the two paths give the same crown.
 import { Frame, quatRotate, windOffset } from "./lib-common.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visKey, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visKey, voxelCover, voxelGain, voxelSamples } from "./lib-plant.shade.ts";
 
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
   ry: vec4;
   rz: vec4;
-  m: vec4u;      // x: the bits of half a voxel's edge (m), y: first word of the bricks, z: of the voxels, w: bricks | log2 of the edge << 8 | moves in the wind << 15 | draw << 16
+  m: vec4u;      // x: half a voxel's edge (m) and the gain of its opacity (voxelGain), as two half floats, y: first word of the bricks, z: of the voxels, w: bricks | log2 of the edge << 8 | moves in the wind << 15 | draw << 16
 }
 declare const frame: uniform<Frame>;
 declare const vset: uniform<VisSet>;
@@ -86,8 +86,8 @@ export function args(): void {
   vargsOut[15] = 0;
 }
 
-// the transform of entry i of `found`, a voxel cluster
-function xformOf(i: u32): void {
+// the transform of entry i of `found`, a voxel cluster. to: the direction it is seen from, the eye's or the sun's
+function xformOf(i: u32, to: vec3): void {
   const f = found[i];
   const d = f.z % vset.size.w;
   const it = insts[f.x];
@@ -107,14 +107,15 @@ function xformOf(i: u32): void {
   const sh = (w13 >> 8) & 255;
   const half = 0.5 * f32(u32(1) << sh) * qstep.x * s;
   const windy = select(u32(0), u32(1), frame.opts.z * (qstep.w + parts[d].mat.z) > 0. && parts[d].shape.z > 0.5);
+  const gain = voxelGain(pages[r + 14], vec3(dot(ax, to), dot(ay, to), dot(az, to)) / (qstep.x * s));
   xfOut[i] = { rx: vec4(ax.x, ay.x, az.x, o.x), ry: vec4(ax.y, ay.y, az.y, o.y), rz: vec4(ax.z, ay.z, az.z, o.z),
-    m: vec4u(bitcast<u32>(half), base + pages[r + 11] / 4, base + pages[r + 12] / 4, (w13 & 255) | (sh << 8) | (windy << 15) | (d << 16)) };
+    m: vec4u(pack2x16float(vec2(half, gain)), base + pages[r + 11] / 4, base + pages[r + 12] / 4, (w13 & 255) | (sh << 8) | (windy << 15) | (d << 16)) };
 }
 // the same for a shadow cascade's clusters
 @compute([64, 1, 1])
 export function setupSun(gid: builtin<"global_invocation_id">): void {
   if (gid.x < work[6] && found[gid.x].z >= 3 * vset.size.w) {
-    xformOf(gid.x);
+    xformOf(gid.x, frame.sun.xyz);
   }
 }
 @compute([64, 1, 1])
@@ -127,7 +128,6 @@ export function setup(gid: builtin<"global_invocation_id">): void {
   if (f.z < 2 * vset.size.w) {
     return;   // triangles, cards, and voxels large enough for the hardware
   }
-  xformOf(i);
   const d = f.z % vset.size.w;
   const it = insts[f.x];
   const tag = f.w >> 8;
@@ -135,10 +135,12 @@ export function setup(gid: builtin<"global_invocation_id">): void {
   const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
   const qstep = parts[d].qstep;
   const s = ip.w * it.p.w;
-  // the tiles under the outline of its box, wider by what the wind and a splat may add
   const bx = ((f.y >> 8) * 128 + (f.y & 255)) * 2;
+  const middleOf = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w);
+  xformOf(i, normalize(frame.eye.xyz - middleOf));
+  // the tiles under the outline of its box, wider by what the wind and a splat may add
   const bh = cbox[bx + 1].xyz * s;
-  const g = frame.viewProj * vec4(it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w), 1.);
+  const g = frame.viewProj * vec4(middleOf, 1.);
   const gx = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(bh.x, 0., 0.))), 0.);
   const gy = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(0., bh.y, 0.))), 0.);
   const gz = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(0., 0., bh.z))), 0.);
@@ -294,7 +296,7 @@ function middle(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): vec3 {
 }
 function put(fi: u32, b: u32, ix: u32, mask: u32, f: vec4u, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
   const vk = bitcast<u32>(corner[b].w) + ix;
-  splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), bitcast<f32>(m.x), mask, randomOf(f, vk));
+  splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), unpack2x16float(m.x).x, mask, randomOf(f, vk));
 }
 // Brick bi of the cluster of entry fi, into place lid of the workgroup: its record, and its corner moved by the wind. Its middle
 function take(lid: u32, bi: u32, fi: u32, m: vec4u, rx: vec4, ry: vec4, rz: vec4): vec3 {
@@ -333,9 +335,6 @@ function brickOf(v: u32): u32 {
   }
   return b;
 }
-function coverage(word: u32): f32 {
-  return 1. - (1. - f32(word >> 28) / 15.) ** 0.6667;
-}
 
 @compute([64, 1, 1])
 export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
@@ -361,7 +360,7 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   let many: u32 = 0;
   if (bi < (m.w & 255) && (!second || ((lists[rec + 1 + lid / 32] >> (lid & 31)) & 1) != 0)) {
     const c = take(lid, bi, fi, m, rx, ry, rz);
-    const r = reachOf(rx.xyz, ry.xyz, rz.xyz, f32(u32(1) << ((m.w >> 8) & 127)), bitcast<f32>(m.x));
+    const r = reachOf(rx.xyz, ry.xyz, rz.xyz, f32(u32(1) << ((m.w >> 8) & 127)), unpack2x16float(m.x).x);
     const g: vec4 = frame.viewProj * vec4(c, 1.);
     const past = abs(g.xy) - g.w - 1.2 * (r.xy + r.z);   // (last frame's camera may have turned: a little wider)
     if (g.w > -r.z && !(g.w > r.z + 0.2 && max(past.x, past.y) > 0.)) {
@@ -387,12 +386,13 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
     }
   }
   // 2. their voxels: which have a sample
+  const gain = unpack2x16float(m.x).y;
   const total = ends[63];
   for (let v: u32 = lid; v < total; v = v + 64) {
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
     const vk = bitcast<u32>(corner[b].w) + ix;
-    const mask = voxelSamples(coverage(pages[m.z + vk]), randomOf(f, vk)) & select(u32(1), u32(15), vset.size.z > 1);
+    const mask = voxelSamples(voxelCover(pages[m.z + vk], gain), randomOf(f, vk)) & select(u32(1), u32(15), vset.size.z > 1);
     if (mask != 0) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
@@ -417,7 +417,7 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
 declare const sunMap: storage<array<atomic<u32>>, "read_write">;
 declare const sunDepth: storage<array<u32>>;   // the same buffer, for fsSun
 function putSun(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
-  const half = bitcast<f32>(m.x);
+  const half = unpack2x16float(m.x).x;
   const c = frame.viewProj * vec4(middle(b, ix, m, rx, ry, rz) + frame.sun.xyz * half, 1.);
   const size = vec2(f32(vset.size.x), f32(vset.size.y));
   const p = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5) * size;
@@ -448,19 +448,20 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
   let many: u32 = 0;
   if (bi < (m.w & 255)) {
     const g: vec4 = frame.viewProj * vec4(take(lid, bi, fi, m, rx, ry, rz), 1.);
-    const r = bitcast<f32>(m.x) * 7. / (frame.camUp.w * 0.5 * f32(vset.size.x));
+    const r = unpack2x16float(m.x).x * 7. / (frame.camUp.w * 0.5 * f32(vset.size.x));
     if (abs(g.x) < 1. + r && abs(g.y) < 1. + r) {
       many = voxelsIn(lid);
     }
   }
   ends[lid] = many;
   sumEnds(lid);
+  const gain = unpack2x16float(m.x).y;
   const total = ends[63];
   for (let v: u32 = lid; v < total; v = v + 64) {
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
     const vk = bitcast<u32>(corner[b].w) + ix;
-    if (coverage(pages[m.z + vk]) >= randomOf(f, vk)) {
+    if (voxelCover(pages[m.z + vk], gain) >= randomOf(f, vk)) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
         atomicOr(table[k / 2], (b | (ix << 6)) << ((k & 1) * 16));
@@ -518,7 +519,8 @@ export function bricks(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   }
   const f = found[fi];
   const rnd = hashU((f.y * 977 + brick) ^ (f.x * 40503));
-  const mask = voxelSamples(1. - exp(-depth / 24.), rnd);
+  const size = unpack2x16float(m.x);
+  const mask = voxelSamples(1. - exp(-depth / 24. * select(size.y, 1., size.y == 0.)), rnd);
   if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
     return;
   }
@@ -528,5 +530,5 @@ export function bricks(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   if (((m.w >> 15) & 1) != 0) {
     centre = centre + windAt(fi, m.w >> 16, centre);
   }
-  splat((fi << 14) | brick, centre, 4. * bitcast<f32>(m.x), mask, rnd);
+  splat((fi << 14) | brick, centre, 4. * size.x, mask, rnd);
 }

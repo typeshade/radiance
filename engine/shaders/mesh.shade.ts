@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visInvW, voxelColour, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 
 
 declare const frame: uniform<Frame>;
@@ -193,7 +193,7 @@ function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
   } else if (frame.opts.y > 6.5) {
-    const lv = f32(pages[r + 14]);
+    const lv = f32(pages[r + 14] & 255);
     const key = select(select(e.y, e.y >> 8, frame.opts.y > 7.5), u32(lv), frame.opts.y > 8.5);
     o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
   }
@@ -241,7 +241,7 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
   } else if (frame.opts.y > 6.5) {
-    o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -324,15 +324,13 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   const rel = select(vec3(0.), (right * at.x + up * at.y) * R + toE * half, on);
   const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
   const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
-  // stored: the share of the voxel's face its content covers. Drawn on the cube's outline, whose mean area is 1.5 faces, so
-  // the content is spread thinner: the same optical depth over 1.5 times the area (a solid voxel stays solid)
-  const cov = 1. - (1. - f32(vw >> 28) / 15.) ** 0.6667;
+  const cov = voxelCover(vw, voxelGain(pages[r + 14], toE));
   let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU((e.y * 16411 + vk) ^ (e.z * 2654435761) ^ (e.x * 40503))));
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
-    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -376,7 +374,11 @@ interface DepthOnly {
 }
 function voxelSun(e: vec4u, vk: u32, at: vec2): DepthOnly {
   const base = (e.y >> 8) * 16384;
-  const cov = 1. - (1. - f32(pages[base + pages[base + 4 + (e.y & 255) * 16 + 12] / 4 + vk] >> 28) / 15.) ** 0.6667;
+  const r = base + 4 + (e.y & 255) * 16;
+  const it = insts[e.x & 0xFFFFFF];
+  const iq = instQ(e);
+  const toSun = quatRotate(vec4(-iq.xyz, iq.w), quatRotate(vec4(-it.q.xyz, it.q.w), frame.sun.xyz));
+  const cov = voxelCover(pages[base + pages[r + 12] / 4 + vk], voxelGain(pages[r + 14], toSun));
   if (cov < hashU((e.y * 16411 + vk) ^ (e.z * 2654435761) ^ (e.x * 40503))) {
     return { clip: vec4(2., 2., 2., 1.) };
   }
@@ -451,14 +453,15 @@ function brickVertex(vi: u32, ii: u32): VOut {
   // (a brick drawn here is at most two pixels wide: fewPixels, vsVoxel)
   const rel = (right * su + up * sv) * (half * 1.2247) + toE * half;
   // the optical depths of its voxels over the brick's outline (1.5 x 16 faces)
-  const cov = 1. - exp(-depth / 24.);
+  const gain = voxelGain(pages[r + 14], toE);
+  const cov = 1. - exp(-depth / 24. * select(gain, 1., gain == 0.));
   n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
   let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, -half), vec4(eyeL - centre, hashU((e.y * 977 + brick) ^ ((e.x & 0xFFFFFF) * 40503))));
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
-    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -501,7 +504,7 @@ function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2): vec3 {
     n = -n;
   }
   const albedo = base * mix(0.82, 1.12, f.misc.z);
-  const l = lightOf(albedo, n, n, f.world, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x);
+  const l = lightOf(albedo, n, n, f.world, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x, false);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = base ** vec3(1. / 2.2); }
@@ -854,7 +857,7 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
   const cell = floor(cellOf(f, tl)) + vec2(f.tile.w * 131., f.misc.y * 57.);
   nxy = nxy + (vec2(hash21(cell), hash21(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
   const n = bumped(ng, dp1, dp2, du1, du2, nxy);
-  const l = lightOf(albedo, n, ng, f.world, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x);
+  const l = lightOf(albedo, n, ng, f.world, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x, look);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
@@ -1059,7 +1062,7 @@ export function fsImp(f: VOut): vec4 {
   // is near 0.85, and what is under that is the shape's. The product stays what the picture holds.
   const both = b0.z * inv;
   const fine = max(both, 0.85);
-  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine);
+  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine, false);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(l.a); }
@@ -1239,7 +1242,7 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
-    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy), 1.), depth: depth };
 }

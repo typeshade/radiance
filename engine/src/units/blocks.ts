@@ -26,7 +26,7 @@ export function pushBlocks(out: number[], pages: readonly TablePage[], of: (part
   for (let a = 0; a < 3; a++) hi = Math.max(hi, top[a]! - lo[a]!);
   each((pg, c) => {
     const w13 = pg.rec[c * REC + 13]!, fl = w13 >>> 24, q = (a: number) => Math.floor((pg.box[c * 8 + a]! - lo[a]!) / hi * 1023);
-    all.push({ e: (pg.slot << 8) | c, pg, c, key: `${(w13 >>> 16) & 255}|${pg.rec[c * REC + 14]!}|${fl & 3}`, m: spread(q(0)) + 2 * spread(q(1)) + 4 * spread(q(2)) });
+    all.push({ e: (pg.slot << 8) | c, pg, c, key: `${(w13 >>> 16) & 255}|${pg.rec[c * REC + 14]! & 255}|${fl & 3}`, m: spread(q(0)) + 2 * spread(q(1)) + 4 * spread(q(2)) });
   });
   const by = new Map<string, Entry[]>(); for (const x of all) { let l = by.get(x.key); if (!l) by.set(x.key, l = []); l.push(x); }
   const blocks: Entry[][] = [];

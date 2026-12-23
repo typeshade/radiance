@@ -529,6 +529,8 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
 // ---------------------------------------------------------------- packing (shared with tools/hero/build.ts)
 /** extra record flags of a cluster (hero builder): ORed into the flags byte of word 13 */
 export const extraFlags = new WeakMap<Cluster, number>();
+/** the factors of a voxel cluster's opacity along the axes (hero builder, tools/hero/cover.ts fitDirections): the upper 24 bits of word 14 */
+export const gainCodes = new WeakMap<Cluster, readonly number[]>();
 /** Units (a group's members; the roots of each part in units of at most 8), pages packed level by level, and the page
  *  files written to OUT/<id>/p<k>.bin. deflate: stored in the order of src/store/page-codec.ts and deflated. Returns the index's page records and the figures. */
 export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], lo: number[], step: number, outDir = OUT, deflate = false, shelf?: (part: number) => number) {
@@ -613,7 +615,7 @@ export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], 
         u(11, poolAt + w.off * VERTEX); u(12, at); for (const x of w.idx) buf[at++] = x; at = (at + 3) & ~3; nv = w.nv; nt = c.tris.length / 3;
       }
       if (nv > 255 || nt > 255) throw new Error(`${id}: a cluster of ${nv} vertices or bricks, ${nt} triangles`);
-      u(13, nv | (nt << 8) | (c.part << 16) | (((c.voxel ? 1 : 0) | (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how === 'voxel' ? 2 : 0) | (c.voxel && c.src >= 0 && G[c.src]!.members.some((m) => !C[m]!.voxel) ? 4 : 0) | (c.cards ? 8 : 0) | (extraFlags.get(c) ?? 0)) << 24)); u(14, c.level); u(15, units[unitOfCluster[ci]!]!.gid);
+      u(13, nv | (nt << 8) | (c.part << 16) | (((c.voxel ? 1 : 0) | (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how === 'voxel' ? 2 : 0) | (c.voxel && c.src >= 0 && G[c.src]!.members.some((m) => !C[m]!.voxel) ? 4 : 0) | (c.cards ? 8 : 0) | (extraFlags.get(c) ?? 0)) << 24)); { const g = gainCodes.get(c); u(14, (c.level | (g ? (g[0]! << 8) | (g[1]! << 16) | (g[2]! << 24) : 0)) >>> 0); } u(15, units[unitOfCluster[ci]!]!.gid);
     });
     if (at !== P.bytes) throw new Error(`${id} page ${pi}: wrote ${at} B, planned ${P.bytes}`);
     let file: Uint8Array = buf;
@@ -645,7 +647,7 @@ if (process.argv[1]?.replace(/\\/g, '/').endsWith('tools/b3/build.ts')) {
   geo.page = {
     magic: 'B3P1 (u32 0x31503342, bytes 42 33 50 31)', bytes: PAGE_BYTES, endian: 'little',
     header: '16 B: u32 magic, u32 clusterCount, u32 flags (bit 0: the page holds voxel clusters), u32 bytesUsed',
-    record: '64 B each from byte 16: [0..3] f32 own LOD sphere (x, y, z, r; model space, m), [4] f32 own error (m), [5..8] f32 parent sphere, [9] f32 parent error (3.4e38: root), [10] u32 childPage (page of the group this cluster was made by; 0xFFFFFFFF at level 0), [11] u32 byte offset of the vertices (voxel: bricks), [12] u32 byte offset of the triangles (voxel: voxels), [13] u32 vertexCount | triangleCount << 8 | part << 16 | flags << 24 (voxel: brickCount | s << 8, flags bit 0; flags bit 1: a triangle or card cluster whose parent group is voxels; bit 2: a voxel cluster made from triangle or card members; bit 3: a card cluster, cardCount in the low byte, [11] its card records, [12] f32 the half size 255 stands for), [14] u32 level, [15] u32 group id (the group it is a member of; asset-unique)',
+    record: '64 B each from byte 16: [0..3] f32 own LOD sphere (x, y, z, r; model space, m), [4] f32 own error (m), [5..8] f32 parent sphere, [9] f32 parent error (3.4e38: root), [10] u32 childPage (page of the group this cluster was made by; 0xFFFFFFFF at level 0), [11] u32 byte offset of the vertices (voxel: bricks), [12] u32 byte offset of the triangles (voxel: voxels), [13] u32 vertexCount | triangleCount << 8 | part << 16 | flags << 24 (voxel: brickCount | s << 8, flags bit 0; flags bit 1: a triangle or card cluster whose parent group is voxels; bit 2: a voxel cluster made from triangle or card members; bit 3: a card cluster, cardCount in the low byte, [11] its card records, [12] f32 the half size 255 stands for), [14] u32 level in the low byte; of a voxel cluster also the factors of its opacity along x, y and z in the bytes above (2^((code - 128) / 32), 0: none), [15] u32 group id (the group it is a member of; asset-unique)',
     vertex: '12 B: qx | qy << 16, qz | octX << 16 | octY << 24 (byte = round(128 + 127 v)), u | v << 16 (uv = parts[k].uvo.xy + q / 65535 * parts[k].uvo.zw); position = lo + q * step',
     triangle: '3 x u8 cluster-local vertex indices; the block padded to 4 B',
     brick: '16 B: ox | oy << 16, oz | first << 16, mask lo, mask hi (bit x + 4y + 16z); o: brick corner on the asset grid (q); first: index of its first voxel',

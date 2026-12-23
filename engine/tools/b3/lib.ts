@@ -106,20 +106,20 @@ export function readPage(buf: Uint8Array, page: number): PageRead {
       if (tOff + n * 4 > used) throw new Error(`page ${page} cluster ${i}: voxel block out of the page`);
       const vox = new Uint32Array(n); for (let k = 0; k < n; k++) vox[k] = dv.getUint32(tOff + k * 4, true);
       clusters.push({ page, index: i, own: [f(0), f(1), f(2), f(3)], ownErr: f(4), par: [f(5), f(6), f(7), f(8)], parErr: f(9), childPage: u(10), vOff, tOff,
-        nv, nt: 0, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14), group: u(15), verts: bricks, tris: new Uint8Array(0), vox, s: nt });
+        nv, nt: 0, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14) & 255, group: u(15), verts: bricks, tris: new Uint8Array(0), vox, s: nt });
       continue;
     }
     if (((w13 >>> 24) & 8) !== 0) {
       // card cluster: nv cards of 24 B at word [11]; word [12] is the f32 largest half size, not a block offset
       if (nv > 64 || vOff + nv * 24 > used) throw new Error(`page ${page} cluster ${i}: card block out of the page`);
       clusters.push({ page, index: i, own: [f(0), f(1), f(2), f(3)], ownErr: f(4), par: [f(5), f(6), f(7), f(8)], parErr: f(9), childPage: u(10), vOff, tOff: 0,
-        nv, nt: 0, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14), group: u(15), verts: new Uint32Array(0), tris: new Uint8Array(0) });
+        nv, nt: 0, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14) & 255, group: u(15), verts: new Uint32Array(0), tris: new Uint8Array(0) });
       continue;
     }
     if (vOff + nv * VERTEX > used || tOff + nt * 3 > used) throw new Error(`page ${page} cluster ${i}: blocks out of the page`);
     const verts = new Uint32Array(nv * 3); for (let k = 0; k < nv * 3; k++) verts[k] = dv.getUint32(vOff + k * 4, true);
     clusters.push({ page, index: i, own: [f(0), f(1), f(2), f(3)], ownErr: f(4), par: [f(5), f(6), f(7), f(8)], parErr: f(9), childPage: u(10), vOff, tOff,
-      nv, nt, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14), group: u(15), verts, tris: buf.slice(tOff, tOff + nt * 3) });
+      nv, nt, part: (w13 >>> 16) & 255, flags: (w13 >>> 24) & 255, level: u(14) & 255, group: u(15), verts, tris: buf.slice(tOff, tOff + nt * 3) });
   }
   return { magic, count, flags, used, clusters };
 }

@@ -94,6 +94,24 @@ export function nthBit(w: u32, n: u32): u32 {
   return at;
 }
 
+// How much of a cluster's leaves faces the direction v (a unit vector in the frame of its grid), over their mean over all
+// directions: word 14 of its record holds a factor for each axis (8 bits, 32 steps a doubling, 128 = 1). 0: the cluster has none.
+export function voxelGain(w14: u32, v: vec3): f32 {
+  const g = exp2((vec3(f32((w14 >> 8) & 255), f32((w14 >> 16) & 255), f32(w14 >> 24)) - 128.) / 32.);
+  // Between level and upright the share is the sum of the two parts with the power p: 2 where the leaves lie every way, up to
+  // 2.5 where all lie level or all stand. That is within 3 % of the true mean of |n . v| (fitted to turned leaves)
+  const flat = sqrt(0.5 * (g.x * g.x + g.z * g.z));
+  const p = 2.5 - 0.5 * min(flat, g.y) / max(flat, g.y);
+  const f = (length(g.xz * v.xz) ** p + (g.y * abs(v.y)) ** p) ** (1. / p);
+  return select(f, 0., (w14 >> 8) == 0);
+}
+// A voxel's opacity on the outline that it is drawn with (1.5 faces). stored: the share of the voxel's face that its content
+// covers. The same optical depth, turned by gain, lies over 1.5 times the area. A solid voxel stays solid, where no gain is given.
+export function voxelCover(vw: u32, gain: f32): f32 {
+  const open = 1. - f32(vw >> 28) / 15.;
+  return 1. - select(max(open, 0.0333), open, gain == 0.) ** (0.6667 * select(gain, 1., gain == 0.));
+}
+
 // The samples a voxel covers: its coverage against four evenly spaced thresholds that its own random number turns round.
 // The mean share of samples is the coverage, and voxels behind each other take samples independently of each other, so
 // the layers of a crown add up to its real opacity. Alpha to coverage does not do that: it gives equal alphas the same

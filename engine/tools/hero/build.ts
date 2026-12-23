@@ -14,12 +14,12 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { deserialize, serialize } from 'node:v8';
 import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
-import { Mesh, buildPart, buildClusters, packAsset, uniqueKey, extraFlags, clusterBytes, type Cluster, type Group, type PartOpts } from '../b3/build.ts';
+import { Mesh, buildPart, buildClusters, packAsset, uniqueKey, extraFlags, gainCodes, clusterBytes, type Cluster, type Group, type PartOpts } from '../b3/build.ts';
 import { Samples, ownCells, setMaxBricks, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
 import { prisms, skeletonLevels, tubeLevels } from './skeleton.ts';
 import { pieceLevels, type PieceOut } from './pieces.ts';
-import { fitLevel, trueCover } from './cover.ts';
+import { CHECK, DOME, directedCover, fitDirections, fitLevel, trueCover } from './cover.ts';
 import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatEncode, scaleEncode, type GeoIndexDoc } from '../../src/store/contract.ts';
 import { indexText } from '../../src/store/checksum.ts';
 
@@ -56,8 +56,9 @@ interface TreeConf {
   own_cells?: boolean;
   /** the most bricks of a voxel cluster (tools/b3/voxel.ts setMaxBricks) */
   voxel_bricks?: number;
-  /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts) */
-  fit_cover?: boolean;
+  /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts), by one factor a level (true) or
+   *  by a factor for each axis of each cluster ("directions") */
+  fit_cover?: boolean | 'directions';
   /** pages hold one tree's own clusters or one library part's, where the level allows it */
   shelves?: boolean;
   /** flat sRGB colours that stand for the textures a source does not have */
@@ -208,12 +209,12 @@ async function kept<R>(name: string, files: string[], by: unknown, part: number,
   const h = Bun.hash(JSON.stringify([step, lo, by]) + files.map((f) => Bun.hash(readFileSync(f))).join()), at = `${dir}/${TREE}_${name}_${h.toString(16)}.v8`, c0 = C.length, g0 = G.length;
   const move = (c: Cluster[], g: Group[], r: R, dc: number, dg: number) => { for (const x of c) { if (x.memberOf >= 0) x.memberOf += dg; if (x.src >= 0) x.src += dg; } for (const l of new Set([...g.flatMap((x) => [x.members, x.products]), ...ids(r)])) l.forEach((i, k) => { l[k] = i + dc; }); };
   if (existsSync(at)) {
-    const k = deserialize(readFileSync(at)) as { c: Cluster[]; g: Group[]; f: (number | undefined)[]; m: object; r: R };
-    move(k.c, k.g, k.r, c0, g0); k.c.forEach((x, i) => { x.part = part; C.push(x); if (k.f[i] !== undefined) extraFlags.set(x, k.f[i]!); }); k.g.forEach((x) => { x.part = part; G.push(x); });
+    const k = deserialize(readFileSync(at)) as { c: Cluster[]; g: Group[]; f: (number | undefined)[]; g8?: (readonly number[] | undefined)[]; m: object; r: R };
+    move(k.c, k.g, k.r, c0, g0); k.c.forEach((x, i) => { x.part = part; C.push(x); if (k.f[i] !== undefined) extraFlags.set(x, k.f[i]!); const g8 = k.g8?.[i]; if (g8) gainCodes.set(x, g8); }); k.g.forEach((x) => { x.part = part; G.push(x); });
     Object.assign(M, k.m); return k.r;
   }
   const r = await make(), c = C.slice(c0), g = G.slice(g0); move(c, g, r, -c0, -g0);
-  mkdirSync(dir, { recursive: true }); writeFileSync(at, serialize({ c, g, f: c.map((x) => extraFlags.get(x)), m: { vq: M.vq, voct: M.voct, vuv: M.vuv, vpid: M.vpid, pidQ: M.pidQ, pidP: M.pidP }, r }));
+  mkdirSync(dir, { recursive: true }); writeFileSync(at, serialize({ c, g, f: c.map((x) => extraFlags.get(x)), g8: c.map((x) => gainCodes.get(x)), m: { vq: M.vq, voct: M.voct, vuv: M.vuv, vpid: M.vpid, pidQ: M.pidQ, pidP: M.pidP }, r }));
   move(c, g, r, c0, g0); return r;
 }
 
@@ -355,12 +356,25 @@ for (const [vi, v] of meta.variants.entries()) {
   }
   if (CONF.fit_cover) {
     // the placed parts' triangles at an error of FIT_M (a pixel of the finest level is many times larger)
-    const FIT_M = 0.004, tri: number[] = [], own = twigInfo.map((ti) => C.flatMap((c) => (c.part === ti.part && !c.voxel && c.ownErr <= FIT_M && c.parErr > FIT_M ? Array.from(c.tris, (v) => ti.M.vpid[v]!) : [])));
-    for (const x of I) { const P = twigInfo[x.twig]!.M.pidP; for (const q of own[x.twig]!) { const w = qrot(x.q, [0, 1, 2].map((a) => (P[q * 3 + a]! - ANCHOR[a]!) * x.s)); tri.push(x.t[0]! + w[0]!, x.t[1]! + w[1]!, x.t[2]! + w[2]!); } }
-    const truth = trueCover(Float32Array.from(tri), 0.01);
+    const FIT_M = 0.004, own = twigInfo.map((ti) => C.flatMap((c) => (c.part === ti.part && !c.voxel && c.ownErr <= FIT_M && c.parErr > FIT_M ? Array.from(c.tris, (v) => ti.M.vpid[v]!) : [])));
+    const tri = new Float32Array(I.reduce((n, x) => n + own[x.twig]!.length * 3, 0)); let at = 0;
+    for (const x of I) { const P = twigInfo[x.twig]!.M.pidP; for (const q of own[x.twig]!) { const w = qrot(x.q, [0, 1, 2].map((a) => (P[q * 3 + a]! - ANCHOR[a]!) * x.s)); for (let a = 0; a < 3; a++) tri[at++] = x.t[a]! + w[a]!; } }
+    if (CONF.fit_cover === 'directions') {
+      const truth = trueCover(tri, 0.01, DOME), fits = byLevel.map((ids) => {
+        const axes = ids.map((c) => { const w = [0, 0, 0]; let sum = 0; for (const i of C[c]!.smp ?? []) { const a = S.w[i]! * S.a[i]!; sum += a; w[0] = w[0]! + a * Math.abs(S.nx[i]!); w[1] = w[1]! + a * Math.abs(S.ny[i]!); w[2] = w[2]! + a * Math.abs(S.nz[i]!); } return w.map((x) => (sum > 0 ? Math.max(0.05, 2 * x / sum) : 1)); });
+        const f = fitDirections(ids.map((c) => C[c]!.voxel!), axes, lo, step, truth); ids.forEach((c, i) => gainCodes.set(C[c]!, f.codes[i]!)); return f;
+      });
+      // the same at directions that the fit did not see
+      const seen = trueCover(tri, 0.01, CHECK), check = byLevel.map((ids, i) => directedCover(ids.map((c) => C[c]!.voxel!), fits[i]!.codes, lo, step, CHECK).map((x, k) => x / seen[k]!));
+      const at = (y: number[]) => [0, 1, 2, 3].map((e) => (y.slice(e * 3, e * 3 + 3).reduce((a, b) => a + b, 0) / 3).toFixed(3)).join(' ');
+      cover = { trueArea_m2: truth, levels: fits.map((f, i) => ({ edge: levelsOut[i]!.edge, gain: f.gain, before: f.before, by: f.by, check: check[i]! })) };
+      console.log(`${model}: cover of the voxel levels over the true one at 0, 20, 40 and 60 degrees, before the fit and after, and between them at 8, 30, 50 and 75 degrees:\n${fits.map((f, i) => `  ${(levelsOut[i]!.edge * 1000).toFixed(0)} mm ${at(f.before)} -> ${at(f.by)} (${Math.min(...f.by).toFixed(3)} to ${Math.max(...f.by).toFixed(3)}, factors ${f.gain.map((x) => x.toFixed(2)).join(' ')}), ${at(check[i]!)}`).join('\n')}`);
+    } else {
+    const truth = trueCover(tri, 0.01);
     const fits = byLevel.map((ids) => fitLevel(ids.map((c) => C[c]!.voxel!), lo, step, truth));
     cover = { trueArea_m2: truth, levels: fits.map((f, i) => ({ edge: levelsOut[i]!.edge, ...f })) };
     console.log(`${model}: cover of the voxel levels over the true one, before the fit and after: ${fits.map((f, i) => `${(levelsOut[i]!.edge * 1000).toFixed(0)} mm ${f.before.toFixed(3)} -> ${f.after.toFixed(3)} (factor ${f.gain.toFixed(2)}, by direction ${Math.min(...f.by).toFixed(3)} to ${Math.max(...f.by).toFixed(3)})`).join('; ')}`);
+    }
   }
   for (let c = seenAt; c < C.length; c++) delete C[c]!.smp;
   return { cells: cellRecs, cellOf: I.map((x) => x.cell), levels: levelsOut, rootMax, edge1, cover };

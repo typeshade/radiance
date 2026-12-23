@@ -215,6 +215,11 @@ model holds a table of part instances. All models of an asset share its library 
 - Aggregate voxel levels: clusters of the model's assembly `part`, in the asset's pages. Each level halves the voxel
   edge of the level above. The first level has flag bit 4 (16): its children are the part instances of its cell, always
   usable, and the cut asks for no page for them.
+- Word 14 of a voxel cluster's record holds the level in its low byte. The three bytes above hold a factor for each of
+  the axes x, y and z: `2^((code - 128) / 32)`, and code 0 means none. The optical depth of the cluster's voxels along the
+  unit vector v is multiplied by `(h^p + (fy |vy|)^p)^(1/p)` (`voxelGain`). Here h is `sqrt((fx vx)^2 + (fz vz)^2)`. The power p
+  is 2 for equal factors and goes to 2.5 as the leaves lie more in one plane. A crown of level leaves then stops
+  more light from above than from the side. The codes take no byte more in a page.
 - The cut, per plant: an instance is drawn when its cell's error projects over `tau` pixels (the first aggregate
   level's own sphere and error are the cell's, so exactly one of the two is drawn). Inside an instance, its part's
   clusters go through the same rule as a plant's, with the instance's transform after the plant's.
@@ -267,6 +272,11 @@ voxel edge, error floor and the USD files. A new tree is one entry.
   so its triangle levels go up to the crown's voxels.
 - `fit_cover` multiplies the coverage of each voxel level by one factor (on the optical depth). The builder draws the
   outline of the triangles and of the voxels from 12 directions and takes the factor that makes the mean cover equal.
+  With `"directions"` each cluster has a factor for each axis instead. They follow from how its leaves lie. One
+  correction for each axis is fitted for the whole level, so that the cover from 0, 20, 40 and 60 degrees is right.
+- The environment variable `HERO_CACHE` names a folder that keeps the triangle levels and the crowns between two builds of
+  one source.
+  Empty it after a change of `tools/b3/build.ts` or `tools/b3/voxel.ts`.
 - Stand-in: the USD files name no texture. `standin` holds a flat colour for each material (sRGB, 0 to 255). The
   store's catalog has a place for the images, and the pages keep the uv. A texture replaces a stand-in with no new
   build of the geometry.

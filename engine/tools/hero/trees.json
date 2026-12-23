@@ -23,7 +23,7 @@
   "models": { "norway_maple_01_a": ["bark", "leaves"], "norway_maple_01_b": ["bark", "leaves"], "norway_maple_01_c": ["bark_alt", "leaves"], "norway_maple_01_d": ["bark", "leaves"] },
   "crown": "leaves",
   "normalise": true,
-  "fit_cover": true,
+  "fit_cover": "directions",
   "shelves": true,
   "library": {
    "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true },
@@ -58,7 +58,7 @@
   },
   "crown": "leaves",
   "normalise": true,
-  "fit_cover": true,
+  "fit_cover": "directions",
   "shelves": true,
   "library": {
    "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true },
@@ -93,7 +93,7 @@
   },
   "crown": "leaves",
   "normalise": true,
-  "fit_cover": true,
+  "fit_cover": "directions",
   "shelves": true,
   "library": {
    "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true },
