@@ -3,6 +3,7 @@
 // usage (from engine/, through the GPU lane): node tools/vis/occlusion.cjs <out dir> <site dir> <port> <WxH> <query> <view> ...
 // Each view is settled first. Then per pair of views (a cut) and per step of a walk of 24 frames from each view (0.35 m and
 // 2 degrees a frame): the frame with the culling is read, then the same camera without it, then with it again.
+// Both shadow maps are drawn in every frame (setShadowTurns): in turn, two frames of one pose would differ by their maps' age.
 // Prints pixels that differ by more than 8 and by more than 40 of 255, culled against not culled, and the same for two frames
 // without the culling (equal depths draw in any order). Writes the pair of the worst frame as PNG files.
 const { PLAYWRIGHT_CORE } = require('../env.cjs');
@@ -21,7 +22,7 @@ const E = path.resolve(__dirname, '../..'), [out, site, port, res, query, ...vie
     await settled();
     for (const v of [...views, views[0]]) { await p.evaluate((n) => window.__app.setView(n), v); await p.waitForTimeout(1200); await settled(); }
     const rows = await p.evaluate(async (names) => {
-      const A = window.__app, eng = A.engine, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const A = window.__app, eng = A.engine; A.setShadowTurns(false); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       // the camera and the read in one task: the read's frame is the first the new camera gets
       const at = (c) => { A.setCamera(c); eng.setCamera(c); };
       const cmp = (a, b) => { let n8 = 0, n40 = 0, m = 0; for (let i = 0; i < a.data.length; i += 4) { const d = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2])); if (d > 8) n8++; if (d > 40) n40++; if (d > m) m = d; } return [n8, n40, m]; };

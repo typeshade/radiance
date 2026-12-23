@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ANGLE, BACK, CascadeTurns } from './cascades.ts';
+import { ANGLE, BACK, CascadeTurns, SUNNED } from './cascades.ts';
+import { FRAME_DEFAULTS, frameValues, SUN } from './uniforms.ts';
 import { planesOf } from '../scene/math.ts';
 import type { Camera } from '../scene/camera.ts';
 
@@ -8,13 +9,13 @@ const mats = (k: number): Float32Array[] => [0, 1].map((c) => new Float32Array(1
 
 test('the first frame draws both cascades, then each in its turn, and a map keeps its matrix', () => {
   const t = new CascadeTurns(), seen: string[] = [];
-  for (let n = 0; n < 9; n++) { const r = t.step(cam(), mats(n)); seen.push(r.redraw.map(Number).join('')); if (n === 3) expect([r.maps[0]![0], r.maps[1]![0]]).toEqual([20, 11]); }
+  for (let n = 0; n < 9; n++) { const r = t.step(cam(), mats(n), SUN); seen.push(r.redraw.map(Number).join('')); if (n === 3) expect([r.maps[0]![0], r.maps[1]![0]]).toEqual([20, 11]); }
   expect(seen).toEqual(['11', '01', '10', '00', '10', '01', '10', '00', '10']);
 });
 test('a turn, a step or another lens past the wider picture draws both at once', () => {
   for (const o of [{ yaw: 0.2 }, { pitch: 0.2 }, { pos: [3, 2, 0] as const }, { fov: 0.5 }]) {
-    const t = new CascadeTurns(); for (let n = 0; n < 3; n++) t.step(cam(), mats(n));
-    expect(t.step(cam(o), mats(3)).redraw).toEqual([true, true]);
+    const t = new CascadeTurns(); for (let n = 0; n < 3; n++) t.step(cam(), mats(n), SUN);
+    expect(t.step(cam(o), mats(3), SUN).redraw).toEqual([true, true]);
   }
 });
 test('the wider picture holds the picture of every camera that does not draw a map again', () => {
@@ -25,4 +26,29 @@ test('the wider picture holds the picture of every camera that does not draw a m
     const p = [0, 1, 2].map((i) => [0, 2, 0][i]! + (i === 0 ? step : 0) + d * (f[i]! + r[i]! * x * t * 16 / 9 + u[i]! * y * t));
     for (const q of pl) expect(q[0] * p[0]! + q[1] * p[1]! + q[2] * p[2]! + q[3]).toBeGreaterThanOrEqual(-1e-3);
   }
+});
+test('a sun that jumps draws both maps at once, a sun that crawls keeps their turns', () => {
+  const at = (deg: number): number[] => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [SUN[0]! * c + SUN[2]! * s, SUN[1]!, SUN[2]! * c - SUN[0]! * s]; };
+  const run = (degAt: (n: number) => number): string => { const t = new CascadeTurns(); let o = ''; for (let n = 0; n < 12; n++) o += t.step(cam(), mats(n), at(degAt(n))).redraw.map(Number).join('') + ' '; return o; };
+  expect(run((n) => (n < 7 ? 0 : 20)).split(' ')[7]).toBe('11');   // (frame 7 is no map's turn)
+  expect(run((n) => n * 0.6 / 60)).toBe(run(() => 0));             // 0.6 degrees a second at 60 frames a second
+  // no map is ever more than SUNNED behind the sun
+  for (const rate of [0.02, 0.07, 0.3]) { const t = new CascadeTurns(), drawn = [0, 0]; for (let n = 0; n < 40; n++) { const r = t.step(cam(), mats(n), at(n * rate)).redraw; [0, 1].forEach((c) => { if (r[c]) drawn[c] = n; expect((n - drawn[c]!) * rate * Math.PI / 180 * Math.hypot(SUN[0]!, SUN[2]!)).toBeLessThanOrEqual(SUNNED * 1.0001); }); } }
+});
+test('the casters of a map are chosen for every point the shaders ask of it', () => {
+  let asked = 0, past = 0;
+  for (const sun of [SUN, [0.35, 0.74, 0.57], [-0.58, 0.743, -0.33], [0.94, 0.17, 0.3], [0, 0.03, -1]]) for (const [yaw, pitch] of [[0, 0], [2.1, -0.3], [4, -0.9]] as const) {
+    const c = cam({ pos: [30, 60, -20], yaw, pitch }), v = frameValues(c, 1920, 1080, 0, 0, FRAME_DEFAULTS, { size: 512, heightMin: 0, grid: 257, groundDetail: 1, sun });
+    const clip = (m: ArrayLike<number>, p: readonly number[]): number[] => [0, 1, 2, 3].map((r) => m[r]! * p[0]! + m[4 + r]! * p[1]! + m[8 + r]! * p[2]! + m[12 + r]!);
+    const pl = CascadeTurns.reach(FRAME_DEFAULTS).map((r) => planesOf(CascadeTurns.wide(c, r))), b = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)], r = [Math.cos(yaw), 0, Math.sin(yaw)], u = [-r[2]! * b[1]!, r[2]! * b[0]! - r[0]! * b[2]!, r[0]! * b[1]!];
+    for (let d = 1; d < 460; d += 7) for (const x of [-1, -0.5, 0, 0.5, 1]) for (const y of [-1, 0, 1]) {
+      const t = Math.tan(c.fov / 2), p = [0, 1, 2].map((i) => c.pos[i]! + d * (b[i]! + r[i]! * x * t * 16 / 9 + u[i]! * y * t));
+      // mesh.shade.ts sunShadow: the near map up to the split, past it the far one, wherever the point is inside it
+      const far = Math.hypot(...p.map((q, i) => q - c.pos[i]!)) > FRAME_DEFAULTS.split ? 1 : 0, q = clip(v.sets[0]!['shadow' + far] as Float32Array, p);
+      if (Math.abs(q[0]!) >= 1 || Math.abs(q[1]!) >= 1 || q[2]! >= 1 || q[2]! < 0) continue;   // (nearer the sun than the map: lit, whatever the map holds)
+      asked++; if (d > FRAME_DEFAULTS.shadowFar + 2) past++;
+      for (const w of pl[far]!) expect(w[0] * p[0]! + w[1] * p[1]! + w[2] * p[2]! + w[3]).toBeGreaterThanOrEqual(-1e-3);
+    }
+  }
+  expect(asked).toBeGreaterThan(1000); expect(past).toBeGreaterThan(20);   // (points past shadowFar metres are asked for too)
 });

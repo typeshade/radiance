@@ -536,3 +536,19 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
 - Memory: 4.7 MB more in deep, 10.6 MB more in canopy, where the base had not made the depth pyramid. Phone tier: the fixed budget is 12 KB smaller. The memory in use is 2.8 MB more, because the pyramid (already in that budget) is now made at the start.
 - Network: 0 requests at rest, 0 dropped clusters in the seven views. The page's own programs are 45 KB more (not compressed). The store is the same.
 - Open: deep, canopy and trunk are slower than the LOD path by 4.6, 6.5 and 2.8 ms. In deep the main pass is 7.3 ms, the voxels 5.3 ms and the triangle test 2.7 ms.
+
+# Stage frame-gap (three shadow defects, and the time of a frame outside the GPU timer)
+Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, store `out/store_f1`, desktop tier, `vtau` 1.5, 2026-12-23. The base is commit 3c0b0bf.
+- Defect 1, far trees without a shadow, on both paths. The far map's casters were chosen for receivers up to 190 m from the eye. The shaders ask the map at every point inside it, and its corner is 374 m away. `CascadeTurns.reach` now gives that corner.
+  - Chosen casters against all casters, pixels over 8 of 255. View aerial, nine suns (heights 5, 15, 48 degrees, sides 150, 210, 270):
+
+    | path | before, worst sun | before, sum of nine | after, sum of nine | two equal frames, sum of nine |
+    | --- | --- | --- | --- | --- |
+    | clusters | 73,855 | 279,867 | 26 | 31 |
+    | LOD | 58,978 | 200,609 | 22 | 27 |
+
+  - After, all seven views, 318 suns. Clusters: 1,141 pixels in the sum, two equal frames differ in 1,159. LOD: 79 and 70. No row passes 33 pixels, and none is over 40 of 255.
+  - Casters of the far map, clusters: aerial 12,183 and 12,738 with the scene's sun, 13,001 and 21,519 with the sun at height 48, side 210. Glade 17,225 and 20,471. Deep 13,387 and 13,387.
+  - Cost of a frame that draws the far map (one in four), sun at 48 and 210, aerial: 0.43 to 0.77 ms (clusters), 1.26 to 2.01 ms (LOD).
+- Defect 2, a sun that jumps. A map whose sun is more than 0.1 degrees away from the sun of now is drawn again at once. The shadow of a crown 30 m up is then at most 5 cm off under a high sun. A sun of 0.6 degrees a second at 60 frames a second draws no map before its turn, so it costs nothing more (`cascades.test.ts`).
+- Defect 3. `tools/vis/occlusion.cjs` draws both maps in every frame, as the recorded numbers did. It gives them again: 78 frames, 74 in the noise, and the four frames named above.

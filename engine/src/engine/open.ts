@@ -568,7 +568,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const camera: Camera = { ...cam, aspect: W / Hh, height: Hh };
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color });
-    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array]), redraw = R.shadows ? turn.redraw : [false, false], wide = [opts.split * 1.06, opts.shadowFar].map((r) => CascadeTurns.wide(camera, r));
+    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r) => CascadeTurns.wide(camera, r));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     const s0 = fv.sets[0]!, values = { ...s0, viewProj: Array.from(s0['viewProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog: [doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)] };
     const sets = fv.sets.map((s) => ({ ...s, fog: [doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)] }));
