@@ -98,7 +98,7 @@ the budget bound. The store's figures (2026-12-16) are the mesh LOD files' GPU b
 |---|---|---|
 | GPU bytes of one mesh LOD file (vertices 12 B and indices 4 B of every LOD in the file, the scene's models) | 2,097,152 (2 MiB) | 1.7 x the store's largest. A mesh chunk then needs at most 2 MiB and a page, and the unit adds 2.1 MB of slack |
 | image texels a side, desktop | 2048 | one step over the store's largest. Slack: 117.5 MB with block compression, 179.0 MB without (the four ground layers, 2 x 2048^2 x 4/3 texels each at 4 B) |
-| image texels a side, laptop | 1024 | the store's largest. Slack: 29.4 MB with block compression, 44.7 MB without |
+| image texels a side, laptop | 1024 | the store's largest. A material with a `look` is made 1024 at the load. Slack: 29.4 MB with block compression, 44.7 MB without |
 | image texels a side, phone | 1024 | the store's largest. Slack: 29.4 MB with block compression, 44.7 MB without |
 
 An image holds 2 x S^2 x 4/3 texels on the GPU (colour and normal with their mips), 4 B a texel, or 1 B with block
@@ -242,7 +242,9 @@ voxel edge, error floor and the USD files. A new tree is one entry.
 2. Run `tools/hero/check_export.py <tree> <export dir>`. It compares triangles, bounds and sampled points with the USD.
 3. Run `bun tools/hero/build.ts <export dir> <store dir> <tree>`.
 4. Run `tools/hero/standins.py <tree> <store dir> <export dir>`. It writes the flat stand-in materials.
-5. Run `bun tools/hero/make_scenes.ts <export dir> <store dir> <tree>`.
+5. Run `tools/hero/textures.py <tree> <store dir> <export dir>` for a tree that `tools/hero/textures.json` names. It
+   puts the real images in place of the stand-ins.
+6. Run `bun tools/hero/make_scenes.ts <export dir> <store dir> <tree>`.
 
 - A tree of two instance levels is flattened into its branch. A beech branch and its leaves are one part.
 - A part with bark and leaves becomes two library parts with one transform. The bark names `matPart`.
@@ -255,6 +257,49 @@ voxel edge, error floor and the USD files. A new tree is one entry.
 - Stand-in: the USD files name no texture. `standin` holds a flat colour for each material (sRGB, 0 to 255). The
   store's catalog has a place for the images, and the pages keep the uv. A texture replaces a stand-in with no new
   build of the geometry.
+
+### Textures of a tree (`tools/hero/textures.json`)
+
+`tools/hero/textures.py` makes the images of a tree from its source pictures. An entry of `tools/hero/textures.json` names
+the pictures, the size, the quality and the material values. The tool writes the catalog only, so it works on any build
+of the pages.
+
+- A material has a colour image and a planes image, both AVIF. A step at a quarter of the size and a first image at an
+  eighth stand before them. All first images of a tree are in one file.
+- A leaf is a mesh, so its images have no alpha. The space between the leaves holds the mean colour of the leaves near
+  it. It costs few bytes, and a mip level keeps the leaf's colour.
+- The fourth plane of a leaf is its translucency, not the occlusion. The tool scales it to a mean of 0.5.
+- The roughness plane is empty. The shader works the roughness out of the colour (`look.rough`).
+- A bark picture is a sheet of strips. `strips` names the size that each strip needs. A strip with fine texels keeps
+  only what a pixel at 0.5 m shows.
+- `tile` asks for a detail tile. See the next section.
+
+### The look of a material
+
+A material may hold `look`, `tile`, `aniso` and `trunk` (`src/store/types.ts`). A material without them is drawn as before.
+
+| field | meaning |
+|---|---|
+| `look.tint`, `look.sat` | factor on the image's colour in linear light, then the saturation |
+| `look.normal` | factor on the slope of the normal image |
+| `look.rough` | roughness = r0 + r1 x the grey value of the colour, held between r2 and r3 |
+| `look.thin` | a thin leaf: the colour of the light that passes through, beside the leaf's own colour |
+| `look.mean` | the mean roughness and occlusion, for the voxels |
+| `look.voxels` | `from`: the two flat colours that the builder gave the voxels (sRGB). `to`: the two mean colours of the images (linear) |
+| `tile` | the detail tile: a patch of 512 x 512 texels and its strength over the image (128 x 128), in one file |
+| `aniso` | how much finer than a pixel the images are asked for. Absent: 8 |
+| `trunk` | the texel size on the trunk and the trunk's radius |
+
+- Voxels: a voxel of the store holds a mix of the two flat colours. The shader takes the place between the two as the
+  share of leaves, and mixes the two mean colours with it. So a new image needs no new build of the pages. The `standin`
+  colours of `tools/hero/trees.json` must stay as they are, because `from` names them.
+- Detail tile: it holds what the source has over the stored image. The shader adds it where a texel of the stored image is
+  wider than a pixel, with two fetches more (five in all). It loads with the full image.
+- Trunk: a trunk repeats its image a few times, a twig many times. So the trunk has the widest texels. The culling kernel
+  gives the way to the plant's axis, and `units/need.ts` asks for the images by it.
+- Shadows: a leaf with a look casts the shadow of its mesh. The shadow asks for no image.
+- Tiers: an image of a material with a look may have 2048 texels a side. A laptop or a phone makes it 1024 at the load.
+- Checksums: a file of the catalog may hold `h`. The engine refuses a file with another sum, and the coarser step stays.
 
 ## Packed files
 

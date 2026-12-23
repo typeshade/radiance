@@ -25,9 +25,11 @@ import { layerView } from '../gpu/ext.ts';
 import { levelLayout, textureBytes } from '../gpu/ledger.ts';
 import { RasterProgram, type RasterPack } from '../gpu/raster.ts';
 import type { Material } from '../store/catalog.ts';
+import type { TileRec } from '../store/types.ts';
 
 export type Bitmaps = readonly [ImageBitmap, ImageBitmap];
-export const bitmapOf = (bytes: Uint8Array): Promise<ImageBitmap> => createImageBitmap(new Blob([bytes as BlobPart]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+/** fit: the width and height to make it (a tier that takes no image of its size) */
+export const bitmapOf = (bytes: Uint8Array, fit?: readonly [number, number]): Promise<ImageBitmap> => createImageBitmap(new Blob([bytes as BlobPart]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(fit ? { resizeWidth: fit[0], resizeHeight: fit[1], resizeQuality: 'medium' as const } : {}) });
 
 const BU = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128 } as const;
 
@@ -74,9 +76,9 @@ export class Encoder {
 export async function prepPipelines(eg: EngineGpu<'texprep'>, bc?: { readonly pack: RasterPack; readonly on: boolean; readonly measure?: boolean; readonly nra?: NraCodec }) {
   const p = eg.programs.texprep;
   // the three compile in parallel (B2.1 item 2: one after another they cost the opening about three compiles)
-  const [unpack, mipColor, mipNra] = await Promise.all([p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
-    p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] })]);
-  return { unpack, mipColor, mipNra, enc: bc?.on ? new Encoder(eg, bc.pack, !!bc.measure, 2, bc.nra ?? NRA_CODEC) : null };
+  const [unpack, mipColor, mipNra, box] = await Promise.all([p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
+    p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'box', targets: ['rgba8unorm'] })]);
+  return { unpack, mipColor, mipNra, box, enc: bc?.on ? new Encoder(eg, bc.pack, !!bc.measure, 2, bc.nra ?? NRA_CODEC) : null };
 }
 export type Prep = Awaited<ReturnType<typeof prepPipelines>>;
 type Draw = Prep['unpack'];
@@ -123,8 +125,24 @@ export class TexturePair {
   /** the colour, nra and ro views a mesh draw samples (MeshRaster.setTexture) */
   views(): readonly [GPUTextureView, GPUTextureView, GPUTextureView] { return [this.color.texture.createView(), this.nra.texture.createView(), this.ro.texture.createView()]; }
 
+  /** the detail tile of the material (types.ts TileRec) and its strength image, when it has one */
+  tile: { readonly tile: Layered; readonly gain: Layered } | null = null;
+  /** the two images of the tile's file, and the tile's mips (plain means: its values lie round 128, so they end in nothing) */
+  async putTile(prep: Prep, m: Material, rec: TileRec, [tb, gb]: Bitmaps): Promise<void> {
+    const eg = this.eg, T = rec.size;
+    if (tb.width !== T || tb.height !== T || gb.width !== 128 || gb.height !== 128) throw new Error(`detail tile size of ${m.name}`);
+    const levels = Math.log2(T) + 1;
+    const tile = eg.layered({ size: [T, T, 1], format: 'rgba8unorm', mipLevelCount: levels }, 'images', this.owner, 'tile');
+    const gain = eg.layered({ size: [128, 128, 1], format: 'rgba8unorm', mipLevelCount: 1 }, 'images', this.owner, 'tile strength');
+    this.tile = { tile, gain };
+    tile.putBitmap(tb, 0); gain.putBitmap(gb, 0); tb.close(); gb.close();
+    const f = eg.frame();
+    for (let l = 1; l < levels; l++) f.pass({ color: [{ target: layerView(tile.texture, { layer: 0, level: l }), load: 'clear' }] }, (p) => p.draw(prep.box, { prep: { p: [0, 2, 0, 0] }, src: layerView(tile.texture, { layer: 0, level: l - 1 }) }, { count: 3 }));
+    await f.submit();
+  }
+
   /** let go of the arrays (the run's handle: its unload, or a load that failed) */
-  free(): void { this.eg.free(this.color); this.eg.free(this.nra); this.eg.free(this.ro); }
+  free(): void { this.eg.free(this.color); this.eg.free(this.nra); this.eg.free(this.ro); if (this.tile) { this.eg.free(this.tile.tile); this.eg.free(this.tile.gain); this.tile = null; } }
 
   /** the two images of a material into layer `layer`, and the mip chains. gains: the opacity gain of each level */
   async put(prep: Prep, m: Material, layer: number, [cb, nb]: Bitmaps, gains?: readonly number[]): Promise<void> {

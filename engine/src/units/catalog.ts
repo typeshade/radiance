@@ -19,17 +19,20 @@ export interface SceneUnits {
   readonly pairs: readonly TexPair[];
   /** what each streamed unit is for */
   readonly lod: ReadonlyMap<string, { readonly f: number; readonly uses: readonly (readonly [number, number])[] }>;
-  readonly images: ReadonlyMap<string, { readonly pair: TexPair; readonly div: number }>;
+  /** size: texels a side on the GPU (the image's, or `side` where that is less) */
+  readonly images: ReadonlyMap<string, { readonly pair: TexPair; readonly div: number; readonly size: number }>;
   readonly ground: ReadonlyMap<string, { readonly div: number }>;
   readonly detail: ReadonlyMap<string, { readonly f: number; readonly users: readonly number[] }>;
   readonly tiles: ReadonlyMap<string, PlantFile>;
 }
 
 const url = (base: string, p: string) => new URL(p, base).href;
+/** the GPU bytes of a detail tile (rgba8 with its mips) and its strength image (rgba8, 128 x 128) */
+export const tileBytes = (size: number): number => Math.round(size * size * 4 * 4 / 3) + 128 * 128 * 4;
 const texBytesAt = (bpt: number) => (S: number, layers = 1) => Math.round(S * S * bpt * layers * 4 / 3);
 
-/** texel: GPU bytes a texel of an image takes (4: rgba8 as the live page; 1: a compressed variant, BC7/ASTC 4x4 at 8 bits a texel) */
-export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number; clustered?: ReadonlySet<number> } = {}): SceneUnits {
+/** texel: GPU bytes a texel of an image takes (4: rgba8 as the live page; 1: a compressed variant, BC7/ASTC 4x4 at 8 bits a texel); side: the largest image the tier takes */
+export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number; clustered?: ReadonlySet<number>; side?: number } = {}): SceneUnits {
   const texBytes = texBytesAt(o.texel ?? 4);
   // B3: a model drawn from cluster pages (units/clusters.ts) has no LOD file units; its images are as before
   const specs: UnitSpec[] = [], used = (mi: number) => (scene.perModel[mi] ?? 0) > 0 && !o.clustered?.has(mi);
@@ -75,14 +78,16 @@ export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl
   const lodFiles = man.files.map((_, f) => f).filter((f) => !firstFiles.has(f) && uses[f]!.length).sort((a, b) => level(b) - level(a) || a - b);
   for (const f of lodFiles) { const id = 'lod:' + man.files[f]!.p, parent = parentOf(f); lod.set(id, { f, uses: uses[f]! }); specs.push({ id, kind: 'mesh', files: [sf(f)], gpuBytes: pieceBytes(f), ...(parent ? { parent } : {}) }); }
   // images: each step and the full images of each pair, a group with the first image (div FIRST)
-  const images = new Map<string, { pair: TexPair; div: number }>();
+  const images = new Map<string, { pair: TexPair; div: number; size: number }>();
   const divsOf = (m: Material) => [...m.steps.map((t) => t.div), 1];
   const stepOf = (m: Material, div: number) => (div === 1 ? { c: m.c, n: m.n } : m.steps.find((t) => t.div === div)!);
   for (const t of pairs) {
     const m = man.materials[t.mat]!;
     for (const div of divsOf(m)) {
-      const st = stepOf(m, div), id = `img:${t.key}:${div}`; images.set(id, { pair: t, div });
-      specs.push({ id, kind: 'images', files: [sf(st.c), sf(st.n)], gpuBytes: 2 * texBytes(m.size / div), ...(o.scratch ? { transient: o.scratch(m.size / div, t.cards) } : {}), group: 'tex:' + t.key, div });
+      const st = stepOf(m, div), id = `img:${t.key}:${div}`, size = Math.min(m.size / div, o.side ?? Infinity); images.set(id, { pair: t, div, size });
+      // the detail tile comes with the full image: it holds what that image leaves out
+      const tile = div === 1 ? m.tile : undefined;
+      specs.push({ id, kind: 'images', files: [sf(st.c), sf(st.n), ...(tile ? [sf(tile.f)] : [])], gpuBytes: 2 * texBytes(size) + (tile ? tileBytes(tile.size) : 0), ...(o.scratch ? { transient: o.scratch(size, t.cards) } : {}), group: 'tex:' + t.key, div });
     }
   }
   // the ground's four pairs in one piece, at the steps all four have. B3 item 0a: its load encodes the layers one at a

@@ -12,8 +12,8 @@ import type { Texture } from 'typeshade/runtime';
 import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
-import type { Catalog, ViewRec } from '../store/types.ts';
-import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
+import type { Catalog, FileRec, ViewRec } from '../store/types.ts';
+import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
 import { openInstances, openPage } from '../store/page-codec.ts';
@@ -223,7 +223,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const A = geoList[ai]!, name = man.models[mi]!.name, rec = A.assembly?.models.find((x) => x.model === name); if (!rec) return;
     assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => openInstances(sliceOf(b, rec.inst), rec.inst, A.parts, inflate), `cluster index ${geoAt}, asset ${A.id}: `));
   }));
-  const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(bcOn ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()) }), info = modelInfo(man, scene, { imp: false });
+  const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(bcOn ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()), side: LIMITS.imageSide[TIER_NAMES.find((t) => t === tier.name) ?? 'desktop'] }), info = modelInfo(man, scene, { imp: false });
   // the cluster pages of the clustered models' assets: one unit each, registered parents first (a page's parent is the
   // first page it depends on; the root page of an asset is a first unit)
   const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>(), pageRecs = new Map<string, readonly [GeoPageRec, GeoAsset]>();
@@ -255,8 +255,15 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // thread), not when their load gets its turn: the fetcher starts the decodes, the load takes them
   const cutsOf = new Map<string, (readonly [number, number])[]>();
   const whole = [[0, -1] as const];
+  // the images a tier takes at less than their size: what their decode makes of them
+  const fitOf = new Map<string, readonly [number, number]>();
+  for (const sp of units.specs) { const I = units.images.get(sp.id); if (I && I.size * I.div < man.materials[I.pair.mat]!.size) { fitOf.set(sp.files[0]!.url, [I.size, I.size]); fitOf.set(sp.files[1]!.url, [2 * I.size, 1.5 * I.size]); } }
+  // the image files whose record names a checksum: checked before their pictures are drawn with
+  const sumOfUrl = new Map<string, FileRec>(); for (const r of man.files) if (r.h !== undefined) sumOfUrl.set(new URL(r.p, storeUrl).href, r);
   for (const sp of units.specs) {
     if (units.images.has(sp.id) || units.ground.has(sp.id)) for (const f of sp.files) cutsOf.set(f.url, whole);
+    // the detail tile's file holds two images
+    const im = units.images.get(sp.id), tl = im && im.div === 1 ? man.materials[im.pair.mat]!.tile : undefined; if (tl) cutsOf.set(sp.files[2]!.url, [tl.t, tl.g]);
     const f = fileIx.get(sp.id); if (f === undefined) continue;
     const ms = [...(firstOfGround.get(f) ?? []).map((i) => gm[i]!), ...(pairsOfFirst.get(f) ?? []).map((key) => man.materials[units.pairs.find((t) => t.key === key)!.mat]!)];
     if (ms.length) cutsOf.set(sp.files[0]!.url, ms.flatMap((m) => [m.first.c, m.first.n]));
@@ -270,17 +277,17 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const b = await fetchPacked(url, fo), rs = cutsOf.get(url);
     if (rs && !closed && !deflated(url)) {
       const m = new Map<number, Promise<ImageBitmap>>();
-      for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1])); p.catch(() => undefined); m.set(r[0], p); }
+      for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1]), fitOf.get(url)); p.catch(() => undefined); m.set(r[0], p); }
       decoded.set(b, m);
     }
     return b;
   };
   /** the decode of a file (or of a range of it) the fetcher started, or a decode now. A decode is taken once: a load
    *  closes its bitmaps, and a file two units share comes to both (the second decodes again) */
-  const bitmap = (b: Uint8Array, r?: readonly [number, number]): Promise<ImageBitmap> => {
+  const bitmap = (b: Uint8Array, r?: readonly [number, number], fit?: readonly [number, number]): Promise<ImageBitmap> => {
     const m = decoded.get(b), k = r ? r[0] : 0, p = m?.get(k);
     if (p) { m!.delete(k); return p; }
-    return bitmapOf(r ? b.subarray(r[0], r[0] + r[1]) : b);
+    return bitmapOf(r ? b.subarray(r[0], r[0] + r[1]) : b, fit);
   };
   let closed = false;
   const work = new Set<Promise<unknown>>();
@@ -333,10 +340,15 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const matsOf = new Map<string, number[]>();
   for (const t of units.pairs) matsOf.set(t.key, man.materials.map((_m, i) => i).filter((i) => { const m = man.materials[i]!; return m.tex + '|' + (m.again ?? []).join(',') === t.key && m.first.size * FIRST === m.size; }));
   const pairSteps = new Map<string, Map<number, TexturePair>>();
+  const noTile = eg.layered({ size: [1, 1, 1], format: 'rgba8unorm', mipLevelCount: 1 }, 'images', 'detail', 'no tile'); noTile.write(new Uint8Array(4), { layer: 0 });
   const showPair = (key: string) => {
     const steps = pairSteps.get(key); if (!steps || !steps.size) return;
     const t = steps.get(Math.min(...steps.keys()))!, [color, nra, ro] = t.views();
-    for (const mi of matsOf.get(key) ?? []) mesh.setTexture(mi, color, nra, ro);
+    for (const mi of matsOf.get(key) ?? []) {
+      if (!man.materials[mi]!.tile) { mesh.setTexture(mi, color, nra, ro); continue; }
+      // the detail tile is over the full image alone: a coarser step is drawn with a tile of no strength
+      const g = t.tile; mesh.setTexture(mi, color, nra, ro, arrayView((g ? g.gain : noTile).texture), arrayView((g ? g.tile : noTile).texture));
+    }
   };
   const firstPair = new Map<string, TexturePair>();
   for (const t of units.pairs) { const m = man.materials[t.mat]!; const p = new TexturePair(eg, m.first.size, 1, FIRST, 'first:tex:' + t.key, prep, !!m.alpha); firstPair.set(t.key, p); pairSteps.set(t.key, new Map([[FIRST, p]])); }
@@ -383,7 +395,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const tile = units.tiles.get(u.id);
     if (tile) { const d = decodePlants(bytes[0]!, tile.from, tile.span, tile.file.p); return mesh.putInstances(d.words, d.runs, u.id, tile.file.p); }
     if (u.first) {
-      const f = fileIx.get(u.id)!; if (firstFile && u.files[0]!.url === firstFile.p) checkStored(bytes[0]!, firstFile);
+      const f = fileIx.get(u.id)!; if (firstFile && u.files[0]!.url === firstFile.p) checkStored(bytes[0]!, firstFile); else { const r = sumOfUrl.get(u.files[0]!.url); if (r) checkStored(bytes[0]!, r); }
       if (man.pieces[f]!.length) mesh.putMeshFile(f, bytes[0]!, u.id);
       const two = (m: { first: { c: readonly [number, number]; n: readonly [number, number] } }) => Promise.all([bitmap(bytes[0]!, m.first.c), bitmap(bytes[0]!, m.first.n)]);
       const puts: Promise<void>[] = [];
@@ -396,8 +408,13 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     if (units.detail.has(u.id)) { const D = units.detail.get(u.id)!; man.detail.files.forEach((f, l) => { if (f === D.f) putDetail(l, bytes[0]!); }); return null; }
     const I = units.images.get(u.id);
     if (I) {
-      const m = man.materials[I.pair.mat]!, pair = new TexturePair(eg, m.size / I.div, 1, I.div, u.id, prep, !!m.alpha);
-      try { await pair.put(prep, m, 0, await Promise.all([bitmap(bytes[0]!), bitmap(bytes[1]!)]), gainsAt(m, I.div)); await eg.check(); } catch (e) { pair.free(); throw e; }
+      const m = man.materials[I.pair.mat]!, pair = new TexturePair(eg, I.size, 1, I.div, u.id, prep, !!m.alpha), fit = (k: number) => fitOf.get(u.files[k]!.url);
+      try {
+        u.files.forEach((f, i) => { const r = sumOfUrl.get(f.url); if (r) checkStored(bytes[i]!, r); });
+        await pair.put(prep, m, 0, await Promise.all([bitmap(bytes[0]!, undefined, fit(0)), bitmap(bytes[1]!, undefined, fit(1))]), gainsAt(m, I.div));
+        if (I.div === 1 && m.tile) await pair.putTile(prep, m, m.tile, await Promise.all([bitmap(bytes[2]!, m.tile.t), bitmap(bytes[2]!, m.tile.g)]));
+        await eg.check();
+      } catch (e) { pair.free(); throw e; }
       return pair;
     }
     if (units.ground.has(u.id)) {

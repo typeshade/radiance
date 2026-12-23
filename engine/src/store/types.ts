@@ -7,6 +7,8 @@ export interface FileRec {
   readonly p: string;
   readonly n: number;
   readonly z?: number;
+  /** the checksum of the stored file (checksum.ts, 8 hex digits); a file without one is taken as it comes */
+  readonly h?: string;
 }
 
 export type Range = readonly [offset: number, length: number];
@@ -69,6 +71,41 @@ export interface DetailRec {
   readonly span: number;
 }
 
+/** The look of a material as numbers beside its images (docs/scene.md, "The look of a material"): colours are factors in
+ *  linear light. A material without it is drawn as before. */
+export interface LookRec {
+  /** factor on the image's colour */
+  readonly tint: readonly number[];
+  /** saturation, after the factor (absent: 1) */
+  readonly sat?: number;
+  /** factor on the slope of the normal image */
+  readonly normal: number;
+  /** roughness = r[0] + r[1] * the colour's grey value (gamma encoded), held between r[2] and r[3] */
+  readonly rough: readonly number[];
+  /** a thin leaf: the colour of the light that passes through it, beside the leaf's own colour. The fourth plane of its
+   *  images is then the translucency (mean 0.5), not the occlusion */
+  readonly thin?: readonly number[];
+  /** the mean roughness and occlusion, for its voxels */
+  readonly mean: readonly [number, number];
+  /** the voxels of its asset: the two flat colours (sRGB, 0 to 255) the store's builder gave them, and the two colours
+   *  (linear light) in their place */
+  readonly voxels?: { readonly from: readonly (readonly number[])[]; readonly to: readonly (readonly number[])[] };
+}
+/** The detail tile of a material: one patch of what the source holds over the stored image, as two images in one file: `t` (red:
+ *  light, green and blue: the two slopes) and `g` (red, green: the strength of the two over the whole image). */
+export interface TileRec {
+  readonly f: number;
+  readonly size: number;
+  readonly t: Range;
+  readonly g: Range;
+  /** repeats of the tile in one repeat of the image */
+  readonly per: number;
+  /** what the full value of the tile times the full value of the strength stands for: light, slope */
+  readonly gain: readonly [number, number];
+  /** the colour the light channel moves along */
+  readonly axis: readonly number[];
+}
+
 export interface MaterialRec {
   readonly name: string;
   readonly size: number;
@@ -82,6 +119,12 @@ export interface MaterialRec {
   readonly n: number;
   readonly d: number;
   readonly det?: DetailRec;
+  readonly look?: LookRec;
+  readonly tile?: TileRec;
+  /** how much finer than a pixel's width the images are asked for (a surface seen at a slant); absent: ANISO (units/need.ts) */
+  readonly aniso?: number;
+  /** a trunk: its texels (mm) and its radius (m) round the plant's axis; `texel_mm` then holds for the rest of the plant */
+  readonly trunk?: { readonly texel_mm: number; readonly r: number };
   readonly steps?: readonly { readonly div: number; readonly c: number; readonly n: number }[];
 }
 

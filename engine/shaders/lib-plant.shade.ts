@@ -28,6 +28,26 @@ export class Part {
   lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD.
                  // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean)
   info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
+  // The look of a material that the catalog gives as numbers (docs/scene.md, "The look of a material"). look.w 0: none of it.
+  look: vec4;    // rgb: factor on the image's colour (linear light), w: 1 an opaque surface, 2 a thin leaf (the image's fourth plane is its translucency)
+  rough: vec4;   // roughness = x + y * the colour's grey value, held between z and w
+  thru: vec4;    // rgb: colour of the light that passes through, beside the surface's own colour; w: factor on the normal image's slope
+  tile: vec4;    // the detail tile: x repeats per repeat of the image, y: gain of its light channel, z: of its two slopes, w: 1 when the material has one
+  axis: vec4;    // rgb: the colour (gamma encoded) that the tile's light channel moves along; w: saturation of the image's colour (1: as it is)
+  voxA: vec4;    // voxels: the colour (gamma encoded) that the store's builder gave the first material, w: 1 / |voxD|^2 (0: the voxels keep their colour)
+  voxD: vec4;    // the second material's colour less the first's
+  voxP: vec4;    // the mean colour (linear light) of the first material's image
+  voxQ: vec4;    // of the second's
+}
+
+// The colour of a voxel in linear light. The builder mixes the flat colours of a tree's two materials by their area, so the
+// place between the two is the share of the second: the voxel shows the same mix of the images' means.
+export function voxelColour(p: Part, c: vec3): vec3 {
+  return select(c ** vec3(2.2), mix(p.voxP.xyz, p.voxQ.xyz, voxelLeaf(p, c)), p.voxA.w > 0.);
+}
+// The share of the second material (the leaves) in a voxel: the light that passes through counts for that share only.
+export function voxelLeaf(p: Part, c: vec3): f32 {
+  return select(1., clamp(dot(c - p.voxA.xyz, p.voxD.xyz) * p.voxA.w, 0., 1.), p.voxA.w > 0.);
 }
 
 // The visibility buffer's constants (vis.shade.ts writes it, mesh.shade.ts fsResolve reads it)

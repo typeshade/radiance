@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, tonemap, hash21, shadeLight } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visInvW, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visInvW, voxelColour, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 
 
 declare const frame: uniform<Frame>;
@@ -466,20 +466,25 @@ interface VoxelOut {
   color: vec4;
   mask: builtin<"sample_mask">;
 }
+// the light that passes through a part, by colour: its strength (Part mat.y) times the catalog's colour, or a green of old
+function throughOf(k: f32, look: f32, tint: vec3): vec3 {
+  return k * select(vec3(0.9, 1., 0.5), tint, look > 1.5);
+}
 // What a voxel shows, by the light of a triangle (surface): a voxel stands for a piece of the same surface, so a tree does
 // not change its light where the one takes over from the other. through: the light that passes through the part (Part
-// mat.y); ro: the mean roughness and occlusion of its material, in place of the texel's (Part lod.xy).
-function voxelLit(f: VOut, through: f32, ro: vec2): vec3 {
+// mat.y, and its colour, throughOf); ro: the mean roughness and occlusion of its material, in place of the texel's (Part
+// lod.xy). base: the voxel's colour in linear light (voxelColour).
+function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2): vec3 {
   let n = normalize(f.nrm);
   // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
   if (dot(n, frame.eye.xyz - f.world) < 0.) {
     n = -n;
   }
-  const albedo = f.tile.rgb ** vec3(2.2) * mix(0.82, 1.12, f.misc.z);
+  const albedo = base * mix(0.82, 1.12, f.misc.z);
   const l = lightOf(albedo, n, n, f.world, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
-  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = f.tile.rgb; }
+  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = base ** vec3(1. / 2.2); }
   // 7, 8, 9: the voxel draws in magenta tones (the cluster draws in their hues)
   if (frame.opts.y > 6.5 && frame.opts.y < 9.5) { outc = vec3(0.75 + 0.25 * f.misc.y, 0.1, 0.75); }
   // 27 (parts): a part instance's voxels in its part's hue, darker than its triangles; the plants' voxels grey
@@ -503,7 +508,7 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (frame.opts.y > 27.5) {
     return { color: vec4(1., 0., 1., 1.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
   }
-  const outc = voxelLit(f, part.mat.y, part.lod.xy);
+  const outc = voxelLit(f, voxelColour(part, f.tile.rgb), throughOf(part.mat.y * voxelLeaf(part, f.tile.rgb), part.look.w, part.thru.xyz), part.lod.xy);
   return { color: vec4(outc, 1.), mask: mask };
 }
 
@@ -674,7 +679,7 @@ function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2)
 }
 
 // Sun, sky and fog on a surface. rgb: the light toward the eye, before the tone curve; a: the share of the light that
-// reaches the surface. ng: the normal the shadow test moves the point along; thr: light that passes through (leaves);
+// reaches the surface. ng: the normal the shadow test moves the point along; thr: light that passes through (leaves), by colour;
 // under: how far under the crowns the point is (1 at the ground, 0 above them); geo: 1 where the shadow maps hold the
 // shadow on the point, 0 where the crowns above stand in for it at any distance (a far tree is a flat picture, and flat
 // pictures shade each other along straight lines); own: the share of the sun the object lets through to the point itself,
@@ -683,7 +688,7 @@ function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2)
 // leaf card that stands for many leaves: they face every way, so the sun on them is the mean over every way, whatever
 // way the card faces. occ: how open the surface's small shapes leave it (the texture's occlusion); open: how open the
 // plant's own shape leaves the point to the light around (the occlusion of the vertex; shadeLight).
-function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: f32, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32): vec4 {
+function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32): vec4 {
   const L = frame.sun.xyz;
   const toEye = frame.eye.xyz - world;
   const V = normalize(toEye);
@@ -701,7 +706,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   const dd = ndh * ndh * (a2 - 1.) + 1.;
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * max(ndl, 0.) * min(occ * open * 2., 1.);
   const amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ;
-  const rgb = albedo * (frame.sunCol.rgb * ((dif + through * vec3(0.9, 1., 0.5)) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
+  const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   // the air on the way: under the crowns as far as the eye is, less where the point is in the open
   return vec4(applyFog(rgb, world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)), lit * occ * open);
 }
@@ -785,7 +790,34 @@ function surface(f: VOut, front: bool, samples: bool): vec4 {
     col = clamp(col + wgt * (col - ca + dc), vec3(0.), vec3(1.));
     nxy = nxy + wgt * ((n0.xy - na) * 2. + dn);
   }
+  // the tile: what the source holds and the stored image does not, from one patch of it that repeats. Its strength follows the
+  // image (gainTex: the strength of the source's detail there), so a smooth place stays smooth and the repeat does not show.
+  // Its own mip levels end it with the distance: from about two texels of the image a pixel it is nothing.
+  if (part.tile.w > 0. && frame.opts.x > 0.5 && rho < 1.) {
+    const k = part.tile.x / size;
+    const d = (textureSampleGrad(tileTex, smp, uvu * part.tile.x, 0, du1 * k, du2 * k).xyz * 255. - 128.) / 127.;
+    const gain = textureSampleLevel(gainTex, smp, uv, 0, 0.).rg * part.tile.yz;
+    shown = part.axis.xyz * (d.x * gain.x);
+    col = clamp(col + shown, vec3(0.), vec3(1.));
+    nxy = nxy + d.yz * gain.y;
+  }
   let albedo = col ** vec3(2.2);
+  let rough = n0.z;
+  let occ = n0.w;
+  let thr = throughOf(part.mat.y, part.look.w, part.thru.xyz);
+  if (part.look.w > 0.) {
+    // the image's third plane is 0 at full size and grows in the mips, where normals that disagree are one texel (texprep)
+    const r0 = clamp(part.rough.x + part.rough.y * dot(col, vec3(0.299, 0.587, 0.114)), part.rough.z, part.rough.w);
+    rough = min(sqrt(r0 * r0 + n0.z * n0.z), 1.);
+    albedo = albedo * part.look.rgb;
+    const grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    albedo = max(vec3(grey) + (albedo - grey) * part.axis.w, vec3(0.));
+    nxy = nxy * part.thru.w;
+    if (part.look.w > 1.5) {
+      thr = thr * (n0.w * 2.);   // stored so that the leaf's mean is a half
+      occ = 1.;
+    }
+  }
   albedo = albedo * mix(0.82, 1.12, f.misc.z);
 
   let ng = normalize(f.nrm);
@@ -798,7 +830,7 @@ function surface(f: VOut, front: bool, samples: bool): vec4 {
   const cell = floor(cellOf(f, tl)) + vec2(f.tile.w * 131., f.misc.y * 57.);
   nxy = nxy + (vec2(hash21(cell), hash21(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
   const n = bumped(ng, dp1, dp2, du1, du2, nxy);
-  const l = lightOf(albedo, n, ng, f.world, n0.w, max(n0.z, 0.08), part.mat.y, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x);
+  const l = lightOf(albedo, n, ng, f.world, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
@@ -806,7 +838,7 @@ function surface(f: VOut, front: bool, samples: bool): vec4 {
   // 5: the albedo; 6: the occlusion (red: as used, green: the texture's, blue: the vertex's). Of the meshes and the leaf
   // cards only: the ground and the far pictures show their lit picture there.
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = albedo ** vec3(1. / 2.2); }
-  if (frame.opts.y > 5.5 && frame.opts.y < 6.5) { outc = vec3(n0.w * f.misc.x, n0.w, f.misc.x); }
+  if (frame.opts.y > 5.5 && frame.opts.y < 6.5) { outc = vec3(occ * f.misc.x, occ, f.misc.x); }
   // 7, 8, 9: the cluster draws by cluster, page slot or level (vsCluster); every other mesh grey. 27: the part instances'
   // clusters by part (misc.y), the plants' own clusters and every other mesh grey
   if ((frame.opts.y > 6.5 && frame.opts.y < 9.5) || (frame.opts.y > 26.5 && frame.opts.y < 27.5)) {
@@ -964,7 +996,7 @@ export function fsImp(f: VOut): vec4 {
   // is near 0.85, and what is under that is the shape's. The product stays what the picture holds.
   const both = b0.z * inv;
   const fine = max(both, 0.85);
-  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, b0.w * inv, f.misc.w, 0., own, 0.6 * leaf, 0., both / fine);
+  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(l.a); }
@@ -1146,5 +1178,5 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14]) / 8., frame.opts.y > 8.5), o.misc.w);
   }
-  return { color: vec4(voxelLit(o, parts[d].mat.y, parts[d].lod.xy), 1.), depth: depth };
+  return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy), 1.), depth: depth };
 }

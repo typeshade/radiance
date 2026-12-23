@@ -7,7 +7,7 @@
 // is bounded per map cell (store/ground.ts, nearestBound) over the cells whose box is in the view, so
 // a plant hidden behind another, or a cell box in view with no plant in view, still counts: the CPU
 // estimate asks for at least what the kernel asks for. The kernel's report replaces it in stage B.
-import type { Tables } from '../store/catalog.ts';
+import type { Material, Tables } from '../store/catalog.ts';
 import type { Scene } from '../store/types.ts';
 import { nearestBound } from '../store/ground.ts';
 import type { PlantFile } from '../store/plants.ts';
@@ -20,6 +20,11 @@ export type { Camera, Lead } from '../scene/camera.ts';
 
 export const PIX = 2 * Math.tan(Math.PI / 6) / 1080;   // a pixel's width at 1 m in a 1080-line picture, 60 degree field
 export const ANISO = 8;
+/** how wide (in pixels at 1 m) the texels of an image are where they show widest: at `d` m of the plant, and for a material
+ *  with a trunk also the trunk's texels at `axis` m of the plant's axis. mm: the texel's size for the material's full image */
+export function texelAt(m: Pick<Material, 'texel_mm' | 'trunk'>, d: number, axis: number): number {
+  const t = m.trunk; return Math.max(m.texel_mm / 1000 / Math.max(d, 1e-3), t ? t.texel_mm / 1000 / Math.max(axis - t.r, 0.05) : 0) / PIX;
+}
 export const OG = 32;                                   // the grid of cells a model's plants are known by
 export const SUN: readonly [number, number, number] = norm([0.46, 0.66, 0.36]);
 
@@ -118,11 +123,12 @@ export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, a
       let n = 0;
       for (const mi of ms) {
         const P = scene.modelParams[mi]!, d = near[mi]!; if (!Number.isFinite(d) || d / scale > P.far) continue;
-        n = Math.max(n, div * m.texel_mm / 1000 / (Math.max(d / P.smax, 1e-3) * PIX));
+        // the way to the axis: the kernel measures it (kernelNeeds, a frame later); here the far side of the plant's cylinder
+        n = Math.max(n, div * texelAt(m, d / P.smax, d / P.smax + info[mi]!.cyl[0]));
         if (I.pair.cards && div > 1) n = Math.max(n, 1);
       }
       for (const mi of ms) if (div > 1 && (scene.modelParams[mi]!.cover ?? 0) >= 0.75 && info[mi]!.imp) n = Math.max(n, 1);
-      return ANISO * n;
+      return (m.aniso ?? ANISO) * n;
     };
     const now = FIRST, divs = [...m.steps.map((s) => s.div), 1];
     if (now <= I.div || px(now) <= 1) continue;
@@ -162,7 +168,7 @@ export function addCells(cells: Set<number>[], words: Uint32Array): void {
 }
 
 /** What the culling kernel said of the view (units/meshes.ts KernelNeeds), per model. */
-export interface KernelWord { readonly frame: number; readonly lod: readonly [ArrayLike<number>, ArrayLike<number>]; readonly dn: readonly [ArrayLike<number>, ArrayLike<number>]; readonly x: ArrayLike<number>; readonly cas: ArrayLike<number> }
+export interface KernelWord { readonly frame: number; readonly lod: readonly [ArrayLike<number>, ArrayLike<number>]; readonly dn: readonly [ArrayLike<number>, ArrayLike<number>]; readonly x: ArrayLike<number>; readonly cas: ArrayLike<number>; readonly axis?: ArrayLike<number> }
 
 /** The need of the mesh units (LOD files), the image units and the detail records of the meshes, from the culling
  *  kernel's word on the view (port of main.js need=view: lodScore, the pairs' px, the detail records'), in place of
@@ -185,11 +191,12 @@ export function kernelNeeds(ctx: NeedContext, ns: KernelWord, out: Map<string, n
     const px = (div: number) => {
       let n = 0;
       for (const mi of ms) {
-        n = Math.max(n, pixelsOn(mi, div * m.texel_mm / 1000));
-        const cs = ns.cas[mi] ?? 0; if (cs) n = Math.max(n, div * m.texel_mm / 1000 * scene.modelParams[mi]!.smax / cascadeTexel[cs - 1]!);
+        n = Math.max(n, div * texelAt(m, ns.x[mi] ?? Infinity, ns.axis?.[mi] ?? ns.x[mi] ?? Infinity));
+        // a cut-out's hole in a shadow map; an opaque material with a look casts its shadow with no image
+        const cs = m.look && !m.alpha ? 0 : ns.cas[mi] ?? 0; if (cs) n = Math.max(n, div * m.texel_mm / 1000 * scene.modelParams[mi]!.smax / cascadeTexel[cs - 1]!);
         if (I.pair.cards && div > 1 && Number.isFinite(ns.x[mi] ?? Infinity)) n = Math.max(n, 1);
       }
-      return ANISO * n;
+      return (m.aniso ?? ANISO) * n;
     };
     const now = FIRST, divs = [...m.steps.map((s) => s.div), 1];
     out.delete(id);

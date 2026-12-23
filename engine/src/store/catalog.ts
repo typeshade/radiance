@@ -72,7 +72,8 @@ export function tables(cat: Catalog, scene: Scene): Tables {
     const steps = (m.steps ?? []).map((t) => ({ div: t.div, c: file(A, t.c), n: file(A, t.n) })).sort((x, y) => y.div - x.div);
     let d = -1, layer = -1;
     if (m.d >= 0) { d = file(A, m.d); layer = own || !detail.includes(d) ? detail.push(d) - 1 : detail.indexOf(d); }
-    const g: Material = { ...m, asset: id, c, n, d, detail: layer, first, steps, tex: files[c]!.p + '|' + files[n]!.p };
+    const tile = m.tile ? { tile: { ...m.tile, f: file(A, m.tile.f) } } : {};
+    const g: Material = { ...m, ...tile, asset: id, c, n, d, detail: layer, first, steps, tex: files[c]!.p + '|' + files[n]!.p };
     if (!own) matAt.set(key, materials.length);
     materials.push(g); return materials.length - 1;
   };

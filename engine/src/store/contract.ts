@@ -218,7 +218,7 @@ export interface CatalogView {
   readonly assets: Record<string, {
     readonly kind: string;
     readonly files?: readonly { readonly p: string }[];
-    readonly materials?: readonly { readonly name?: string; readonly size: number }[];
+    readonly materials?: readonly { readonly name?: string; readonly size: number; readonly look?: unknown }[];
     readonly models?: readonly { readonly name: string; readonly parts?: readonly { readonly mat: number; readonly lods: readonly ({ readonly nv: number; readonly ni: number; readonly f: number } | null)[] }[] }[];
   }>;
 }
@@ -242,7 +242,8 @@ export function checkAgainstStore(d: SceneDoc, cat: CatalogView, tier?: TierName
 export const lodFileBytes = (nv: number, ni: number): number => nv * 12 + ni * 4;
 
 /** Faults of the scene's units against the size limits: each mesh LOD file's GPU bytes (LIMITS.meshFileBytes) and
- *  each image's side (LIMITS.imageSide) for `tier`, or for every tier when none is given. A message names the
+ *  each image's side (LIMITS.imageSide) for `tier`, or for every tier when none is given. The images of a material
+ *  with a look are made smaller at their load where a tier takes less (units/catalog.ts side). A message names the
  *  unit, its figure, the limit and the tiers. */
 export function checkUnitSizes(d: SceneDoc, cat: CatalogView, tier?: TierName): string[] {
   const bad: string[] = [], tiers = tier ? [tier] : TIER_NAMES, fmt = (v: number) => v.toLocaleString('en-US');
@@ -255,7 +256,7 @@ export function checkUnitSizes(d: SceneDoc, cat: CatalogView, tier?: TierName): 
     if (!A || model?.length !== 1) return;
     for (const p of model[0]!.parts ?? []) {
       for (const l of p.lods) if (l) { const key = a + '#' + l.f, e = perFile.get(key) ?? { bytes: 0, mesh: i, asset: a!, f: l.f }; e.bytes += lodFileBytes(l.nv, l.ni); perFile.set(key, e); }
-      const mat = A.materials?.[p.mat]; if (mat && !imgs.some((x) => x.name === a + '/' + (mat.name ?? p.mat))) imgs.push({ at: `meshes[${i}] (${m.id})`, side: mat.size, name: a + '/' + (mat.name ?? p.mat) });
+      const mat = A.materials?.[p.mat]; if (mat && !(mat.look && mat.size <= LIMITS.imageSide.desktop) && !imgs.some((x) => x.name === a + '/' + (mat.name ?? p.mat))) imgs.push({ at: `meshes[${i}] (${m.id})`, side: mat.size, name: a + '/' + (mat.name ?? p.mat) });
     }
   });
   for (const e of perFile.values()) if (e.bytes > LIMITS.meshFileBytes)

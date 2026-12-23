@@ -208,7 +208,7 @@ export class ClusterRaster {
       const qs = new Float32Array(this.#pv.bytes, (i * this.#stride + out.partLayout.fields.find((f) => f.name === 'qstep')!.offset), 4);
       this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
       if (P.cut) new Float32Array(this.#pv.bytes, i * this.#stride + out.partLayout.fields.find((f) => f.name === 'dt')!.offset, 4)[3] = P.cut;
-      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [0.7, 0.8, 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
+      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(man.materials[Math.max(d.mat, 0)]!.look?.mean ?? [0.7, 0.8]), 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)
@@ -331,7 +331,7 @@ export class ClusterRaster {
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         if (s) return out.program.group(P.shadow, ['vsCluster', 'fsClusterShadow'], { ...common, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
-        return out.program.group(this.#pipeOf(d), ['vsCluster', this.#pipeOf(d) === P.leaf ? 'fsCut' : 'fsCluster'], { ...common, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: sh.gain, tileTex: sh.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover }, 'cluster draw ' + i);
+        return out.program.group(this.#pipeOf(d), ['vsCluster', this.#pipeOf(d) === P.leaf ? 'fsCut' : 'fsCluster'], { ...common, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover }, 'cluster draw ' + i);
       });
       into.vdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
@@ -454,6 +454,7 @@ export class ClusterRaster {
     for (const [mat, t] of this.mesh.tex) {
       if (this.#meant.has(mat)) continue;
       this.#meant.add(mat);
+      if (this.mesh.man.materials[mat]!.look) continue;   // the catalog names the means: the images hold no roughness of their own
       const of = this.draws.flatMap((d, i) => d.mat === mat ? [i] : []); if (!of.length) continue;
       const cp = enc.beginComputePass(); cp.setPipeline(P); cp.setBindGroup(0, this.#prog.group(P, ['mean'], { colorTex: t.color, nraTex: t.nra, roTex: t.ro, meanOut: { buffer: this.#mean } })); cp.dispatchWorkgroups(1); cp.end();
       for (const i of of) { enc.copyBufferToBuffer(this.#mean, 0, this.#partBuf, i * this.#stride + at, 8); if (this.vis) enc.copyBufferToBuffer(this.#mean, 0, this.vis.parts, i * L.size + at, 8); }

@@ -48,11 +48,11 @@ declare const visible: storage<array<u32>, "read_write">;
 declare const partBatch: storage<array<u32>>;                      // batch of each draw
 declare const args: storage<array<u32>, "read_write">;             // 5 words per draw: indexCount, instanceCount, firstIndex, baseVertex, firstInstance
 declare const hzb: texture_2d<f32>;                                // the farthest depth of the last picture, over ever larger squares (hzb.shade.ts)
-// Five words per model, all zero at the start of a frame; each is raised to the largest value a plant gives. Of the plants
+// Six words per model, all zero at the start of a frame; each is raised to the largest value a plant gives. Of the plants
 // in the view the page fetches for: 0: 8 less the finest LOD one is to be drawn with, 1: the bits of the least distance
 // (times the LOD scale, less the lead) to one, inverted, 2: the same distance over the plant's scale, inverted. Of the
 // plants drawn in this picture: 3: 8 less the finest LOD the rules give, whether it is here or not, 4: as 2, without the
-// lead. (The bits of a positive float grow with it: the largest inverted bits are those of the least distance.)
+// lead; 5: as 2, to the plant's axis in place of its cylinder. (The bits of a positive float grow with it: the largest inverted bits are those of the least distance.)
 declare const needs: storage<array<atomic<u32>>, "read_write">;
 
 // raise a word of needs to v, reading it first: most plants of a model change nothing
@@ -239,9 +239,11 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     if (dln > md.lodA.w) { ln = 4; }
     if (dln > md.lodB.x) { ln = 5; }
     ln = min(ln + u32(view.opts.z), u32(md.info.y) - 1);
-    raise(mi * 5, 8 - ln);
-    raise(mi * 5 + 1, ~bitcast<u32>(dn));
-    raise(mi * 5 + 2, ~bitcast<u32>(dn / it.p.w));
+    raise(mi * 6, 8 - ln);
+    raise(mi * 6 + 1, ~bitcast<u32>(dn));
+    raise(mi * 6 + 2, ~bitcast<u32>(dn / it.p.w));
+    // the same to the plant's axis: the trunk's images are asked for by it (units/need.ts)
+    raise(mi * 6 + 5, ~bitcast<u32>(max(plantDistance(it.p, it.q, vec4(0., md.cyl.yzw), view.eye.xyz) * view.eye.w - view.lead.x, 0.) / it.p.w));
   }
   if (!draw) {
     return;
@@ -255,8 +257,8 @@ export function cull(gid: builtin<"global_invocation_id">): void {
   if (dl > md.lodB.x) { lod = 5; }
   lod = lod + u32(view.opts.z);
   if (md.info.z < 0.5 || d <= md.info.w) {
-    raise(mi * 5 + 3, 8 - min(lod, u32(md.info.y) - 1));
-    raise(mi * 5 + 4, ~bitcast<u32>(d / it.p.w));
+    raise(mi * 6 + 3, 8 - min(lod, u32(md.info.y) - 1));
+    raise(mi * 6 + 4, ~bitcast<u32>(d / it.p.w));
   }
   // The page loads the far LODs of a model first and a nearer one when a plant comes near enough to want it; until it
   // is there the plant is drawn with the finest that is.

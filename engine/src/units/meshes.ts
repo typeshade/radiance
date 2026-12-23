@@ -17,7 +17,7 @@ import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';
 import { RasterProgram, StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
-import type { Tables, Lod, Cards } from '../store/catalog.ts';
+import type { Tables, Lod, Cards, Material } from '../store/catalog.ts';
 import type { Scene } from '../store/types.ts';
 import { LIMITS } from '../store/contract.ts';
 import type { ModelInfo } from '../scene/models.ts';
@@ -40,12 +40,20 @@ export function meshFileFaults(man: Pick<Tables, 'files' | 'pieces'>, f: number,
 }
 
 const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
-export const NW = 5;   // words a model has in the kernel's list of what the view needs (cull.shade.ts, needs)
+/** the catalog's look of a material and its detail tile (store/types.ts LookRec, TileRec) as the part record has them */
+export function lookValues(pv: StructData, i: number, m: Material): void {
+  const L = m.look, T = m.tile, V = L?.voxels, u = (c: readonly number[]) => c.map((v) => v / 255);
+  pv.put('look', L ? [...L.tint, L.thin ? 2 : 1] : [1, 1, 1, 0], i); pv.put('rough', L ? L.rough : [0, 0, 0, 1], i); pv.put('thru', [...(L?.thin ?? [0, 0, 0]), L?.normal ?? 1], i);
+  pv.put('tile', T ? [T.per, T.gain[0], T.gain[1], 1] : [1, 0, 0, 0], i); pv.put('axis', [...(T?.axis ?? [0, 0, 0]), L?.sat ?? 1], i);
+  const a = u(V?.from[0] ?? [0, 0, 0]), d = u(V?.from[1] ?? [0, 0, 0]).map((v, k) => v - a[k]!), dd = d.reduce((s, v) => s + v * v, 0);
+  pv.put('voxA', [...a, V ? 1 / Math.max(dd, 1e-6) : 0], i); pv.put('voxD', [...d, 0], i); pv.put('voxP', [...(V?.to[0] ?? [0, 0, 0]), 0], i); pv.put('voxQ', [...(V?.to[1] ?? [0, 0, 0]), 0], i);
+}
+export const NW = 6;   // words a model has in the kernel's list of what the view needs (cull.shade.ts, needs)
 const INST = 48, WORDS = 8;
 
 export interface Draw { readonly mi: number; readonly k: number; readonly pi: number; readonly b: number; readonly lod?: Lod; readonly card?: Cards; readonly mat: number; first: boolean }
 /** what the culling kernel said of a frame, per model (main.js ns) */
-export interface KernelNeeds { frame: number; readonly lod: [Int8Array, Int8Array]; readonly dn: [Float32Array, Float32Array]; readonly x: Float32Array; readonly drawn: Int8Array; readonly xd: Float32Array; readonly cas: Int8Array }
+export interface KernelNeeds { frame: number; readonly lod: [Int8Array, Int8Array]; readonly dn: [Float32Array, Float32Array]; readonly x: Float32Array; readonly drawn: Int8Array; readonly xd: Float32Array; readonly cas: Int8Array; /** as x, to the plants' axes: how near the nearest trunk is */ readonly axis: Float32Array }
 export interface MeshRun { readonly f: number; readonly ranges: PageRange[]; readonly lods: Lod[] }
 export interface InstanceRun { readonly first: number; readonly count: number; readonly range: SlotRange; readonly perModel: Map<number, number> }
 /** pool sizes (B2, by tier): vertex and index chunks in bytes (whole 64 KiB pages), instance slots a step */
@@ -138,7 +146,7 @@ export class MeshRaster {
   #modelsDirty = true;
   #frameNo = 0;
   /** per material: the colour, nra and ro views the draws sample (the pair shown now: units/ground.ts TexturePair) */
-  readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView }>();
+  readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView; gain: GPUTextureView; tile: GPUTextureView }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
     readonly o: { format: GPUTextureFormat; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
@@ -163,7 +171,7 @@ export class MeshRaster {
     { const seen = new Set<number>(); for (const d of this.draws) { d.first = !seen.has(d.b); seen.add(d.b); } }
     const ND = this.draws.length;
     this.have = models.map((m) => m.nlod); this.fileHere = new Uint8Array(man.files.length); this.placed = new Array<number>(this.NM).fill(0);
-    this.needs = { frame: -1, lod: [new Int8Array(this.NM).fill(99), new Int8Array(this.NM).fill(99)], dn: [new Float32Array(this.NM).fill(Infinity), new Float32Array(this.NM).fill(Infinity)], x: new Float32Array(this.NM).fill(Infinity), drawn: new Int8Array(this.NM).fill(99), xd: new Float32Array(this.NM).fill(Infinity), cas: new Int8Array(this.NM) };
+    this.needs = { frame: -1, lod: [new Int8Array(this.NM).fill(99), new Int8Array(this.NM).fill(99)], dn: [new Float32Array(this.NM).fill(Infinity), new Float32Array(this.NM).fill(Infinity)], x: new Float32Array(this.NM).fill(Infinity), drawn: new Int8Array(this.NM).fill(99), xd: new Float32Array(this.NM).fill(Infinity), cas: new Int8Array(this.NM), axis: new Float32Array(this.NM).fill(Infinity) };
 
     // ---- programs and pipelines
     this.#mesh = new RasterProgram(ops, packs.mesh, 'mesh'); this.#cull = new RasterProgram(ops, packs.cull, 'cull'); this.#place = new RasterProgram(ops, packs.place, 'place');
@@ -276,7 +284,8 @@ export class MeshRaster {
         pv.put('csz', [c.size[0]! / 65535, c.size[1]! / 65535, c.size[2]! / 65535, c.src / c.counts[k]!], i);
         pv.put('lod', [d0, 1 / Math.max(d1 - d0, 1e-3), c.counts[next]!, c.src / c.counts[next]!], i);
       }
-      pv.put('cyl', [I.cyl[0], I.cyl[1], I.cyl[2], 0], i); pv.put('mat', [mat.alpha ? 0.5 : 0, mat.alpha ? P.through : 0, P.sway, mat.size], i);
+      pv.put('cyl', [I.cyl[0], I.cyl[1], I.cyl[2], 0], i); pv.put('mat', [mat.alpha ? 0.5 : 0, mat.alpha || mat.look?.thin ? P.through : 0, P.sway, mat.size], i);
+      lookValues(pv, i, mat);
       pv.put('det', dt ? [dt.gain[0], dt.gain[1], mat.detail, dt.seed] : [0, 0, -1, 0], i);
       if (dt) for (let r = 0; r < 5; r++) pv.put('mix' + r, dt.mix[r]!, i);
       pv.put('dt', dt ? [dt.tile, dt.cell, dt.span, 0] : [128, 32, 62, 0], i);
@@ -374,7 +383,7 @@ export class MeshRaster {
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView): void { this.tex.set(mat, { color, nra, ro }); this.#stale = true; this.texVersion++; }
+  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#stale = true; this.texVersion++; }
   /** B3: bumped when a material's textures change (the cluster raster's bind groups follow) */
   texVersion = 0;
   get cards(): GPUBuffer { return this.#cards; }
@@ -386,7 +395,7 @@ export class MeshRaster {
       const m = man.materials[d.mat]!, pipe = this.#pipeOf(d), sp = d.card ? this.#p.shadowCard : m.alpha ? this.#p.shadowLeaf : this.#p.shadow;
       const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
       const vsE = d.card ? 'vsCard' : 'vs';
-      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: sh.gain, tileTex: sh.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover }, 'draw ' + i);
+      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover }, 'draw ' + i);
       for (const c of [0, 1]) this.#bgShadow[c]![i] = this.#mesh.group(sp, [vsE, 'fsShadow'], { frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
     });
     this.#stale = false;
@@ -480,7 +489,7 @@ export class MeshRaster {
       for (let mi = 0; mi < NM; mi++) {
         const o = mi * NW, l0 = w[o]!;
         ns.lod[0][mi] = l0 ? 8 - l0 : 99; ns.dn[0][mi] = distOf(w[o + 1]!); ns.x[mi] = distOf(w[o + 2]!);
-        ns.drawn[mi] = w[o + 3] ? 8 - w[o + 3]! : 99; ns.xd[mi] = distOf(w[o + 4]!);
+        ns.drawn[mi] = w[o + 3] ? 8 - w[o + 3]! : 99; ns.xd[mi] = distOf(w[o + 4]!); ns.axis[mi] = distOf(w[o + 5]!);
         let ls = 99, ds = Infinity, cs = 0;
         for (let s = 1; s < 3; s++) { const q = s * NM * NW + o; if (w[q]) { ls = Math.min(ls, 8 - w[q]!); if (!cs) cs = s; } ds = Math.min(ds, distOf(w[q + 1]!)); }
         ns.lod[1][mi] = ls; ns.dn[1][mi] = ds; ns.cas[mi] = cs;
