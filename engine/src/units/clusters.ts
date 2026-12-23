@@ -75,10 +75,11 @@ const PX1080 = 1080 / (2 * Math.tan(Math.PI / 6));
  *  three pixels a voxel is a plain square) */
 const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;   // (a shadow cascade draws every voxel as one triangle: it is a few texels wide)
 /** the occlusion culling's 'auto': the share of the camera's clusters that must wait for the test to pay (measured,
- *  PROGRESS.md, the stage of the bricks), the frames of a trial, and the frames from one trial to the next */
-const PAYS = 0.04, TRIAL = 12, TRIAL_EVERY = 120;
+ *  PROGRESS.md, the stage of the bricks), what a cluster counts that the test of single triangles alone hides (the stage "rocks, textures"),
+ *  the frames of a trial, and the frames from one trial to the next */
+const PAYS = 0.04, HIDDEN = 0.25, TRIAL = 12, TRIAL_EVERY = 120;
 /** the bytes of `found count` a frame starts from zero (the rest, the factor of the error bound, stays) and all of them (clusters.shade.ts nfound) */
-const COUNTS = 40, COUNTS_ALL = (16 + 2 * 128 + 1) * 4;
+const COUNTS = 40, COUNTS_ALL = (16 + 2 * 128 + 2) * 4;
 /** the check of the lists' room (judge, pick and the second cut) is left out while its answer is known: a view that moved by at
  *  most CALM_STEP metres and CALM_TURN (of a unit vector) a frame, with the same pages, for CALM frames, and a read-back out of
  *  those frames that shows under half of the room in use and no raised bound. Any other frame runs it. */
@@ -119,7 +120,7 @@ export class ClusterRaster {
   readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean; look: boolean }[] = [];
   /** stats: `inst` (the camera's cut, engine-geo/2): (plant, part instance) pairs, instances tested, instances past the
    *  cell test (their part's clusters go through the cut), aggregate clusters drawn */
-  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, and those of them that were drawn */ occluded: [0, 0], /** per view (the camera, the cascades) when the cut asks for more clusters than its lists hold: the factor of the error bound that fits (1: all fits), the cuts done again for it since the start, the clusters asked for at the last of them, and the clusters (or list entries, when more) that the lists did not hold and the picture lacks */ rise: [1, 1, 1], /** the frame (stats.frames) whose read-back last changed a factor */ riseFrame: 0, redone: [0, 0, 0], overAsked: [0, 0, 0], dropped: [0, 0, 0] };
+  readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, those of them that were drawn, and the triangle clusters of which `trim` left no triangle in phase 1 because the rest waited */ occluded: [0, 0, 0], /** per view (the camera, the cascades) when the cut asks for more clusters than its lists hold: the factor of the error bound that fits (1: all fits), the cuts done again for it since the start, the clusters asked for at the last of them, and the clusters (or list entries, when more) that the lists did not hold and the picture lacks */ rise: [1, 1, 1], /** the frame (stats.frames) whose read-back last changed a factor */ riseFrame: 0, redone: [0, 0, 0], overAsked: [0, 0, 0], dropped: [0, 0, 0] };
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
@@ -262,7 +263,7 @@ export class ClusterRaster {
     this.#ctable = eg.buffer(4096 * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#ctableN = 4096;
     this.#usableBuf = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'usable pages');
     this.#want = eg.buffer(Math.max(g, 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'clusters', 'wanted pages');
-    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 72, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
+    this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 72 + 4, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
     const M = out.program.module, S = o.samples;
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } });
     // a cut-out part gives its opacity as a sample mask of the triangle's own (its depth first, then its colour), an opaque one draws with fs
@@ -439,7 +440,7 @@ export class ClusterRaster {
     });
     const wk = this.#wantBusy[this.#wantAt] ? -1 : this.#wantAt;
     if (wk >= 0) enc.clearBuffer(this.#want);
-    for (const s of run) { const st = this.#sets[s]!; enc.clearBuffer(st.nfound, 0, COUNTS); enc.clearBuffer(st.nfound, COUNTS_ALL - 4, 4); enc.clearBuffer(st.dcount); }
+    for (const s of run) { const st = this.#sets[s]!; enc.clearBuffer(st.nfound, 0, COUNTS); enc.clearBuffer(st.nfound, COUNTS_ALL - 8, 8); enc.clearBuffer(st.dcount); }
     if (py) enc.clearBuffer(this.#late!.dcount);
     const cp = enc.beginComputePass();
     for (const s of run) {
@@ -470,6 +471,7 @@ export class ClusterRaster {
       const G4 = Math.max(this.G, 1) * 4; enc.copyBufferToBuffer(this.#want, 0, this.#wantBack[wk]!, 0, G4);
       for (let s = 0; s < 3; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 0, this.#wantBack[wk]!, G4 + 16 * s, 16);
       for (let s = 0; s < 3; s++) enc.copyBufferToBuffer(this.#sets[s]!.nfound, 32, this.#wantBack[wk]!, G4 + 160 + 24 * s, 24);
+      enc.copyBufferToBuffer(this.#sets[0]!.nfound, COUNTS_ALL - 4, this.#wantBack[wk]!, G4 + 232, 4);
       if (!py) enc.copyBufferToBuffer(this.#sets[0]!.nfound, 16, this.#wantBack[wk]!, G4 + 128, 16);
       const m0 = this.models[0]; if (m0) enc.copyBufferToBuffer(this.mesh.cullOut.sets[0]!.counts, this.mesh.modelFirst[m0.mi]! * 4, this.#wantBack[wk]!, G4 + 48, 4);
       enc.copyBufferToBuffer(this.#sets[0]!.disp, 0, this.#wantBack[wk]!, G4 + 64, 32); enc.copyBufferToBuffer(this.#sets[0]!.work, 0, this.#wantBack[wk]!, G4 + 96, 32);
@@ -539,11 +541,11 @@ export class ClusterRaster {
     b.mapAsync(B.MAP_READ).then(() => { const raw = b.getMappedRange().slice(0), f = new Float32Array(raw), u = new Uint32Array(raw); b.unmap(); this.wanted.set(f.subarray(0, this.G)); this.readbackMs = performance.now() - t0;
       for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && this.plan.isNew(g)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
       this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
-      this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!]; this.#useFrame = at0;
+      this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!, u[G1 + 58]!]; this.#useFrame = at0;
       for (let s = 0; s < 3; s++) { const at = G1 + 42 + 6 * s, asked = u[G1 + 4 * s]! + (s ? 0 : u[G1 + 34]!); this.#use[s] = Math.max(asked / this.#cap[s]!, u[at - 2]! / this.#lcap[s]!); const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
       if (!this.#warned && this.stats.dropped.some((x) => x > 0)) { this.#warned = true; console.warn(`cluster cut: ${this.stats.dropped.join(', ')} clusters or list entries (camera, cascades) are not drawn: the lists hold ${this.#cap.join(', ')} clusters and ${this.#lcap.join(', ')} entries`); }
       // (off only in a calm view: while its pages arrive, little hides)
-      if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (!this.#pays) this.#pays = share > PAYS; else if (share < PAYS * 0.8 && this.#calm >= CALM) { this.#pays = false; this.#trialEnd = this.stats.frames; } }
+      if (two) { const share = (u[G1 + 34]! + HIDDEN * u[G1 + 58]!) / Math.max(u[G1]!, 1); if (!this.#pays) this.#pays = share > PAYS; else if (share < PAYS * 0.8 && this.#calm >= CALM) { this.#pays = false; this.#trialEnd = this.stats.frames; } }
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];
       this.stats.inst = [u[G1 + 31]!, u[G1 + 1]!, u[G1 + 2]!, u[G1 + 3]!]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
   }

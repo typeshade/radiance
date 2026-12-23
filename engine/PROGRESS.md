@@ -884,3 +884,20 @@ The scene is the grey cave (proxies of the pieces, one opening). The reference i
 - What is left comes from the size of a cell (0.5 m) and the mean over 27 cells. A hollow between rocks is too bright.
 - Four causes of an earlier bias of +34 % were found and removed: rock under the terrain that the sun lit, openings that lost half a voxel a side, the colour of rough walls, and an offset of the sun's test across the wall.
 - Open: frame times at 1920 x 1080, the time after a jump of the sun, flicker, leaks through a wall, and every forest view.
+
+## Stage: rocks, textures (2026-12-24)
+
+- The occlusion test's `auto` also counts the clusters of which the test of single triangles draws nothing. `stats.clusters.occluded` holds that count as its third number. Such a cluster counts a quarter of one that waits, so 16 % of the clusters must be hidden for the test to turn on.
+- GPU ms at 1920x1080, the median of 120 frames. The cave ran at 68 to 83 C, the forest at 83 to 85 C and the beeches at 52 to 85 C. The card slows down above 80 C. So compare "off", "on" and "now" of one line, and take "before" for the cave alone.
+
+  | scene, view | off | on | `auto` before | `auto` now | clusters: waiting, hidden by triangle, all |
+  | --- | --- | --- | --- | --- | --- |
+  | cave, main | 11.7 | 9.0 | 9.8 | 8.8 | 0, 28,108, 42,624 |
+  | cave, passage | 9.7 | 7.3 | 9.3 | 7.3 | 0, 24,155, 34,079 |
+  | forest, glade | 27.1 to 28.9 | 20.4 to 23.8 | 22.3 | 20.7 to 21.6 | 76,396, 20,701, 173,586 |
+  | forest, deep | 34.3 to 38.8 | 30.5 to 31.7 | 25.9 | 29.4 to 29.5 | 35,115, 31,553, 215,141 |
+  | beech, s9 | 5.8 to 6.0 | 5.7 to 5.8 | - | 5.7 | 4, 3,413, 30,882 |
+  | beech, s553 | 1.6 | 1.9 to 2.0 | - | 1.6 to 1.8 | 0, 159, 3,675 |
+- In the forest at least 5 % of the clusters wait in each of the seven views, so `auto` was on before and stays on.
+- With the full count in place of a quarter, `auto` turned the test on in three of the twelve beech views and lost 0.1 to 0.6 ms there. The quarter follows from these counts.
+- A scene may ask for its page slots (`geometry.slots`). The cave scenes ask for 1,536.

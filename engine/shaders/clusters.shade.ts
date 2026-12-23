@@ -101,7 +101,7 @@ declare const tris: storage<array<u32>, "read_write">;    // the clusters `trim`
 declare const parts: storage<array<Part>>;                // per draw (info.y: 1 for a two-sided part)
 
 const STEPS: u32 = 128;   // steps of the bound's factor, eight an octave
-const TRIS: u32 = 272;    // the word of nfound that counts the clusters for trim (after the steps)
+const TRIS: u32 = 272;    // the word of nfound that counts the clusters for trim (after the steps); the next one: those of them that trim's first phase draws nothing of, because the pyramid hides what is left
 const CHUNK: u32 = 32;    // triangles of a list entry (mesh.shade.ts vsCluster): 96 vertices
 const LAG: f32 = 4.;
 const BLOCK: u32 = 14;   // words of a block in ctable (block)
@@ -978,6 +978,9 @@ export function trim(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
       const n = countOneBits(own) + countOneBits(atomicLoad(draw[1])) + countOneBits(atomicLoad(draw[2])) + countOneBits(atomicLoad(draw[3]));
       atomicAdd(nfound[4], n);
       atomicAdd(dcount[d], (n + CHUNK - 1) / CHUNK);
+      if (n == 0 && !late && (atomicLoad(wait[0]) | atomicLoad(wait[1]) | atomicLoad(wait[2]) | atomicLoad(wait[3])) != 0) {
+        atomicAdd(nfound[TRIS + 1], 1);
+      }
     }
   }
 }
