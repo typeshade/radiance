@@ -739,8 +739,9 @@ function levelCap(g: f32): f32 {
 }
 
 // what a fragment of a mesh, a leaf card or a triangle cluster shows: its colour and its opacity (cut out: discarded, and
-// not shaded). samples: its opacity goes into samples of its own (fsCut): one that covers none is discarded too
-function surface(f: VOut, front: bool, samples: bool, look: bool): vec4 {
+// not shaded). samples: its opacity goes into samples of its own (fsCut): one that covers none is discarded too. known: the
+// depth has its opacity already (fsCutLit)
+function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): vec4 {
   // every screen derivative first
   const dp1 = dpdx(f.world);
   const dp2 = dpdy(f.world);
@@ -759,7 +760,9 @@ function surface(f: VOut, front: bool, samples: bool, look: bool): vec4 {
   const aw = fwidth(c0.a);
 
   let alpha = 1.;
-  if (part.mat.x > 0.) {
+  if (known) {
+    alpha = 1.;
+  } else if (part.mat.x > 0.) {
     // past the part's coarsest level the texture has no edge left to sharpen: its value is the share of the surface
     const mean = 1. - smoothstep(0.5, 1., levelCap(max(length(du1), length(du2)) / size));
     let share = c0.a;
@@ -874,18 +877,18 @@ function surface(f: VOut, front: bool, samples: bool, look: bool): vec4 {
 
 @fragment
 export function fs(f: VOut, front: builtin<"front_facing">): vec4 {
-  return surface(f, front, false, false);
+  return surface(f, front, false, false, false);
 }
 // the opaque triangle clusters
 @fragment
 export function fsCluster(c: CVar, front: builtin<"front_facing">): vec4 {
-  return surface(unpacked(c), front, false, false);
+  return surface(unpacked(c), front, false, false, false);
 }
 // the same for a material with a look: an entry of its own, so that the others do not pay for what they do not have (0.1 to
 // 0.3 ms in a wood of 200 trees)
 @fragment
 export function fsClusterLook(c: CVar, front: builtin<"front_facing">): vec4 {
-  return surface(unpacked(c), front, false, true);
+  return surface(unpacked(c), front, false, true, false);
 }
 
 // The cut-out triangle clusters: the opacity as samples of the triangle's own (voxelSamples; tile.w is its random number),
@@ -894,8 +897,41 @@ export function fsClusterLook(c: CVar, front: builtin<"front_facing">): vec4 {
 @fragment
 export function fsCut(v: CVar, front: builtin<"front_facing">): VoxelOut {
   const f = unpacked(v);
-  const c = surface(f, front, true, false);
+  const c = surface(f, front, true, false, false);
   return { color: vec4(c.rgb, 1.), mask: select(voxelSamples(c.a, f.tile.w), u32(15), frame.ground.z > 0.5) };
+}
+
+// With more than one sample the cut-out clusters are drawn twice. First their depth: the samples that fsCut gives, and nothing
+// else. Then their colour (fsCutLit) where the depth is equal, so a leaf behind another is not shaded.
+interface MaskOut {
+  mask: builtin<"sample_mask">;
+}
+@fragment
+export function fsCutDepth(v: CVar): MaskOut {
+  const f = unpacked(v);
+  const tl = latticeOf(f);
+  const uvt = tl * part.mat.w;
+  const du = dpdx(uvt);
+  const dv = dpdy(uvt);
+  const long = max(length(du), length(dv));
+  const cap = levelCap(long / part.mat.w);
+  const gs = min(1., part.mat.w / (3. * max(long, 0.00000001))) * cap / part.mat.w;
+  const a = textureSampleGrad(colorTex, smp, cardUV(f, tl), du * gs, dv * gs).a;
+  const aw = fwidth(a);
+  let alpha = clamp((a - part.mat.x) / max(aw, 0.0001) + 0.5, 0., 1.);
+  const mean = 1. - smoothstep(0.5, 1., cap);
+  if (mean > 0.) {
+    alpha = mix(alpha, textureSampleGrad(colorTex, smp, v.uvc, du * gs, dv * gs).a, mean);
+  }
+  const mask = voxelSamples(alpha, v.tile.z);
+  if (alpha < 0.004 || mask == 0) {
+    discard;
+  }
+  return { mask: mask };
+}
+@fragment
+export function fsCutLit(c: CVar, front: builtin<"front_facing">): vec4 {
+  return surface(unpacked(c), front, false, false, true);
 }
 
 // Shadow pass of the cut-out parts: only the opacity matters. Opaque parts draw with no fragment stage at all.

@@ -861,12 +861,16 @@ export function trimArgs(): void {
   disp[19] = 1;
   disp[20] = 1;
 }
-let corners: workgroup<array<f32, 768>>;   // x, y, z of each vertex (no vec3: it takes four words, and a workgroup's memory is set to 0 first)
 let draw: workgroup<array<atomic<u32>, 4>>;
 let wait: workgroup<array<atomic<u32>, 4>>;
 
-function cornerOf(i: u32): vec3 {
-  return vec3(corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]);
+// vertex i of a triangle cluster in the world, as mesh.shade.ts vsCluster places it. d: its draw, vb: the first word of its
+// vertices. (A table of the vertices for the workgroup costs more than a vertex that three triangles compute three times.)
+function cornerOf(i: u32, vb: u32, d: u32, it: Inst, ip: vec4, iq: vec4): vec3 {
+  const w0 = pages[vb + i * 3];
+  const local = parts[d].qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(pages[vb + i * 3 + 1] & 65535)) * parts[d].qstep.xyz;
+  const p = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, local * ip.w)) * it.p.w);
+  return p + windOf(d, it, p, 0.).xyz;
 }
 // a triangle in the world: 0 no sample of the picture can see it, 1 it is drawn, 2 it lies behind the pyramid's picture
 function seen(pa: vec3, pb: vec3, pc: vec3, two: bool): u32 {
@@ -943,29 +947,17 @@ export function trim(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
   }
   const it = insts[f.x];
   const d = f.z;
-  if (nt > 0) {
-    const tag = f.w >> 8;
-    const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
-    const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
-    const vb = base + pages[r + 11] / 4;
-    for (let v: u32 = lid; v < (w13 & 255); v = v + 64) {
-      const w0 = pages[vb + v * 3];
-      const local = parts[d].qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(pages[vb + v * 3 + 1] & 65535)) * parts[d].qstep.xyz;
-      const p = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, local * ip.w)) * it.p.w);
-      const q = p + windOf(d, it, p, 0.).xyz;
-      corners[v * 3] = q.x;
-      corners[v * 3 + 1] = q.y;
-      corners[v * 3 + 2] = q.z;
-    }
-  }
-  workgroupBarrier();
+  const tag = f.w >> 8;
+  const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
+  const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
+  const vb = base + pages[r + 11] / 4;
   for (let k: u32 = lid; k < nt; k = k + 64) {
     if (!again || ((tris[m + 4 + k / 32] >> (k & 31)) & 1) != 0) {
       const ib = pages[r + 12] + k * 3;
       const i0 = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
       const i1 = (pages[base + (ib + 1) / 4] >> (((ib + 1) % 4) * 8)) & 255;
       const i2 = (pages[base + (ib + 2) / 4] >> (((ib + 2) % 4) * 8)) & 255;
-      const how = seen(cornerOf(i0), cornerOf(i1), cornerOf(i2), parts[d].info.y != 0);
+      const how = seen(cornerOf(i0, vb, d, it, ip, iq), cornerOf(i1, vb, d, it, ip, iq), cornerOf(i2, vb, d, it, ip, iq), parts[d].info.y != 0);
       if (how == 1) {
         atomicOr(draw[k / 32], u32(1) << (k & 31));
       } else if (how == 2) {

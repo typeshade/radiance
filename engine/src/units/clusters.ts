@@ -121,7 +121,7 @@ export class ClusterRaster {
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
-  #pipes!: { trimArgs: GPUComputePipeline; trim: GPUComputePipeline; trimList: GPUComputePipeline; sums: GPUComputePipeline; openRuns: GPUComputePipeline; runArgs: GPUComputePipeline; prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; look: GPURenderPipeline; lookDouble: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
+  #pipes!: { leafDepth: GPURenderPipeline; trimArgs: GPUComputePipeline; trim: GPUComputePipeline; trimList: GPUComputePipeline; sums: GPUComputePipeline; openRuns: GPUComputePipeline; runArgs: GPUComputePipeline; prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; look: GPURenderPipeline; lookDouble: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
   #live = false;
   readonly ready: Promise<void>;
   #sel: StructData;
@@ -129,8 +129,8 @@ export class ClusterRaster {
   #stride: number;
   #partBuf: GPUBuffer;
   #selBuf: GPUBuffer[];
-  #sets: { work: GPUBuffer; disp: GPUBuffer; found: GPUBuffer; nfound: GPUBuffer; runs: GPUBuffer; dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; list: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[]; vdraw: (GPUBindGroup | null)[]; bdraw: (GPUBindGroup | null)[]; fdraw: (GPUBindGroup | null)[] }[];
-  #late: { dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[]; vdraw: (GPUBindGroup | null)[]; bdraw: (GPUBindGroup | null)[]; fdraw: (GPUBindGroup | null)[] } | null = null;
+  #sets: { work: GPUBuffer; disp: GPUBuffer; found: GPUBuffer; nfound: GPUBuffer; runs: GPUBuffer; dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; list: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[]; pre: (GPUBindGroup | null)[]; vdraw: (GPUBindGroup | null)[]; bdraw: (GPUBindGroup | null)[]; fdraw: (GPUBindGroup | null)[] }[];
+  #late: { dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[]; pre: (GPUBindGroup | null)[]; vdraw: (GPUBindGroup | null)[]; bdraw: (GPUBindGroup | null)[]; fdraw: (GPUBindGroup | null)[] } | null = null;
   #pinst: GPUBuffer; #cinst: GPUBuffer; #lpart: GPUBuffer;
   /** per asset: its first entry in lpart (one entry an asset part) */
   #lbase: number[] = []; #lparts = 0;
@@ -232,9 +232,9 @@ export class ClusterRaster {
       dcount: eg.buffer(ND * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'draw counts ' + s),
       dstart: eg.buffer(ND * 16, B.STORAGE, 'culling', 'clusters', 'draw starts ' + s),
       dargs: eg.buffer(ND * 64, B.STORAGE | B.INDIRECT | B.COPY_SRC, 'culling', 'clusters', 'draw args ' + s),
-      list: eg.buffer(this.#lcap[s]! * 4, B.STORAGE, 'culling', 'clusters', 'cluster list ' + s), draw: [], vdraw: [], bdraw: [], fdraw: [] }));
+      list: eg.buffer(this.#lcap[s]! * 4, B.STORAGE, 'culling', 'clusters', 'cluster list ' + s), draw: [], pre: [], vdraw: [], bdraw: [], fdraw: [] }));
     // the camera's second phase: its own draw records; it goes on in the first's found, list, work and dispatch
-    if (packs.hzb) this.#late = { dcount: eg.buffer(ND * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'late draw counts'), dstart: eg.buffer(ND * 16, B.STORAGE, 'culling', 'clusters', 'late draw starts'), dargs: eg.buffer(ND * 64, B.STORAGE | B.INDIRECT, 'culling', 'clusters', 'late draw args'), draw: [], vdraw: [], bdraw: [], fdraw: [] };
+    if (packs.hzb) this.#late = { dcount: eg.buffer(ND * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'late draw counts'), dstart: eg.buffer(ND * 16, B.STORAGE, 'culling', 'clusters', 'late draw starts'), dargs: eg.buffer(ND * 64, B.STORAGE | B.INDIRECT, 'culling', 'clusters', 'late draw args'), draw: [], pre: [], vdraw: [], bdraw: [], fdraw: [] };
     // the triangles of the camera's clusters one by one (trim): room for the clusters of half of found
     const trim = !!o.trim && !!this.vis;
     this.#tris = eg.buffer(trim ? (this.#cap[0]! >> 1) * 36 : 36, B.STORAGE, 'culling', 'clusters', 'triangle masks'); this.#trims = trim;
@@ -263,17 +263,17 @@ export class ClusterRaster {
     this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 72, B.COPY_DST | B.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));
     const M = out.program.module, S = o.samples;
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } });
-    // a cut-out part (fsCut) gives its opacity as a sample mask of the triangle's own, an opaque one draws with fs
-    const main = (cull: GPUCullMode, fs: 'fsCut' | 'fsCluster' | 'fsClusterLook') => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: fs, targets: [{ format: o.format }] },
-      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
+    // a cut-out part gives its opacity as a sample mask of the triangle's own (its depth first, then its colour), an opaque one draws with fs
+    const main = (cull: GPUCullMode, fs: 'fsCut' | 'fsCluster' | 'fsClusterLook' | 'fsCutDepth' | 'fsCutLit') => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: fs, targets: [{ format: o.format, ...(fs === 'fsCutDepth' ? { writeMask: 0 } : {}) }] },
+      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: fs !== 'fsCutLit', depthCompare: fs === 'fsCutLit' ? 'equal' : 'less' }, multisample: { count: S } });
     const shadowOf = (vs: string, fs: string | null = null) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, ...(fs ? { fragment: { module: M, entryPoint: fs, targets: [] } } : {}),
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
     // B3b part 2: the voxel draws (vsVoxel, one instance a brick; fsVoxel keeps the fragments whose ray meets the voxel's
     // cube; its coverage and random number give the sample mask)
     const voxelOf = (vs: string) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, fragment: { module: M, entryPoint: 'fsVoxel', targets: [{ format: o.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
-    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', 'fsCluster'), main('none', 'fsCluster'), main('none', 'fsCut'), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick'), cc('openRuns'), cc('runArgs'), cc('sums'), main('back', 'fsClusterLook'), main('none', 'fsClusterLook'), cc('trimArgs'), cc('trim'), cc('trimList')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick, openRuns, runArgs, sums, look, lookDouble, trimArgs, trim, trimList]) => {
-      this.#pipes = { trimArgs, trim, trimList, sums, openRuns, runArgs, prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, look, lookDouble, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
+    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', 'fsCluster'), main('none', 'fsCluster'), main('none', S > 1 ? 'fsCutLit' : 'fsCut'), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick'), cc('openRuns'), cc('runArgs'), cc('sums'), main('back', 'fsClusterLook'), main('none', 'fsClusterLook'), cc('trimArgs'), cc('trim'), cc('trimList'), main('none', 'fsCutDepth')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick, openRuns, runArgs, sums, look, lookDouble, trimArgs, trim, trimList, leafDepth]) => {
+      this.#pipes = { leafDepth, trimArgs, trim, trimList, sums, openRuns, runArgs, prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, look, lookDouble, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
     }).then(() => this.vis?.ready).then(() => this.pyramid?.ready).then(() => { this.#stale = true; });
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
@@ -349,7 +349,11 @@ export class ClusterRaster {
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         if (s) return out.program.group(P.shadow, ['vsCluster', 'fsClusterShadow'], { ...common, ctris, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
-        return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? 'fsCut' : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover }, 'cluster draw ' + i);
+        return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover }, 'cluster draw ' + i);
+      });
+      into.pre = this.draws.map((d, i) => {
+        const t = d.mat >= 0 && d.alpha && !s && this.o.samples > 1 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
+        return out.program.group(P.leafDepth, ['vsCluster', 'fsCutDepth'], { frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris, colorTex: t.color, smp: sh.smp, cards: { buffer: this.mesh.cards } }, 'cluster depth ' + i);
       });
       into.vdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
@@ -533,6 +537,11 @@ export class ClusterRaster {
     if (!this.#live || this.#stale) return;
     const e = this.eg.raster.nativePass(pass), st = phase ? this.#late! : this.#sets[s]!;
     if (which === 'shadow' && this.#sunRaster) this.vis!.drawSun(e, s === 1 ? 0 : 1);
+    // the depth of the cut-out parts before every colour but the voxels'
+    if (which === 'opaque') this.draws.forEach((_d, i) => {
+      const bg = st.pre[i]; if (!bg || !(this.#has[i]! & 1)) return;
+      e.setPipeline(this.#pipes.leafDepth); e.setBindGroup(0, bg); e.drawIndirect(st.dargs, i * 16);
+    });
     this.draws.forEach((d, i) => {
       const bg = st.draw[i]; if (!bg || !(this.#has[i]! & 1)) return;
       if (which === 'opaque' && d.alpha) return;

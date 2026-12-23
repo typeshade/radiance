@@ -445,3 +445,5 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
   - The memory of a workgroup is set to 0 before it runs. 2 KB less of it made the voxel passes of deep 1.1 ms faster.
   - The occlusion culling now pays in all seven views, so `occ=auto` starts with it.
 - Pictures. `tools/vis/occlusion.cjs`, 78 frames of deep, canopy and glade: culled against not culled is the noise of two frames (under 15 pixels over 8 of 255) in 74 frames. In the four others the first frame after a move differs from the second. The base does the same with no culling (checked for the two of canopy). With and without the triangle test: 8 and 13 pixels over 8 in deep and glade, noise 4 and 6.
+- Step 5, leaves (`shaders/mesh.shade.ts` `fsCutDepth`, `fsCutLit`). With more than one sample a pixel, the cut-out clusters are drawn twice: their depth and samples first, then their colour where the depth is equal. A leaf behind another is not shaded.
+  - The leaves of canopy: 9.4 ms before, 6.4 ms after. Deep: 3.9 and 3.1 ms. Trunk: 3.1 and 2.4 ms. One-sample tiers draw as before.
