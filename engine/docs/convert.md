@@ -48,6 +48,40 @@ Options of `solid`:
 - `--clusterlod` builds the scheme of meshoptimizer's clusterlod demo, written from its description, with its own estimate as the error. It serves as the reference.
 - `--normal`, `--slide`, `--group`, `--again` and `--no-update` set the fields of `SolidOpts`.
 
+## Make a store of rocks
+
+`tools/rock_store.ts` makes one store from the folders that `convert solid` writes. Every piece gets a plain grey material,
+and the store gets a plain grey ground. Real textures take their place in the catalog later.
+
+1. Run `convert --threads 8 solid <piece> <file> <built dir>/<piece>` for each piece.
+2. Run `bun tools/rock_store.ts <built dir> <store dir>`.
+3. Run `convert check <store dir>`.
+
+The pages keep their bytes. They go into packed files of at most 256 KiB, the coarse levels first. `<piece>/root.bin` holds
+the coarsest pages of a piece alone.
+
+## Make a scene from a layout
+
+A layout is a JSON file that places pieces in space: a position, a rotation (a quaternion) and a uniform scale each. It also
+holds a height map of the sand, cameras, the sun and plain triangles that keep the light out. `Layout` in
+`tools/cave_scene.ts` names the fields.
+
+1. Make the store of rocks. Its piece names are the names in the layout.
+2. Run `bun tools/cave_scene.ts <layout.json> <store dir> <store dir>/<scene>`.
+3. Run `bun tools/check_scene.ts <store dir>/<scene>/<scene>.scene.json`.
+4. Run `convert check <store dir>/<scene>`.
+
+How the scene holds the places:
+
+- A scene instance has x, z and a turn alone. So each piece becomes an assembly (`docs/scene.md`). Its places are part instances, and one instance of the assembly stands in the scene.
+- A part instance holds a rounded rotation. The middle of the piece stays within a millimetre, and the tool prints the largest move of a corner.
+- A part instance holds a scale over 1/16. The tool builds an assembly of smaller stones 2, 4 or more times larger, and the scene draws it smaller again.
+- A layout may name copies of a piece with fewer triangles (`light_version_of`). The scene takes the piece itself, because the engine chooses the level.
+- The sand becomes the terrain, with the same step. Past the map's edge the height of the edge goes on.
+- The plain triangles become one more piece, `walls`. With `--mark` they are red, so a picture shows where they can be seen.
+- `--scans=<pattern>` names the pieces that take an error of two pixels in place of one (`tau` in `docs/scene.md`). The default is `^khs_`.
+- The cameras become views. A view has no field of view, so the host sets it (`setCamera({ fov })`).
+
 ## Make the store of a forest
 
 1. Make each tree, as above, into `<built dir>/<tree>`.

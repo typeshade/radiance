@@ -49,6 +49,7 @@ declare module 'node:zlib' {
 declare module 'node:path' {
   export function join(...p: string[]): string;
   export function dirname(p: string): string;
+  export function relative(from: string, to: string): string;
   export function resolve(...p: string[]): string;
 }
 declare module 'node:url' {
