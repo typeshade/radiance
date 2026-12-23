@@ -83,7 +83,7 @@ function run(view: string) {
         const a = c * 10, e = S[a + 4]!, pe = S[a + 9]!;
         if (pe < 1e30) { const pc = tp(S[a + 5]!, S[a + 6]!, S[a + 7]!); if (pe * sc * K / Math.max(Math.hypot(pc[0] - eye[0], pc[1] - eye[1], pc[2] - eye[2]) - S[a + 8]! * sc, 1e-4) <= 1) continue; }
         const oc = tp(S[a]!, S[a + 1]!, S[a + 2]!), po = e > 0 ? e * sc * K / Math.max(Math.hypot(oc[0] - eye[0], oc[1] - eye[1], oc[2] - eye[2]) - S[a + 3]! * sc, 1e-4) : 0, fl = M[c * 4 + 3]!;
-        if (po > 1) { if (!(fl & 16)) { const ch = M[c * 4 + 1]!; T!.want.set(ch, Math.max(T!.want.get(ch) ?? 0, po)); } continue; }
+        if (po > 1) { if (!(fl & 16) && inv(S[a + 3]! * sc + e * sc, oc)) { const ch = M[c * 4 + 1]!; T!.want.set(ch, Math.max(T!.want.get(ch) ?? 0, po)); } continue; }
         if (!inv(S[a + 3]! * sc, oc)) continue;
         T!.clusters++; if (fl & 1) { T!.voxels += M[c * 4 + 2]!; T!.voxClusters++; } else if (fl & 8) T!.cards += M[c * 4 + 2]!; else { T!.tris += M[c * 4 + 2]!; T!.triClusters++; }
       }

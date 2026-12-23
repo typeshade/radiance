@@ -186,7 +186,114 @@ export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], s
 
 export const areaOf = (M: Mesh, T: ArrayLike<number>): number => { let s = 0; const P = M.pidP; for (let t = 0; t < T.length; t += 3) { const [a, b, c] = [0, 1, 2].map((k) => M.vpid[T[t + k]!]! * 3) as [number, number, number], u = [0, 1, 2].map((k) => P[b + k]! - P[a + k]!), v = [0, 1, 2].map((k) => P[c + k]! - P[a + k]!); s += Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!) / 2; } return s; };
 
+/** a unit vector in the vertices' two bytes (tools/bake_geo.py oct), and back */
+const octOf = (n: number[]): number => {
+  const l = Math.abs(n[0]!) + Math.abs(n[1]!) + Math.abs(n[2]!) || 1; let x = n[0]! / l, y = n[1]! / l;
+  if (n[2]! < 0) { const ox = x; x = (1 - Math.abs(y)) * (ox >= 0 ? 1 : -1); y = (1 - Math.abs(ox)) * (y >= 0 ? 1 : -1); }
+  return Math.round(128 + 127 * x) | (Math.round(128 + 127 * y) << 8);
+};
+const octUnit = (o: number): number[] => {
+  let x = ((o & 255) - 128) / 127, y = ((o >>> 8) - 128) / 127; const z = 1 - Math.abs(x) - Math.abs(y);
+  if (z < 0) { const ox = x; x = (1 - Math.abs(y)) * (ox >= 0 ? 1 : -1); y = (1 - Math.abs(ox)) * (y >= 0 ? 1 : -1); }
+  const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l];
+};
+/** the segments of a leaf strip (stripPiece), and how much more of the texture than the source's outline shows it may show */
+const STRIP_MAX = 3, STRIP_MORE = 1.12;
+/** the same for a polygon, which shrinks about its middle until it covers what the source covers: the move counts as error */
+const POLY_MORE = 1.7;
+
+/** A flat piece as the smallest polygon of 3 to 6 corners about its outline in the texture, or null */
+function polygon(M: Mesh, smp: readonly number[][], shown: readonly number[][], own: number, inside: (p: readonly number[][], u: number, v: number) => boolean, turn: number, oct: number, E: number): { tris: Int32Array; err: number } | null {
+  // the plane: P = X0 + u X1 + v X2, least squares about the middle
+  const m = [0, 1, 2, 3, 4].map((a) => smp.reduce((s, q) => s + q[a]!, 0) / smp.length); let uu = 0, uv = 0, vv = 0; const pu = [0, 0, 0], pv = [0, 0, 0];
+  for (const q of smp) { const u = q[0]! - m[0]!, v = q[1]! - m[1]!; uu += u * u; uv += u * v; vv += v * v; for (let a = 0; a < 3; a++) { const x = q[2 + a]! - m[2 + a]!; pu[a] = pu[a]! + u * x; pv[a] = pv[a]! + v * x; } }
+  const det = uu * vv - uv * uv; if (!(det > 1e-9 * uu * vv)) return null;
+  const X1 = [0, 1, 2].map((a) => (pu[a]! * vv - pv[a]! * uv) / det), X2 = [0, 1, 2].map((a) => (pv[a]! * uu - pu[a]! * uv) / det), place = (u: number, v: number) => [0, 1, 2].map((a) => m[2 + a]! + (u - m[0]!) * X1[a]! + (v - m[1]!) * X2[a]!);
+  // the farthest move of the source's points when the plane shrinks to `s` about the middle
+  const off = (s: number): number => { let e = 0; for (const q of smp) { const p = place(m[0]! + (q[0]! - m[0]!) * s, m[1]! + (q[1]! - m[1]!) * s); e = Math.max(e, Math.hypot(p[0]! - q[2]!, p[1]! - q[3]!, p[2]! - q[4]!)); } return e; };
+  if (off(1) > E) return null;
+  // the outline's hull (counter-clockwise), then the edges go whose loss adds the least area, their neighbours meeting beyond them
+  const pts = [...new Map(smp.map((q) => [`${q[0]},${q[1]}`, [q[0]!, q[1]!]])).values()].sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!), area = (a: number[], b: number[], c: number[]) => (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
+  const half = (l: number[][]) => { const o: number[][] = []; for (const p of l) { while (o.length > 1 && area(o[o.length - 2]!, o[o.length - 1]!, p) <= 0) o.pop(); o.push(p); } o.pop(); return o; };
+  let hull = [...half(pts), ...half([...pts].reverse())]; if (hull.length < 3) return null;
+  const fits: number[][][] = hull.length <= 6 ? [hull] : [];
+  while (hull.length > 3) {
+    let best = Infinity, to: number[][] | null = null; const k = hull.length;
+    for (let i = 0; i < k; i++) {
+      const a = hull[(i + k - 1) % k]!, b = hull[i]!, c = hull[(i + 1) % k]!, d = hull[(i + 2) % k]!, r = [b[0]! - a[0]!, b[1]! - a[1]!], s = [c[0]! - d[0]!, c[1]! - d[1]!], x = r[0]! * s[1]! - r[1]! * s[0]!; if (!(x > 1e-9)) continue;
+      const t = ((d[0]! - a[0]!) * s[1]! - (d[1]! - a[1]!) * s[0]!) / x, p = [a[0]! + t * r[0]!, a[1]! + t * r[1]!]; if (t < 1 || p.some((z) => z < 0 || z > 65535)) continue;
+      const more = area(b, p, c); if (more >= -1e-6 && more < best) { best = more; to = hull.flatMap((h, j) => (j === i ? [p] : j === (i + 1) % k ? [] : [h])); }
+    }
+    if (!to) break; hull = to; if (hull.length <= 6) fits.push(hull);
+  }
+  const us = pts.map((q) => q[0]!), vs = pts.map((q) => q[1]!), u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs); fits.push([[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+  for (const h of fits.reverse().sort((a, b) => a.length - b.length)) {
+    const more = shown.reduce((s, q) => s + (inside(h, q[0]!, q[1]!) ? 1 : 0), 0) / own; if (more > POLY_MORE) continue;
+    const s = 1 / Math.sqrt(Math.max(more, 1)), err = off(s); if (err > E) continue;
+    const g = h.map((c) => place(m[0]! + (c[0]! - m[0]!) * s, m[1]! + (c[1]! - m[1]!) * s).map((x, a) => Math.round((x - M.lo[a]!) / M.step))); if (g.some((x) => x.some((c) => c < 0 || c > 65535))) continue;
+    const at = g.map((x, i) => M.vertex(M.pidOf(x[0]!, x[1]!, x[2]!), oct, Math.round(h[i]![0]!), Math.round(h[i]![1]!))); if (new Set(at.map((v) => M.vpid[v]!)).size < at.length) continue;
+    const tris: number[] = []; for (let i = 1; i < at.length - 1; i++) tris.push(...(turn < 0 ? [at[0]!, at[i + 1]!, at[i]!] : [at[0]!, at[i]!, at[i + 1]!]));
+    return { tris: Int32Array.from(tris), err: err + M.step };
+  }
+  return null;
+}
+
+/** A flat or bent leaf piece as a strip of 1 to 3 quads over the rectangle of the texture that the piece uses: the outline is
+ *  then the texture's own, not the triangles'. Its points are the least-squares surface of the piece over (u, v), so a
+ *  point of the texture stays where it was: `err` is the farthest that one of the source's corners or edge middles moves.
+ *  Null where no strip is within E, or where the rectangle shows more than the piece did (another leaf of the atlas). */
+export function stripPiece(M: Mesh, T: Int32Array, E: number, opaque: (u: number, v: number) => boolean): { tris: Int32Array; err: number } | null {
+  const UV = M.vuv, P = M.pidP, smp: number[][] = [], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity], n = [0, 0, 0]; let turn = 0;
+  const at = (v: number): number[] => [UV[v * 2]!, UV[v * 2 + 1]!, P[M.vpid[v]! * 3]!, P[M.vpid[v]! * 3 + 1]!, P[M.vpid[v]! * 3 + 2]!];
+  for (let t = 0; t < T.length; t += 3) {
+    const c = [at(T[t]!), at(T[t + 1]!), at(T[t + 2]!)];
+    for (let k = 0; k < 3; k++) { smp.push(c[k]!, c[k]!.map((x, a) => (x + c[(k + 1) % 3]![a]!) / 2)); for (let a = 0; a < 2; a++) { lo[a] = Math.min(lo[a]!, c[k]![a]!); hi[a] = Math.max(hi[a]!, c[k]![a]!); } }
+    turn += (c[1]![0]! - c[0]![0]!) * (c[2]![1]! - c[0]![1]!) - (c[2]![0]! - c[0]![0]!) * (c[1]![1]! - c[0]![1]!);
+    for (let k = 0; k < 3; k++) { const d = octUnit(M.voct[T[t + k]!]!); for (let a = 0; a < 3; a++) n[a] = n[a]! + d[a]!; }
+  }
+  const ext = [hi[0]! - lo[0]!, hi[1]! - lo[1]!]; if (ext[0]! < 2 || ext[1]! < 2) return null;
+  const inside = (poly: readonly number[][], u: number, v: number): boolean => { let p = false, m = false; for (let k = 0; k < poly.length; k++) { const a = poly[k]!, b = poly[(k + 1) % poly.length]!, e = (b[0]! - a[0]!) * (v - a[1]!) - (b[1]! - a[1]!) * (u - a[0]!); if (e > 0) p = true; else if (e < 0) m = true; } return !(p && m); };
+  // the places of the rectangle where the texture shows, and how many of them the piece itself shows
+  const N = 32, shown: number[][] = []; let own = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const u = lo[0]! + (i + 0.5) / N * ext[0]!, v = lo[1]! + (j + 0.5) / N * ext[1]!; if (opaque(u, v)) shown.push([u, v]); }
+  const src: number[][][] = []; for (let t = 0; t < T.length; t += 3) src.push([0, 1, 2].map((k) => [UV[T[t + k]! * 2]!, UV[T[t + k]! * 2 + 1]!]));
+  for (const [u, v] of shown) if (src.some((t) => inside(t, u!, v!))) own++;
+  if (!own) return null;
+  const plain = polygon(M, smp, shown, own, inside, turn, octOf(n), E); if (plain) return plain;
+  if (shown.length > STRIP_MORE * own) return null;
+  for (let seg = 1; seg <= STRIP_MAX; seg++) for (const ax of seg === 1 ? [0] : [0, 1]) {
+    // unknowns: a point at each end of each cross line; P(t, s) = sum over the lines of hat(t) ((1 - s) A + s B)
+    const m = (seg + 1) * 2, A = Array.from({ length: m }, () => new Float64Array(m + 3)), basis = (q: readonly number[]): number[] => {
+      const t = Math.min(Math.max((q[ax]! - lo[ax]!) / ext[ax]! * seg, 0), seg), s = (q[1 - ax]! - lo[1 - ax]!) / ext[1 - ax]!, k = Math.min(Math.floor(t), seg - 1), f = t - k, b = new Array<number>(m).fill(0);
+      b[k * 2] = (1 - f) * (1 - s); b[k * 2 + 1] = (1 - f) * s; b[k * 2 + 2] = f * (1 - s); b[k * 2 + 3] = f * s; return b;
+    };
+    const mid = [2, 3, 4].map((a) => smp.reduce((x, q) => x + q[a]!, 0) / smp.length);
+    for (const q of smp) { const b = basis(q); for (let i = 0; i < m; i++) if (b[i]) { for (let j = 0; j < m; j++) A[i]![j] = A[i]![j]! + b[i]! * b[j]!; for (let a = 0; a < 3; a++) A[i]![m + a] = A[i]![m + a]! + b[i]! * (q[2 + a]! - mid[a]!); } }
+    for (let i = 0; i < m; i++) A[i]![i] = A[i]![i]! + 1e-4;
+    let sound = true;
+    for (let i = 0; i < m && sound; i++) {
+      let p = i; for (let r = i + 1; r < m; r++) if (Math.abs(A[r]![i]!) > Math.abs(A[p]![i]!)) p = r;
+      [A[i], A[p]] = [A[p]!, A[i]!]; if (Math.abs(A[i]![i]!) < 1e-12) { sound = false; break; }
+      for (let r = 0; r < m; r++) if (r !== i) { const f = A[r]![i]! / A[i]![i]!; if (f) for (let c = i; c < m + 3; c++) A[r]![c] = A[r]![c]! - f * A[i]![c]!; }
+    }
+    if (!sound) continue;
+    const X = A.map((r, i) => [0, 1, 2].map((a) => r[m + a]! / r[i]! + mid[a]!)), q = X.map((x) => x.map((c, a) => Math.round((c - M.lo[a]!) / M.step)));
+    if (q.some((x) => x.some((c) => c < 0 || c > 65535))) continue;
+    const Y = q.map((x) => x.map((c, a) => M.lo[a]! + c * M.step));
+    let err = 0; for (const s of smp) { const b = basis(s); err = Math.max(err, Math.hypot(...[0, 1, 2].map((a) => b.reduce((x, w, i) => x + w * Y[i]![a]!, 0) - s[2 + a]!))); if (err > E) break; }
+    if (err > E) continue;
+    const oct = octOf(n), vs = q.map((x, i) => { const uv = [0, 0]; uv[ax] = Math.round(lo[ax]! + (i >> 1) / seg * ext[ax]!); uv[1 - ax] = i & 1 ? hi[1 - ax]! : lo[1 - ax]!; return M.vertex(M.pidOf(x[0]!, x[1]!, x[2]!), oct, uv[0]!, uv[1]!); });
+    const tris: number[] = [], flip = (ax === 1) !== turn < 0;   // the same side up as the piece's triangles
+    for (let k = 0; k < seg; k++) { const [a, b, c, d] = [vs[k * 2]!, vs[k * 2 + 2]!, vs[k * 2 + 3]!, vs[k * 2 + 1]!]; tris.push(...(flip ? [a, c, b, a, d, c] : [a, b, c, a, c, d])); }
+    if (new Set(tris.map((v) => M.vpid[v]!)).size < vs.length) continue;   // two corners on one grid point
+    return { tris: Int32Array.from(tris), err };
+  }
+  return null;
+}
+
 export interface PieceOpts {
+  /** whether the texture shows at a stored (u, v) (Mesh.vuv): a level may then draw a leaf as a strip of quads (stripPiece) */
+  readonly opaque?: (u: number, v: number) => boolean;
   /** the errors of the levels, metres, rising. With `floor` over 0, level 0 is the piece at that error, drawn as error 0 */
   readonly errs: readonly number[]; readonly floor: number;
   /** a leaf: seen from both sides, coincident triangles once */
@@ -202,6 +309,8 @@ export interface PieceOut { blocks: PieceBlock[]; pieces: Int32Array[]; levels: 
 export function pieceLevels(M: Mesh, T: Int32Array, part: number, C: Cluster[], G: Group[], o: PieceOpts): PieceOut {
   const pieces = piecesOf(M, o.double ? withoutTwins(M, T) : T), errs = o.floor > 0 ? [o.floor, ...o.errs] : o.errs;
   const lv = pieces.map((p) => { const l = simplifyPiece(M, p, errs, o.double ? AREA : AREA_TUBE, o.double); return o.floor > 0 ? [{ tris: l[0]!.tris, err: 0 }, ...l.slice(1)] : [{ tris: p, err: 0 }, ...l]; });
+  // where a strip of quads is within the level's error and has fewer triangles, it takes the piece's place
+  if (o.double && o.opaque) lv.forEach((l, i) => { for (let k = 1; k < l.length; k++) { const s = stripPiece(M, pieces[i]!, errs[o.floor > 0 ? k : k - 1]!, o.opaque!); if (s && s.tris.length < l[k]!.tris.length) l[k] = s; } });
   // the pieces in Morton order of their centres
   const cen = pieces.map((p) => sphereOfPoints(M.pidP, Array.from(p, (v) => M.vpid[v]!))), lo = [0, 1, 2].map((a) => Math.min(...cen.map((s) => s[a]!))), ext = Math.max(1e-9, ...[0, 1, 2].map((a) => Math.max(...cen.map((s) => s[a]!)) - lo[a]!));
   const order = cen.map((s, i) => [i, morton3(...([0, 1, 2].map((a) => Math.floor((s[a]! - lo[a]!) / ext * 1023)) as [number, number, number]))] as const).sort((a, b) => a[1] - b[1] || a[0] - b[0]).map((x) => x[0]);

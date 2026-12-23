@@ -40,8 +40,10 @@
     "alpha": true,
     "stems": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -95,8 +97,10 @@
     "alpha": true,
     "stems": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -150,8 +154,10 @@
     "alpha": true,
     "stems": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -201,8 +207,10 @@
     "alpha": true,
     "stems": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -251,8 +259,10 @@
     "alpha": true,
     "stems": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -311,8 +321,10 @@
     "alpha": true,
     "stems": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -355,8 +367,10 @@
    "leaves": {
     "alpha": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    },
    "branches": {
     "alpha": false,
@@ -403,8 +417,10 @@
    "leaves": {
     "alpha": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    },
    "branches": {
     "alpha": false,
@@ -451,8 +467,10 @@
    "leaves": {
     "alpha": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    },
    "branches": {
     "alpha": false,
@@ -499,8 +517,10 @@
    "leaves": {
     "alpha": true,
     "triangles_mm": [
-     4
-    ]
+     4,
+     10
+    ],
+    "strips": true
    }
   },
   "voxel_m": 0.0185,
@@ -543,8 +563,10 @@
    "leaves": {
     "alpha": true,
     "triangles_mm": [
-     4
+     4,
+     10
     ],
+    "strips": true,
     "loose_m": 6,
     "loose_floor_mm": 8
    },

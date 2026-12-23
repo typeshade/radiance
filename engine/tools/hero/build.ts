@@ -35,7 +35,7 @@ interface TreeConf {
   anchor?: number[];
   /** library parts stored at the size of their largest instance, so that a part's error is one in the tree */
   normalise?: boolean;
-  library: Record<string, { alpha: boolean; triangles_mm?: number[]; /** the floor of its parts that have one instance (loose pieces of a grid cell) */ loose_floor_mm?: number }>;
+  library: Record<string, { alpha: boolean; triangles_mm?: number[]; /** a level may draw a leaf as a strip of textured quads (pieces.ts stripPiece) */ strips?: boolean; /** the floor of its parts that have one instance (loose pieces of a grid cell) */ loose_floor_mm?: number }>;
   /** the finest voxel of a library part (about a needle's width) and its levels; an aggregate cell holds cell_voxels a side */
   /** the aggregate starts at this edge or above: broad leaves cost less as triangles than as voxels up to it */
   aggregate_m?: number;
@@ -206,7 +206,7 @@ for (const tw of meta.twigs) {
   let cur: number[] = [], rootErr = 0, pc: PieceOut | null = null;
   if (conf.triangles_mm) {
     const floor = tw.loose && conf.loose_floor_mm ? conf.loose_floor_mm / 1000 : LIB_FLOOR_M;
-    pc = pieceLevels(M, T, part, C, G, { errs: conf.triangles_mm.map((x) => x / 1000).filter((x) => x > floor), floor, double: conf.alpha, groupBytes: GROUP_BYTES });
+    pc = pieceLevels(M, T, part, C, G, { errs: conf.triangles_mm.map((x) => x / 1000).filter((x) => x > floor), floor, ...(conf.strips ? { opaque: (u: number, v: number) => sampleTex(tex(mat), uvo[0]! + u / 65535 * uvo[2]!, uvo[1]! + v / 65535 * uvo[3]!)[3]! >= 128 } : {}), double: conf.alpha, groupBytes: GROUP_BYTES });
     rootErr = pc.rootErr; cur = pc.blocks.flatMap((b) => b.clusters);
     // the samples of a whole piece go to the first cluster of its block: a voxel group takes whole blocks
     if (TWIG_LEVELS) for (const b of pc.blocks) { const l: number[] = []; for (const p of b.pieces) { const s = pc.pieces[p]!; for (let i = 0; i < s.length; i += 3) l.push(...(ctx.triSamples.get(`${s[i]},${s[i + 1]},${s[i + 2]}`) ?? [])); } b.clusters.forEach((c, i) => { C[c]!.smp = Int32Array.from(i ? [] : l); }); }

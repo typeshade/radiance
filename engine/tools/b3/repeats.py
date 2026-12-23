@@ -129,7 +129,36 @@ def find(P, UV, I, probe=48, most=24):
             else:
                 unique.append((at, n))
             at += n
-    return parts, copies, unique
+    # the probe reads past a part smaller than itself: component by component, the unique runs may still be copies
+    rest, groups = [], {}
+    for pi, (a, n) in enumerate(parts):
+        groups.setdefault(key[a:a + n].tobytes(), []).append(pi)
+    loose = []
+    for v0, n in unique:
+        c = cut[np.searchsorted(cut, v0, side='right'):np.searchsorted(cut, v0 + n, side='right')]
+        loose += [(int(b), int(e - b)) for b, e in zip(np.r_[v0, c[:-1]], c)]
+    for b, n in loose:
+        k = key[b:b + n].tobytes()
+        for pi in groups.get(k, []) if n > 3 else []:
+            a = parts[pi][0]
+            s, R, t = similarity(P[a:a + n], P[b:b + n])
+            if np.abs(P[b:b + n] - (s * P[a:a + n] @ R.T + t)).max() <= TOL * max(np.ptp(P[b:b + n], axis=0).max(), 0.05):
+                copies.append((pi, b, s, R, t))
+                break
+        else:
+            if n > 3:
+                groups.setdefault(k, []).append(len(parts))
+                parts.append((b, n))
+                copies.append((len(parts) - 1, b, 1.0, np.eye(3), np.zeros(3)))
+            else:
+                rest.append((b, n))
+    # a new part without a second copy is unique geometry after all
+    many = np.bincount([c[0] for c in copies], minlength=len(parts))
+    old = sum(len(x) for x in lib.values())
+    keep = [pi for pi in range(len(parts)) if pi < old or many[pi] > 1]
+    new = {pi: i for i, pi in enumerate(keep)}
+    unique = rest + [parts[pi] for pi in range(len(parts)) if pi not in new]
+    return [parts[pi] for pi in keep], [(new[c[0]], *c[1:]) for c in copies if c[0] in new], sorted(unique)
 
 
 def find_stems(P, UV, I):
