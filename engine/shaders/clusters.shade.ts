@@ -435,10 +435,12 @@ export function pick(): void {
   let n: u32 = 0;
   let m: u32 = 0;
   let at: u32 = STEPS;
+  // over a factor that this view overflowed at: the measure misses the runs of part instances past the room of `runs` (openRuns)
+  const known = bitcast<f32>(atomicLoad(nfound[14]));
   for (let i: u32 = 0; i < STEPS; i++) {
     n = n + atomicLoad(nfound[16 + i]);
     m = m + atomicLoad(nfound[16 + STEPS + i]);
-    if (at == STEPS && f32(n) <= sel.opts.y * 0.9 && f32(m) <= sel.mode.y * 0.9) {
+    if (at == STEPS && f32(n) <= sel.opts.y * 0.9 && f32(m) <= sel.mode.y * 0.9 && exp2(f32(i) / 8.) > known) {
       at = i;
     }
   }
@@ -462,7 +464,7 @@ export function pick(): void {
   work[4] = 0;
   atomicStore(nfound[10], work[3]);
   // the step before this one does not fit (step 0 has none); when none fits, neither does this one
-  atomicStore(nfound[14], bitcast<u32>(select(rise, max(bitcast<f32>(atomicLoad(nfound[14])), select(0., rise / 1.0905, at > 0)), fits)));
+  atomicStore(nfound[14], bitcast<u32>(select(rise, max(known, select(0., rise / 1.0905, at > 0)), fits)));
 }
 // a cluster to draw, of nt triangles (or cards) or nv voxels
 function emit(f: vec4u, nt: u32, nv: u32): void {
