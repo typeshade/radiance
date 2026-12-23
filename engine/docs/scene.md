@@ -220,6 +220,19 @@ model holds a table of part instances. All models of an asset share its library 
   builder's four (a brick). Such a voxel cluster has flag bit 5 (32). The cut's brick-splat test (a brick of at most
   two pixels, whatever the view's bound) multiplies its projected error by 4.
 
+### The store of a whole forest (`tools/b3/store.ts`)
+
+1. Run `tools/b3/export_parts.py` for each tree of `tools/b3/forest_trees.json`. It writes the parts and the instances.
+2. Set `HERO_TREES` to `tools/b3/forest_trees.json`.
+3. Run `bun tools/hero/build.ts <export dir> <built dir>/<tree> <tree>` for each tree.
+4. Run `bun tools/b3/forest.ts <built dir>/rest <asset> ...` for the other assets.
+5. Run `bun tools/b3/store.ts <new store dir> <built dir>/rest <built dir>/<tree> ...`.
+6. Run `bun tools/b3/check.ts` with `B3_OUT` set to the store.
+
+- Run one build at a time. The largest one (`jacaranda_tree`) takes 4.7 GB.
+- `share` (`PartOpts`) is for trunks, branches and rocks. A voxel then covers what its surface covers, and each group of
+  voxels is fitted to the outline of its source triangles.
+
 ### Trees from USD (`tools/hero/trees.json`)
 
 `tools/hero/build.ts` reads one entry of `tools/hero/trees.json` for each tree: materials, models, library materials,

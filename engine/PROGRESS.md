@@ -259,3 +259,100 @@ Configuration: RTX 2080, Chrome headless, 4 samples, `store_b3b_sum` and `store_
 - 2026-12-23 acceptance at 321d870 (it holds 9517c4f, which makes the cut faster), vtau 1.5, in200 / tip8 / d25 / d80: 7.02 / 7.45 / 6.83 / 4.88 ms before, 6.41 / 6.79 / 6.31 / 4.55 after (60 to 73 C).
   - One tree's cover against the reference, s9 / s17 / d25 / s35 / s69 / d80 (commit 7100a9e). vtau 1.5: 0.995 / 0.998 / 1.000 / 1.002 / 1.010 / 1.005 before, 0.995 / 0.998 / 1.000 / 1.002 / 1.009 / 1.004 after. vtau 1: the same but s69 1.044 and 1.045, d80 1.005 and 1.008.
   - 0 GPU errors in `raster=compute`, `raster=hw` and `without=atomicVec2u`. `occlusion.cjs` (forest, 50 frames, 7100a9e): 1 pixel over 40 culled, 1 in the noise. `overflow.cjs`: 0 dropped. Engine check pass, `bun test src` 217 pass, 0 fail.
+
+# Stage f1 (one geometry path for all 46 assets)
+
+Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, desktop tier, `vtau` 1.5 where nothing else is named. The new store is `out/store_f1` (not in git). "LOD" is `geo=lod`: today's mesh ranges and cards.
+
+- 2026-12-23 step 1, where the cost lies (store_b3b with cards, `vtau` 1). Clusters asked for / pages wanted / inflated MB: deep 1,583,930 / 963 / 60.9, glade 5,133,392 / 988 / 62.5, aerial 6,005,172 / 841 / 53.5, stream 3,613,792 / 1,028 / 65.1. In deep, `tools/b3/cost.ts`:
+
+  | asset | plants | clusters | pages | MB inflated |
+  | --- | --- | --- | --- | --- |
+  | pine_tree_01 | 540 | 580,990 | 204 | 13.07 |
+  | pine_sapling_medium | 154 | 155,062 | 184 | 11.71 |
+  | fir_tree_01 | 551 | 514,731 | 175 | 11.22 |
+  | fir_sapling_medium | 164 | 101,050 | 118 | 7.53 |
+  | fir_sapling | 400 | 59,974 | 37 | 2.36 |
+  | pine_sapling_small | 471 | 59,199 | 35 | 2.19 |
+  | island_tree_01 | 26 | 11,930 | 30 | 1.88 |
+  | bark_debris_01 | 128 | 1,979 | 30 | 1.87 |
+  | tree_small_02 | 22 | 8,573 | 23 | 1.45 |
+  | shrub_sorrel_01 | 268 | 21,936 | 12 | 0.77 |
+
+  Four conifers hold 85 % of the clusters and 71 % of the bytes. The jacaranda is in no tree of deep. It costs 48 pages (2.91 MB) in glade, aerial and stream.
+- Step 2, levels between the leaf cards and the far voxels. The full glTF sources of all assets are on disk. Every tree repeats its sprays, so all eleven trees are now built from parts (`tools/b3/forest_trees.json`, `tools/b3/export_parts.py`, `tools/hero/build.ts`).
+  - Parts and their placed copies, by variant: pine_tree_01 7 parts, 1,795 / 1,085 / 1,555. fir_tree_01 7, 1,716 / 1,024 / 418. The medium saplings 7 each. Island trees 42 / 25 / 29 parts, 2,452 / 1,512 / 3,129 copies. tree_small_02 4, 2,437. jacaranda_tree 11, 47,393.
+  - Deviation, open: fir_sapling and pine_sapling_small have 12 parts each, and some copies are not exact. The parts stand in for them.
+  - A leaf's quads go down in pieces (`tools/hero/pieces.ts`). One pine spray: 4,721 source triangles, 4,001 at 1 mm, 1,732 at 4 mm, 911 at 10 mm.
+  - Bark had no level between 0 and 80 to 186 mm. This was the main cause of 21 ms in the main pass. The builder's option `better` gives it levels.
+  - The error of a voxel level is one edge (record flag 32), as for the fir.
+- Step 3, the other plants (`tools/b3/forest.ts`). Voxels start at 7.8 to 31 mm, where they cost half of the triangles. Before, they started at 1.27 to 2.5 m of error. Each level's coverage is fitted to the alpha-tested source.
+- Step 3, solid parts. A trunk's or branch's voxel counted as covered whole, so far trunks covered 1.3 to 4.9 times too much. Its coverage is now the share that the surface covers, fitted for each group of voxels to the outline of its source triangles (`PartOpts.share`, `voxelGroup`). The figures are in step 6. The option is off for the hero trees.
+- Step 4, the crack in `pine_tree_01` and the 11,479 spheres. Both were wrong readings by the checker. It took a border of triangles beside a voxel group for a crack. It measured a cluster's sphere with vertices of its neighbour in the shared window. `tools/b3/check.ts` now reads both right. One real fault came up later: a leaf polygon reached 1.4 to 1.6 mm out of its group's sphere. `pieceLevels` lets the sphere hold it.
+- Step 4, bytes. All pages use the codec of the hero store. The instance tables are stored as byte planes and deflated (-0.415 MB). Texture coordinates are rounded to a quarter of a texel (-0.505 MB). A voxel's normal keeps 4 of its 6 bits a component. A voxel cell belongs to one cluster only (`own_cells`): cells in two or more clusters fell from 6.54 % to 0.37 %.
+- Step 4, trial: voxels as a refinement of their parent (pine_tree_01, fir_tree_01, island_tree_01, 52 pages have no parent). Bytes of the voxel part after deflate:
+
+  | way to store | bytes | against the present |
+  | --- | --- | --- |
+  | present codec | 3,028,887 | |
+  | byte planes, no differences | 2,543,736 | -16.0 % |
+  | differences to the voxel before | 2,808,021 | -7.3 % |
+  | refinement of the parent | 2,550,263 | -15.8 % |
+
+  The parent halves the occupancy (207 to 103 KB for pine and fir). Colours, normals and coverages as differences to the parent are no smaller than plain byte planes. So prediction gains nothing over the planes, and a page would need its parent to decode. The trial is dropped. The coarse levels are 21 % of the voxels, so no scheme that only drops duplicates saves more than that share. The decode time of a refinement was not measured, because no decoder was written. The present decode of all pages takes 0.29 to 0.31 s in bun, 0.64 ms a page.
+- Step 5, requests. A page's place in the store follows its reach: the largest parent error in it. Runs of 256 KB are one file. Root pages are in runs of 1 MB. Requests / MB summed over the seven views, simulated from the pages that each view wants: level order at 256 KB 524 / 102.8, reach order at 128 KB 836 / 92.0, at 256 KB 440 / 97.7 (chosen), at 512 KB 269 / 104.7, at 1 MB 198 / 115.6.
+  - The first images of all materials are one file (index field `first`). A view saves 43 to 47 requests and 3.4 MB, because the base file of an asset also holds its mesh ranges and cards.
+  - Trial: groups sorted by variant (`shelf`) on the four conifers. Deep 14.05 against 14.11 MB of pages, 442 against 440 requests. No gain, dropped. In a forest all variants show.
+- Step 6, the new store. All 46 assets, 757 pages. Commit 643dae6 built it. Bytes stored: pages 24,774,331, instance tables 723,817, together 25,498,148. Today's mesh ranges and cards: 25,918,702 (13,435,092 and 12,483,610). The file of first images adds 474,996 B, a copy of images that the store holds. The index is 180,506 B inflated.
+  - `tools/b3/check.ts`: 46 of 46 assets pass (without the likeness and negative tests, which ran on the pack of 12:03: 46 of 46). `tools/flip_check.ts`: 3,000 of 3,000 flips refused in the pages, the tables and the index. Checksums 12.2 ms, page rules 21.1 ms. The hero fir, built again with these tools, has the same index and pages, byte for byte.
+  - Cover of trunks and branches against their finest triangles, on whole cuts at each error from the first voxels on, lowest and highest:
+
+    | asset | before `share` | after |
+    | --- | --- | --- |
+    | pine_tree_01 | 1.02 to 4.85 | 0.82 to 1.07 |
+    | fir_tree_01 | 0.91 to 3.90 | 0.76 to 1.08 |
+    | tree_small_02 | 1.02 to 3.61 | 0.79 to 1.15 |
+    | island_tree_03 | 1.12 to 3.31 | 0.74 to 1.06 |
+    | island_tree_02 | 1.30 to 2.75 | 1.00 to 1.22 |
+    | island_tree_01 | 1.33 to 2.26 | 1.00 to 1.08 |
+    | bark_debris_01 | 1.72 to 4.12 | 0.99 to 1.34 |
+    | boulder_01 | 1.65 to 2.20 | 0.98 to 1.03 |
+    | jacaranda_tree | 0.44 to 2.73 | 0.05 to 1.24 |
+
+  - Open: the thin branches of the jacaranda (part 1) cover 0.05 between errors of 306 and 763 mm. A group collapses to 15 triangles there, because the error is a distance and does not see lost area. The fault is older than this stage. A rule on the lost area is the likely remedy. It was not built.
+- Step 6, still views, LOD / clusters. The cluster path drops 0 clusters and asks for nothing at rest in each view. The factor of the bound is 1.00, but 1.09 for the camera in stream and for the near cascade in trunk.
+
+  | view | requests | MB | GPU MB |
+  | --- | --- | --- | --- |
+  | deep | 208 / 204 | 35.5 / 39.6 | 326 / 453 |
+  | glade | 202 / 203 | 31.5 / 40.1 | 319 / 455 |
+  | aerial | 113 / 113 | 17.5 / 26.6 | 274 / 423 |
+  | trunk | 210 / 207 | 34.7 / 40.2 | 323 / 450 |
+  | floor | 210 / 207 | 35.5 / 40.4 | 326 / 453 |
+  | canopy | 131 / 112 | 22.9 / 21.7 | 256 / 383 |
+  | stream | 224 / 221 | 37.6 / 41.6 | 332 / 459 |
+
+  - Missed: bytes in six of seven views. Deep fetches 17.9 MB of packs, where the LOD path takes 10.6 MB of ranges and cards. About a fifth of a view's pack bytes are pages that the view does not want. The rest is detail: the crowns here are the real sprays, the LOD path draws merged cards.
+  - With `vtau` 1 the factors are 1.54 in deep, 1.54 in glade and 1.30 in aerial. So the target of 1.0 at `vtau` 1 is missed there.
+- Step 6, GPU median ms on the quiet lane, in turns: LOD 18.03, clusters 42.21, LOD 20.46, clusters 39.54 in deep (82 to 84 C). Glade 32.10, 26.21, 32.37, 25.20 (84 to 85 C). So glade is 20 % faster and deep takes 2.1 times as long.
+  - Cause in deep: 78.5 million voxels are drawn for 2.1 million pixels of 4 samples. Porous crowns lie behind each other, and the occlusion test holds back too few clusters to pay (`occ=1`: 12 %, -1.4 ms, measured before this store). In glade it holds back 76,000 of 174,000. Deep by pass, at 53 to 65 C on an earlier pack: voxels 10.1, main 9.9, shadows 8.7 of 31.8 ms.
+  - The cut of a shadow cascade now stops at errors of 1 and 2 texels, as the LOD path's does. That took the far cascade from 3.68 to 1.60 ms.
+- Step 6, a moving camera, 30 s, desktop tier. LOD and clusters, 512 slots of pages; then clusters with `geoslots=768`:
+
+  | move | LOD | 512 slots | 768 slots |
+  | --- | --- | --- | --- |
+  | sway, 20 s: requests | 1 | 1 | 1 |
+  | 3.2 m/s: requests, MB | 113, 12.5 | 57, 5.7 | 53, 5.6 |
+  | 3.2 m/s: files fetched twice or more, pages evicted | 0, 0 | 3, 151 | 0, 0 |
+  | 16 m/s: requests, MB | 152, 14.5 | 123, 10.2 | 88, 9.2 |
+  | 16 m/s: files fetched twice or more, pages evicted | 0, 0 | 7, 916 | 0, 0 |
+
+  - store_b3b at the same moves: 1,658 and 4,645 page fetches, 132 and 322 MB, 50 requests in a sway.
+  - The pool of 512 slots is the cause of the repeats: a view wants up to 486 pages. 768 slots cost 16.8 MB of GPU memory more. `PAGE_SLOTS` is unchanged, for the owner to decide.
+  - Laptop (256 slots, pack of 12:03): 44 requests, 4.4 MB, 3 repeats at 3.2 m/s, and 76, 6.7 MB, 1 at 16 m/s. Phone (128 slots, the same pack): 216 requests, 36.1 MB, 86 repeats, and 844, 96.4 MB, 166. With 256 slots the phone still repeats 203 files at 16 m/s. The LOD path on the phone tier: 113, 12.5 MB, 0, and 154, 15.3 MB, 2. So the cluster path misses on the phone. Cause not found.
+- Step 6, a camera cut from glade to deep. The first frame at 243 to 287 ms (0.5 to 1.0 MB) shows whole trees and no cubes. The picture reaches its final state, up to the wind and the exposure, after 435 to 612 ms and 2.1 to 2.6 MB. The LOD path: 499 ms and 5.8 MB.
+- Step 6, picture. Cover against the mesh drawn at 16 times the pixels, at the distances just past each switch: tree 1.02 / 1.04 / 1.08 / 1.08 (before `share` 1.02 / 1.04 / 1.12 / 1.16), grass 1.06 / 1.07 / 1.07, fern 1.06 / 1.09, shrub 1.19 / 1.30 / 1.55, rock 1.23 (before 1.74).
+  - The reference of thin leaves is itself too small: its alpha test loses cover in the smaller texture levels. Against 256 times the pixels, in the middle of the view: grass 1.01 / 1.05 / 1.03, fern 1.05 / 1.04, shrub 1.14 / 1.17 / 1.15.
+  - The target of 0.97 to 1.03 is met at the first switch of the tree only, and for grass at two of three distances against the finer reference. Cause of the shrub's surplus not found: its levels are fitted to 1.00 to 1.02 offline.
+  - Mean colour of the pixels that the plant covers whole, mesh / automatic: pine at 30 m 54, 57, 56 / 61, 63, 56, at 79 m 85, 92, 95 / 98, 104, 103. Grass 71, 76, 68 / 80, 85, 69. Rock 150, 157, 162 / 151, 157, 162. So far crowns are no longer grey, but 8 to 13 levels brighter than the mesh.
+- Step 7: the cluster path stays behind `geocards=1` and is not the default. It wins on stored bytes, on requests in five of seven views (aerial is equal, glade asks for one more), on bytes while the camera moves, and on time in glade. It loses on bytes of a still view, on time in deep, on GPU memory and on the phone tier.
