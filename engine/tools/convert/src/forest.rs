@@ -76,7 +76,7 @@ impl Source {
         if !r.status.success() {
             return Err(format!("{}: {}", p.display(), String::from_utf8_lossy(&r.stderr)).into());
         }
-        Ok(Tex::read(&r.stdout))
+        crate::input::texels(&r.stdout).map_err(|e| format!("{}: {e}", p.display()).into())
     }
 }
 fn three(v: &Value) -> V3 {
@@ -89,9 +89,14 @@ fn uint(v: &Value) -> usize {
 /// a model's part on the asset's grid, from its LOD 0. A triangle that the grid flattens, or that is there twice, is left out
 fn read_part(s: &Source, asset: &Value, model: &Value, lod: &Value, lo: V3, step: f64) -> Res<(Mesh, Vec<u32>)> {
     let data = s.file(asset, uint(&lod["f"]))?;
-    let cut = |o: &Value| &data[uint(&o[0])..uint(&o[0]) + uint(&o[1])];
-    let v: Vec<[u16; 6]> = meshopt::decode_vertex_buffer(cut(&lod["v"]), uint(&lod["nv"])).map_err(|e| e.to_string())?;
-    let idx: Vec<u32> = meshopt::decode_index_buffer(cut(&lod["i"]), uint(&lod["ni"])).map_err(|e| e.to_string())?;
+    let name = &model["name"];
+    let cut = |o: &Value| {
+        let (at, n) = (uint(&o[0]), uint(&o[1]));
+        data.get(at..at + n).ok_or_else(|| format!("{name}: a part's bytes {at} to {} are past the end of its file, {} B", at + n, data.len()))
+    };
+    let v: Vec<[u16; 6]> = meshopt::decode_vertex_buffer(cut(&lod["v"])?, uint(&lod["nv"])).map_err(|e| e.to_string())?;
+    let idx: Vec<u32> = meshopt::decode_index_buffer(cut(&lod["i"])?, uint(&lod["ni"])).map_err(|e| e.to_string())?;
+    crate::input::in_range(&idx, v.len()).map_err(|e| format!("{name}: {e}"))?;
     let (from, size, most) = (three(&model["lo"]), three(&model["size"]), model["pmax"].as_f64().ok_or("a model names its grid (pmax)")?);
     let mut m = Mesh::new(lo, step);
     let of: Vec<u32> = v

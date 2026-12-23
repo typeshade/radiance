@@ -40,6 +40,16 @@ The export is that of `tools/hero/export_source.py`, `tools/hero/export_usd.py` 
 - `--check` reads the result back. `convert check <store dir>` does it alone. It checks the checksums, the page layout,
   the hierarchy, the dependencies and the part instances. `tools/b3/check.ts` checks more: cracks, holes and likeness.
 
+## Damaged input
+
+`tree` reads every file of the export before it starts (`src/input.rs`). It refuses a fault with one line and exit code 1.
+The line names the file, the element and the reason.
+
+- Each number is finite. Each file holds the number of elements that `meta.json` names.
+- Each corner of a triangle names a vertex that exists.
+- Each instance names a part of the library, has a size over zero and a turn of length 1.
+- An image holds the texels of its size.
+
 ## How the source is divided
 
 | file | work | TypeScript |
@@ -54,6 +64,7 @@ The export is that of `tools/hero/export_source.py`, `tools/hero/export_usd.py` 
 | `forest.rs`, `store.rs` | the other assets, and one store of all | `b3/forest.ts`, `b3/store.ts` |
 | `pages.rs`, `codec.rs` | pages, index, checksums, compression | `b3/build.ts`, `src/store` |
 | `cache.rs`, `check.rs` | the cache of finished work, the check of a store | none |
+| `input.rs` | the export's files, checked as they are read | none |
 
 ## Rules for a change
 

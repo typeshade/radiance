@@ -6,6 +6,7 @@ mod codec;
 mod cover;
 mod forest;
 mod geom;
+mod input;
 mod mesh;
 mod num;
 mod pages;

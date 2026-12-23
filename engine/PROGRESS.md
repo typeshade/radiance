@@ -710,7 +710,10 @@ Configuration: `tools/convert`, Rust 1.97.1, bun 1.4.2, Ryzen 7 2700X (8 cores, 
   | oak | 4.50, 4.50 | 4.18, 4.19 | 4.59, 4.62 | 3.60, 3.71 |
 
   The beech ran at 63 to 85 C, the maple at 61 to 84 C, the oak at 55 to 82 C. The rows over 80 C are not comparable. The two stores hold the same pages, so no difference is expected.
-- Checks: `cargo test` 33 pass. `convert check` finds no fault in the stores of the three trees and of the forest. `tools/b3/check.ts` gives PASS for the beech, the maple, the oak and the 46 assets.
+- Checks: `cargo test` 44 pass. `convert check` finds no fault in the stores of the three trees and of the forest. `tools/b3/check.ts` gives PASS for the beech, the maple, the oak and the 46 assets.
+- 2026-12-24: the tool refuses a damaged export (`src/input.rs`). Before, a position or an instance that is no number, an infinite uv and an index file cut by 7 bytes gave a store and exit code 0. Four other faults ended in a panic.
+  - The ten damaged maples of the verifier now end with exit code 1 and one line that names the file and the element. No index is written.
+  - The check takes 46 ms of the beech's 34 s. The beech, the maple, `boulder_01` and `celandine_01` are equal byte for byte to the stores of before.
 - Not ported: the exports (Python and Blender), the textures, the scenes. The images are read with Python and PIL, as before.
 - Open:
   - The TypeScript converter stays. It can go when the owner agrees, because all assets match.

@@ -6,6 +6,7 @@ use crate::cache::*;
 use crate::codec::{filter_instances, put32, INST_MAGIC};
 use crate::cover::*;
 use crate::geom::*;
+use crate::input::{self, Raw};
 use crate::mesh::*;
 use crate::num::*;
 use crate::pages::*;
@@ -17,7 +18,7 @@ use crate::voxel::*;
 use rayon::prelude::*;
 use serde_json::{json, Map as Json, Value};
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 const FLAG_INST_KIDS: u8 = 16;
@@ -30,6 +31,10 @@ pub type Res<T> = Result<T, Box<dyn Error + Send + Sync>>;
 /// a number of a configuration, or none
 fn num(v: &Value, k: &str) -> Option<f64> {
     v.get(k).and_then(Value::as_f64)
+}
+/// a count of the export's record
+fn count(v: &Value, k: &str) -> Option<usize> {
+    v.get(k).and_then(Value::as_u64).map(|x| x as usize)
 }
 fn text<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
@@ -107,32 +112,6 @@ struct Lib {
     note: Value,
 }
 
-fn floats(p: &Path) -> Res<Vec<f32>> {
-    let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    Ok(b.chunks_exact(4).map(f32::get).collect())
-}
-fn words(p: &Path) -> Res<Vec<u32>> {
-    let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    Ok(b.chunks_exact(4).map(u32::get).collect())
-}
-/// the arrays of a mesh of the export
-struct Raw {
-    pos: Vec<f32>,
-    nrm: Vec<f32>,
-    uv: Vec<f32>,
-    idx: Vec<u32>,
-}
-impl Raw {
-    fn read(at: &Path) -> Res<Raw> {
-        let f = |e: &str| PathBuf::from(format!("{}.{e}", at.display()));
-        Ok(Raw { pos: floats(&f("pos"))?, nrm: floats(&f("nrm"))?, uv: floats(&f("uv"))?, idx: words(&f("idx"))? })
-    }
-    fn sum(&self) -> Sum {
-        let mut s = Sum::of(&self.pos);
-        s.add(Sum::of(&self.nrm)).add(Sum::of(&self.uv)).add(Sum::of(&self.idx));
-        s
-    }
-}
 /// a mesh of the asset grid from the arrays of an export, moved by `shift`. A triangle that the grid flattens, or that is
 /// there twice, is left out. Returns the uv's range too: origin and size
 fn grid_mesh(r: &Raw, lo: V3, step: f64, shift: V3) -> (Mesh, Vec<u32>, [f64; 4]) {
@@ -504,13 +483,15 @@ pub fn build(job: &TreeJob) -> Res<()> {
         bricks: num(t, "voxel_bricks").map_or(BRICKS, |x| x as usize),
         tree: t.clone(),
     };
-    let meta: Value = serde_json::from_slice(&std::fs::read(job.src.join("meta.json")).map_err(|e| format!("{}: {e}", job.src.join("meta.json").display()))?)?;
+    let at = job.src.join("meta.json");
+    let meta: Value = serde_json::from_slice(&std::fs::read(&at).map_err(|e| format!("{}: {e}", at.display()))?).map_err(|e| format!("{}: {e}", at.display()))?;
     let variants = meta["variants"].as_array().ok_or("meta.json has no variants")?;
     // the grid: each variant with x and z in the middle of its box and its lowest point at y = 0
-    let corner = |v: &Value, k: &str| -> V3 {
-        let l = nums(&v[k]);
-        [l[0], l[1], l[2]]
-    };
+    for v in variants {
+        input::corner(&v["lo"], "a variant's lo")?;
+        input::corner(&v["hi"], "a variant's hi")?;
+    }
+    let corner = |v: &Value, k: &str| -> V3 { input::corner(&v[k], k).unwrap() };
     let off: Vec<V3> = variants
         .iter()
         .map(|v| {
@@ -539,7 +520,7 @@ pub fn build(job: &TreeJob) -> Res<()> {
         }
         let name = if mat == conf.crown && t.get("standin").is_none() { mat } else { named.unwrap_or(mat) };
         let p = job.src.join(format!("tex_{name}.rgba"));
-        Ok(Tex::read(&std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?))
+        input::image(&p)
     };
 
     // each model's parts (its skeleton and the aggregate's), then the library
@@ -564,7 +545,7 @@ pub fn build(job: &TreeJob) -> Res<()> {
         let hold = match bark {
             None => [0.0; 3],
             Some(b) => {
-                let p = floats(&twig_file(b).with_extension("pos"))?;
+                let p = input::floats(&twig_file(b).with_extension("pos"), 3, "position", count(&twig_meta[b], "nv"))?;
                 let (y0, y1) = p.chunks_exact(3).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1] as f64), h.max(p[1] as f64)));
                 let (mut c, mut n) = ([0f64; 3], 0f64);
                 for p in p.chunks_exact(3).filter(|p| p[1] as f64 <= y0 + 0.01 * (y1 - y0)) {
@@ -580,13 +561,25 @@ pub fn build(job: &TreeJob) -> Res<()> {
         twigs.push(Twig { mat: mat_of(x), norm, hold, radius: num(x, "radius").unwrap_or(0.0), loose: num(x, "loose") == Some(1.0) });
     }
 
+    // every file of the export is read once before the first step, so that a fault ends the run at once
+    let t0 = Instant::now();
+    let library: Vec<Res<Raw>> = (0..twigs.len()).into_par_iter().map(|i| Raw::read(&twig_file(i), count(&twig_meta[i], "nv"), count(&twig_meta[i], "nt"))).collect();
+    library.into_iter().collect::<Res<Vec<Raw>>>()?;
+    for v in variants {
+        input::instances(&job.src.join(format!("{}_inst.f32", model_of(v))), twigs.len(), count(v, "instances"))?;
+        for p in v["parts"].as_array().into_iter().flatten().filter(|p| text(p, "mat") != Some(&conf.crown)) {
+            Raw::read(&job.src.join(text(p, "file").unwrap_or_default()), count(p, "nv"), count(p, "nt"))?;
+        }
+    }
+    log(format!("the export is sound, {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0));
+
     // the library: its parts side by side
     let s_red = if conf.voxel_levels > 0 { s_twig + 1 } else { s_twig };
     let lib = |i: usize, dag: Dag, cache: &Cache| -> Res<Lib> {
         let (tw, part, t0) = (&twigs[i], (lib_first + i) as u16, Instant::now());
         let c = conf.library(&tw.mat)?;
         let tex = textures(&tw.mat)?;
-        let mut raw = Raw::read(&twig_file(i))?;
+        let mut raw = Raw::read(&twig_file(i), count(&twig_meta[i], "nv"), count(&twig_meta[i], "nt"))?;
         let mut key = raw.sum();
         key.add(Sum::of(&tex.px)).bytes(c.to_string().as_bytes()).num(&lo).num(&anchor).num(&[
             step,
@@ -736,7 +729,7 @@ pub fn build(job: &TreeJob) -> Res<()> {
                 continue;
             };
             let name = text(p, "mat").unwrap_or_default();
-            let raw = Raw::read(&job.src.join(text(p, "file").unwrap_or_default()))?;
+            let raw = Raw::read(&job.src.join(text(p, "file").unwrap_or_default()), count(p, "nv"), count(p, "nt"))?;
             let opts = t.get("skeleton").map(|o| part_opts(o, conf.bricks)).unwrap_or(PartOpts { bricks: conf.bricks, ..Default::default() });
             let aggregate = strings(&t["skeleton"]["voxels"]).iter().any(|x| x == name);
             let mm = nums(&t["skeleton_mm"]);
@@ -808,7 +801,7 @@ pub fn build(job: &TreeJob) -> Res<()> {
         // The instances: model = t + R (s x) for x in the part's own frame. The table keeps R in 10 bits a component and s in
         // 16, and a small turn about a far corner is a large move. So the stored place takes the stored R and s, and puts the
         // part's holding point right
-        let rows = floats(&job.src.join(format!("{model}_inst.f32")))?;
+        let rows = input::instances(&job.src.join(format!("{model}_inst.f32")), twigs.len(), count(v, "instances"))?;
         let mut inst = vec![];
         for r in rows.chunks_exact(9) {
             let r: Vec<f64> = r.iter().map(|&x| x as f64).collect();
