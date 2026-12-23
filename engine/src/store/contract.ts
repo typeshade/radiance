@@ -400,7 +400,7 @@ export interface GeoPageRec { readonly p: string; readonly at?: number; readonly
 /** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
  *  library parts take; `inst`: the instance file (relative to the index), its bytes, instance and cell counts. */
 export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly at?: number; readonly n: number; /** 1: stored in the order of page-codec.ts and deflated (raw) */ readonly z?: number; readonly h?: string; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
-export interface GeoAssetRec { readonly id: string; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number; readonly assembly?: { readonly models: readonly GeoAssemblyModelRec[] } }
+export interface GeoAssetRec { readonly id: string; /** the asset's own factor of the cut's error bound `tau` (absent: 1). A scan with thin folds, whose largest errors stand for a few small places, may take 2 */ readonly tau?: number; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number; readonly assembly?: { readonly models: readonly GeoAssemblyModelRec[] } }
 
 /** one part instance, decoded (model space): position, uniform scale, rotation (x, y, z, w), asset part, its cell */
 export interface PartInstance { p: [number, number, number]; s: number; q: [number, number, number, number]; part: number; cell: number }
@@ -527,6 +527,7 @@ export function geoIndexFaults(g: GeoIndexDoc): string[] {
     if (!(a.step > 0 && a.step <= GEO_METRES) || a.lo?.length !== 3 || a.lo.some((x) => !(Math.abs(x) <= GEO_METRES))) bad.push(`${a.id}: a grid step > 0 and a corner lo [x, y, z], not step ${a.step}, lo ${JSON.stringify(a.lo)}`);
     if (!a.parts?.length) { bad.push(`${a.id}: no parts`); continue; }
     if (!Array.isArray(a.pages)) { bad.push(`${a.id}: no pages`); continue; }
+    if (a.tau !== undefined && !(typeof a.tau === 'number' && a.tau >= 1 / 16 && a.tau <= 16)) bad.push(`${a.id}: tau ${JSON.stringify(a.tau)} is no factor of the error bound (1/16 to 16)`);
     if ((a.assembly || a.parts.some((p) => p.lib)) && g.format !== 'engine-geo/2') bad.push(`${a.id}: an assembly or a library part needs engine-geo/2`);
     a.parts.forEach((p, k) => {
       if (p.matPart === undefined) return;

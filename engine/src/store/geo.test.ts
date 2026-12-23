@@ -18,6 +18,12 @@ function page(n: number, o: { child?: number; part?: number; nt?: number; voxel?
 }
 const rec = (b: Uint8Array, deps: number[] = []) => ({ p: 'a/p0.bin', n: b.length, clusters: new Uint32Array(b.buffer)[1]!, deps });
 
+test('an asset may name its own factor of the error bound', () => {
+  const b = page(1), g = (tau?: unknown) => ({ format: GEO_FORMAT, assets: [{ id: 'a', ...(tau === undefined ? {} : { tau }), step: 0.001, lo: [0, 0, 0], parts: [{ model: 'm', part: 0, mat: 0, uvo: [0, 0, 1, 1] }], pages: [rec(b)] }] }) as unknown as GeoIndexDoc;
+  for (const t of [undefined, 1, 2]) expect(checkGeoIndex(g(t), () => b)).toEqual([]);
+  for (const t of [0, -1, 'x', null, 17]) expect(checkGeoIndex(g(t), () => b).join()).toContain('no factor of the error bound');
+});
+
 describe('pageFaults', () => {
   test('a well-formed page has no fault', () => {
     const b = page(2); expect(pageFaults('p', b, rec(b), 1, 1)).toBeNull();

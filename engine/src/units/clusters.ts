@@ -284,6 +284,8 @@ export class ClusterRaster {
     const range = this.pool.alloc(bytes.length, owner);
     // B3b part 2: every cluster goes to the table with its part (triangle, card and voxel clusters alike: one cut rule)
     const w = new Uint32Array(bytes.slice().buffer), n = w[1]!, box = clusterBoxes(w, A.lo, A.step);
+    // the asset's own factor of the bound: its errors, own and parent's, count that much less
+    if (A.tau) { const f = new Float32Array(w.buffer); for (let c = 0; c < n; c++) for (const k of [4, 9]) f[HEAD + c * REC + k]! /= A.tau; }
     for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
     this.eg.raster.queue.writeBuffer(range.buffer, range.at, w);
     this.eg.raster.queue.writeBuffer(this.#cbox, range.at / PAGE * BOX, box);
