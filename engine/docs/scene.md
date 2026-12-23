@@ -132,6 +132,9 @@ records, then the vertices (12 B), triangles (3 B) or voxel bricks. The index's 
 A page record with `z: 1` names a deflated file: `n` is the file's bytes and `raw` the page's bytes. The page lies in the
 order of `src/store/page-codec.ts` (records and vertex fields by byte plane, differences between neighbours) before the
 deflate. The load inflates the file and restores the page, then checks the page as before.
+A stored page whose first word is `VOXEL_ORDER` (`B3V1`) has its voxels in that order too: the bricks of all its voxel
+clusters by byte plane, then the voxels of all of them by byte plane. The opened page has the page magic again.
+`tools/b3/store.ts` writes this order. A store without it stays valid.
 
 An index may name checksums: `h` on each page record and each `inst` record, and `sum` for the index itself. A checksum
 is XXH32 with seed 0 over the file as it is stored, in 8 hex digits (`src/store/checksum.ts`). `sum` comes right after

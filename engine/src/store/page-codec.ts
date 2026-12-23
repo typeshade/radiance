@@ -4,7 +4,10 @@
 // run of 12 B vertices holds, per 16-bit field, the zigzag difference from the vertex before, by byte plane (all low
 // bytes of field 0, all high bytes of field 0, ...), and each triangle index is how far it lies under the next index not
 // yet used by its cluster (0: a new vertex). The runs are read from the records, so no table is stored.
-import { checkStored, DamagedFile, PAGE_BYTES, pageFaults, type GeoPageRec } from './contract.ts';
+// A page whose stored header begins with VOXEL_ORDER in place of the page magic has its voxels ordered too: the bricks of
+// all its voxel clusters by byte plane (corner: the difference from the brick before; first voxel: the difference from
+// the count of the mask bits before it), then the voxels of all of them by byte plane.
+import { checkStored, DamagedFile, PAGE_BYTES, PAGE_MAGIC, pageFaults, type GeoPageRec } from './contract.ts';
 
 const VB = 12, REC = 64, HEAD = 16;
 const fault = (n: number, w1: number) => { if (n < HEAD || n > PAGE_BYTES || HEAD + w1 * REC > n) throw new Error(`a stored page of ${n} B with ${w1} clusters`); };
@@ -39,8 +42,50 @@ function triangleBlocks(b: Uint8Array, clusters: number): [number, number][] {
   return out;
 }
 
-/** a page's bytes in the stored order (before the deflate) */
-export function filterPage(b: Uint8Array): Uint8Array {
+/** the first word of a stored page whose voxels are ordered ("B3V1"; opened, the page has the page magic) */
+export const VOXEL_ORDER = 0x31563342;
+const BRICK = 16, VOXEL = 4;
+
+/** the voxel clusters of a page: [offset of the bricks, bricks, offset of the voxels] */
+function voxelBlocks(b: Uint8Array, clusters: number): [number, number, number][] {
+  const dv = new DataView(b.buffer, b.byteOffset, b.length), out: [number, number, number][] = [];
+  for (let c = 0; c < clusters; c++) {
+    const r = HEAD + c * REC, w = dv.getUint32(r + 52, true), o = dv.getUint32(r + 44, true), v = dv.getUint32(r + 48, true), nb = w & 255;
+    if (((w >>> 24) & 1) && nb && o >= HEAD + clusters * REC && o + nb * BRICK <= b.length && v >= HEAD + clusters * REC && v <= b.length) out.push([o, nb, v]);
+  }
+  return out;
+}
+const bits = (m: number): number => { let x = m - ((m >>> 1) & 0x55555555); x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+const zig = (d: number): number => { const x = (d << 16) >> 16; return ((x << 1) ^ (x >> 15)) & 0xffff; }, zag = (z: number): number => (z >>> 1) ^ -(z & 1);
+
+/** the voxels of a page's voxel clusters into their stored order (`back`: out of it), in place: `b` becomes `out` */
+function voxelOrder(b: Uint8Array, out: Uint8Array, clusters: number, back: boolean): void {
+  const blocks = voxelBlocks(back ? out : b, clusters); let n = 0; for (const x of blocks) n += x[1];
+  // the bricks' bytes one after another, over the clusters: the place of byte i of brick k is at[k] + i
+  const at = new Int32Array(n); { let k = 0; for (const [o, nb] of blocks) for (let i = 0; i < nb; i++) at[k++] = o + i * BRICK; }
+  const place = (i: number): number => at[i >> 4]! + (i & 15), plain = back ? out : b, stored = back ? b : out, dv = new DataView(plain.buffer, plain.byteOffset, plain.length);
+  const words = new Int32Array(blocks.length);
+  // the masks first: they tell the first voxels
+  for (let p = 0; p < 8; p++) for (let k = 0; k < n; k++) { const s = place((8 + p) * n + k), t = at[k]! + 8 + p; if (back) out[t] = b[s]!; else out[s] = b[t]!; }
+  const before = new Int32Array(n);
+  { let k = 0; blocks.forEach(([, nb], c) => { let sum = 0; for (let i = 0; i < nb; i++, k++) { before[k] = sum; sum += bits(dv.getUint32(at[k]! + 8, true)) + bits(dv.getUint32(at[k]! + 12, true)); } words[c] = sum; }); }
+  for (let f = 0; f < 4; f++) {
+    let prev = 0;
+    for (let k = 0; k < n; k++) {
+      const lo = place(2 * f * n + k), hi = place((2 * f + 1) * n + k), t = at[k]! + 2 * f;
+      if (back) { const x = (zag(stored[lo]! | (stored[hi]! << 8)) + (f < 3 ? prev : before[k]!)) & 0xffff; dv.setUint16(t, x, true); prev = x; }
+      else { const x = dv.getUint16(t, true), z = zig(x - (f < 3 ? prev : before[k]!)); out[lo] = z & 255; out[hi] = z >> 8; prev = x; }
+    }
+  }
+  // the voxels, one after another over the clusters (a damaged page may name voxels past its end: they stay)
+  const from: number[] = [], to: number[] = []; let m = 0;
+  blocks.forEach(([, , v], c) => { const w = words[c]!; if (v + w * VOXEL > b.length) return; from.push(m); to.push(v); m += w; });
+  const spot = new Int32Array(m); from.forEach((s, c) => { const e = from[c + 1] ?? m; for (let i = s; i < e; i++) spot[i] = to[c]! + (i - s) * VOXEL; });
+  for (let p = 0; p < VOXEL; p++) for (let k = 0; k < m; k++) { const i = p * m + k, s = spot[i >> 2]! + (i & 3), t = spot[k]! + p; if (back) out[t] = b[s]!; else out[s] = b[t]!; }
+}
+
+/** a page's bytes in the stored order (before the deflate); `voxels`: its voxel clusters in their order too */
+export function filterPage(b: Uint8Array, voxels = false): Uint8Array {
   const n = new DataView(b.buffer, b.byteOffset, b.length).getUint32(4, true); fault(b.length, n);
   const out = b.slice(); let o = HEAD;
   for (let k = 0; k < REC; k++) for (let c = 0; c < n; c++) out[o++] = b[HEAD + c * REC + k]!;
@@ -49,6 +94,7 @@ export function filterPage(b: Uint8Array): Uint8Array {
     for (let v = 0; v < nv; v++) { const x = b[s + v * VB + f * 2]! | (b[s + v * VB + f * 2 + 1]! << 8), d = ((x - p) << 16) >> 16, z = ((d << 1) ^ (d >> 15)) & 0xffff; p = x; out[lo + v] = z & 255; out[hi + v] = z >> 8; }
   }
   for (const [s, ni] of triangleBlocks(b, n)) for (let i = 0, next = 0; i < ni; i++) { const t = b[s + i]!; out[s + i] = (next - t) & 255; if (t >= next) next = t + 1; }
+  if (voxels) { voxelOrder(b, out, n, false); new DataView(out.buffer).setUint32(0, VOXEL_ORDER, true); }
   return out;
 }
 
@@ -63,6 +109,7 @@ export function unfilterPage(b: Uint8Array): Uint8Array {
     for (let v = 0; v < nv; v++) { const z = b[lo + v]! | (b[hi + v]! << 8), x = (p + ((z >>> 1) ^ -(z & 1))) & 0xffff; p = x; out[s + v * VB + f * 2] = x & 255; out[s + v * VB + f * 2 + 1] = x >> 8; }
   }
   for (const [s, ni] of triangleBlocks(out, n)) for (let i = 0, next = 0; i < ni; i++) { const t = (next - b[s + i]!) & 255; out[s + i] = t; if (t >= next) next = t + 1; }
+  if (new DataView(b.buffer, b.byteOffset, b.length).getUint32(0, true) === VOXEL_ORDER) { voxelOrder(b, out, n, true); new DataView(out.buffer).setUint32(0, PAGE_MAGIC, true); }
   return out;
 }
 

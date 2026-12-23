@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { filterPage, unfilterPage } from './page-codec.ts';
+import { filterPage, unfilterPage, VOXEL_ORDER } from './page-codec.ts';
 import { checkGeoIndex, PAGE_MAGIC, GEO_FORMAT, type GeoIndexDoc } from './contract.ts';
 
 /** a page of `n` clusters over one shared vertex pool (as the builder writes it), every third cluster a voxel cluster */
@@ -23,6 +23,13 @@ const pack = (b: Uint8Array) => new Uint8Array(deflateRawSync(filterPage(b), { l
 describe('page codec', () => {
   test('gives every page back byte for byte, shared vertices and voxel clusters included', () => {
     for (const n of [1, 2, 3, 12, 60]) { const b = page(n); expect(Buffer.from(open(pack(b))).equals(b)).toBe(true); }
+  });
+  test('gives a page back whose voxels are ordered too, and says so in its first word', () => {
+    for (const n of [1, 2, 3, 12, 60]) { const b = page(n), f = filterPage(b, true); expect(new DataView(f.buffer).getUint32(0, true)).toBe(VOXEL_ORDER); expect(Buffer.from(unfilterPage(f)).equals(b)).toBe(true); }
+  });
+  test('an ordered page with a damaged byte opens or throws, but never reads past its end', () => {
+    const f = filterPage(page(12), true);
+    for (let i = 8; i < f.length; i += 7) { const d = f.slice(); d[i] = d[i]! ^ 0x5a; expect(unfilterPage(d).length).toBe(f.length); }
   });
   test('the stored order compresses smaller than the page as it is', () => {
     const b = page(60); expect(pack(b).length).toBeLessThan(deflateRawSync(b, { level: 9 }).length * 0.8);

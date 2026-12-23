@@ -211,6 +211,20 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
   return out;
 }
 
+/** The groups of one voxel level (edge step x 2^s) as sample lists: a grid cell that several groups reach goes whole to the
+ *  group with the most area in it, so no cell is written twice. A group keeps its lists where it would lose all of them. */
+export function ownCells(S: Samples, groups: readonly ArrayLike<number>[], s: number, M: Mesh): number[][] {
+  const inv = 1 / (M.step * 2 ** s), K = 1 << 16, key = (i: number): number => (Math.max(0, Math.floor((S.x[i]! - M.lo[0]!) * inv)) * K + Math.max(0, Math.floor((S.y[i]! - M.lo[1]!) * inv))) * K + Math.max(0, Math.floor((S.z[i]! - M.lo[2]!) * inv));
+  const own = new Map<number, [group: number, area: number]>();
+  groups.forEach((g, gi) => {
+    const mine = new Map<number, number>(); for (let j = 0; j < g.length; j++) { const i = g[j]!, k = key(i); mine.set(k, (mine.get(k) ?? 0) + S.w[i]! * S.a[i]!); }
+    for (const [k, a] of mine) { const o = own.get(k); if (!o || a > o[1]) own.set(k, [gi, a]); }
+  });
+  const out: number[][] = groups.map(() => []);
+  groups.forEach((g) => { for (let j = 0; j < g.length; j++) out[own.get(key(g[j]!))![0]]!.push(g[j]!); });
+  return out.map((l, gi) => (l.length ? l : Array.from(groups[gi]!)));
+}
+
 /** a voxel group: the members' samples at the smallest s whose error is above the members' and whose bytes are at most
  *  half the members' (or the part's top) */
 export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number, solid = false, errPerVoxel = ERR_PER_VOXEL): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {

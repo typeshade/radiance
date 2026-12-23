@@ -42,7 +42,7 @@ declare module 'node:fs' {
 }
 declare const process: { argv: string[]; execPath: string; pid: number; exit(code?: number): never; chdir(d: string): void; cwd(): string; env: Record<string, string | undefined> };
 declare const Buffer: { from(b: ArrayBufferLike | Uint8Array): { equals(o: unknown): boolean } };
-declare const Bun: { spawnSync(cmd: string[], o?: { cwd?: string; stdout?: 'pipe' | 'inherit'; stderr?: 'pipe' | 'inherit'; env?: Record<string, string | undefined> }): { exitCode: number; stdout: { toString(): string }; stderr: { toString(): string } }; build(o: unknown): Promise<{ success: boolean; logs: unknown[]; outputs: { path: string; size: number; kind: string; arrayBuffer(): Promise<ArrayBuffer> }[] }> };
+declare const Bun: { deflateSync(b: Uint8Array, o?: { level?: number; library?: 'zlib' | 'libdeflate' }): Uint8Array; spawnSync(cmd: string[], o?: { cwd?: string; stdout?: 'pipe' | 'inherit'; stderr?: 'pipe' | 'inherit'; env?: Record<string, string | undefined> }): { exitCode: number; stdout: { toString(): string }; stderr: { toString(): string } }; build(o: unknown): Promise<{ success: boolean; logs: unknown[]; outputs: { path: string; size: number; kind: string; arrayBuffer(): Promise<ArrayBuffer> }[] }> };
 declare module 'node:zlib' {
   export function inflateRawSync(b: Uint8Array): Uint8Array;
 }

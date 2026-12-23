@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
 import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, type Cluster, type Group, type PartOpts } from '../b3/build.ts';
-import { Samples, voxelize, type VoxCtx } from '../b3/voxel.ts';
+import { Samples, ownCells, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
 import { pieceLevels, type PieceOut } from './pieces.ts';
 import { fitLevel, trueCover } from './cover.ts';
@@ -45,6 +45,8 @@ interface TreeConf {
   /** how the skeleton's levels are built (tools/b3/build.ts PartOpts), and its materials whose upper levels are voxels as an
    *  aggregate's are (thin branches: their triangles do not go down) */
   skeleton?: PartOpts & { voxels?: string[] };
+  /** a voxel cell of the aggregate belongs to one group (tools/b3/voxel.ts ownCells) */
+  own_cells?: boolean;
   /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts) */
   fit_cover?: boolean;
   /** pages hold one tree's own clusters or one library part's, where the level allows it */
@@ -286,9 +288,10 @@ for (const [vi, v] of meta.variants.entries()) {
   const cellRecs: { sphere: Sphere; err: number }[] = [];
   let cur: number[] = [], level = 10; const byLevel: number[][] = [];
   const edge1 = step * 2 ** sA;
-  for (const [, ids] of [...cells.entries()].sort()) {
-    const smp: number[] = []; for (const i of ids) for (const k of instSmp[i]!) smp.push(k);
-    const prodsV = voxelize(S, Int32Array.from(smp), sA, MA, false, sFine);
+  const byKey = [...cells.entries()].sort(); let lists = byKey.map(([, ids]) => { const smp: number[] = []; for (const i of ids) for (const k of instSmp[i]!) smp.push(k); return smp; });
+  if (CONF.own_cells) lists = ownCells(S, lists, sA, MA);
+  for (const [at, [, ids]] of byKey.entries()) {
+    const prodsV = voxelize(S, Int32Array.from(lists[at]!), sA, MA, false, sFine);
     const gs = enclose(ids.map((i) => [I[i]!.t[0]!, I[i]!.t[1]!, I[i]!.t[2]!, meta.twigs[I[i]!.twig]!.radius * norm[I[i]!.twig]! * I[i]!.s] as Sphere), edge1 * Math.sqrt(3));
     const err = Math.max(edge1, rootMax * 1.0001), ci = cellRecs.length; cellRecs.push({ sphere: gs, err });
     for (const i of ids) I[i]!.cell = ci;
@@ -301,8 +304,9 @@ for (const [vi, v] of meta.variants.entries()) {
   while (cur.length > 1 && sL < sA + 8) {
     sL++; csize *= 2; level++;
     const byCell = new Map<string, number[]>(); for (const c of cur) { const k = cellOf(C[c]!.own, csize); let l = byCell.get(k); if (!l) byCell.set(k, l = []); l.push(c); }
-    const nxt: number[] = [];
-    for (const [, ids] of [...byCell.entries()].sort()) for (const mem of chunks(ids, 64)) { const r = voxelLevel(MA, ctxA, mem, sL, twigPart, level, FLAG_EDGE_ERR, sFine); if (r) nxt.push(...r.prods); }
+    const nxt: number[] = [], groups = [...byCell.entries()].sort().flatMap(([, ids]) => [...chunks(ids, 64)]);
+    if (CONF.own_cells) ownCells(S, groups.map((mem) => mem.flatMap((c) => Array.from(C[c]!.smp ?? []))), sL, MA).forEach((l, g) => groups[g]!.forEach((c, j) => { C[c]!.smp = Int32Array.from(j ? [] : l); }));
+    for (const mem of groups) { const r = voxelLevel(MA, ctxA, mem, sL, twigPart, level, FLAG_EDGE_ERR, sFine); if (r) nxt.push(...r.prods); }
     if (!nxt.length) break;
     lvStat(nxt, step * 2 ** sL);
     if (nxt.length >= cur.length && csize > 64) break;

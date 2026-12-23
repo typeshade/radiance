@@ -314,6 +314,8 @@ export interface PartOpts {
   readonly stall?: number;
   /** the error of a voxel level, in voxel edges (1: the record's flag 32) */
   readonly voxelErr?: number;
+  /** a group goes on as voxels where they take at most half its bytes at a smaller error than its triangles at `keep` */
+  readonly better?: boolean;
 }
 /** flag of a voxel cluster whose error is one voxel edge (docs/scene.md) */
 const FLAG_EDGE_ERR = 32;
@@ -342,6 +344,10 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
       // where the triangles stop going down: aggregate geometry (alpha-tested, cards) goes on as voxels; an opaque group
       // that shares no border goes on as voxels or by vertex clustering, whichever has the smaller error
       let vg: ReturnType<typeof voxelGroup> = null;
+      if (!stalled && o.better && vox) {
+        const g = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate, VERR);
+        if (g && g.err < Math.max(r.err, measuredError(M, T0, r.tris))) vg = g;
+      }
       if (stalled && vox && (aggregate || (isolated[gi] && n0 > 16))) {
         vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate, VERR);
         if (vg && !aggregate) {
