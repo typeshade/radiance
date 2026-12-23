@@ -655,3 +655,27 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
   - Picture: LOD, seven views, base against change: 1 pixel over 8 of 255. Clusters, in one page, bundles on against off: 6 to 16 pixels, as many as two equal frames (deep, glade and aerial, also `raster=hw`, `occ=0` and the phone tier). The GPU memory and the requests are equal.
   - Found and open: with clusters, two loads of one build give two pictures (deep 214,306 pixels over 8, glade 260,223, commit ff31e8e against itself). In one page the picture is stable. The base does it too. A comparison of two builds in two pages says nothing on this path. The cause is not found. The order in which the pages arrive is a guess.
   - Not run: a phone, a display with its own refresh (all runs are headless), the time to settle with two frames in flight.
+
+# Stage convert-rust (the offline converter in Rust)
+Configuration: `tools/convert`, Rust 1.97.1, bun 1.4.2, Ryzen 7 2700X (8 cores, 16 threads), 2026-12-24. The reference is the TypeScript converter of commit 8e7cea5. How to run the tool: `docs/convert.md`.
+- The Rust converter makes the same decision at each step as the TypeScript converter. A page, once inflated, is equal byte for byte. So are the part instances and the records of the index. The levels, their errors, the cover and the cut are then those of the reference, and they were not measured again.
+- The gain comes from flat arrays, a tree of boxes for the distances, and threads. A large trunk tests its next collapses on several threads and accepts them in the order of one thread.
+- Time and peak committed memory, from an empty cache, at below-normal priority. The other agents used 6 to 8 of the 16 threads in every row.
+
+  | input | TypeScript | Rust, 8 threads | factor |
+  | --- | --- | --- | --- |
+  | beech | 936 s, 3.68 GB | 58 s, 0.37 GB | 16 |
+
+  The beech with 1 thread: 291 s. With 16 threads: 53 s.
+- The threads change nothing: the beech is equal byte for byte with 1, 8 and 16 threads (all files but `build.json`, which holds the seconds).
+- Stored bytes, raw bytes and equal pages, TypeScript against Rust:
+
+  | input | raw | stored, TypeScript | stored, Rust | equal pages |
+  | --- | --- | --- | --- | --- |
+  | beech | 17,685,800 | 11,097,982 | 10,671,843 | 291 of 291 |
+  | maple | 6,135,100 | 4,015,250 | 3,858,445 | 99 of 99 |
+  | 35 assets of `tools/b3/forest.ts` | 12,683,784 | 7,690,487 | 7,324,850 | 226 of 226 |
+
+- The packing of the forest's store: from the same built folders, `convert store` writes the 125 files and the index of `store_f1` byte for byte.
+- Checks: `cargo test` 32 pass. `convert check` and `tools/b3/check.ts` pass on the beech. The page with the Rust store has 0 GPU errors.
+- Pictures of 200 beeches (three loads of each store, `d25`, `in200`, `tip8`, `d80`): two loads of one store differ by a mean of 2.2 to 4.6 of 255. The two stores differ by 2.5 to 4.1. The differences between two loads are the open item of stage frame-gap.

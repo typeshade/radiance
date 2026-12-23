@@ -1,0 +1,23 @@
+[package]
+name = "convert"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The offline converter of the engine's cluster stores (docs/convert.md)"
+
+[dependencies]
+# threads over parts, tubes, pieces and groups
+rayon = "1.10"
+# the export's meta.json, trees.json, the catalog. float_roundtrip: a number is read as JavaScript reads it
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+# raw deflate at level 12, the library that tools/b3/store.ts uses through bun
+libdeflater = "1"
+# the store's LOD meshes are meshopt-coded
+meshopt = "0.6"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"
+panic = "unwind"

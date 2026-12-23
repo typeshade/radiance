@@ -1,0 +1,5 @@
+# The C runtime is linked in. Its pow is then the one that bun links, so a build gives the bytes of the TypeScript tools.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+[build]
+jobs = 6

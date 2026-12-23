@@ -1,0 +1,65 @@
+# The converter in Rust (`tools/convert`)
+
+`tools/convert` is the offline converter of the cluster stores, written in Rust. It is a command-line tool for this
+engine only. It reads the same exports, `trees.json` and store as the TypeScript converter, and it writes the same
+store format (`docs/scene.md`).
+
+The TypeScript converter (`tools/hero/build.ts`, `tools/b3/forest.ts`, `tools/b3/store.ts`) stays until every asset
+matches. The Rust converter gives the same decoded pages, bit for bit. The compressed bytes differ, because the
+Rust converter uses a stronger setting of deflate for a tree.
+
+## Build the tool
+
+The crate needs Rust 1.97 and the MSVC linker. `Cargo.lock` pins its dependencies.
+
+1. Set `CARGO_HOME` and `CARGO_TARGET_DIR` to folders with enough room. The build output takes about 300 MB.
+2. Go to `engine/tools/convert`. The file `.cargo/config.toml` there holds the build flags.
+3. Run `cargo test --release`.
+4. Run `cargo build --release`. The tool is `release/convert` in the target folder.
+
+## Make a tree
+
+The export is that of `tools/hero/export_source.py`, `tools/hero/export_usd.py` or `tools/b3/export_parts.py`.
+
+1. Run `convert --cache <cache dir> --check tree <tree> <export dir> <store dir>`.
+2. For a tree of the forest, add `--trees tools/b3/forest_trees.json`.
+
+## Make the store of a forest
+
+1. Make each tree, as above, into `<built dir>/<tree>`.
+2. Run `convert --source <store of the models> forest <built dir>/rest`. It makes every asset that has models without leaf cards.
+3. Run `convert --source <store of the models> --check store <new store dir> <built dir>/rest <built dir>/<tree> ...`.
+
+`forest` reads images with Python and PIL. The variable `CONVERT_PYTHON` names another Python.
+
+## Options
+
+- `--threads <n>` caps the threads. The result does not depend on their number.
+- `--cache <dir>` keeps each finished part, tube and crown. A run that was stopped goes on from there. The key of a file
+  is a hash of its input and its options. A change of the algorithm needs a new `VERSION` in `src/cache.rs`.
+- `--check` reads the result back. `convert check <store dir>` does it alone. It checks the checksums, the page layout,
+  the hierarchy, the dependencies and the part instances. `tools/b3/check.ts` checks more: cracks, holes and likeness.
+
+## How the source is divided
+
+| file | work | TypeScript |
+| --- | --- | --- |
+| `simplify.rs`, `mesh.rs` | clusters, groups, edge collapse, levels of a part | `b3/build.ts` |
+| `geom.rs`, `num.rs` | spheres, distances, a tree of boxes, the arithmetic of JavaScript | `b3/lib.ts` |
+| `sample.rs`, `voxel.rs` | samples of a surface, bricks and voxels | `b3/voxel.ts` |
+| `cover.rs` | outlines from many directions, the fit of the coverage | `hero/cover.ts` |
+| `pieces.rs`, `coarse.rs` | levels of leaves and twigs, their coarsest shapes | `hero/pieces.ts`, `hero/coarse.ts` |
+| `skeleton.rs` | levels of trunk and branches, tube by tube | `hero/skeleton.ts` |
+| `tree.rs` | one tree: library, skeletons, crowns, instances | `hero/build.ts` |
+| `forest.rs`, `store.rs` | the other assets, and one store of all | `b3/forest.ts`, `b3/store.ts` |
+| `pages.rs`, `codec.rs` | pages, index, checksums, compression | `b3/build.ts`, `src/store` |
+| `cache.rs`, `check.rs` | the cache of finished work, the check of a store | none |
+
+## Rules for a change
+
+- A sum of floating-point numbers has a fixed order. Threads may compute the terms, and one thread adds them.
+- `hyp3` in `num.rs` copies `Math.hypot` of the JavaScript engine, rounding included. The result of a comparison
+  depends on its last bit.
+- The levels of one large piece use speculation. Threads test the next collapses together, and one thread accepts them in
+  order. A test is done again when an accepted collapse has changed its neighbourhood.
+- Clusters and groups lie in flat arrays. A step that makes many of them returns lists, and the caller joins them in order.
