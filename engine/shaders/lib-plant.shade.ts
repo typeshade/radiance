@@ -23,7 +23,8 @@ export class Part {
   shape: vec4;   // x: 1 / height of the model, y: 1 / radius of its footprint, z: 0 rigid (rock, wood), 1 leaf, 2 stem, w: cards: largest half size drawn (m)
   cyl: vec4;     // the cylinder round the model, as the culling kernel has it (lib-common.shade.ts, plantDistance);
                  // w: the distance at which the far picture takes over (0: the model has none)
-  clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for
+  clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for.
+                 // clusters: x, y: how open the tree's wood is to the light around, at the foot and what the top adds (mesh.shade.ts woodOpen; x 0: not given)
   csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
   lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD.
                  // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean); z, w: a thin leaf's

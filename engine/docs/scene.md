@@ -303,6 +303,9 @@ of the pages.
 - `look.leaf` holds two numbers of a thin leaf. `f0` in `textures.json` is the first: the reflectance straight on. The
   tool computes the second from the mesh: the share of the light around that comes through the crown to a leaf
   (`openness`). It weighs each leaf by how open it is, because the eye sees the open ones.
+- `look.wood` holds the same share for the wood, as a line over the height of the tree. The first number is the share at
+  the foot. The second is what the top adds, and it is below 0. The foot of a trunk is open, and a branch among the leaves
+  is not. For the leaves, a line over the height or the radius explains next to nothing, so they have one number.
 - The roughness plane is empty. The shader works the roughness out of the colour (`look.rough`). The tool computes the
   source's roughness from the red channel and the occlusion, fits the four numbers to it, and prints the error of the fit.
 - A bark picture is a sheet of strips. `strips` names the size that each strip needs. A strip with fine texels keeps
@@ -322,6 +325,7 @@ A material with a look has no alpha, and its model comes from cluster pages. Its
 | `look.rough` | roughness = r0 + r1 x the grey value of the colour, held between r2 and r3 |
 | `look.thin` | a thin leaf: the colour of the light that passes through, beside the leaf's own colour |
 | `look.leaf` | a thin leaf: its reflectance straight on, and the share of the light around that comes through its crown |
+| `look.wood` | the share of the light around that reaches the wood: at the foot, and what the top adds. The voxels use it too |
 | `look.mean` | the mean roughness and occlusion, for the voxels |
 | `look.voxels` | `from`: the two flat colours that the builder gave the voxels (sRGB). `to`: the two mean colours of the images (linear) |
 | `tile` | the detail tile: a patch of 512 x 512 texels and its strength over the image (128 x 128), in one file |
@@ -330,7 +334,8 @@ A material with a look has no alpha, and its model comes from cluster pages. Its
 
 - Light: `look.leaf` switches the light of a thin leaf on (`lightOf` in `shaders/mesh.shade.ts`). The leaf passes the
   sun by the cosine. It passes the sky and the ground light from its back. Its highlight is a microfacet lobe with a
-  rise at the edge. The light around is weaker by the share of the crown. Without the field the leaf keeps the light of
+  rise at the edge. The light around is weaker by the share of the crown.
+  `look.wood` does the same for the wood. Without the field the leaf keeps the light of
   a material without a look. Triangles and voxels take the same light.
 - Voxels: a voxel of the store holds a mix of the two flat colours. The shader takes the place between the two as the
   share of leaves, and mixes the two mean colours with it. So a new image needs no new build of the pages. The `standin`

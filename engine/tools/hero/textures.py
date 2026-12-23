@@ -119,9 +119,10 @@ def turned(q, p):
 
 
 def openness(src, meta, cell=0.1, dense=300, points=1500, ways=48):
-    """the share of the light around that comes through the crown to a leaf, as the eye sees the leaves: every tree variant as area
-    on a grid, rays from points on its leaves, a point counted by how open it is itself (so much of it is seen)"""
-    rng, total = np.random.default_rng(1), [0.0, 0.0]
+    """the share of the light around that comes through the crown to a leaf, as the eye sees the leaves, and the same of the wood
+    as [at the foot, what the top adds]: every tree variant as area on a grid, rays from points on its surface (of wood on the
+    outer side only), a point counted by how open it is itself (so much of it is seen)"""
+    rng, total, wood = np.random.default_rng(1), [0.0, 0.0], []
     leafy = {t['id'] for t in meta['twigs'] if t.get('mat') == 'leaves'}
 
     def load(path):
@@ -155,10 +156,12 @@ def openness(src, meta, cell=0.1, dense=300, points=1500, ways=48):
         at = np.ravel_multi_index(np.floor((p - lo) / cell).astype(int).T, dim)
         # area across a ray in a volume: a half of a flat leaf turned any way, a quarter of a round twig's surface
         grid = np.bincount(at, a * np.where(leaf, 0.5, 0.25), minlength=dim.prod()).reshape(dim) / cell ** 3
-        i = rng.choice(np.flatnonzero(leaf), points, p=a[leaf] / a[leaf].sum())
-        d = rng.normal(size=(points, ways, 3))
+        i = np.concatenate([rng.choice(np.flatnonzero(k), points, p=a[k] / a[k].sum()) for k in (leaf, ~leaf)])
+        d = rng.normal(size=(2 * points, ways, 3))
         d /= np.linalg.norm(d, axis=-1, keepdims=True)
-        w, deep = np.abs((d * n[i][:, None]).sum(-1)), np.zeros((points, ways))
+        w, deep = (d * n[i][:, None]).sum(-1), np.zeros((2 * points, ways))
+        d = np.where(((w < 0) & ~leaf[i][:, None])[..., None], -d, d)
+        w = np.abs(w)
         for s in np.arange(cell, 40, cell):
             q = np.floor((p[i][:, None] + d * s - lo) / cell).astype(int)
             inside = ((q >= 0) & (q < dim)).all(-1)
@@ -167,9 +170,12 @@ def openness(src, meta, cell=0.1, dense=300, points=1500, ways=48):
             q = np.where(inside[..., None], q, 0)
             deep += np.where(inside, grid[q[..., 0], q[..., 1], q[..., 2]], 0) * cell
         seen = (np.exp(-deep) * w).sum(1) / w.sum(1)
-        total[0] += a[leaf].sum() * (seen ** 2).sum()
-        total[1] += a[leaf].sum() * seen.sum()
-    return total[0] / total[1]
+        total[0] += a[leaf].sum() * (seen[:points] ** 2).sum()
+        total[1] += a[leaf].sum() * seen[:points].sum()
+        wood.append((p[i[points:], 1] / p[:, 1].max(), seen[points:], np.sqrt(seen[points:] * a[~leaf].sum())))
+    h, s, w = (np.concatenate(k) for k in zip(*wood))
+    line = np.linalg.lstsq(np.stack([w, w * h], 1), w * s, rcond=None)[0]
+    return total[0] / total[1], line.tolist()
 
 
 def outline(uv, s):
@@ -351,6 +357,7 @@ def main():
         note.append((name, len(b)))
         return len(files) - 1
 
+    around = openness(src, meta)
     firsts = []
     for name in sorted(conf['materials'], key=conf['materials'].get):
         m = T[name]
@@ -387,10 +394,10 @@ def main():
         else:
             c, n = lowpass(c, m['strips'], True), lowpass(n, m['strips'], False)
             e = lowpass(u8(e)[..., None], m['strips'], False)[..., 0].astype(np.float32)
-        L = {'tint': [1, 1, 1], 'sat': 1, 'normal': m['normal'], 'rough': rough}
+        L = {'tint': [1, 1, 1], 'sat': 1, 'normal': m['normal'], 'rough': rough, 'wood': [round(v, 3) for v in around[1]]}
         if leaf is not None:
             L['thin'] = [round(float(v), 4) for v in thin]
-            L['leaf'] = [m['f0'], round(float(openness(src, meta)), 3)]
+            L['leaf'] = [m['f0'], round(float(around[0]), 3)]
         x, y = x // 8, y // 8
         small, _, _ = levels(c, n, e, 512, leaf)
         own = lin(small[y, x]).mean(0)

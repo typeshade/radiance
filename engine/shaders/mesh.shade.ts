@@ -73,6 +73,18 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
   world = world + windOffset(world, free, it.m.y, flutter, frame.eye.w, sway) * frame.opts.z;
   return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: quatRotate(it.q, nLocal), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
 }
+// How open the wood of a tree is to the light around (Part clo.xy, from the source mesh): much at the foot of the trunk,
+// little among the leaves. y: the height of the place in the world.
+function woodOpen(p: Part, it: Inst, y: f32): f32 {
+  return clamp(p.clo.x + p.clo.y * clamp((y - it.p.y) / it.p.w * p.shape.x, 0., 1.), 0., 1.);
+}
+// the same for a voxel of a colour, which stands for wood and leaves (voxelLeaf). occ: what a leaf has there (placeWith)
+function voxelOpen(p: Part, it: Inst, y: f32, c: vec3, occ: f32): f32 {
+  if (p.clo.x <= 0.) {
+    return occ;
+  }
+  return mix(woodOpen(p, it, y), occ * p.lod.w, voxelLeaf(p, c));
+}
 function place(it: Inst, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card: vec4): VOut {
   return placeWith(it, part.shape, part.qstep.w, part.mat.z, local, nLocal, tile, rect, card);
 }
@@ -189,6 +201,7 @@ function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
   const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
   const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
   let o = place(it, ip.xyz + quatRotate(iq, local * ip.w), quatRotate(iq, n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU((e.y * 131 + t) ^ (e.z * 2654435761) ^ (e.x * 40503))), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  if (part.clo.x > 0. && part.lod.z <= 0.) { o.misc = vec4(woodOpen(part, it, o.world.y), o.misc.yzw); }
   // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
@@ -326,6 +339,7 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
   const cov = voxelCover(vw, voxelGain(pages[r + 14], toE));
   let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU((e.y * 16411 + vk) ^ (e.z * 2654435761) ^ (e.x * 40503))));
+  o.misc = vec4(voxelOpen(part, it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
@@ -457,6 +471,7 @@ function brickVertex(vi: u32, ii: u32): VOut {
   const cov = 1. - exp(-depth / 24. * select(gain, 1., gain == 0.));
   n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
   let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, -half), vec4(eyeL - centre, hashU((e.y * 977 + brick) ^ ((e.x & 0xFFFFFF) * 40503))));
+  o.misc = vec4(voxelOpen(part, it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
@@ -493,14 +508,10 @@ interface VoxelOut {
 function throughOf(k: f32, look: f32, tint: vec3): vec3 {
   return k * select(vec3(0.9, 1., 0.5), tint, look > 1.5);
 }
-// The numbers of a thin leaf (lightOf, leaf) for a voxel of a colour: only its leaves stand in the crown's shade.
-function voxelThin(p: Part, c: vec3): vec2 {
-  return vec2(p.lod.z, mix(1., p.lod.w, voxelLeaf(p, c)));
-}
 // What a voxel shows, by the light of a triangle (surface): a voxel stands for a piece of the same surface, so a tree does
 // not change its light where the one takes over from the other. through: the light that passes through the part (Part
 // mat.y, and its colour, throughOf); ro: the mean roughness and occlusion of its material, in place of the texel's (Part
-// lod.xy). base: the voxel's colour in linear light (voxelColour). leaf: the numbers of a thin leaf (voxelThin, lightOf).
+// lod.xy). base: the voxel's colour in linear light (voxelColour). leaf: the numbers of a thin leaf (lightOf; the crown's share is in f.misc.x, voxelOpen).
 function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2, leaf: vec2): vec3 {
   let n = normalize(f.nrm);
   // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
@@ -535,7 +546,7 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (frame.opts.y > 27.5) {
     return { color: vec4(1., 0., 1., 1.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
   }
-  const outc = voxelLit(f, voxelColour(part, f.tile.rgb), throughOf(part.mat.y * voxelLeaf(part, f.tile.rgb), part.look.w, part.thru.xyz), part.lod.xy, voxelThin(part, f.tile.rgb));
+  const outc = voxelLit(f, voxelColour(part, f.tile.rgb), throughOf(part.mat.y * voxelLeaf(part, f.tile.rgb), part.look.w, part.thru.xyz), part.lod.xy, vec2(part.lod.z, 1.));
   return { color: vec4(outc, 1.), mask: mask };
 }
 
@@ -1274,10 +1285,11 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   const eyeL = quatRotate(vec4(-it.q.xyz, it.q.w), frame.eye.xyz - it.p.xyz) / it.p.w;
   local = local + normalize(eyeL - local) * half;
   let o = placeWith(it, parts[d].shape, qs.w, parts[d].mat.z, local, quatRotate(iq, n), vec4(rgb, 1.), vec4(0.), vec4(0.));
+  o.misc = vec4(voxelOpen(parts[d], it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
-  return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy, voxelThin(parts[d], rgb)), 1.), depth: depth };
+  return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy, vec2(parts[d].lod.z, 1.)), 1.), depth: depth };
 }

@@ -495,14 +495,86 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit
 - The material values. The first form was a plain reading. The formulas are now those of the source's own material graphs, read in Unreal 5.8:
   - The controls are saturation, factor and power, and the tint is an overlay. The mean colours moved little, but the beech's bark got darker: (131, 128, 109) before, (122, 119, 101) now.
   - The roughness comes from the red channel and the occlusion. Wanted mean, spread, and error of the fit: beech bark 0.94, 0.07, 0.02. Oak bark 0.86, 0.13, 0.07. Maple bark 0.77, 0.09, 0.09. Beech leaves 0.53, 0.07, 0.03. Oak leaves 0.49, 0.09, 0.02. Maple leaves 0.65, 0.16, 0.06. So on the maple's bark the fit is no better than one constant.
-  - The transmission is the leaf's colour times the B channel, with its own controls and tint. It is about 0.6 of the first form's strength.
+  - The transmission is the leaf's colour times the B channel, with its own controls and tint.
   - The season and the health of a leaf do nothing at the source's default values.
-  - Known differences. The source varies the oak's leaf colour with a noise that we have not read, so we take half of it everywhere. The maple's back of the leaf has a tint of about 5 percent in the source, and we leave it out. The source's lobe is 1.5 times ours straight against the sun, at equal light in the mean. The specular strength of the leaves is not read.
-  - A comparison with a picture of the source's renderer is open.
+  - Known differences. The source varies the oak's leaf colour with a noise that we have not read, so we take half of it everywhere. The maple's back of the leaf has a tint of about 5 percent in the source, and we leave it out.
 - Open:
-  - The crowns are darker than the stand-ins, and grey-green from 25 m. The mean leaf is (65, 82, 36) for the beech, where the stand-in was (84, 110, 38). This is what the source's material gives.
+  - The sunlit leaves are still darker than the reference at `in200` and `d25`. See the stage leaf-light.
   - The oak's trunk shows stretched texels on the walls of its relief. The source's uv is stretched there: 1.29 in the median, 4.34 at the 99th percentile.
   - The voxels are still shaded once a sample (`fsResolve`). They fetch no image of the material, so the images do not add to it.
+
+# Stage leaf-light (the light of a thin leaf, against a path tracer)
+Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, 200 beeches. The colours of the base are those of commit 9b5271c with the images of stage tex-trees. The times of the base are those of commit 3c0b0bf. The reference is the source's own materials in a path tracer, with the same camera, sun and sky, no fog and no tone curve. Date 2026-12-23.
+
+- Why the crowns were dark and grey-green from 25 m. There are four causes. The first two are corrected.
+  - Dark: the light of the leaf. A flat stand-in with a known colour gives the reference's sunlit leaf to 7 percent in red and green, with the lobe below. The colour of the textured leaf fits the reference too: green less blue is 0.065 in the store and 0.070 in the reference. So the light that passes through and the highlight were too weak.
+  - Olive: the wood. A twig in the crown got the whole sky, as if it stood alone. That is 0.009 of the 0.0115 blue in a crown at 40 m, where the reference has 0.006 in all.
+  - Grey: the fog of the test scene (0.006). The mean saturation of the crown is 0.63 at 25 m without it and 0.18 with it. At 80 m it is 0.52 and 0.07.
+  - Dark on the screen: the lower end of the tone curve (`tonemap`, `toe` 0.03 in the open). It shows the reference's own crown at 25 m, (44, 47, 19) in sRGB, as (30, 33, 13). With 0.09, the value for the shade, it is (40, 42, 19). The curve is that of every scene, so this stage did not change it.
+- What the light of a leaf is now (`look.leaf`, `lightOf`). A material without the field keeps its light.
+  - Sun through the leaf: the leaf's transmission times the cosine. The reference shows 0.072, 0.053 and 0.040 at a cosine of 0.95, 0.65 and 0.45, for three ways of the sun. Its transmission is 0.076. A wrapped lobe gives 0.80 to 0.89 of it at each angle, and a lobe with a forward peak depends on the way of the sun. So both were tried and left out.
+  - Sky and ground light through the leaf, from its back.
+  - Highlight: a microfacet lobe. The reflectance straight on is 0.027 for the beech, 0.044 for the oak and 0.026 for the maple, from the source's material.
+  - The light around is weaker inside a crown. The share is computed from the mesh: 0.473 for the beech, 0.496 for the oak, 0.438 for the maple. It is one number for a tree, not one for a place.
+  - The wood has a share of its own (`look.wood`, `woodOpen`), a line over the height: from 0.84 at the foot to 0.25 at the top for the beech, 0.89 to 0.40 for the oak, 1 to 0.18 for the maple. The leaves have no such line. Height and radius bring the spread of their share from 0.15 to 0.13 only.
+  - A light for voxels whose leaves face every way was tried and left out. It made voxels brighter than triangles: 2.91 of the reference against 2.23 for a low sun at 25 m, in red.
+  - A reflection of the surroundings was tried and left out. The shade got bluer, and farther from the reference.
+- The whole crown, all its pixels, the sky between the leaves taken out. Mean linear light over the reference, red, green, blue:
+
+  | crown | before | now |
+  | --- | --- | --- |
+  | `in200`, right | 1.18 1.08 1.35 | 0.97 0.92 1.25 |
+  | `in200`, middle | 1.09 1.07 1.34 | 0.97 0.99 1.27 |
+  | `d25`, left | 1.24 1.14 1.42 | 1.04 1.00 1.32 |
+  | `d80`, all | 1.11 1.11 1.33 | 1.10 1.10 1.46 |
+
+- By class. A class holds only pixels that are one material in full, and that is 9 to 13 percent of a crown at `in200` and `d25`. "Lit in both" are the pixels that both renderers light or shade in full.
+
+  | view, class | before | now | lit in both, before | lit in both, now |
+  | --- | --- | --- | --- | --- |
+  | `in200`, leaf in the sun | 0.47 0.52 0.47 | 0.65 0.70 0.74 | 0.50 0.57 0.49 | 0.76 0.81 0.82 |
+  | `d25`, leaf in the sun | 0.45 0.50 0.32 | 0.60 0.64 0.65 | 0.48 0.55 0.33 | 0.66 0.71 0.70 |
+  | `d80`, leaf in the sun | 0.57 0.56 0.70 | 0.73 0.71 1.09 | 0.62 0.63 0.64 | 0.98 0.95 1.05 |
+  | `in200`, leaf in the shade | 1.42 1.60 1.16 | 1.25 1.45 1.22 | 1.31 1.53 1.00 | 0.89 1.17 0.71 |
+  | `d25`, leaf in the shade | 1.04 1.18 0.85 | 1.15 1.26 1.32 | 0.92 1.08 0.75 | 0.63 0.85 0.56 |
+  | `d80`, leaf in the shade | 1.67 1.64 1.76 | 1.54 1.52 1.83 | 1.60 1.63 1.74 | 1.04 1.16 1.04 |
+  | `in200`, wood in the shade | 1.50 1.64 1.55 | 1.16 1.29 1.21 | | |
+  | `d25`, wood in the shade | 1.11 1.31 1.35 | 0.81 0.97 0.99 | | |
+  | `d80`, wood in the shade | 1.03 1.18 1.09 | 0.80 0.92 0.84 | | |
+  | `in200`, wood in the sun (138 pixels) | 1.00 1.04 0.97 | 1.03 1.08 1.01 | | |
+
+  The aim was 10 percent in each channel for the leaves in the sun at the three distances. It is met only at `d80`, and only for the pixels lit in both.
+
+- What is left of the sunlit leaves, by term.
+  - Shadow: in the pixels that the reference lights, our shadow maps let 0.62 to 0.68 of the sun through. The edge of our shadow is soft, and the leaves of the two pictures do not cover the same pixels.
+  - Transmission: the reference passes 0.041, 0.063, 0.005. The formula of the source's graph gives 0.034, 0.053, 0.005. The factor of about 1.2 is not explained, so it is not in the store.
+  - Bounced light: not measured apart.
+  - Blue of the crown: 25 to 46 percent too much. The highlight has the sun's colour, and bark is a larger share of our crown at `d80`. Not split further.
+- Energy: reflection and transmission together are at most 0.47 in a channel for 99.9 percent of the leaf area of each tree.
+- GPU ms, median of 200 frames, the builds in turn (A B B A A B), base and now. GPU at 64 to 82 C, so over the wanted 80 C in the first two rows.
+
+  | view of 200 trees | base | now |
+  | --- | --- | --- |
+  | beech `in200` | 9.46 | 9.61 |
+  | beech `d25` | 10.18 | 10.37 |
+  | beech `d80` | 4.86 | 4.92 |
+  | oak `in200` | 7.02 | 7.17 |
+  | maple `in200` | 3.43 | 3.43 |
+
+  The oak, the maple and `d80` ran on a form of `voxelOpen` that is slower by up to 0.05 ms. Steps at `in200`, measured on the older base: the lobe with the crown's share 0.05 ms, the light from the back 0, the highlight 0.1. The forest scene has no material with a look. Its times moved by 3 ms from run to run with the heat, so they show no difference and no equality.
+- First frame: a material with a look asks for no image until the culling kernel has answered (`needs`, `heard`). A fresh page at `d80` fetched the full images of a tree before, because a plant may stand in the camera's own cell. Bytes of the tree's images there: beech 932,768 before and 15,507 now, oak 1,096,611 and 21,340, maple 869,207 and 16,596.
+- Oak and maple take the same formulas. No reference picture of them exists.
+- Triangles against the normal cut, which takes voxels where they are fine enough: one tree, no fog, at 25, 80, 138 and 277 m. The mean over the tree moves by at most 4.3 of 255 for the three trees (4.8 of the base for the beech). In the inner pixels it is at most 5.5, but 13 in red for the beech at 277 m, where the measure finds 1,098 pixels.
+  - `geo=voxel` is no measure of this. It draws blocks of a metre that the normal cut never takes. There the crown is 20 darker, and the base 14 to 25.
+- Pictures of the forest, deep and trunk: 575 and 564 of 2 million pixels differ from the base. The base differs from itself in 465 and 297.
+- Modes: 0 errors and 0 requests at rest with `raster=hw`, `without=atomicVec2u`, on the laptop and the phone tier, and in all views of the three trees.
+- Requests of a fresh page with 200 beeches: 192 at `in200` as before, 195 at `d25` (197 before), 183 at `d80` (188 before). Stored bytes of the images: no change.
+- Checks: `bun run check` pass. `bun test src` 227 pass, 0 fail. One run before had one failure, whose name was not kept. Five runs after it had none.
+- Not run: a full bake with the changed tool. The catalogs were changed in place with its functions. Real phones. A low sun against the source's own materials, because that reference exists for noon only.
+- Open:
+  - The leaves in the sun at `in200` and `d25`. Next: one path-traced picture of a flat card with the source's leaf material, lit from behind, to settle the factor of 1.2.
+  - The share of the light around is one number for the leaves of a tree. A share for each place needs a value in the page, and that belongs to the builder.
+  - The lower end of the tone curve. Next: a decision of the owner, with a picture of the forest for each value.
 
 # Stage forest-fast (the cluster path of the whole forest against the LOD path)
 Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, store `out/store_f1` (not in git, unchanged by this stage), desktop tier, `vtau` 1.5. Times are GPU milliseconds of the exclusive lane, with the GPU temperature. Date 2026-12-23. The base is commit e89589f.
