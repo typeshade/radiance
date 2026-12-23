@@ -84,6 +84,13 @@ export function hashU(x: u32): f32 {
   return f32(h >> 8) / 16777216.;
 }
 
+// The seed of the random numbers of one cluster of one plant, from what does not change from one load of the page to the next:
+// the plant's place, the middle of the cluster's sphere (cx, cy: the bits of its x and y) and the part of the plant it is in.
+// (The slots of the pages and the numbers of the instances follow the order in which the files arrive.)
+export function seedOf(plant: vec3, cx: u32, cy: u32, tag: u32): u32 {
+  return (bitcast<u32>(plant.x) * 40503) ^ (bitcast<u32>(plant.z) * 2246822519) ^ (cx * 16411) ^ (cy * 3266489917) ^ (tag * 2654435761);
+}
+
 // the place of the n-th set bit (n from 0) of a word that has more than n
 export function nthBit(w: u32, n: u32): u32 {
   let at: u32 = 0;

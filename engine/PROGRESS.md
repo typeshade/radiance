@@ -729,3 +729,59 @@ Configuration: Chrome headless with D3D12 on an RTX card, bun 1.4.2, 2026-12-24.
   - The ratio is 1.0 to 1.2, also with 12 busy threads beside it (5 runs, no failure). A scan of all units, put into the manager on purpose, gives 6.9 to 8.0. The limit is 3.
   - The test still prints the times in ms. It asserts them no longer.
   - Open: the eviction test in the same file keeps its limit of 0.1 ms. It measured 0.02 to 0.03 ms.
+
+# Stage picture-chain (temporal filter, light, exposure, tone curve, bloom)
+Configuration: RTX 2080, Chrome headless, 1920x1080, scene forest with store `out/store_f1` and `vtau` 1.5, 200 beeches, 2026-12-24. The base is commit 8e7cea5. How the chain works: `docs/picture.md`. Pictures and tools: `out/post_taa`.
+- Decision: four samples stay the default. One sample with the temporal filter is `aa=taa`. The rule was: switch only if it is faster in every view and not worse than four samples in error and in flicker. It is faster in every view. It is worse in the rows named under "Where the filter loses".
+- What changed for every picture: the draws write light, the exposure is measured, the tone curve is the Khronos neutral one, and there is a small bloom.
+- Reference: 64 shifted frames of one sample, the wind held, averaged in linear light. Error and flicker are rms of the brightness, of 255. Flicker is the change of the error from frame to frame. Sharpness is the fine detail over the reference's. Four columns: error / flicker / sharpness.
+
+  | motion, mean | one sample and filter | four samples, same build | base |
+  | --- | --- | --- | --- |
+  | forest (7 views), still | 4.70 / 0.22 / 0.86 | 8.09 / 0.10 / 0.98 | 11.77 / 0 / 0.86 |
+  | forest, wind | 5.60 / 1.43 / 0.79 | 8.13 / 1.63 / 0.99 | 11.76 / 1.63 / 0.86 |
+  | forest, walk 1.4 m/s | 7.87 / 5.88 / 0.69 | 8.17 / 5.88 / 0.99 | 11.93 / 7.13 / 0.87 |
+  | forest, turn 30 degrees/s | 6.45 / 5.48 / 0.72 | 8.14 / 6.89 / 0.99 | 11.68 / 9.05 / 0.86 |
+  | beeches (4 views), still | 5.38 / 0.20 / 0.86 | 7.38 / 0.09 / 1.03 | 10.03 / 0 / 0.93 |
+  | beeches, wind | 6.09 / 1.09 / 0.85 | 7.36 / 0.89 / 1.04 | 10.02 / 0.83 / 0.93 |
+  | beeches, walk | 7.59 / 3.70 / 0.76 | 7.40 / 3.48 / 1.03 | 10.08 / 3.91 / 0.93 |
+  | beeches, turn | 7.79 / 5.36 / 0.74 | 7.73 / 5.40 / 1.03 | 10.42 / 7.77 / 0.93 |
+
+  The base's error holds other shadows and other covers too (the fault below), so the same build with four samples is the strict measure.
+- Where the filter loses against four samples of the same build. Error, walk: floor 9.91 against 8.35, trunk 6.80 / 6.54, in200 7.88 / 7.71, d25 8.27 / 7.57, tip8 7.92 / 6.92. Error, turn: d25 8.47 / 8.17, tip8 6.93 / 6.64. Flicker, wind: aerial 1.65 / 1.56, the beeches 1.1 / 0.9. Flicker, walk: floor 8.59 / 6.92, trunk 5.65 / 5.34, in200, d25 and tip8. A still picture changes by 0.2 of 255 a frame. The picture is softer in every motion.
+- Against the base the error is lower in all 44 rows. The flicker is higher in still views, in the wind (aerial 1.65 / 1.53, the beeches 1.1 / 0.8) and in the walk of d25 (4.36 / 3.93).
+- Lag behind leaves in the wind (the error laid over the reference of 1 to 3 frames before, an estimate made before the last change of three numbers): 0.4 to 0.8 frames more than four samples.
+- GPU timer in ms, clock held, lowest quarter, two rounds in opposite order:
+
+  | view | base | four samples | filter | filter, 75 % | filter, 67 % |
+  | --- | --- | --- | --- | --- | --- |
+  | deep | 19.1 | 19.4 | 16.1 | 9.2 | 7.7 |
+  | canopy | 24.2 | 24.4 | 19.7 | 9.6 | 7.6 |
+  | glade | 16.1 | 16.3 | 14.2 | 9.1 | 7.5 |
+  | floor | 14.8 | 15.0 | 14.5 | 9.3 | 7.9 |
+  | aerial | 12.6 | 12.7 | 7.8 | 5.1 | 4.5 |
+
+  An earlier build of the same day with the same filter passes: stream 15.6 / 15.8 / 13.6, trunk 15.3 / 15.6 / 13.0, beeches in200 5.9 / 5.9 / 3.4, d25 6.3 / 6.4 / 3.7, tip8 5.5 / 5.5 / 3.5, d80 4.4 / 4.5 / 2.6.
+- Interval in ms (`tools/vis/pace.cjs`, clock running, each run from 52 to 60 C, two rounds in opposite order), base / four samples / filter: deep 21.3 / 21.3 / 16.7, canopy 37.8 / 38.5 / 27.0, glade 24.3 / 26.1 / 19.3, floor 27.3 / 27.8 / 23.3, stream 27.0 / 28.0 / 22.4, trunk 27.5 / 28.1 / 21.8, aerial 17.7 / 18.3 / 13.4. The base is slower here than in stage frame-gap except in deep. The cause was not looked for.
+- Cost of the chain, floor: exposure 0.02, filter 0.32, bloom 0.04, resolve 0.07, together 0.45 ms (the limit was 1.5). With four samples 0.19 ms.
+- The filter costs more than its passes. One sample without it takes 11.9 ms in floor, with it 14.5. The shift opens other holes in the leaves each frame, and behind each hole the second phase of the occlusion culling draws again: 56,085 of the 87,818 clusters that wait, against 9,927 of 90,311 with four samples. The first phase asks a depth that keeps the far values of the last frames (`hzb.shade.ts` `keep`), which takes back 0.5 to 0.8 ms. The rest is open. The wind's motion in the resolve of the voxels is the next part.
+- The upscaler, mean error of floor, canopy, glade and aerial. Still 5.5 at full size, 8.3 at 75 %, 11.2 at 67 %, four samples 8.9. Walk 8.8, 11.8, 14.0 and 9.1. Sharpness in the walk 0.68, 0.45, 0.32. It is an option, not a default.
+- GPU memory in deep, MB in all (targets): base 463.9 (138.4), four samples 472.9 (147.4), filter 402.6 (77.1), filter at 75 % 375.9 (57.6). Phone tier, targets: base 30.5, now 47.8, with the filter 76.9. The phone draws into light and then to the canvas, where it drew to the canvas before.
+- Fault of stage frame-gap closed: two loads of one build gave two pictures, because the random numbers came from the place of a page in memory and from the number of an instance. They now come from the plant's place and the cluster's own bytes (`seedOf`). Two loads of the 64-frame reference differ by 0.76 rms, 1,235 pixels over 8 of 255.
+- Leaf cards of the LOD files with four samples take their opacity as samples (`fsCover`), not by alpha to coverage, so the light needs no alpha and half the bytes (-33 MB). Error against the reference, glade and floor: 9.3, before 9.7.
+- Format of the light: `rg11b10ufloat`. Against `rgba16float` its mean is 0.1 to 0.6 % lower in red and green and 0.6 to 1.1 % in blue. Its steps in a clear sky added 0.6 to 0.9 % of noise and bands. A noise of one step in the sky's shader brings that to about 0.3 %.
+- Tone curve, on the light of eight views at one exposure rule, in Lab. The path-traced beeches gave the same order for a sunlit leaf against a shaded one.
+
+  | curve | beeches: lightness, chroma, hue error | forest: lightness, chroma, hue error |
+  | --- | --- | --- |
+  | before (fitted ACES, raised toe) | 59, 8.8, 6.6 degrees | 47, 20.8, 1.8 |
+  | ACES | 51, 8.2, 3.7 | 38, 17.8, 1.2 |
+  | AgX | 60, 6.7, 3.6 | 51, 15.9, 1.0 |
+  | AgX, more contrast | 51, 10.5, 2.2 | 41, 22.5, 1.2 |
+  | Khronos neutral (chosen) | 56, 11.7, 0.7 | 43, 23.3, 1.3 |
+
+- Exposure in real time over 10 seconds. Standing in the wind it moves by at most 0.01 stops. Walking under crowns (canopy, deep, glade, trunk) by at most 0.1 stops with no turn back. The walk in floor ends at a trunk and opens by 0.9 stops at 0.74 stops a second at most. A turn moves it by 0.5 stops at most.
+- First frame after a cut, a sun jump, a clock set back or a new size: its error against the settled picture is 49 to 70 % of that of a lone frame of one sample. So nothing old shows.
+- `read()` right after `resize()` failed with a destroyed canvas texture, in the base too. It fits the canvas first now.
+- Checks: `bun run check` pass, `bun test src` 247 pass on the rebased branch, 0 GPU errors in all runs. Also run once on the rebased build: the LOD files, no `rg11b10`, no 64-bit atomics, the phone tier, a debug view.
+- Not run: a phone, a display with its own refresh, a laptop GPU, a film of the walk judged by eye.

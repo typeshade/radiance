@@ -19,8 +19,8 @@
 //   tests those against this frame's pyramid, with the bricks of the clusters that waited.
 // The samples of a pixel are those of WebGPU's 4-sample targets, and a voxel's coverage takes them as in the hardware draw
 // (voxelSamples, the same random number), so the two paths give the same crown.
-import { Frame, quatRotate, windOffset } from "./lib-common.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, visKey, voxelCover, voxelGain, voxelSamples } from "./lib-plant.shade.ts";
+import { Frame, quatRotate, rndNow, windOffset } from "./lib-common.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visKey, voxelCover, voxelGain, voxelSamples } from "./lib-plant.shade.ts";
 
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
@@ -282,9 +282,10 @@ function behind(c: vec3, r: vec3): bool {
   }
   return vset.depth.x + vset.depth.y / wn > far;
 }
-// the random number of voxel vk of the cluster of an entry of `found`
-function randomOf(f: vec4u, vk: u32): f32 {
-  return hashU((f.y * 16411 + vk) ^ ((f.w >> 8) * 2654435761) ^ ((f.x | ((vk / 64) << 24)) * 40503));
+// the seed of the cluster of an entry of `found`: voxel or brick n of it has the random number hashU(seed + n)
+function seedAt(f: vec4u): u32 {
+  const r = (f.y >> 8) * 16384 + 4 + (f.y & 255) * 16;
+  return seedOf(insts[f.x].p.xyz, pages[r], pages[r + 1], f.w >> 8);
 }
 // The middle of voxel ix of brick b in the world
 function middle(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): vec3 {
@@ -294,9 +295,9 @@ function middle(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): vec3 {
   const q = (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * f32(u32(1) << ((m.w >> 8) & 127));
   return corner[b].xyz + vec3(dot(rx, q), dot(ry, q), dot(rz, q));
 }
-function put(fi: u32, b: u32, ix: u32, mask: u32, f: vec4u, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
+function put(fi: u32, b: u32, ix: u32, mask: u32, seed: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
   const vk = bitcast<u32>(corner[b].w) + ix;
-  splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), unpack2x16float(m.x).x, mask, randomOf(f, vk));
+  splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), unpack2x16float(m.x).x, mask, hashU(seed + vk));
 }
 // Brick bi of the cluster of entry fi, into place lid of the workgroup: its record, and its corner moved by the wind. Its middle
 function take(lid: u32, bi: u32, fi: u32, m: vec4u, rx: vec4, ry: vec4, rz: vec4): vec3 {
@@ -386,19 +387,20 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
     }
   }
   // 2. their voxels: which have a sample
+  const seed = seedAt(f);
   const gain = unpack2x16float(m.x).y;
   const total = ends[63];
   for (let v: u32 = lid; v < total; v = v + 64) {
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
     const vk = bitcast<u32>(corner[b].w) + ix;
-    const mask = voxelSamples(voxelCover(pages[m.z + vk], gain), randomOf(f, vk)) & select(u32(1), u32(15), vset.size.z > 1);
+    const mask = voxelSamples(voxelCover(pages[m.z + vk], gain), rndNow(hashU(seed + vk), frame.jit.z)) & select(u32(1), u32(15), vset.size.z > 1);
     if (mask != 0) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
         atomicOr(table[k / 2], (b | (ix << 6) | (mask << 12)) << ((k & 1) * 16));   // (a workgroup's memory starts at 0)
       } else {
-        put(fi, b, ix, mask, f, m, rx.xyz, ry.xyz, rz.xyz);
+        put(fi, b, ix, mask, seed, m, rx.xyz, ry.xyz, rz.xyz);
       }
     }
   }
@@ -407,7 +409,7 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const n = min(atomicLoad(kept), 1024);
   for (let i: u32 = lid; i < n; i = i + 64) {
     const t = atomicLoad(table[i / 2]) >> ((i & 1) * 16);
-    put(fi, t & 63, (t >> 6) & 63, (t >> 12) & 15, f, m, rx.xyz, ry.xyz, rz.xyz);
+    put(fi, t & 63, (t >> 6) & 63, (t >> 12) & 15, seed, m, rx.xyz, ry.xyz, rz.xyz);
   }
 }
 
@@ -443,7 +445,7 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
   const rx = xf[fi].rx;
   const ry = xf[fi].ry;
   const rz = xf[fi].rz;
-  const f = found[fi];
+  const seed = seedAt(found[fi]);
   const bi = (l & 255) * 64 + lid;
   let many: u32 = 0;
   if (bi < (m.w & 255)) {
@@ -461,7 +463,7 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
     const vk = bitcast<u32>(corner[b].w) + ix;
-    if (voxelCover(pages[m.z + vk], gain) >= randomOf(f, vk)) {
+    if (voxelCover(pages[m.z + vk], gain) >= hashU(seed + vk)) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
         atomicOr(table[k / 2], (b | (ix << 6)) << ((k & 1) * 16));
@@ -518,9 +520,9 @@ export function bricks(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
     depth = depth - log(1. - min(f32(pages[m.z + (b1 >> 16) + i] >> 28) / 15., 0.967));
   }
   const f = found[fi];
-  const rnd = hashU((f.y * 977 + brick) ^ (f.x * 40503));
+  const rnd = hashU(seedAt(f) + brick);
   const size = unpack2x16float(m.x);
-  const mask = voxelSamples(1. - exp(-depth / 24. * select(size.y, 1., size.y == 0.)), rnd);
+  const mask = voxelSamples(1. - exp(-depth / 24. * select(size.y, 1., size.y == 0.)), rndNow(rnd, frame.jit.z));
   if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
     return;
   }

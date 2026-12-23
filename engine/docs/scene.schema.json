@@ -91,6 +91,11 @@
       "properties": { "dir": { "$ref": "#/$defs/vec3" }, "color": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } }
     },
     "sky": { "type": "object", "required": ["fog"], "additionalProperties": false, "properties": { "fog": { "type": "number", "minimum": 0 } } },
+    "exposure": {
+      "description": "How bright the picture is shown. fixed: this exposure (1: the light as it is). Else the engine measures the light of the picture, between min and max, and stops makes it brighter or darker.",
+      "type": "object", "additionalProperties": false,
+      "properties": { "fixed": { "type": "number", "exclusiveMinimum": 0 }, "min": { "type": "number", "exclusiveMinimum": 0 }, "max": { "type": "number", "exclusiveMinimum": 0 }, "stops": { "type": "number" } }
+    },
     "views": {
       "type": "object", "minProperties": 1,
       "additionalProperties": {

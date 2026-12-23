@@ -14,8 +14,8 @@ const NEAR = 0.15, FAR = 3000;
 const TILE = 16;
 /** the depth at w metres: [0] + [1] / w */
 export const depthOf = (): readonly [number, number] => [FAR / (FAR - NEAR), -NEAR * FAR / (FAR - NEAR)];
-/** the bytes of the visibility buffer of a picture */
-export const visBytes = (w: number, h: number, samples: number): number => w * h * samples * 8;
+/** the bytes of the visibility buffer of a picture; `sun`: at least what the map of a shadow cascade of this side takes (canSun) */
+export const visBytes = (w: number, h: number, samples: number, sun = 0): number => Math.max(w * h * samples * 8, sun ** 2 * 4);
 
 /** the bytes of a phase's tiles of a picture (a word each) */
 export const visTileBytes = (w: number, h: number): number => Math.ceil(w / TILE) * Math.ceil(h / TILE) * 4 + 4;
@@ -49,7 +49,7 @@ export class VisRaster {
   get can(): boolean { return this.on && !!this.#pipes; }
 
   /** `parts`: the cut's part values, one after another with no padding; `cap`: the entries `found` holds */
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly mesh: RasterProgram, parts: ArrayBuffer, readonly draws: number, cap: number, readonly o: { format: GPUTextureFormat; samples: number; /** the texels of a shadow cascade, a side */ sun: number }) {
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly mesh: RasterProgram, parts: ArrayBuffer, readonly draws: number, cap: number, readonly o: { formats: readonly GPUTextureFormat[]; samples: number; /** the texels of a shadow cascade, a side */ sun: number; room?: boolean }) {
     const ops = eg.raster;
     this.#prog = new RasterProgram(ops, pack, 'vis');
     this.#set = new StructData(structOf(pack, 'vset'));
@@ -64,7 +64,7 @@ export class VisRaster {
     this.#xf = eg.buffer(cap * 64, B.STORAGE, 'culling', 'vis', 'vis transforms');
     const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } }), M = mesh.module;
     const V = this.#prog.module;
-    this.ready = Promise.all([cc('args'), cc('setup'), cc('voxels'), cc('bricks'), cc('setupSun'), cc('voxelsSun'), ops.renderAsync({ layout: 'auto', vertex: { module: V, entryPoint: 'vsSun', buffers: [] }, fragment: { module: V, entryPoint: 'fsSun', targets: [] }, primitive: { topology: 'triangle-list' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' } }), ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsResolve', buffers: [] }, fragment: { module: M, entryPoint: 'fsResolve', targets: [{ format: o.format }] },
+    this.ready = Promise.all([cc('args'), cc('setup'), cc('voxels'), cc('bricks'), cc('setupSun'), cc('voxelsSun'), ops.renderAsync({ layout: 'auto', vertex: { module: V, entryPoint: 'vsSun', buffers: [] }, fragment: { module: V, entryPoint: 'fsSun', targets: [] }, primitive: { topology: 'triangle-list' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' } }), ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsResolve', buffers: [] }, fragment: { module: M, entryPoint: 'fsResolve', targets: o.formats.map((format) => ({ format })) },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: o.samples } })]).then(([args, setup, voxels, bricks, setupSun, voxelsSun, sun, resolve]) => { this.#pipes = { args, setup, voxels, bricks, setupSun, voxelsSun, sun, resolve }; });
   }
   /** the cut's buffers changed (clusters.ts binds again): one set of them a phase of the occlusion culling */
@@ -77,7 +77,7 @@ export class VisRaster {
     if (this.#vis && this.#size[0] === w && this.#size[1] === h) return;
     if (this.#vis) for (const b of [this.#vis, ...this.#tiles]) this.eg.free(b);
     this.#tiles = [0, 1].map((k) => this.eg.buffer(visTileBytes(w, h), B.STORAGE | B.COPY_DST | B.COPY_SRC, 'targets', 'vis', 'visibility tiles ' + k));
-    this.#vis = this.eg.buffer(visBytes(w, h, S), B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility buffer'); this.#size = [w, h]; this.#bg = null; this.#sunBg = [null, null];
+    this.#vis = this.eg.buffer(visBytes(w, h, S, this.o.room ? this.o.sun : 0), B.STORAGE | B.COPY_DST, 'targets', 'vis', 'visibility buffer'); this.#size = [w, h]; this.#bg = null; this.#sunBg = [null, null];
   }
   /** whether the shadow cascades' voxels go through the compute raster: the picture's buffer holds a cascade's map (a small
    *  picture's does not: the hardware draws them) */

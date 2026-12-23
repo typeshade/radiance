@@ -3,7 +3,7 @@
 // The ground of a scene: a grid with no vertex buffer (position from the vertex index), lifted by the scene's height samples
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
-import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, tonemap, shadeLight, shadowTaps } from "./lib-common.shade.ts";
+import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, lightOut, shadeLight, shadowTaps } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 
 class Ground {
@@ -80,11 +80,10 @@ function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
   return mix(1., select(1., s, inside), frame.sun.w);
 }
 
-@fragment
-export function fs(f: VOut): vec4 {
+function groundAt(f: VOut): vec4 {
   const p = f.world.xz;
-  const dpx = dpdx(p);
-  const dpy = dpdy(p);
+  const dpx = dpdx(p) * frame.jit.w;
+  const dpy = dpdy(p) * frame.jit.w;
   // where each ground lies (the scene's rules): layer k covers the layers before it by the largest of its terms
   const nl = i32(ground.count.x);
   const mn = f32(textureDimensions(mixTex, 0).x);
@@ -193,7 +192,7 @@ export function fs(f: VOut): vec4 {
   const amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * nra.w;
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   rgb = applyFog(rgb, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
-  let outc = tonemap(rgb * frame.expo.x, frame.expo.w);
+  let outc = lightOut(rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
   if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(lit * nra.w); }
@@ -246,4 +245,18 @@ export function fs(f: VOut): vec4 {
     outc = vec3(hi, fract(v * 255.), hi);
   }
   return vec4(outc, 1.);
+}
+
+@fragment
+export function fs(f: VOut): vec4 {
+  return groundAt(f);
+}
+// for a picture that the temporal filter gathers (mesh.shade.ts Lit): the ground does not move in the wind
+interface Lit {
+  color: vec4;
+  moved: vec2;
+}
+@fragment
+export function fsMoved(f: VOut): Lit {
+  return { color: groundAt(f), moved: vec2(0.) };
 }

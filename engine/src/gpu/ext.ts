@@ -19,10 +19,12 @@ export interface Caps {
   readonly f16: boolean;
   readonly float32Filterable: boolean;
   readonly subgroups: boolean;
+  /** a pass draws into rg11b10ufloat: the scene's light in 4 bytes (units/post.ts) */
+  readonly rg11b10: boolean;
 }
 const FEATURES: Readonly<Record<keyof Caps, string>> = {
   atomicVec2u: 'atomic-vec2u-min-max', bc: 'texture-compression-bc', astc: 'texture-compression-astc', etc2: 'texture-compression-etc2',
-  timestamp: 'timestamp-query', f16: 'shader-f16', float32Filterable: 'float32-filterable', subgroups: 'subgroups',
+  timestamp: 'timestamp-query', f16: 'shader-f16', float32Filterable: 'float32-filterable', subgroups: 'subgroups', rg11b10: 'rg11b10ufloat-renderable',
 };
 /** The limits the engine asks for up to the adapter's (the default 256 MiB buffer is too small for the pools of stage B). */
 export const WANTED_LIMITS = ['maxBufferSize', 'maxStorageBufferBindingSize', 'maxTextureDimension2D', 'maxTextureArrayLayers', 'maxStorageBuffersPerShaderStage',
@@ -82,19 +84,11 @@ export async function openGpu(canvas: HTMLCanvasElement, o: { copySrc?: boolean;
   return g;
 }
 
-/** gap G3 (partial): the Device takes a canvas context as a pass target (runtime.ts:119), but a resolve
- *  target (G4) needs a view of this frame's canvas texture. */
+/** gap G3 (partial): the Device takes a canvas context as a pass target (runtime.ts:119), but the last pass of
+ *  the picture chain is recorded on the frame's encoder and needs a view of this frame's canvas texture. */
 export const canvasView = (g: Gpu): GPUTextureView => nativeOf(g).context.getCurrentTexture().createView();
 /** the canvas texture's size now (for the ledger's canvas entry) */
 export const canvasSize = (g: Gpu): [number, number] => { const t = nativeOf(g).context.getCurrentTexture(); return [t.width, t.height]; };
-
-/** gap G4: resolve of a multisampled target into another (PassTargets has no resolveTarget): an empty
- *  pass that loads the samples and resolves them. `encoder` is the frame's (Frame.encoder). */
-export function resolve(encoder: object, msaa: object, into: GPUTextureView): void {
-  const e = encoder as GPUCommandEncoder, view = (msaa as GPUTexture).createView();
-  const p = e.beginRenderPass({ label: 'resolve', colorAttachments: [{ view, resolveTarget: into, loadOp: 'load', storeOp: 'discard' }] });
-  p.end();
-}
 
 /** gap G5: a view of one layer and one level, of a given dimension (a 2D layer of an array as a target, an array as '2d-array') */
 export function layerView(texture: object, o: { layer?: number; level?: number; dimension?: GPUTextureViewDimension; layers?: number } = {}): GPUTextureView {
@@ -109,6 +103,8 @@ export function anisoSampler(g: Gpu, maxAnisotropy: number): GPUSampler {
 }
 /** the detail tiles' sampler (trilinear, repeat) as a native sampler for the plant raster (G12) */
 export function tileSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }); }
+/** the picture chain's sampler: bilinear, held at the edge of the picture */
+export function screenSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ magFilter: 'linear', minFilter: 'linear' }); }
 /** a comparison sampler for the shadow maps */
 export function shadowSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' }); }
 

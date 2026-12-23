@@ -33,6 +33,20 @@ describe('pass graph', () => {
     expect(made.length).toBe(4); expect(dropped.sort()).toEqual(['c#0', 'd#1']);
     expect(() => runFrame([{ name: 'x', kind: 'render', reads: [], writes: [], record: (_l, t) => t('msaa') }], log, at(20), pool)).toThrow('did not declare');
   });
+  test('a target read as name@prev is the one the last frame wrote, two of them in turn; the first frame and a new size give this frame\'s', () => {
+    const made: string[] = [], dropped: string[] = [], log: string[] = [];
+    const pool = new TargetPool<string>((d) => { const t = `${d.format}#${made.length}`; made.push(t); return t; }, (t) => dropped.push(t));
+    const passes: PassDecl<string[], string>[] = [
+      { name: 'main', kind: 'render', reads: [], writes: ['depth'], record: (l, t) => l.push(t('depth')) },
+      { name: 'filter', kind: 'render', reads: ['depth', 'depth@prev'], writes: ['canvas'], record: (l, t) => l.push(`${t('depth')} after ${t('depth@prev')}`) },
+    ];
+    const at = (w: number) => ({ depth: { size: [w, 10] as const, format: 'd', samples: 1 } });
+    for (let i = 0; i < 3; i++) runFrame(passes, log, at(10), pool);
+    expect(log).toEqual(['d#0', 'd#0 after d#0', 'd#1', 'd#1 after d#0', 'd#0', 'd#0 after d#1']);
+    runFrame(passes, log, at(20), pool);
+    expect(log.at(-1)).toBe('d#2 after d#2'); expect(dropped.sort()).toEqual(['d#0', 'd#1']);
+    pool.trim(new Set()); expect(dropped.length).toBe(3);
+  });
 });
 
 describe('tiers', () => {

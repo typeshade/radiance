@@ -16,12 +16,31 @@ export class Frame {
   camRight: vec4;     // xyz: camera right times tan(half fov) times aspect, w: 0 for the camera; a shadow map (the viewer is the sun): depth per metre along the light
   camUp: vec4;        // xyz: camera up times tan(half fov), w: metres a texel of this shadow map spans; for the camera less than 0: minus the metres a pixel spans at 1 m
   camFwd: vec4;       // xyz: view direction, w: the least distance the LOD is chosen for (a shadow map shows no more than its texels)
-  ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: 1 when the tier draws with one sample (no alpha to coverage: mesh fs dropOneSample), else 0, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
+  ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: 1 when the tier draws with one sample (mesh.shade.ts dropOneSample), else 0, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
   expo: vec4;         // x: exposure of the picture: the eye's adaptation to the shade under the crowns (1 in the open),
                       // y: how strong the sunlight is that the crowns let through (shadeLight), z: how far the eye has adapted to the
                       // shade under the crowns (0 the open .. 1 closed crowns, times the adapt option; applyFog),
                       // w: the toe of the tone curve (tonemap)
   shade: vec4;        // xyz: where the sunlight comes from that the surroundings throw back (unit), w: how strong it is (shadeLight)
+  // the temporal filter (post.shade.ts); 0 in a shadow map, and all but texLod in a picture without the filter
+  jit: vec4;          // xy: how far this frame's picture is shifted (clip space), z: how far every random number of the coverage is turned in
+                      // this frame (rndNow), w: factor on the footprint of a texture read (1: as it is; under 1: sharper, for a picture that is enlarged)
+  was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion)
+  prevProj: mat4;     // world -> clip of the frame before, without its shift
+}
+
+// How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the
+// wind's offset now, last: the wind's offset then. What the camera did is not in it: the filter knows that from the depth.
+export function windMotion(prevProj: mat4, world: vec3, swung: vec3, last: vec3): vec2 {
+  const a = prevProj * vec4(world, 1.);
+  const b = prevProj * vec4(world - swung + last, 1.);
+  return b.xy / max(b.w, 0.05) - a.xy / max(a.w, 0.05);
+}
+
+// The random number of a surface in this frame. With the temporal filter every frame turns the numbers (frame.jit.z), so what is
+// there in a share of the frames is there by that share in the picture. 0: the number itself.
+export function rndNow(r: f32, turn: f32): f32 {
+  return fract(r + turn);
 }
 
 export function hash21(p: vec2): f32 {
@@ -236,11 +255,19 @@ export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f3
   return all + one + thr * (all - one);
 }
 
-// toe: frame.expo.w. 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a
-// picture in the sun. An eye in the shade sees into the dark parts: the host raises the toe as the eye adapts (main.js).
-export function tonemap(c: vec3, toe: f32): vec3 {
-  // ACES fitted (Narkowicz), then display gamma
-  const x = c * 0.72;
-  const m = (x * (2.51 * x + toe)) / (x * (2.43 * x + 0.59) + 0.14);
-  return clamp(m, vec3(0.), vec3(1.)) ** vec3(1. / 2.2);
+// The light of a smooth surface with a noise of one step of the target (rg11b10: 1/64 of the value in red and green, 1/32 in blue).
+// Without it a clear sky shows the steps as bands. p: the pixel, turn: another noise every frame, so the filter gathers the mean.
+export function dithered(c: vec3, p: vec2, turn: f32): vec3 {
+  const n = fract(52.9829189 * fract(dot(p + turn * 5.588238, vec2(0.06711056, 0.00583715))) + turn);
+  const step = exp2(floor(log2(max(c, vec3(0.0001))))) * vec3(0.015625, 0.015625, 0.03125);
+  return c + (vec3(n, fract(n + 0.35), fract(n + 0.7)) - 0.5) * step;
+}
+
+// What a draw writes: the light toward the eye (post.shade.ts exposes it, blooms it and puts it through the tone curve), or, in a debug view,
+// the colour of the screen as it is (view: frame.opts.y).
+export function lightOut(c: vec3, view: f32): vec3 {
+  if (view > 0.5) {
+    return clamp(c, vec3(0.), vec3(1.)) ** vec3(1. / 2.2);
+  }
+  return c;
 }
