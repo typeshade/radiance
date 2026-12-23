@@ -20,7 +20,7 @@ import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_B
 import { prisms, skeletonLevels, tubeLevels } from './skeleton.ts';
 import { pieceLevels, type PieceOut } from './pieces.ts';
 import { CHECK, DOME, directedCover, fitDirections, fitLevel, trueCover } from './cover.ts';
-import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatEncode, scaleEncode, type GeoIndexDoc } from '../../src/store/contract.ts';
+import { INST_MAGIC, FLAG_INST_KIDS, FLAG_EDGE_ERR, quatDecode, quatEncode, scaleDecode, scaleEncode, type GeoIndexDoc } from '../../src/store/contract.ts';
 import { indexText } from '../../src/store/checksum.ts';
 
 const SRC = process.argv[2] ?? 'D:/poc/forest/radiance/engine/out/hero/src';
@@ -79,7 +79,7 @@ const GROUP_BYTES = PAGE_BYTES - HEADER - 2048;
 
 interface Meta {
   variants: { mesh: string; node: string; parts: { mat: string; file: string; nv: number; nt: number; uv: string }[]; instances: number; twig_tris: number; lo: number[]; hi: number[] }[];
-  twigs: { id: number; nv: number; nt: number; radius: number; mat?: string; scale?: number[]; loose?: 1 }[];
+  twigs: { id: number; nv: number; nt: number; radius: number; mat?: string; /** the source object the part comes from */ sig?: string; scale?: number[]; loose?: 1 }[];
   textures: Record<string, string>;
 }
 const meta = JSON.parse(readFileSync(`${SRC}/meta.json`, 'utf8')) as Meta;
@@ -231,6 +231,15 @@ const libFirst = partBase[partBase.length - 1]! + CONF.models[meta.variants[meta
 if (libFirst + meta.twigs.length > 256) throw new Error(`${ID}: ${libFirst + meta.twigs.length} parts, an instance names at most 256`);
 /** a library part's stored size over its source's */
 const norm = meta.twigs.map((t) => (CONF.normalise ? t.scale![1]! : 1));
+/** the point of a library part that its place in the tree must keep, in the part's frame at its stored size: a branch grows
+ *  up the y axis of its frame, so the middle of its bark's lowest hundredth is where it leaves the trunk. The leaves of a
+ *  branch take the point of its bark (one source object, `sig`). A part without bark takes its middle */
+const holds = meta.twigs.map((t) => {
+  const b = meta.twigs.find((x) => x.sig !== undefined && x.sig === t.sig && (x.mat ?? CONF.crown) !== CONF.crown); if (!b) return [0, 0, 0];
+  const P = f32(`twig${b.id}.pos`); let y0 = Infinity, y1 = -Infinity; for (let i = 1; i < P.length; i += 3) { y0 = Math.min(y0, P[i]!); y1 = Math.max(y1, P[i]!); }
+  const c = [0, 0, 0]; let n = 0; for (let i = 0; i < P.length; i += 3) if (P[i + 1]! <= y0 + 0.01 * (y1 - y0)) { n++; for (let a = 0; a < 3; a++) c[a] = c[a]! + P[i + a]!; }
+  return c.map((x) => x / n * norm[t.id]!);
+});
 for (const tw of meta.twigs) {
   const part = libFirst + tw.id, mat = tw.mat ?? CONF.crown, conf = CONF.library[mat]!, own = mat === CONF.crown ? undefined : CONF.models[meta.variants[0]!.node]!.indexOf(mat), t0 = performance.now();
   if (!conf || own === -1) throw new Error(`${TREE}: library part ${tw.id} is of ${mat}, which the library or the model does not have`);
@@ -290,13 +299,15 @@ for (const [vi, v] of meta.variants.entries()) {
     console.log(`${model} ${p.mat}: ${T.length / 3} triangles, ${res.clusters} clusters, ${res.levels} levels, ${res.roots.length} roots, ${Math.round(performance.now() - t0)} ms`);
   }
   parts[twigPart] = { model, part: sp.indexOf(crown), mat: crown, alpha: CONF.library[CONF.crown]!.alpha, uvo: twigInfo[0]!.uvo };
-  // the instances: model = t + R (s x) for x in the twig's own frame (centroid at 0); on the grid x = ANCHOR + frame point,
-  // so the stored position is t - R (s ANCHOR)
+  // the instances: model = t + R (s x) for x in the twig's own frame (centroid at 0); on the grid x = ANCHOR + frame point.
+  // The table keeps R in 10 bits a component and s in 16. A turn that is 2 mrad off, about a grid whose corner is 16 m away,
+  // puts a branch 30 mm off. So the stored position takes the stored R and s, and puts the part's holding point c right:
+  // t + R (s c) = p + R' (s' (ANCHOR + c)). The rest of the part is off by what the turn alone gives, 5 mm at 2 m from it
   const rows = f32(`${model}_inst.f32`), n = rows.length / 9;
   const I = Array.from({ length: n }, (_, i) => {
     const r = rows.subarray(i * 9, i * 9 + 9), q = [r[2]!, r[3]!, r[4]!, r[5]!], s = r[1]! / norm[r[0]!]!, t = [r[6]! + off[vi]![0]!, r[7]! + off[vi]![1]!, r[8]! + off[vi]![2]!];
-    const ra = qrot(q, ANCHOR.map((x) => x * s));
-    return { twig: r[0]!, s, q, t, p: [t[0]! - ra[0]!, t[1]! - ra[1]!, t[2]! - ra[2]!], cell: -1 };
+    const c = holds[r[0]!]!, qs = quatDecode(quatEncode(q)), ss = scaleDecode(scaleEncode(s)), at = qrot(q, c.map((x) => x * s)), ra = qrot(qs, ANCHOR.map((x, a) => (x + c[a]!) * ss));
+    return { twig: r[0]!, s, q, t, p: [t[0]! + at[0]! - ra[0]!, t[1]! + at[1]! - ra[1]!, t[2]! + at[2]! - ra[2]!], cell: -1 };
   });
   // the crown: what the voxel levels, the cells and the fit leave (kept like the triangle levels: it takes minutes and gigabytes)
   interface LevelStat { edge: number; clusters: number; bricks: number; voxels: number; bytes: number }

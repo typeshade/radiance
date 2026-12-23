@@ -210,6 +210,9 @@ model holds a table of part instances. All models of an asset share its library 
     smallest-three quaternion: the largest component's index `<< 30`, then three 10-bit components
     `(c / 1023 - 0.5) * sqrt 2`. `part` is the asset part. `cell` 0xFFFFFF: the instance has no aggregate.
   - A model-space point of the instance is `p + rotate(q, s * x)`, where x is the point in the part's frame.
+  - The builder takes the position from the stored rotation and the stored scale, not from the source's. One point of the
+    part then lies exactly at its place, up to the step of the position (0.2 mm). It is the point where the branch leaves
+    the trunk, or the middle of a part without bark. The rounded rotation moves the rest by 1 to 3 mm a metre from there.
   - Cell record: f32 sphere x, y, z, r, then f32 error, then three zero words. It is the sphere and the error of the
     aggregate group that stands for the cell's instances (model space).
 - Aggregate voxel levels: clusters of the model's assembly `part`, in the asset's pages. Each level halves the voxel
