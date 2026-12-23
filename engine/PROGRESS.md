@@ -718,3 +718,14 @@ Configuration: `tools/convert`, Rust 1.97.1, bun 1.4.2, Ryzen 7 2700X (8 cores, 
 - Open:
   - The TypeScript converter stays. It can go when the owner agrees, because all assets match.
   - 50 s of the oak and 20 s of the beech go into the coarsest shapes of the leaves (`coarse.rs`). Next: fewer steps of the search, which changes the result.
+
+# Stage loss (a lost GPU device, and a test without a clock)
+Configuration: Chrome headless with D3D12 on an RTX card, bun 1.4.2, 2026-12-24.
+- The engine kept its frame loop after the browser took the GPU device away. `stats().error` was null and `stats().gpuErrors` was empty.
+- Now `stats().error` and one line of `stats().gpuErrors` name the reason and the message of the loss. The frame loop and the fetches stop, `read()` and `bench()` refuse with that line, and `close()` ends.
+- `node tools/device_loss.cjs` tests two losses in a browser: the page destroys the device, and the browser's GPU process ends. Seven checks each, all pass. The build before the change fails.
+- Not done: the engine does not open a new device by itself. The page must close the engine and open it again.
+- `src/resources/scale.test.ts` compared the time of an update with 3 ms and failed on a busy machine. It now compares the least time of one update on 16,000 and on 128,000 units.
+  - The ratio is 1.0 to 1.2, also with 12 busy threads beside it (5 runs, no failure). A scan of all units, put into the manager on purpose, gives 6.9 to 8.0. The limit is 3.
+  - The test still prints the times in ms. It asserts them no longer.
+  - Open: the eviction test in the same file keeps its limit of 0.1 ms. It measured 0.02 to 0.03 ms.

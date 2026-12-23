@@ -300,7 +300,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let closed = false;
   const work = new Set<Promise<unknown>>();
   const held = <T>(p: Promise<T>): Promise<T> => { work.add(p); const end = () => { work.delete(p); }; p.then(end, end); return p; };
-  const alive = () => { if (closed) throw new Error('the engine is closed'); };
+  const alive = () => { if (closed) throw new Error('the engine is closed'); if (lost) throw new Error(error!); };
+  // the browser took the device away: no frame can come. The loss is the engine's error, the frame loop and the fetches stop
+  let lost = false;
+  void gpu.lost.then((why) => { if (closed) return; lost = true; error = `the GPU device is lost (${why})`; gpu.errors.push(error); rm.close(); });
   const ceilingMB = o.budget || tier.budget / 1e6;
   const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots } }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
@@ -594,7 +597,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
    *  commands. Two and no more: a frame shows the camera of at most one frame earlier. */
   const FLIGHT = 2, flying: Promise<void>[] = [];
   const loop = async () => {
-    if (closed) return;
+    if (closed || lost) return;
     const t = performance.now(); track(t);
     firstCheck(); farLanded();
     // streamed needs go out once every first unit is in (as before B3: the first units have the fetch slots to themselves)
@@ -618,7 +621,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     else loopParked = true;
   };
   // the frame loop: each turn is held in `work` (close() waits for it); a turn that comes after close() does nothing
-  const nextFrame = () => requestAnimationFrame(() => { if (!closed) void held(loop()).catch((e) => { if (!closed) error = String((e as Error)?.stack ?? e); }); });
+  const nextFrame = () => requestAnimationFrame(() => { if (!closed && !lost) void held(loop()).catch((e) => { if (!closed && !lost) error = String((e as Error)?.stack ?? e); }); });
   let benching = false, loopParked = false;
   // B2: the smallest workable budget. Below it the first picture and one streamed unit do not fit together; open()
   // refuses it with the figures rather than thrash or pass the ceiling.
@@ -678,11 +681,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   async function benchRun(n: number): Promise<{ wall: number[]; gpu: number[] }> {
     benching = true; loopParked = false;
     // the loop parks at the end of its turn; a closed engine's loop has no next turn
-    while (!loopParked && !closed) await new Promise((r) => setTimeout(r, 5));
+    while (!loopParked && !closed && !lost) await new Promise((r) => setTimeout(r, 5));
     const wall: number[] = [], gpuTimes: number[] = [];
     try {
       await done(gpu);
-      for (let i = 0; i < n && !closed; i++) { const g0 = mesh.gpuCount, t = performance.now(); await render(); await done(gpu); wall.push(performance.now() - t); await new Promise((r) => setTimeout(r, 0)); if (mesh.gpuCount > g0) gpuTimes.push(mesh.gpuMs[mesh.gpuMs.length - 1]!); }
+      for (let i = 0; i < n && !closed && !lost; i++) { const g0 = mesh.gpuCount, t = performance.now(); await render(); await done(gpu); wall.push(performance.now() - t); await new Promise((r) => setTimeout(r, 0)); if (mesh.gpuCount > g0) gpuTimes.push(mesh.gpuMs[mesh.gpuMs.length - 1]!); }
     } finally { benching = false; nextFrame(); }
     return { wall, gpu: gpuTimes };
   }
