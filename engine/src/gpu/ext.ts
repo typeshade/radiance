@@ -184,6 +184,8 @@ export interface RasterOps {
   computeAsync(d: GPUComputePipelineDescriptor): Promise<GPUComputePipeline>;
   group(d: GPUBindGroupDescriptor): GPUBindGroup;
   encoder(label: string): GPUCommandEncoder;
+  /** draws recorded once and run in many passes (GPURenderPassEncoder.executeBundles) */
+  bundle(d: GPURenderBundleEncoderDescriptor): GPURenderBundleEncoder;
   /** the frame's encoder (Frame.encoder, an `object` in the Device's types) as a native encoder */
   nativeEncoder(e: object): GPUCommandEncoder;
   /** a Device render pass's native encoder (RenderPass.raw) */
@@ -208,6 +210,7 @@ export function rasterOps(g: Gpu): RasterOps {
     computeAsync: (x) => d.createComputePipelineAsync(x),
     group: (x) => d.createBindGroup(x),
     encoder: (label) => d.createCommandEncoder({ label }),
+    bundle: (x) => d.createRenderBundleEncoder(x),
     nativeEncoder: (e) => e as GPUCommandEncoder,
     nativePass: (p) => p as GPURenderPassEncoder,
     nativeTexture: (t) => t as GPUTexture,

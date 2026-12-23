@@ -633,3 +633,25 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, st
   - Cost of a frame that draws the far map (one in four), sun at 48 and 210, aerial: 0.43 to 0.77 ms (clusters), 1.26 to 2.01 ms (LOD).
 - Defect 2, a sun that jumps. A map whose sun is more than 0.1 degrees away from the sun of now is drawn again at once. The shadow of a crown 30 m up is then at most 5 cm off under a high sun. A sun of 0.6 degrees a second at 60 frames a second draws no map before its turn, so it costs nothing more (`cascades.test.ts`).
 - Defect 3. `tools/vis/occlusion.cjs` draws both maps in every frame, as the recorded numbers did. It gives them again: 78 frames, 74 in the noise, and the four frames named above.
+- The time outside the GPU timer. The earlier intervals (17.3 and 13.4 ms) counted `getCurrentTexture`. The engine calls it twice a frame, so they are about half the truth. `tools/vis/pace.cjs` counts a frame once, at its pass `resolve`.
+  - Cause: the loop drew one frame at a time. It waited for the GPU, then for the next animation frame, then recorded. The GPU stood still in that time, 15 to 16 ms a frame with clusters and 8.5 to 10.5 ms with LOD (measured, canopy 11 to 12).
+  - Parts of a glade frame before (34.2 ms clusters, 27.8 ms LOD): the page's own work 2.9 and 1.8 ms, GPU timer 18.1 and 17.2 ms, the rest of submit to done 11.2 and 6.0 ms, done to the next frame 2.0 and 2.75 ms. The rest of submit to done is the browser's GPU process: it takes 2,910 indirect draws a frame with clusters and 1,414 draws with LOD.
+  - Change 1: two frames may be in flight (`FLIGHT` in `engine/open.ts`). The next frame is recorded while the GPU draws the last one.
+  - Change 2: the cluster draws are recorded once in render bundles (`units/clusters.ts`) and made again when the resident pages or the bind groups change. The page's own work falls from 2.4 to 1.0 ms and the GPU process's time by 2 to 3 ms a frame. The interval gains nothing measurable from it where the GPU is the limit.
+  - `stats().frame.ms` is the interval, `cpuMs` is now the page's own work alone, and the HUD shows the interval.
+  - Interval in ms, base fd2974e against this change, two rounds of 2 s in opposite order, clock running. Start at 62 to 76 C. The runs after the change end at 80 to 83 C, so the change's own numbers are not flattered:
+
+    | view | clusters before | clusters after | LOD before | LOD after | clusters less LOD, after |
+    | --- | --- | --- | --- | --- | --- |
+    | deep | 35.1 | 21.2 | 23.8 | 15.2 | +5.9 |
+    | canopy | 40.6 | 30.1 | 25.6 | 19.3 | +10.8 |
+    | glade | 32.9 | 18.2 | 26.0 | 18.8 | -0.6 |
+    | floor | 32.1 | 17.5 | 24.2 | 17.9 | -0.4 |
+    | stream | 33.1 | 18.2 | 25.1 | 17.8 | +0.4 |
+
+  - The GPU now stands still for less than 0.7 ms a frame. The interval is the GPU timer plus that.
+  - The goal, clusters at or below LOD, is met in glade and floor, level in stream, and missed in deep and canopy. That gap is work inside the GPU timer. Canopy with the clock held, clusters 24.3 ms: main pass 10.9 (cut-out leaves 3.5 and their depth 2.9, resolve of the voxels 3.1, opaque 1.5), voxels 6.0, triangle test 3.4, the voxels of the maps 1.5, choice of instances and clusters 1.6. LOD 17.5 ms: main pass 15.6, maps 2.2. With the clock running canopy takes about 5 ms more, and the cause of that is open.
+  - Cost: a frame is done later after its submit. Clusters: deep 30 to 39 ms, canopy 37 to 57, glade 28 to 33, floor 27 to 32, stream 28 to 33. LOD: 20 to 27 in deep, 21 to 22 before and 32 to 35 after in the others.
+  - Picture: LOD, seven views, base against change: 1 pixel over 8 of 255. Clusters, in one page, bundles on against off: 6 to 16 pixels, as many as two equal frames (deep, glade and aerial, also `raster=hw`, `occ=0` and the phone tier). The GPU memory and the requests are equal.
+  - Found and open: with clusters, two loads of one build give two pictures (deep 214,306 pixels over 8, glade 260,223, commit ff31e8e against itself). In one page the picture is stable. The base does it too. A comparison of two builds in two pages says nothing on this path. The cause is not found. The order in which the pages arrive is a guess.
+  - Not run: a phone, a display with its own refresh (all runs are headless), the time to settle with two frames in flight.

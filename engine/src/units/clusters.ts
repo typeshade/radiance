@@ -321,7 +321,7 @@ export class ClusterRaster {
       this.assets[ai]!.parts.forEach((P, k) => { if (!P.lib) return; const of = (p: number) => p === k; lp.set(pushBlocks(table, pages, of, child(ai)), (this.#lbase[ai]! + k) * 2); this.libSize += count(pages, of); });
     }
     // what each draw can have: an indirect draw of nothing still costs the CPU and the GPU's front end
-    this.#has.fill(0);
+    this.#has.fill(0); this.#bundles.clear();
     for (const M of this.models) for (const pg of pagesOf(M.asset)) for (let c = 0; c < pg.rec.length / REC; c++) { const w = pg.rec[c * REC + 13]!; this.#has[M.drawBase + ((w >>> 16) & 255)]! |= (w >>> 24) & 1 ? 2 : 1; }
     const ops = this.eg.raster, q = ops.queue;
     q.writeBuffer(this.#lpart, 0, lp);
@@ -334,6 +334,7 @@ export class ClusterRaster {
   #bind(): void {
     const out = this.mesh.cullOut, sh = this.mesh.o.shared, pool = this.pool.chunks[0]?.buf;
     if (!pool) return;
+    this.#bundles.clear();
     const views = this.#late ? [0, 1, 2, 3] : [0, 1, 2], hzb = this.pyramid?.view ?? sh.hzb;
     views.forEach((at) => {
       const s = at === 3 ? 0 : at, st = at === 3 ? { ...this.#sets[0]!, ...this.#late! } : this.#sets[s]!, into = at === 3 ? this.#late! : this.#sets[s]!;
@@ -536,8 +537,19 @@ export class ClusterRaster {
   /** the clusters of view set s (0 camera, 1 and 2 the cascades) into a pass: opaque, or cut-out (alpha-tested) */
   draw(pass: object, s: number, which: 'opaque' | 'cutout' | 'shadow', phase: 0 | 1 = 0): void {
     if (!this.#live || this.#stale) return;
-    const e = this.eg.raster.nativePass(pass), st = phase ? this.#late! : this.#sets[s]!;
-    if (which === 'shadow' && this.#sunRaster) this.vis!.drawSun(e, s === 1 ? 0 : 1);
+    const pe = this.eg.raster.nativePass(pass), st = phase ? this.#late! : this.#sets[s]!;
+    if (which === 'shadow' && this.#sunRaster) this.vis!.drawSun(pe, s === 1 ? 0 : 1);
+    // the draws are the same from frame to frame (their counts are on the GPU): recorded once, then run by name
+    const key = `${s} ${which} ${phase} ${this.#sunRaster} ${!!this.vis?.live}`; let made = this.#bundles.get(key);
+    if (!made) {
+      const e = this.eg.raster.bundle({ label: 'clusters ' + key, colorFormats: which === 'shadow' ? [] : [this.o.format], depthStencilFormat: 'depth32float', sampleCount: which === 'shadow' ? 1 : this.o.samples });
+      this.#record(e, st, which); this.#bundles.set(key, made = e.finish());
+    }
+    pe.executeBundles([made]);
+  }
+  /** the recorded draws, by view set, kind and phase, of the bind groups and of the resident clusters' parts (`has`) of now */
+  readonly #bundles = new Map<string, GPURenderBundle>();
+  #record(e: GPURenderBundleEncoder, st: { readonly dargs: GPUBuffer } & Readonly<Record<'draw' | 'pre' | 'vdraw' | 'bdraw' | 'fdraw', readonly (GPUBindGroup | null)[]>>, which: 'opaque' | 'cutout' | 'shadow'): void {
     // the depth of the cut-out parts before every colour but the voxels'
     if (which === 'opaque') this.draws.forEach((_d, i) => {
       const bg = st.pre[i]; if (!bg || !(this.#has[i]! & 1)) return;
