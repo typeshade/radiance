@@ -852,3 +852,35 @@ Configuration: the converter at commit 1ffbe6e with free borders, engine built f
   - `occ=auto` turns the occlusion test off here. It counts the clusters that wait for the second phase. With the test of single triangles no opaque cluster waits, so the count is 0.
   - The error bounds the distance and not the normal. At `tau` 1 the columns lose their fine relief, because a coarse triangle has smooth normals. A normal map must carry it.
   - The light is the engine's plain sky light, so the shaded parts are too bright and too blue for a cave.
+
+## Stage gi (2026-12-24): indirect light that follows the sun, the structure
+
+One method for the forest and the cave. The switch is `gi=1` (default 0). The parameters are the voxel size and the ratio of the two volumes.
+
+- The scene stand-in: two nested volumes round the eye, 128 x 64 x 128 voxels each. The coarse one has voxels 3 to 4 times larger.
+- The GPU fills the volumes from the cluster pages that are resident and from the terrain. No byte is stored or fetched for this.
+- Rock is a surface: a voxel is solid and has a colour and a normal. Leaves are a volume: a voxel has an optical depth, and a way through it ends by chance.
+- Lit radiance lies on the voxels (`rgb9e5`). The sun comes from the far shadow map, the rest from the cells of the last round.
+- The probes are cells of two voxels, 64 x 32 x 64 in each volume. A cell holds the mean light and its main direction, in two 3D textures.
+- A cell looks 32 ways through the voxels. The ways of 27 neighbours differ, so together they look 864 ways.
+- What a way meets is traced once and kept as the address of a voxel. A moving sun changes the light of the voxels, not the ways, so nothing is traced again.
+- Bounces come by feedback: a round relights the voxels from the cells and gathers the cells from the voxels. Each round adds one bounce.
+- Leaks: a cell with a wall in it starts in the open voxels in front of the wall. A cell inside rock has the weight 0, and a read takes the open cells alone. A cell takes light from a neighbour only when no solid voxel lies between them. The back of a wall gives no light.
+- Work over frames: a round takes 4 frames. 8 rounds follow each change. At most 8 blocks of 16 voxels a side are filled and 6 traced in a frame. A scene at rest runs nothing but the reads.
+- Not taken: probes with depth moments (more bytes a probe, and still a leak at a corner), and a surface cache on the meshes (it needs a second unwrap in the store).
+
+### First errors against a reference (2026-12-24)
+
+The scene is the grey cave (proxies of the pieces, one opening). The reference is a path tracer on the triangles, 16 bounces, 512 ways a pixel at 480 x 270. Its noise a pixel is 0.0072 in the main view (mean 0.0695) and 0.0040 in the passage (mean 0.0218). The engine ran at 960 x 540 in Chrome on an RTX 2080. The numbers compare the indirect light alone (`debug=30`).
+
+| view | light | bias | mean absolute error | median error | p95 |
+|---|---|---|---|---|---|
+| main | `gi=0` | +277 % | 281 % | 371 % | 2042 % |
+| main | `gi=1` | +12 % | 28 % | 20 % | 184 % |
+| passage | `gi=0` | +1153 % | 1155 % | 5533 % | 44020 % |
+| passage | `gi=1` | +25 % | 43 % | 67 % | 753 % |
+
+- The error is in the dark places: +152 % in the darkest class of the main view. The light of one cell differs from the reference by 1.7 % in the mean (3000 cells, one bounce of the sun).
+- What is left comes from the size of a cell (0.5 m) and the mean over 27 cells. A hollow between rocks is too bright.
+- Four causes of an earlier bias of +34 % were found and removed: rock under the terrain that the sun lit, openings that lost half a voxel a side, the colour of rough walls, and an offset of the sun's test across the wall.
+- Open: frame times at 1920 x 1080, the time after a jump of the sun, flicker, leaks through a wall, and every forest view.
