@@ -785,3 +785,35 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, scene forest with store `ou
 - `read()` right after `resize()` failed with a destroyed canvas texture, in the base too. It fits the canvas first now.
 - Checks: `bun run check` pass, `bun test src` 247 pass on the rebased branch, 0 GPU errors in all runs. Also run once on the rebased build: the LOD files, no `rg11b10`, no 64-bit atomics, the phone tier, a debug view.
 - Not run: a phone, a display with its own refresh, a laptop GPU, a film of the walk judged by eye.
+
+# Stage rocks (solid scanned meshes in the converter)
+Configuration: `convert solid` at commit 1ffbe6e, meshopt 0.6.2, 8 threads at low priority with other jobs beside it, RTX 2080, Chrome headless, 1920x1080, 2026-12-24. How to run it: `docs/convert.md`.
+- Three pieces: a column (1,000,000 triangles, 2.65 m), a cliff (4,336,687 triangles, 60.5 m) and the cave wall `SM_Wall6R` (2,058,071 triangles, three materials, 3 m).
+- Cost and size, measured. Bytes are stored bytes of all levels. The result is the same file by file with 3 and with 8 threads, and `convert check` finds no fault.
+
+  | piece | s | peak GB | B a source triangle | root triangles, borders held | root triangles, `--free-borders` |
+  | --- | --- | --- | --- | --- | --- |
+  | column | 9 to 12 | 0.25 | 12.15 | 318 | 120 |
+  | cliff | 33 | 1.09 | 11.71 | 3,633 | 64 |
+  | wall | 14 | 0.53 | 16.68 | 17,834 | 1,772 |
+- Triangles for the same measured p99 distance to the source, borders free, against the clusterlod scheme with the same meter:
+
+  | p99 distance | ours | clusterlod scheme |
+  | --- | --- | --- |
+  | column 0.65 mm | 93,503 | 181,729 |
+  | column 2.6 mm | 5,918 | 17,995 |
+  | cliff 15 mm | 410,533 | 815,815 |
+  | cliff 59 mm | 42,313 | 104,653 |
+  | wall 2.9 mm | 361,087 | 458,238 |
+  | wall 11.7 mm | 54,615 | 106,127 |
+- The largest distance stays within 4 % of the error that the store names. In the very first step it is up to 11 % above it.
+- Voxel levels are not useful for the column and the cliff. The triangles need fewer bytes at every size that covers more than about 200 pixels, and at most two triangles a pixel.
+- The wall is different. It has 18.7 m2 of rough surface in 3 m, so at 15.6 mm a pixel it draws 9 triangles a pixel, and voxels would take a twelfth of the bytes. No voxel level is built for it.
+- The uvs: the grid adds at most 0.0625 texel of an 8K texture along u and v. The slide of the texture along the surface is 0.3 to 2 texels at the median while the error is a pixel, and one pixel then covers more texels than that.
+- Pictures: near, middle and far, the cut at 1 px against level 0 and against a render of the file. 0 GPU errors in 18 views. The outline differs in 1 to 1,611 pixels, the last on the cliff at 15 m that fills the screen.
+- Shortfalls:
+  - The far cut loses the fine relief, because a coarse triangle has smooth normals. The cliff at 900 m is brighter than level 0: 143 against 120 of 255. A normal map must carry the relief.
+  - The wall's texture lies in a wrong place on more than 5 % of the surface from an error of about 23 mm. Part of this can come from the meter, where two sheets lie together. Its atlas has many small pieces, and the coarse levels cross them.
+  - Held borders keep 15,456 of 15,560 border edges of the wall at every level.
+  - A build takes 3 to 6 times as long in the hierarchy as the clusterlod scheme.
+- Next: all pieces, with a decision on the borders and on voxels for the cave walls.

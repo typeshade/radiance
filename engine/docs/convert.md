@@ -24,6 +24,30 @@ The export is that of `tools/hero/export_source.py`, `tools/hero/export_usd.py` 
 1. Run `convert --cache <cache dir> --check tree <tree> <export dir> <store dir>`.
 2. For a tree of the forest, add `--trees tools/b3/forest_trees.json`.
 
+## Make a rock or a cave wall
+
+`solid` reads a solid scanned mesh from a `.gltf` or `.glb` file: one or more materials, with uvs, with or without normals.
+The result is one asset in the usual store format. Its materials are the numbers of the file, and textures are not part of it.
+
+1. Run `convert --threads 8 --check solid <id> <file> <out dir>`.
+2. Read the figures in `<out dir>/build.json`.
+3. To compare the levels with the source, add `--measure`. It takes about half as long again.
+
+How it works (`src/solid.rs`):
+
+- It welds the vertices on the asset's grid: 65,536 steps along the longest side. It drops triangles that the grid flattens and triangles that are there twice.
+- Clusters of up to 128 triangles form groups of about 16. A group is simplified to half its triangles by meshoptimizer's edge collapse, and its border to other groups stays. The steps end at a coarse root.
+- The error of a group is measured in metres, and it is a largest distance. It is taken from the new surface to the source, and from the source's vertices to the new surface. So `tau` bounds it in pixels as for a tree.
+- Each group is simplified with moved vertices and with kept vertices. The better one stays.
+- The collapse can eat a thin fin and count almost no error for it. The measurement finds this, holds the triangles at that place and simplifies the group again.
+- A group that the seams of the texture stop may cross them. The uvs of such triangles can lie in a wrong piece of the atlas. No collapse crosses a border of two materials.
+
+Options of `solid`:
+
+- `--free-borders` lets an open border move within the level's error. Without it, each vertex of an open border stays at every level, and the root cannot get smaller than the border.
+- `--clusterlod` builds the scheme of meshoptimizer's clusterlod demo, written from its description, with its own estimate as the error. It serves as the reference.
+- `--normal`, `--slide`, `--group`, `--again` and `--no-update` set the fields of `SolidOpts`.
+
 ## Make the store of a forest
 
 1. Make each tree, as above, into `<built dir>/<tree>`.
