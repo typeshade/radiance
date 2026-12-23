@@ -224,3 +224,38 @@ Measured on 2026-12-23, RTX 2080, 1920x1080, 4 samples. The page is commit e82af
 - `tools/b3/check.ts` on the maple: 0 format errors, 0 overlaps, 0 holes, 0 cracks in 20 cuts. It reports FAIL for two columns. "Swap" counts 164 groups whose open edges change: a leaf's free outline is simplified. "Outside their cell" counts 92 of 1,185 instances: it tests a sphere about each part. Tested by their vertices, 0 instances of the four assets leave their cell.
 - The leaves and the bark have flat colours, because the USD files name no texture. They are stand-ins. The median leaf of maple A is 438 cm2 in the source, 1.5 to 2 times as wide as a real one. The wind skeleton of the USD files is not read.
 - Seen in the pictures, open: at 80 m the maple's crown is softer than the reference. Shadow edges under the beeches show square voxel steps.
+
+# Stage vis-fix (the error factor, voxels at one depth, 4K)
+
+Configuration: RTX 2080, Chrome headless, 4 samples, `store_b3b_sum` and `store_hero_sum`. "Before" is commit efd18bb, "after" is 321d870. Pixels and factors ran beside other jobs. Frame times ran through `gpu_quiet.sh` (`quiet=yes`), before and after in turns, GPU median.
+
+- 2026-12-23 part 1, the error factor (commits 8181b86, 321d870). Cause: when no step of the factor fitted, `pick` multiplied the kept factor by 2^15.9 in every frame until it was Infinity, and `judge` lowers it by a division only.
+  - Rule now: the measure counts from a factor of 1, so its answer is the view's alone and ends at 2^15.9. When no step fits, `pick` takes the smallest one whose cut is as small as the coarsest one's. A still view keeps it. The factor falls by 2 to 10 % a frame under 75 % use. Under 25 % use, or after a view that no factor fits, the measure runs again in the same frame.
+  - Reproduced with cards, `geo=mesh`, deep, 9 s of sky, trunk, vtau 1.5 (camera / near / far cascade). Before: Infinity in all three in every view. After: 38,968 / 9,742 / 4,871 in deep, 1 / 1 / 1 at the first read-back in the sky (0.1 s), 17,867 / 60,097 / 30,048 in trunk.
+  - `geo=auto`, still camera, 400 frames of deep: one factor and no redo. After a turn from deep to the sky the camera's factor goes from 8.7 to 1 in one frame (before, at vtau 1: 12.3 to 4.2 in 5 s).
+  - `geo=auto` does not reach the state in this scene: its coarsest cut asks for 36,427 clusters of 262,144 (glade with cards) and 18,042 of 131,072 for a cascade. A scene with about seven times the plants in one view would reach it.
+  - An overflow of the second list now counts in `dropped`, also in frames that skip the check. Tested with a throwaway build (a list of 16,384 entries, no check): 155,269 counted and the warning shown.
+  - Open: `geo=mesh` still does not draw 150,000 to 750,000 clusters in deep and trunk. The lists cannot hold them, `dropped` shows it. A cascade whose use stays near 75 % needs up to 2 s to come down.
+- 2026-12-23 part 2, voxels at one depth (commit e82afc3). Cause: the low word of a key is a place in `found`, whose order changes in every frame. The high word now holds 23 bits of 1 / w, 8 bits of the voxel's random number, and the phase. The buffer keeps its size. In the hardware draws the same number sets a voxel up to 63 depth steps back.
+  - Pixels that differ between two still frames (the largest of five pairs), vtau 1.5, before / after. Compute: 200 trees in200 39 / 45, tip8 45 / 49, d25 55 / 48, d80 50 / 55, forest deep 16 / 19, cards deep 3,190 / 199. Hardware: 6,650 / 297, 4,231 / 204, 3,464 / 206, 3,124 / 213, 54 / 17, 12,395 / 461.
+  - So the compute path gains only where voxels lie at one depth (the cards). About 50 pixels change in 200 trees from another cause, not found. Two voxels at one depth still agree in the 8 bits once in 256.
+  - Time of parts 1 and 2 alone, vtau 1, in200 / tip8 / d25 / d80: 9.94 / 9.63 / 8.29 / 5.85 before and 9.99 / 9.65 / 8.29 / 5.83 ms after (61 to 75 C).
+  - Side effect in the hardware path: 63 steps are 0.25 m at 100 m and 2.3 m at 300 m, so far voxels of one crown change places in depth.
+- 2026-12-23 part 3, 4K (commit 7100a9e). The desktop tier draws at most 2560 x 1440 pixels (`TIERS` `maxPixels`), and the browser enlarges the canvas. `pixels=8.3` draws a 4K page whole. A page of 1920x1080 at a pixel ratio of 2 falls under the cap too.
+  - Options at 3840x2160, vtau 1.5, commit eab0557 (74 to 85 C). Memory in MB for 200 trees in200 / forest deep; then the difference to the whole 4K picture (MAD of 255) and the mean step between neighbour pixels, in in200:
+
+    | option | memory | ms, in200 | MAD | step |
+    | --- | --- | --- | --- | --- |
+    | whole, as before | 764 / 921 | 28.9 | | 5.96 |
+    | 2 samples in the visibility buffer | 631 / 788 | 26.9 | 2.34 | 6.32 |
+    | lists of 1,048,576 clusters | 890 / 1,001 | 29.4 | | |
+    | 3200x1800, enlarged | 571 / 728 | 18.3 | 4.38 | 3.65 |
+    | 2560x1440, enlarged (chosen) | 413 / 570 | 13.0 | 5.36 | 3.01 |
+
+  - Longer lists push the forest to the ceiling: its images fall from 110 to 52 MB, and glade does not settle. WebGPU has no 2-sample targets, so 2 samples save the visibility buffer's half only. Drawing in tiles was not built: it repeats the voxel raster for each tile and saves the same buffer.
+  - On a 4K page at 321d870, vtau 1.5: whole / capped, with the temperature. 200 trees in200 24.45 (73 C) / 10.91 ms (68 C), d25 19.52 (76 C) / 9.45 (70 C), 766 / 415 to 427 MB. Forest deep 57.4 (82 C) / 29.5 (74 C), glade 61.1 (82 C) / 36.3 (80 C), 921 to 944 / 570 to 579 MB. Factor 1 in all but the whole glade (2.38). With vtau 1 the whole 200 trees need 1.30 and glade 3.36.
+  - Price: the enlarged picture is softer. It keeps 50 to 53 % of the mean step between neighbour pixels of the whole 4K picture.
+  - Open: `pixels=8.3` holds 944 MB of 1,024 MB in glade.
+- 2026-12-23 acceptance at 321d870 (it holds 9517c4f, which makes the cut faster), vtau 1.5, in200 / tip8 / d25 / d80: 7.02 / 7.45 / 6.83 / 4.88 ms before, 6.41 / 6.79 / 6.31 / 4.55 after (60 to 73 C).
+  - One tree's cover against the reference, s9 / s17 / d25 / s35 / s69 / d80 (commit 7100a9e). vtau 1.5: 0.995 / 0.998 / 1.000 / 1.002 / 1.010 / 1.005 before, 0.995 / 0.998 / 1.000 / 1.002 / 1.009 / 1.004 after. vtau 1: the same but s69 1.044 and 1.045, d80 1.005 and 1.008.
+  - 0 GPU errors in `raster=compute`, `raster=hw` and `without=atomicVec2u`. `occlusion.cjs` (forest, 50 frames, 7100a9e): 1 pixel over 40 culled, 1 in the noise. `overflow.cjs`: 0 dropped. Engine check pass, `bun test src` 217 pass, 0 fail.
