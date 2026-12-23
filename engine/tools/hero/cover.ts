@@ -54,14 +54,28 @@ function depths(vox: VoxCluster[], lo: number[], step: number, d: readonly [numb
 export const voxelCover = (vox: VoxCluster[], lo: number[], step: number, gain = 1, ring = RING): number[] => ring.map((d) => { const { t, area } = depths(vox, lo, step, d); let s = 0; for (const x of t) s += 1 - Math.exp(-gain * x); return s * area; });
 
 /** Fit a level: the factor on the optical depth of its voxels whose cover over the ring is that of the triangles. The voxels'
- *  coverages are rewritten in place. Returns the factor and the cover over the true one, before, after and by direction. */
-export function fitLevel(vox: VoxCluster[], lo: number[], step: number, truth: number[], ring = RING): { gain: number; before: number; after: number; by: number[] } {
+ *  coverages are rewritten in place. Returns the factor and the cover over the true one, before, after and by direction.
+ *  rounds: the 15 steps of a coverage shift a small level's cover by some percent. Each round above one fits again, with what
+ *  the round before missed taken off the target. The round that ends nearest is kept. */
+export function fitLevel(vox: VoxCluster[], lo: number[], step: number, truth: number[], ring = RING, rounds = 1): { gain: number; before: number; after: number; by: number[] } {
   const D = ring.map((d) => depths(vox, lo, step, d)), want = truth.reduce((a, b) => a + b, 0), sum = (g: number) => D.reduce((s, { t, area }) => { let a = 0; for (const x of t) a += 1 - Math.exp(-g * x); return s + a * area; }, 0);
-  let a = 0.1, b = 20; for (let i = 0; i < 24; i++) { const m = Math.sqrt(a * b); if (sum(m) < want) a = m; else b = m; }
-  const gain = Math.sqrt(a * b), before = sum(1) / want;
+  const factor = (goal: number) => { let a = 0.1, b = 20; for (let i = 0; i < 24; i++) { const m = Math.sqrt(a * b); if (sum(m) < goal) a = m; else b = m; } return Math.sqrt(a * b); };
+  const before = sum(1) / want, source = rounds > 1 ? vox.map((c) => c.bytes.slice()) : [];
+  let goal = want, best: { gain: number; by: number[]; after: number; bytes: Uint8Array[] } | null = null;
+  for (let r = 1; r < rounds; r++) {
+    const gain = factor(goal); vox.forEach((c, i) => c.bytes.set(source[i]!)); const by = apply(vox, lo, step, truth, ring, gain), after = by.reduce((s, x, i) => s + x * truth[i]!, 0) / want;
+    if (!best || Math.abs(after - 1) < Math.abs(best.after - 1)) best = { gain, by, after, bytes: vox.map((c) => c.bytes.slice()) };
+    goal /= after; vox.forEach((c, i) => c.bytes.set(source[i]!));
+  }
+  const gain = factor(goal), by = apply(vox, lo, step, truth, ring, gain), after = by.reduce((s, x, i) => s + x * truth[i]!, 0) / want;
+  if (best && Math.abs(best.after - 1) < Math.abs(after - 1)) { const b = best; vox.forEach((c, i) => c.bytes.set(b.bytes[i]!)); return { gain: b.gain, before, after: b.after, by: b.by }; }
+  return { gain, before, after, by };
+}
+
+/** write a level's coverages with the factor `gain` on their optical depth. Returns the cover over the true one by direction */
+function apply(vox: VoxCluster[], lo: number[], step: number, truth: number[], ring: typeof RING, gain: number): number[] {
   // 15 steps are coarse: each voxel is rounded up or down by chance (a fixed seed), so that a level keeps its mean
   const R = rng(9);
   for (const c of vox) { const dv = new DataView(c.bytes.buffer, c.bytes.byteOffset, c.bytes.byteLength); for (let o = c.brickBytes; o < c.bytes.length; o += 4) { const w = dv.getUint32(o, true), c4 = w >>> 28, n = c4 >= 15 ? 15 : Math.max(1, Math.min(15, Math.floor(15 * (1 - (1 - c4 / 15) ** gain) + R()))); dv.setUint32(o, ((w & 0x0fffffff) | (n << 28)) >>> 0, true); } }
-  const by = voxelCover(vox, lo, step, 1, ring).map((x, i) => x / truth[i]!);
-  return { gain, before, after: by.reduce((s, x, i) => s + x * truth[i]!, 0) / want, by };
+  return voxelCover(vox, lo, step, 1, ring).map((x, i) => x / truth[i]!);
 }

@@ -316,12 +316,14 @@ export interface PartOpts {
   readonly voxelErr?: number;
   /** a group goes on as voxels where they take at most half its bytes at a smaller error than its triangles at `keep` */
   readonly better?: boolean;
+  /** a solid part's voxel is covered by the share that its surface covers (voxel.ts voxelize 'share'), not whole */
+  readonly share?: boolean;
 }
 /** flag of a voxel cluster whose error is one voxel edge (docs/scene.md) */
 const FLAG_EDGE_ERR = 32;
 
 export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G: Group[], vox?: VoxCtx, aggregate = !!vox, o: PartOpts = {}): PartOut {
-  const KEEP = o.keep ?? 0.5, STOP = o.stall ?? STALL, VERR = o.voxelErr ?? ERR_PER_VOXEL;
+  const KEEP = o.keep ?? 0.5, STOP = o.stall ?? STALL, VERR = o.voxelErr ?? ERR_PER_VOXEL, SOLID = o.share ? 'share' as const : true;
   const voxCluster = (c: Cluster) => { if (VERR === 1) extraFlags.set(c, FLAG_EDGE_ERR); C.push(c); };
   const first = C.length, gfirst = G.length;
   for (const t of buildClusters(M, T)) {
@@ -345,11 +347,11 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
       // that shares no border goes on as voxels or by vertex clustering, whichever has the smaller error
       let vg: ReturnType<typeof voxelGroup> = null;
       if (!stalled && o.better && vox) {
-        const g = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate, VERR);
+        const g = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), (!aggregate || !!o.share) && SOLID, VERR);
         if (g && g.err < Math.max(r.err, measuredError(M, T0, r.tris))) vg = g;
       }
       if (stalled && vox && (aggregate || (isolated[gi] && n0 > 16))) {
-        vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate, VERR);
+        vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), (!aggregate || !!o.share) && SOLID, VERR);
         if (vg && !aggregate) {
           const rc = clusterSimplify(M, T0, target);
           if (rc.tris.length && rc.tris.length / 3 <= STOP * n0) { const ec = measuredError(M, T0, rc.tris); if (ec <= vg.err) { vg = null; r = { tris: rc.tris, err: ec }; how = 'cluster'; sloppy++; } }
@@ -399,7 +401,7 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
       for (let k = 0; k < top.length; k += 8) {
         const mem = top.slice(k, k + 8), bytes = mem.reduce((x, c) => x + clusterBytes(C[c]!), 0);
         if (bytes + HEADER > PAGE_BYTES) continue;
-        const vg = voxelGroup(vox, M, mem.map((c) => C[c]!), bytes, true, VERR); if (!vg) continue;
+        const vg = voxelGroup(vox, M, mem.map((c) => C[c]!), bytes, SOLID, VERR); if (!vg) continue;
         const gs = enclose(mem.map((c) => C[c]!.own), VERR * M.step * 2 ** vg.s * Math.sqrt(3)), e = uniqueKey(G, gs, Math.max(vg.err, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
         const lv = Math.max(...mem.map((c) => C[c]!.level));
         for (const pv of vg.prods) { prods.push(C.length); voxCluster({ tris: new Int32Array(0), level: lv + 1, own: gs, ownErr: e, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }); }

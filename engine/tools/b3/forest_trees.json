@@ -60,7 +60,8 @@
    "voxels": [
     "bark",
     "dead_branches"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -120,7 +121,8 @@
    "voxels": [
     "bark",
     "dead_branches"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -180,7 +182,8 @@
    "voxels": [
     "branches",
     "branches_dead"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -235,7 +238,8 @@
    "better": true,
    "voxels": [
     "branches"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -290,7 +294,8 @@
    "better": true,
    "voxels": [
     "bark"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -356,7 +361,8 @@
    "voxels": [
     "bark",
     "dead_branches"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -409,7 +415,8 @@
    "stall": 0.6,
    "voxelErr": 1,
    "better": true,
-   "voxels": []
+   "voxels": [],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -462,7 +469,8 @@
    "stall": 0.6,
    "voxelErr": 1,
    "better": true,
-   "voxels": []
+   "voxels": [],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -515,7 +523,8 @@
    "stall": 0.6,
    "voxelErr": 1,
    "better": true,
-   "voxels": []
+   "voxels": [],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -564,7 +573,8 @@
    "better": true,
    "voxels": [
     "branches"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96
@@ -622,7 +632,8 @@
    "better": true,
    "voxels": [
     "branches"
-   ]
+   ],
+   "share": true
   },
   "own_cells": true,
   "voxel_bricks": 96

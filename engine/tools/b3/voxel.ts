@@ -17,6 +17,7 @@ import type { Catalog, ModelRec, PartRec, MaterialRec } from './lib.ts';
 import { storeFile, morton3, sphereOfSpheres, TriGrid, rng, type Sphere } from './lib.ts';
 import { MeshoptDecoder } from '../../lib/meshopt_decoder.mjs';
 import type { Mesh, Cluster } from './build.ts';
+import { fitLevel, trueCover, RING } from '../hero/cover.ts';
 
 export interface VoxCluster { bytes: Uint8Array; nBricks: number; s: number; brickBytes: number }
 /** B3b: a card cluster's records, 24 B a card: qx | qy << 16; qz | hx << 16 | hy << 24 (half sizes as sqrt(h / maxhalf) x 255);
@@ -77,6 +78,8 @@ export interface VoxCtx {
   /** B3b: the leaf cards as card clusters (level 0, error 0): at most CARDS_PER_CLUSTER card records of 24 B each */
   cardClusters: { cards: CardCluster; smp: Int32Array; sphere: Sphere }[];
   cardV0: number;
+  /** the source triangle (three vertex ids) of each triangle's first sample. voxelGroup makes it */
+  firstOf?: Map<number, number[]>;
 }
 
 /** sample the part's mesh triangles and its leaf cards */
@@ -153,17 +156,22 @@ export const cardVoxel = (maxhalf: number, step: number): number => Math.max(0, 
 
 /** voxels of a sample set at edge step x 2^s, cut into clusters of at most `maxBricks` bricks (Morton order).
  *  fine: with s above it, a voxel's coverage is measured on the columns of edge step x 2^fine through it (the mean of the
- *  three axes), so content that lies in clumps keeps the gaps between them; without it the content counts as spread evenly */
-export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid = false, fine = s): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
+ *  three axes), so content that lies in clumps keeps the gaps between them; without it the content counts as spread evenly.
+ *  solid: a closed surface (bark, rock). true: a voxel that it crosses is covered whole. 'share': by the area that the surface in
+ *  it covers. Along an axis that is (front + back + |front - back|) / 2, as for a convex piece. A voxel with one side of the surface
+ *  in it (front - back) counts by the axis that it faces. A voxel with both sides (a thin branch) counts by the mean of the two
+ *  level axes, because plants are seen from the side. So a voxel at an outline or on a thin branch does not count whole */
+export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid: boolean | 'share' = false, fine = s): { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[] {
   const v = M.step * 2 ** s, inv = 1 / v, lo = M.lo;
   const cols = s > fine && !solid, fi = 1 / (M.step * 2 ** fine), nf = 2 ** (s - fine);
-  const acc = new Map<number, { col: Map<number, number>; A: number; r: number; g: number; b: number; n: number[]; smp: number[] }>();
+  const acc = new Map<number, { col: Map<number, number>; A: number; r: number; g: number; b: number; n: number[]; smp: number[]; P: number[]; N: number[]; Q: number[] }>();
   const K = 1 << 16;   // voxel coordinates < 65536 >> s
   for (const i of idx) {
     const vx = Math.floor((S.x[i]! - lo[0]!) * inv), vy = Math.floor((S.y[i]! - lo[1]!) * inv), vz = Math.floor((S.z[i]! - lo[2]!) * inv);
     const key = (Math.max(0, vx) * K + Math.max(0, vy)) * K + Math.max(0, vz);
-    let e = acc.get(key); if (!e) acc.set(key, e = { col: new Map(), A: 0, r: 0, g: 0, b: 0, n: [0, 0, 0], smp: [] });
+    let e = acc.get(key); if (!e) acc.set(key, e = { col: new Map(), A: 0, r: 0, g: 0, b: 0, n: [0, 0, 0], smp: [], P: [0, 0, 0], N: [0, 0, 0], Q: [0, 0, 0] });
     const wa = S.w[i]! * S.a[i]!; e.A += wa; e.r += wa * S.r[i]!; e.g += wa * S.g[i]!; e.b += wa * S.b[i]!;
+    if (solid === 'share') [S.nx[i]!, S.ny[i]!, S.nz[i]!].forEach((x, a) => { e!.P[a] = e!.P[a]! + Math.abs(x) * wa; e!.N[a] = e!.N[a]! + x * wa; e!.Q[a] = e!.Q[a]! + (x * wa) ** 2; });
     if (cols) {
       const u = [S.x[i]! - lo[0]!, S.y[i]! - lo[1]!, S.z[i]! - lo[2]!].map((c) => ((Math.floor(c * fi) % nf) + nf) % nf);
       for (let a = 0; a < 3; a++) { const k = (a * nf + u[(a + 1) % 3]!) * nf + u[(a + 2) % 3]!; e.col.set(k, (e.col.get(k) ?? 0) + wa); }
@@ -177,7 +185,9 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
   for (const [key, e] of acc) {
     // B3b: a solid part's surface covers the voxel it crosses (its share of a voxel is not an area share)
     let open = 0; for (const a of e.col.values()) open += 1 - Math.exp(-0.5 * a * fi * fi);
-    const cov = solid ? 1 : cols ? open / (3 * nf * nf) : 1 - Math.exp(-0.5 * e.A / (v * v)); const c4 = Math.round(cov * 15);
+    // (the sum of a few samples' normals is not zero by chance: their own squares are taken off)
+    const net = solid === 'share' ? e.N.map((x, a) => Math.sqrt(Math.max(0, x * x - e.Q[a]!))) : [];
+    const cov = solid === 'share' ? Math.min(1, Math.max(...net, (net[0]! + e.P[0]! + net[2]! + e.P[2]!) / 4) / (v * v)) : solid ? 1 : cols ? open / (3 * nf * nf) : 1 - Math.exp(-0.5 * e.A / (v * v)); const c4 = Math.round(cov * 15);
     if (c4 < 1) continue;
     const vz = key % K, vy = Math.floor(key / K) % K, vx = Math.floor(key / K / K);
     const rgb = [e.r / e.A, e.g / e.A, e.b / e.A], [ox, oy] = octEnc(e.n[0]! || e.n[1]! || e.n[2]! ? e.n : [0, 1, 0], 6);
@@ -227,9 +237,13 @@ export function ownCells(S: Samples, groups: readonly ArrayLike<number>[], s: nu
   return out.map((l, gi) => (l.length ? l : Array.from(groups[gi]!)));
 }
 
+/** the directions of a group's fit: three level ones, three from above */
+const RING6 = RING.filter((_, i) => i % 2 === 0);
+
 /** a voxel group: the members' samples at the smallest s whose error is above the members' and whose bytes are at most
- *  half the members' (or the part's top) */
-export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number, solid = false, errPerVoxel = ERR_PER_VOXEL): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {
+ *  half the members' (or the part's top). 'share': the group's coverages are then fitted to the outline of its source triangles
+ *  (tools/hero/cover.ts). A triangle belongs to the group that holds its first sample */
+export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number, solid: boolean | 'share' = false, errPerVoxel = ERR_PER_VOXEL): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {
   const all = new Set<number>(); for (const c of mem) for (const i of c.smp ?? []) all.add(i);
   if (!all.size) return null;
   const idx = Int32Array.from(all), maxErr = Math.max(...mem.map((c) => c.ownErr));
@@ -237,7 +251,17 @@ export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: numbe
   if (errPerVoxel * M.step * 2 ** s <= maxErr) s++;
   for (; s < 16; s++) {
     const prods = voxelize(ctx.S, idx, s, M, solid), bytes = prods.reduce((x, p) => x + 64 + p.vox.bytes.length, 0);
-    if (prods.length && (bytes <= memBytes * 0.5 || (prods.length === 1 && prods[0]!.vox.nBricks <= 2))) return { prods, err: errPerVoxel * M.step * 2 ** s, s };
+    if (prods.length && (bytes <= memBytes * 0.5 || (prods.length === 1 && prods[0]!.vox.nBricks <= 2))) {
+      if (solid === 'share') {
+        const first = ctx.firstOf ??= new Map([...ctx.triSamples].map(([key, l]) => [l[0]!, key.split(',').map(Number)])), tri: number[] = [];
+        for (const i of idx) for (const x of first.get(i) ?? []) for (let a = 0; a < 3; a++) tri.push(M.pidP[M.vpid[x]! * 3 + a]!);
+        const e = M.step * 2 ** s, size = Math.max(...[0, 1, 2].map((a) => { let l = Infinity, h = -Infinity; for (let i = a; i < tri.length; i += 3) { l = Math.min(l, tri[i]!); h = Math.max(h, tri[i]!); } return h - l; }));
+        if (!(size > 0 && size < 400 * e)) return { prods, err: errPerVoxel * e, s };   // a group that is thin and long: its shares stay
+        const truth = trueCover(Float32Array.from(tri), Math.max(e / 6, size / 1000), RING6);
+        if (truth.every((x) => x > 0)) fitLevel(prods.map((p) => p.vox), M.lo, M.step, truth, RING6, 3);
+      }
+      return { prods, err: errPerVoxel * M.step * 2 ** s, s };
+    }
   }
   return null;
 }

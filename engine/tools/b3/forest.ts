@@ -16,7 +16,7 @@ import { fitLevel, trueCover } from '../hero/cover.ts';
 
 /** metres a grid step by the model's kind: about half of the store's own */
 const STEP: Record<string, number> = { tree: 2 ** -11, small: 2 ** -11, plant: 2 ** -12, grass: 2 ** -12, rock: 2 ** -11, wood: 2 ** -11 };
-const SOLID: PartOpts = { group: 8, keep: 0.25, stall: 0.6, voxelErr: 1 };
+const SOLID: PartOpts = { group: 8, keep: 0.25, stall: 0.6, voxelErr: 1, share: true };
 /** the errors of a leaf's triangle levels, metres */
 const LEAF = (process.env['F_LEAF'] ?? '4').split(',').map((x) => Number(x) / 1000);
 const FLAG_EDGE_ERR = 32, GROUP_BYTES = PAGE_BYTES - HEADER - 2048;
@@ -88,7 +88,7 @@ export async function buildForest(cat: Catalog, id: string, outDir: string, over
       const leaf = over.leaf ?? LEAF, pc = pieceLevels(M, T, part, C, G, { errs: leaf, floor: 0, double: true, groupBytes: GROUP_BYTES });
       for (const b of pc.blocks) { const l: number[] = []; for (const k of b.pieces) { const s = pc.pieces[k]!; for (let i = 0; i < s.length; i += 3) l.push(...(ctx.triSamples.get(`${s[i]},${s[i + 1]},${s[i + 2]}`) ?? [])); } b.clusters.forEach((c, i) => { C[c]!.smp = Int32Array.from(i ? [] : l); }); }
       const by = voxelTop(M, ctx, part, C, G, pc.blocks.map((b) => b.clusters), leaf.length), truth = trueCover(solidTriangles(M, T, p, mat, A, 0.004), 0.003);
-      note['levels'] = pc.levels; note['cover'] = [...by].sort((a, b) => a[0] - b[0]).map(([s, v]) => { const f = fitLevel(v, lo, step, truth); return { mm: step * 2 ** s * 1000, voxels: v.reduce((x, c) => x + (c.bytes.length - c.brickBytes) / 4, 0), before: f.before, after: f.after, gain: f.gain }; });
+      note['levels'] = pc.levels; note['cover'] = [...by].sort((a, b) => a[0] - b[0]).map(([s, v]) => { const f = fitLevel(v, lo, step, truth, undefined, 4); return { mm: step * 2 ** s * 1000, voxels: v.reduce((x, c) => x + (c.bytes.length - c.brickBytes) / 4, 0), before: f.before, after: f.after, gain: f.gain }; });
     } else { const r = buildPart(M, T, part, C, G, ctx, false, over.solid ?? SOLID); note['levels'] = r.levels; note['roots'] = r.roots.length; }
     parts.push({ model: m.name, part: pi, mat: p.mat, alpha: !!mat.alpha, voxel: !!mat.alpha, uvo: [p.uvo[0]!, p.uvo[1]!, p.uvo[2]! * 65535 / p.umax, p.uvo[3]! * 65535 / p.umax] });
     const mine = C.slice(c0), sum = (f: (c: Cluster) => boolean) => mine.reduce((s, c) => s + (f(c) ? clusterBytes(c) : 0), 0);
