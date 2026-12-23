@@ -184,9 +184,9 @@ export function pointTri2(px: number, py: number, pz: number, ax: number, ay: nu
 export class TriGrid {
   cell: number; lo: number[]; n: number[]; cells = new Map<number, number[]>();
   /** the triangle the last dist() found nearest */
-  lastTri = -1;
+  lastTri = -1; private readonly mark: Int32Array; private turn = 0;   // the triangles that this dist() has seen
   constructor(readonly P: Float64Array, readonly T: ArrayLike<number>, cellHint?: number) {
-    const nt = T.length / 3, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const nt = T.length / 3, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; this.mark = new Int32Array(nt);
     for (let i = 0; i < T.length; i++) for (let a = 0; a < 3; a++) { const v = P[T[i]! * 3 + a]!; lo[a] = Math.min(lo[a]!, v); hi[a] = Math.max(hi[a]!, v); }
     const ext = Math.max(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!, 1e-6);
     this.cell = cellHint ?? ext / Math.max(4, Math.cbrt(nt) * 1.5); this.lo = lo.map((v) => v - 1e-9);
@@ -204,7 +204,7 @@ export class TriGrid {
   /** distance to the nearest triangle (searched outward ring by ring; exact) */
   dist(px: number, py: number, pz: number): number {
     const P = this.P, T = this.T, c = [this.ci(px, 0), this.ci(py, 1), this.ci(pz, 2)];
-    let best = Infinity; const seen = new Set<number>(); this.lastTri = -1;
+    let best = Infinity; const mark = this.mark, turn = ++this.turn; this.lastTri = -1;
     const maxR = Math.max(this.n[0]!, this.n[1]!, this.n[2]!);
     // distance from the point to the outside of the grid box (the point may lie outside)
     const out = Math.hypot(...[px, py, pz].map((v, a) => Math.max(0, this.lo[a]! - v, v - (this.lo[a]! + this.n[a]! * this.cell))));
@@ -215,7 +215,7 @@ export class TriGrid {
         if (x < 0 || y < 0 || z < 0 || x >= this.n[0]! || y >= this.n[1]! || z >= this.n[2]!) continue;
         const l = this.cells.get((x * this.n[1]! + y) * this.n[2]! + z); if (!l) continue;
         for (const t of l) {
-          if (seen.has(t)) continue; seen.add(t);
+          if (mark[t] === turn) continue; mark[t] = turn;
           const a = T[t * 3]! * 3, b = T[t * 3 + 1]! * 3, cc = T[t * 3 + 2]! * 3;
           const d = pointTri2(px, py, pz, P[a]!, P[a + 1]!, P[a + 2]!, P[b]!, P[b + 1]!, P[b + 2]!, P[cc]!, P[cc + 1]!, P[cc + 2]!);
           if (d < best) { best = d; this.lastTri = t; }

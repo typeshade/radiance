@@ -7,3 +7,8 @@ declare module 'node:zlib' {
 declare module 'node:child_process' {
   export function spawnSync(cmd: string, args: string[], o?: { maxBuffer?: number }): { status: number | null; stdout: Uint8Array; stderr: Uint8Array };
 }
+declare module 'node:v8' {
+  export function serialize(x: unknown): Uint8Array;
+  export function deserialize(b: Uint8Array): unknown;
+}
+declare class Worker { constructor(url: string); postMessage(x: unknown): void; terminate(): void; onmessage: ((e: { data: never }) => void) | null; onerror: ((e: { message?: string }) => void) | null }

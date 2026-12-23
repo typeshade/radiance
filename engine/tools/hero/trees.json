@@ -26,9 +26,10 @@
   "fit_cover": true,
   "shelves": true,
   "library": {
-   "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 32] },
-   "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 32] }
+   "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true },
+   "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true }
   },
+  "skeleton_mm": [2, 4, 8, 16, 32, 64, 128],
   "voxel_m": 0.03,
   "voxel_levels": 0,
   "aggregate_m": 0.06,
@@ -60,9 +61,10 @@
   "fit_cover": true,
   "shelves": true,
   "library": {
-   "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 32] },
-   "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 32] }
+   "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true },
+   "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true }
   },
+  "skeleton_mm": [2, 4, 8, 16, 32, 64, 128],
   "voxel_m": 0.026,
   "voxel_levels": 0,
   "aggregate_m": 0.06,
@@ -94,9 +96,10 @@
   "fit_cover": true,
   "shelves": true,
   "library": {
-   "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 32] },
-   "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 32] }
+   "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true },
+   "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 24, 32], "coarse": true }
   },
+  "skeleton_mm": [2, 4, 8, 16, 32, 64, 128],
   "voxel_m": 0.034,
   "voxel_levels": 0,
   "aggregate_m": 0.06,

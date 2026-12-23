@@ -8,6 +8,7 @@
 // - pieceLevels: blocks of pieces along the Morton order. A level's groups join whole blocks of the level below
 import { buildClusters, clusterBytes, type Cluster, type Group, type Mesh } from '../b3/build.ts';
 import { morton3, sphereOfPoints, sphereOfSpheres, pointTri2, TriGrid, ROOT_ERR } from '../b3/lib.ts';
+import { coarseLeaf, coarseTube, leafFrame, sameAreas, sameCover, tubeLine } from './coarse.ts';
 
 /** the share of its area a leaf may gain or lose at least, and a branch tube (its rings go down to three corners). A curled
  *  leaf loses area where it turns flat, so the bound rises with the error over the piece's size, to AREA_MAX */
@@ -46,26 +47,60 @@ function sliver(M: Mesh, T: Int32Array): Int32Array {
   return Int32Array.from([...(same(c, a) || same(c, b) ? [] : [a, b, c]), ...(same(e, a) || same(e, b) || same(e, c) ? [] : [b, a, e])]);
 }
 
+/** the triangles of a tube as a grid whose cells are near a triangle's size, and not far below the distances asked for
+ *  (`reach`): a branch 10 m long and 1 cm thick is one line of cells in a grid by its length alone */
+const tubeGrid = (P: Float64Array, T: Int32Array, reach: number): TriGrid => {
+  let sum = 0, most = 0; for (let i = 0; i < T.length; i++) { const a = T[i]! * 3, b = T[i % 3 === 2 ? i - 2 : i + 1]! * 3, l = Math.hypot(P[a]! - P[b]!, P[a + 1]! - P[b + 1]!, P[a + 2]! - P[b + 2]!); sum += l; most = Math.max(most, l); }
+  return new TriGrid(P, T, Math.max(1.5 * sum / Math.max(T.length, 1), most / 4, reach / 4, 1e-6));
+};
+
 /** the two-sided distance between two triangle lists: corners, edge middles and centres of each to the surface of the other */
-export function distance(M: Mesh, A: ArrayLike<number>, B: ArrayLike<number>, stop = Infinity): number {
+export function distance(M: Mesh, A: ArrayLike<number>, B: ArrayLike<number>, tube = false): number {
   const at = new Map<number, number>(), own: number[] = [], local = (v: number) => { const g = M.vpid[v]!; let l = at.get(g); if (l === undefined) { l = own.length / 3; at.set(g, l); own.push(M.pidP[g * 3]!, M.pidP[g * 3 + 1]!, M.pidP[g * 3 + 2]!); } return l; };
   const a = Int32Array.from(A, local), b = Int32Array.from(B, local), P = Float64Array.from(own); let e = 0;
   const side = (from: Int32Array, to: Int32Array) => {
-    const g = new TriGrid(P, to), seen = new Set<number>(), at = (x: number, y: number, z: number) => { e = Math.max(e, g.dist(x, y, z)); };
-    for (let t = 0; t < from.length && e <= stop; t += 3) {
+    const g = tube ? tubeGrid(P, to, 0) : new TriGrid(P, to), seen = new Set<number>(), at = (x: number, y: number, z: number) => { e = Math.max(e, g.dist(x, y, z)); };
+    for (let t = 0; t < from.length; t += 3) {
       const p = [from[t]! * 3, from[t + 1]! * 3, from[t + 2]! * 3];
       for (const v of p) if (!seen.has(v)) { seen.add(v); at(P[v]!, P[v + 1]!, P[v + 2]!); }
       for (const w of [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) at(...([0, 1, 2].map((k) => w[0]! * P[p[0]! + k]! + w[1]! * P[p[1]! + k]! + w[2]! * P[p[2]! + k]!) as [number, number, number]));
     }
   };
-  side(b, a); if (e <= stop) side(a, b);
+  side(b, a); side(a, b);
   return e;
+}
+
+/** the collapses that wait, the cheapest first: (cost, a, b, version) in plain arrays. A trunk of a million triangles has tens
+ *  of millions of them, and an object for each takes 6 GB */
+class Heap {
+  length = 0; private c = new Float64Array(1024); private a = new Int32Array(1024); private b = new Int32Array(1024); private v = new Float64Array(1024);
+  private put(i: number, c: number, a: number, b: number, v: number): void { this.c[i] = c; this.a[i] = a; this.b[i] = b; this.v[i] = v; }
+  private move(i: number, j: number): void { this.put(j, this.c[i]!, this.a[i]!, this.b[i]!, this.v[i]!); }
+  push(c: number, a: number, b: number, v: number): void {
+    if (this.length === this.c.length) { const n = Math.ceil(this.length * 1.5), more = <A extends Float64Array | Int32Array>(o: A, x: A): A => { x.set(o); return x; }; this.c = more(this.c, new Float64Array(n)); this.a = more(this.a, new Int32Array(n)); this.b = more(this.b, new Int32Array(n)); this.v = more(this.v, new Float64Array(n)); }
+    let i = this.length++; while (i > 0) { const p = (i - 1) >> 1; if (!(c < this.c[p]!)) break; this.move(p, i); i = p; } this.put(i, c, a, b, v);
+  }
+  pop(): [number, number, number] {
+    const r: [number, number, number] = [this.a[0]!, this.b[0]!, this.v[0]!], n = --this.length, C = this.c, x = C[n]!, a = this.a[n]!, b = this.b[n]!, v = this.v[n]!; let i = 0;
+    if (n) { for (;;) { const L = 2 * i + 1; let m = -1, least = x; if (L < n && C[L]! < least) { m = L; least = C[L]!; } if (L + 1 < n && C[L + 1]! < least) m = L + 1; if (m < 0) break; this.move(m, i); i = m; } this.put(i, x, a, b, v); }
+    return r;
+  }
+}
+
+/** how far a collapse may stretch the picture on a tube: the uv of a vertex, and the most that the longer scale of a triangle
+ *  may be over the shorter one at the first error. The bound grows with the error, as the texels that a pixel holds do */
+export interface Stretch { uv: ArrayLike<number>; most: number }
+/** the longer scale of the uv on a triangle over the shorter one, from its two edges' lengths and product, in space and in uv */
+export function stretchOf(p: readonly number[][], u: readonly (readonly [number, number])[]): number {
+  const e = [1, 2].map((k) => p[k]!.map((x, a) => x - p[0]![a]!)), d = [1, 2].map((k) => [u[k]![0] - u[0]![0], u[k]![1] - u[0]![1]]), D = d[0]![0]! * d[1]![1]! - d[0]![1]! * d[1]![0]!; if (Math.abs(D) < 1e-14) return Infinity;
+  const s = [0, 1, 2].map((a) => (e[0]![a]! * d[1]![1]! - e[1]![a]! * d[0]![1]!) / D), t = [0, 1, 2].map((a) => (e[1]![a]! * d[0]![0]! - e[0]![a]! * d[1]![0]!) / D), dot = (x: number[], y: number[]) => x[0]! * y[0]! + x[1]! * y[1]! + x[2]! * y[2]!;
+  const m = (dot(s, s) + dot(t, t)) / 2, h = Math.hypot((dot(s, s) - dot(t, t)) / 2, dot(s, t)); return m > h ? Math.sqrt((m + h) / (m - h)) : Infinity;
 }
 
 /** The levels of one piece: for each error of `errs` (rising), the triangles left when no collapse keeps every sample of the
  *  source (corners, edge middles, centres) within the error of the surface that takes its place, and every new triangle
  *  within it of the source. `err`: the two-sided distance to the source, measured on the finished level. */
-export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], share = AREA, double = true): { tris: Int32Array; err: number }[] {
+export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], share = AREA, double = true, look?: Stretch): { tris: Int32Array; err: number }[] {
   const nt = T.length / 3, loc = new Map<number, number>(), gp: number[] = [], tp = new Int32Array(nt * 3), tv = Int32Array.from(T), alive = new Uint8Array(nt).fill(1);
   for (let c = 0; c < nt * 3; c++) { const g = M.vpid[T[c]!]!; let l = loc.get(g); if (l === undefined) { l = gp.length; loc.set(g, l); gp.push(g); } tp[c] = l; }
   const np = gp.length, X = new Float64Array(np * 3); gp.forEach((g, i) => { for (let a = 0; a < 3; a++) X[i * 3 + a] = M.pidP[g * 3 + a]!; });
@@ -96,7 +131,7 @@ export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], s
   }
   // the source's samples, each held by the live triangle nearest to it, and the source as a grid of triangles
   const SP: number[] = [], held: number[][] = Array.from({ length: nt }, () => []);
-  const src = new TriGrid(X.slice(), Int32Array.from(tp));
+  const X0 = X.slice(), T0 = Int32Array.from(tp); let src = double ? new TriGrid(X0, T0) : tubeGrid(X0, T0, errs[0] ?? 0), reach = errs[0] ?? 0;
   { const seen = new Set<number>();
     const add = (t: number, w: number[]) => { held[t]!.push(SP.length / 3); for (let a = 0; a < 3; a++) SP.push(w[0]! * X[tp[t * 3]! * 3 + a]! + w[1]! * X[tp[t * 3 + 1]! * 3 + a]! + w[2]! * X[tp[t * 3 + 2]! * 3 + a]!); };
     for (let t = 0; t < nt; t++) { add(t, [1 / 3, 1 / 3, 1 / 3]); for (let k = 0; k < 3; k++) { const p = tp[t * 3 + k]!, e = np + ek(p, tp[t * 3 + (k + 1) % 3]!), w = [0, 0, 0]; if (!seen.has(p)) { seen.add(p); w[k] = 1; add(t, w); } if (!seen.has(e)) { seen.add(e); w[k] = 0.5; w[(k + 1) % 3] = 0.5; add(t, w); } } } }
@@ -142,10 +177,15 @@ export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], s
     }
     return map;
   };
-  const heap: [number, number, number, number][] = [], ver = new Int32Array(np);
-  const less = (i: number, j: number) => heap[i]![0] < heap[j]![0], sw = (i: number, j: number) => { const t = heap[i]!; heap[i] = heap[j]!; heap[j] = t; };
-  const push = (a: number, b: number) => { if (locked[a]) return; heap.push([evalQ(a, b), a, b, ver[a]! + ver[b]! * 1048576]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (!less(i, p)) break; sw(i, p); i = p; } };
-  const pop = () => { const r = heap[0]!, l = heap.pop()!; if (heap.length) { heap[0] = l; let i = 0; for (;;) { const L = 2 * i + 1; let m = i; if (L < heap.length && less(L, m)) m = L; if (L + 1 < heap.length && less(L + 1, m)) m = L + 1; if (m === i) break; sw(i, m); i = m; } } return r; };
+  const scales = (r: readonly number[], v: readonly number[]) => stretchOf(r.map((x) => [X[x * 3]!, X[x * 3 + 1]!, X[x * 3 + 2]!]), v.map((x) => [look!.uv[x * 2]!, look!.uv[x * 2 + 1]!]));
+  /** whether the picture stays within the bound on every triangle that a leaves behind, or no worse than it is there now */
+  const even = (a: number, b: number, map: Map<number, number>, most: number): boolean => {
+    let was = most, now = 0;
+    for (const t of ptris[a]!) { const c = [0, 1, 2].map((k) => t * 3 + k), r = c.map((i) => tp[i]!), v = c.map((i) => tv[i]!); was = Math.max(was, scales(r, v)); if (!has(t, b)) now = Math.max(now, scales(r.map((x) => (x === a ? b : x)), v.map((x, k) => (r[k] === a ? map.get(x)! : x)))); }
+    return now <= was;
+  };
+  const heap = new Heap(), ver = new Int32Array(np);
+  const push = (a: number, b: number) => { if (!locked[a]) heap.push(evalQ(a, b), a, b, ver[a]! + ver[b]! * 1048576); };
   const out: { tris: Int32Array; err: number }[] = [];
   // the piece's area over the source's: collapses fill the notches of an outline and cut its tips, and one kind alone would
   // swell or thin the leaf. A collapse that takes the area further out than the bound waits until others have brought it back
@@ -155,13 +195,15 @@ export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], s
   const ext = Math.max(1e-9, ...[0, 1, 2].map((a) => { let l = Infinity, h = -Infinity; for (let i = a; i < X.length; i += 3) { l = Math.min(l, X[i]!); h = Math.max(h, X[i]!); } return h - l; }));
   let live = nt, small = false;
   for (const E of errs) {
+    if (!double && E >= 4 * reach) { src = tubeGrid(X0, T0, E); reach = E; }   // cells near the distances that this level asks for
     const most = area0 * Math.max(share, Math.min(AREA_MAX, AREA_RISE * E / ext));
     // every edge again: a collapse over the last error may be under this one
     heap.length = 0; { const seen = new Set<number>(); for (let t = 0; t < nt; t++) if (alive[t]) for (let k = 0; k < 3; k++) { const a = tp[t * 3 + k]!, b = tp[t * 3 + (k + 1) % 3]!, e = ek(a, b); if (!seen.has(e)) { seen.add(e); push(a, b); push(b, a); } } }
     let changed = false, wait: [number, number][] = [];
     while (heap.length) {
-      const [, a, b, s] = pop(); if (s !== ver[a]! + ver[b]! * 1048576) continue;
+      const [a, b, s] = heap.pop(); if (s !== ver[a]! + ver[b]! * 1048576) continue;
       const map = allowed(a, b); if (!map) continue;
+      if (look && !even(a, b, map, look.most * E / errs[0]!)) continue;
       const g = growth(a, b), to = Math.abs(grown + g); if (to > most && to > Math.abs(grown)) { wait.push([a, b]); continue; }
       const got = within(a, b, E); if (!got) continue;
       changed = true;
@@ -179,7 +221,7 @@ export function simplifyPiece(M: Mesh, T: Int32Array, errs: readonly number[], s
     // a bud that is smaller than the error: every point of it is within the error of any other
     if (double && live > 2 && ext <= E) { const o = sliver(M, T); if (o.length) { out.push({ tris: o, err: Math.max(distance(M, T, o), out[out.length - 1]?.err ?? 0) }); small = true; continue; } }
     const o: number[] = []; for (let t = 0; t < nt; t++) if (alive[t]) o.push(tv[t * 3]!, tv[t * 3 + 1]!, tv[t * 3 + 2]!);
-    out.push({ tris: Int32Array.from(o), err: distance(M, T, o) });
+    out.push({ tris: Int32Array.from(o), err: distance(M, T, o, !double) });
   }
   return out;
 }
@@ -298,11 +340,28 @@ export interface PieceOpts {
   readonly errs: readonly number[]; readonly floor: number;
   /** a leaf: seen from both sides, coincident triangles once */
   readonly double: boolean;
+  /** the coarse levels: a leaf as four triangles, two or one, a tube as a prism, and every leaf level at the leaf's cover (coarse.ts) */
+  readonly coarse?: boolean;
   /** triangles of a group (a run of whole pieces) */
   readonly groupTris?: number; readonly groupBytes: number;
 }
 export interface PieceBlock { clusters: number[]; pieces: number[]; tris: number }
 export interface PieceOut { blocks: PieceBlock[]; pieces: Int32Array[]; levels: { mm: number; triangles: number; clusters: number; bytes: number }[]; rootErr: number }
+
+/** where a piece's coarse shape is within a level's error and has fewer triangles, it takes the level's place */
+function coarser(M: Mesh, T: Int32Array, l: { tris: Int32Array; err: number }[], errs: readonly number[], double: boolean): void {
+  const measure = (t: Int32Array) => distance(M, T, t), put = (made: { tris: Int32Array; err: number } | null, from = 1) => { if (made) for (let k = from; k < l.length; k++) if (made.err <= errs[k]! && made.tris.length < l[k]!.tris.length) l[k] = made; };
+  if (double) {
+    const f = leafFrame(M, T); if (!f) return;
+    for (let k = 1; k < l.length; k++) { const s = l[k]!.tris === l[k - 1]!.tris ? null : sameCover(M, f, l[k]!.tris); if (s && s !== l[k]!.tris) { const was = l[k]!, now = { tris: s, err: Math.max(measure(s), l[k - 1]!.err) }; for (let j = k; j < l.length && l[j] === was; j++) l[j] = now; } }
+    for (const n of [4, 2, 1] as const) if (T.length > 6) put(coarseLeaf(M, f, n, measure));
+  } else {
+    const f = tubeLine(M, T); if (!f) return; const wide = 2 * Math.max(...f.at.map((x) => x.r));
+    sameAreas(M, f, l, 1, measure);
+    // under half a pixel wide it is a sheet: seen from its edge it is gone, which shows on nothing wider
+    for (let k = 1; k < l.length; k++) { put(coarseTube(M, f, errs[k]!, measure), k); if (wide < errs[k]! / 2) put(coarseTube(M, f, errs[k]!, measure, true), k); }
+  }
+}
 
 /** The triangle levels of a library part made of loose pieces, as clusters and groups of its asset (C, G). The blocks it
  *  returns are the last level's: whole pieces, so voxel levels may go on over them. */
@@ -311,6 +370,7 @@ export function pieceLevels(M: Mesh, T: Int32Array, part: number, C: Cluster[], 
   const lv = pieces.map((p) => { const l = simplifyPiece(M, p, errs, o.double ? AREA : AREA_TUBE, o.double); return o.floor > 0 ? [{ tris: l[0]!.tris, err: 0 }, ...l.slice(1)] : [{ tris: p, err: 0 }, ...l]; });
   // where a strip of quads is within the level's error and has fewer triangles, it takes the piece's place
   if (o.double && o.opaque) lv.forEach((l, i) => { for (let k = 1; k < l.length; k++) { const s = stripPiece(M, pieces[i]!, errs[o.floor > 0 ? k : k - 1]!, o.opaque!); if (s && s.tris.length < l[k]!.tris.length) l[k] = s; } });
+  if (o.coarse) lv.forEach((l, i) => coarser(M, pieces[i]!, l, o.floor > 0 ? errs : [0, ...errs], o.double));
   // the pieces in Morton order of their centres
   const cen = pieces.map((p) => sphereOfPoints(M.pidP, Array.from(p, (v) => M.vpid[v]!))), lo = [0, 1, 2].map((a) => Math.min(...cen.map((s) => s[a]!))), ext = Math.max(1e-9, ...[0, 1, 2].map((a) => Math.max(...cen.map((s) => s[a]!)) - lo[a]!));
   const order = cen.map((s, i) => [i, morton3(...([0, 1, 2].map((a) => Math.floor((s[a]! - lo[a]!) / ext * 1023)) as [number, number, number]))] as const).sort((a, b) => a[1] - b[1] || a[0] - b[0]).map((x) => x[0]);
@@ -325,7 +385,7 @@ export function pieceLevels(M: Mesh, T: Int32Array, part: number, C: Cluster[], 
   const runs: number[][] = []; for (const p of order) { const l = runs[runs.length - 1]; if (l && tri(l, 0) + tri([p], 0) <= max) l.push(p); else runs.push([p]); }
   const add = (ps: number[], k: number, make: (t: Int32Array) => Omit<Cluster, 'tris' | 'part' | 'level' | 'par' | 'parErr' | 'memberOf'>): number[] => {
     const t: number[] = []; for (const p of ps) for (const v of lv[p]![k]!.tris) t.push(v);
-    return buildClusters(M, t).map((x) => { C.push({ tris: x, level: k, par: null, parErr: ROOT_ERR, memberOf: -1, part, ...make(x) }); return C.length - 1; });
+    return buildClusters(M, t, o.coarse ? 255 : undefined).map((x) => { C.push({ tris: x, level: k, par: null, parErr: ROOT_ERR, memberOf: -1, part, ...make(x) }); return C.length - 1; });
   };
   let blocks: PieceBlock[] = runs.map((r) => ({ pieces: r, tris: tri(r, 0), clusters: add(r, 0, (x) => ({ own: sphereOfPoints(M.pidP, Array.from(x, (v) => M.vpid[v]!)), ownErr: 0, src: -1 })) }));
   const levels: PieceOut['levels'] = [], note = (mm: number, ids: number[]) => levels.push({ mm, triangles: ids.reduce((s, c) => s + C[c]!.tris.length / 3, 0), clusters: ids.length, bytes: ids.reduce((s, c) => s + clusterBytes(C[c]!), 0) });

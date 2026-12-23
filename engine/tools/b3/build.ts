@@ -48,8 +48,8 @@ export interface Group { members: number[]; products: number[]; sphere: Sphere; 
 
 const ek = (a: number, b: number) => (a < b ? a * 16777216 + b : b * 16777216 + a);
 
-// ---------------------------------------------------------------- clusters: adjacency-grown, at most 128 triangles and 128 vertices
-export function buildClusters(M: Mesh, T: ArrayLike<number>): Int32Array[] {
+// ---------------------------------------------------------------- clusters: adjacency-grown, at most 128 triangles and 128 vertices. maxV: up to 255 for loose leaves of one or two triangles, of which 128 vertices hold only 40
+export function buildClusters(M: Mesh, T: ArrayLike<number>, maxV = MAXV): Int32Array[] {
   const nt = T.length / 3, P = M.pidP, pid = (c: number) => M.vpid[T[c]!]!;
   if (!nt) return [];
   const cen = new Float64Array(nt * 3); const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -91,7 +91,7 @@ export function buildClusters(M: Mesh, T: ArrayLike<number>): Int32Array[] {
       for (const t of tris) r = Math.max(r, Math.hypot(cen[t * 3]! - cx, cen[t * 3 + 1]! - cy, cen[t * 3 + 2]! - cz));
       for (const t of front) {
         if (done[t]) { front.delete(t); continue; }
-        const n = newV(t); if (verts.size + n > MAXV) continue;
+        const n = newV(t); if (verts.size + n > maxV) continue;
         const s = n + 2 * Math.hypot(cen[t * 3]! - cx, cen[t * 3 + 1]! - cy, cen[t * 3 + 2]! - cz) / (r + edge);
         if (s < bs) { bs = s; best = t; }
       }
@@ -103,7 +103,7 @@ export function buildClusters(M: Mesh, T: ArrayLike<number>): Int32Array[] {
           const l = grid.get(gk(x, y, z)); if (!l) continue;
           for (const t of l) {
             if (done[t]) continue; const d = Math.hypot(cen[t * 3]! - cx, cen[t * 3 + 1]! - cy, cen[t * 3 + 2]! - cz);
-            if (d < bd && verts.size + newV(t) <= MAXV) { bd = d; best = t; }
+            if (d < bd && verts.size + newV(t) <= maxV) { bd = d; best = t; }
           }
         }
         if (best < 0) break;
@@ -438,7 +438,7 @@ function planCluster(C: Cluster[], P: PageOut, ci: number, pool: Map<string, num
   // the window start that reuses the most pool entries: every start at an entry the cluster can reuse, kept when its
   // new entries still fall inside the window (index <= 254)
   const uniq = [...new Set(c.tris)], have = uniq.map((v) => { const key = c.part + ':' + v; return pool.get(key) ?? P.pool.get(key) ?? -1; });
-  let off = SHARE ? Math.max(0, len.n - 127) : len.n;
+  let off = SHARE ? Math.max(0, len.n - Math.min(127, 255 - uniq.length)) : len.n;
   if (SHARE) {
     let bestFresh = have.filter((g) => g < off).length;
     for (const cand of new Set(have.filter((g) => g >= 0 && g < off))) {

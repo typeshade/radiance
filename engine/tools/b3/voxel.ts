@@ -67,8 +67,10 @@ const qrot = (q: number[], v: number[]): number[] => {
 /** the samples of a part: position (m), area weight (m^2), opacity, colour (0..255), normal */
 export class Samples {
   x: number[] = []; y: number[] = []; z: number[] = []; w: number[] = []; a: number[] = []; r: number[] = []; g: number[] = []; b: number[] = []; nx: number[] = []; ny: number[] = []; nz: number[] = [];
-  get n() { return this.x.length; }
-  push(p: number[], w: number, c: number[], n: number[]) { this.x.push(p[0]!); this.y.push(p[1]!); this.z.push(p[2]!); this.w.push(w); this.a.push(c[3]! / 255); this.r.push(c[0]!); this.g.push(c[1]!); this.b.push(c[2]!); this.nx.push(n[0]!); this.ny.push(n[1]!); this.nz.push(n[2]!); }
+  n = 0;
+  /** size: the most samples there will be, kept in 44 B each (a crown has tens of millions). Without it the fields grow */
+  constructor(size?: number) { if (size !== undefined) for (const k of ['x', 'y', 'z', 'w', 'a', 'r', 'g', 'b', 'nx', 'ny', 'nz'] as const) this[k] = new Float32Array(size) as unknown as number[]; }
+  push(p: number[], w: number, c: number[], n: number[]) { const i = this.n++; this.x[i] = p[0]!; this.y[i] = p[1]!; this.z[i] = p[2]!; this.w[i] = w; this.a[i] = c[3]! / 255; this.r[i] = c[0]!; this.g[i] = c[1]!; this.b[i] = c[2]!; this.nx[i] = n[0]!; this.ny[i] = n[1]!; this.nz[i] = n[2]!; }
 }
 
 export interface VoxCtx {

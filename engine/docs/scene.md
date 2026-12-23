@@ -195,6 +195,8 @@ model holds a table of part instances. All models of an asset share its library 
   surface. The page reads no coarser level for the part's triangles, so thin needles do not fade with the distance.
 - A part with `lib: 1` is a library part. Its `model` is empty. Its clusters are in the asset's pages, on the asset's
   grid, in the part's own frame. No plant draws them directly.
+- A part may have `sheets: 1`: a level may draw a tube as one open sheet, where the tube is narrower than half of the
+  level's error. The page then draws the part from both sides.
 - `assembly.models[]`: `{ model, part, inst }`. `part` is the model's part (scene model part index) whose material
   the library parts take. `inst` names the instance file: `{ p, n, h, count, cells, lo, size }`.
 - A library part may name `matPart`, the model part whose material it takes instead. A branch with bark and leaves is
@@ -250,6 +252,17 @@ voxel edge, error floor and the USD files. A new tree is one entry.
 - A part with bark and leaves becomes two library parts with one transform. The bark names `matPart`.
 - `triangles_mm` lists the errors of the triangle levels of a library material. A level simplifies each connected
   surface (a leaf) alone and keeps its outline and its area. A group is a run of whole surfaces.
+- `coarse` on a library material adds the coarsest levels. A leaf becomes four triangles, two or one, and a branch tube
+  becomes a prism of three sides. A search places the points near the leaf. The size is such that the mean cover over
+  16 directions stays that of the source.
+  Each corner takes the uv of the nearest vertex of the source leaf, so a corner stays on the leaf's image.
+- `skeleton_mm` lists the errors of the skeleton's levels. Each tube is simplified as a whole, in workers (`HERO_JOBS`,
+  6 by default), and ends as a prism of three sides. A group is a box of space. A triangle of a long tube that lies in
+  two boxes is in both, so no gap opens between two levels. Without `skeleton_mm` the skeleton takes the levels of
+  `tools/b3/build.ts`.
+- `library_floor_mm` is the error floor of the library where it is not that of the skeleton (`floor_mm`).
+- `skeleton_stretch` bounds how far the skeleton's picture may stretch at the floor. It is the longer scale of a triangle's uv
+  over the shorter one. The bound grows with the error of the level.
 - `aggregate_m` is the edge of the first voxels of the crown. With `voxel_levels: 0` a library part has no voxel level,
   so its triangle levels go up to the crown's voxels.
 - `fit_cover` multiplies the coverage of each voxel level by one factor (on the optical depth). The builder draws the
