@@ -47,6 +47,8 @@ interface TreeConf {
   skeleton?: PartOpts & { voxels?: string[] };
   /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts) */
   fit_cover?: boolean;
+  /** pages hold one tree's own clusters or one library part's, where the level allows it */
+  shelves?: boolean;
   /** flat sRGB colours that stand for the textures a source does not have */
   standin?: Record<string, number[]>;
 }
@@ -360,7 +362,9 @@ for (const f of [0.25, 0.5, 1, 2]) { let b = 0, n = 0; C.forEach((c) => { if (!c
   figs['floor'] = { mm: FLOOR_M * 1000, groups: G.length - G2.length, clusters: C.length - C2.length, bytes: C.reduce((s, c, i) => s + (gone[i] ? clusterBytes(c) : 0), 0) };
   C.length = 0; for (const c of C2) C.push(c); G.length = 0; for (const g of G2) G.push(g);
 }
-const pk = packAsset(ID, C, G, meshes, lo, step, OUTD, true);
+// a shelf for each tree, and one for each library part (a library part serves several trees, so no tree owns it)
+const shelfOf = (part: number) => part >= libFirst ? part : meta.variants.findIndex((v) => v.node === (parts[part] as { model: string }).model);
+const pk = packAsset(ID, C, G, meshes, lo, step, OUTD, true, CONF.shelves ? shelfOf : undefined);
 for (const a of asm) writeFileSync(`${OUTD}/${ID}/${a.model}.inst`, a.inst);
 const geo = { format: 'engine-geo/2', assets: { [ID]: { id: ID, step, lo, parts: parts.map((p) => p!), pages: pk.pagesJson, root: pk.rootPage, roots: pk.rootPages, assembly: { models: assembly } } } };
 writeFileSync(`${OUTD}/geo.json`, indexText(geo as unknown as GeoIndexDoc, (p) => new Uint8Array(readFileSync(`${OUTD}/${p}`))));

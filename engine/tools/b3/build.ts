@@ -523,7 +523,7 @@ export async function buildAsset(cat: Catalog, id: string, opts: { voxel: boolea
 export const extraFlags = new WeakMap<Cluster, number>();
 /** Units (a group's members; the roots of each part in units of at most 8), pages packed level by level, and the page
  *  files written to OUT/<id>/p<k>.bin. deflate: stored in the order of src/store/page-codec.ts and deflated. Returns the index's page records and the figures. */
-export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], lo: number[], step: number, outDir = OUT, deflate = false) {
+export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], lo: number[], step: number, outDir = OUT, deflate = false, shelf?: (part: number) => number) {
   // units: each group's members (a group is never split), and the roots of each part in units of at most 8
   const units: Unit[] = [], unitOfCluster = new Int32Array(C.length).fill(-1);
   const gridKey = (s: Sphere) => morton3(...([0, 1, 2].map((a) => Math.min(1023, Math.max(0, Math.floor((s[a]! - lo[a]!) / (step * 65535) * 1023)))) as [number, number, number]));
@@ -554,7 +554,9 @@ export function packAsset(id: string, C: Cluster[], G: Group[], meshes: Mesh[], 
     // B3b part 1: level by level from the top (coarse to fine), Morton order inside a level. A page then holds groups of
     // one or two levels, and its dependencies are pages of the levels above: the depth of the page graph is about the
     // number of levels (the depth-first order made chains: pine_tree_01 63 pages deep in 73)
-    const rest = units.map((_, i) => i).filter((i) => missing[i]! > 0).sort((a, b) => (units[b]!.level - units[a]!.level) || (units[a]!.key - units[b]!.key));
+    // shelf (optional): inside a level, the units of one shelf come together, so a page does not mix trees that stand on one spot
+    const shelfOf = (ui: number) => shelf ? shelf(C[units[ui]!.members[0]!]!.part) : 0;
+    const rest = units.map((_, i) => i).filter((i) => missing[i]! > 0).sort((a, b) => (units[b]!.level - units[a]!.level) || (shelfOf(a) - shelfOf(b)) || (units[a]!.key - units[b]!.key));
     for (const r of rest) sorted.push(r);
   }
   if (sorted.length !== units.length) throw new Error(`${id}: ${units.length - sorted.length} units never became ready (a cycle in the DAG)`);

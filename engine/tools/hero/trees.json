@@ -24,6 +24,7 @@
   "crown": "leaves",
   "normalise": true,
   "fit_cover": true,
+  "shelves": true,
   "library": {
    "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 32] },
    "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 32] }
@@ -57,6 +58,7 @@
   "crown": "leaves",
   "normalise": true,
   "fit_cover": true,
+  "shelves": true,
   "library": {
    "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 32] },
    "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 32] }
@@ -90,6 +92,7 @@
   "crown": "leaves",
   "normalise": true,
   "fit_cover": true,
+  "shelves": true,
   "library": {
    "leaves": { "alpha": true, "triangles_mm": [1, 2, 4, 8, 16, 32] },
    "bark": { "alpha": false, "triangles_mm": [1, 2, 4, 8, 16, 32] }
