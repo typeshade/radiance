@@ -78,7 +78,7 @@ const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;   // (a shadow cascade draws every voxe
  *  PROGRESS.md "Vis step 4"), the frames of a trial, and the frames from one trial to the next */
 const PAYS = 0.06, TRIAL = 12, TRIAL_EVERY = 240;
 /** the bytes of `found count` a frame starts from zero (the rest, the factor of the error bound, stays) and all of them (clusters.shade.ts nfound) */
-const COUNTS = 36, COUNTS_ALL = (16 + 2 * 128) * 4;
+const COUNTS = 40, COUNTS_ALL = (16 + 2 * 128) * 4;
 /** the check of the lists' room (judge, pick and the second cut) is left out while its answer is known: a view that moved by at
  *  most CALM_STEP metres and CALM_TURN (of a unit vector) a frame, with the same pages, for CALM frames, and a read-back out of
  *  those frames that shows under half of the room in use and no raised bound. Any other frame runs it. */
@@ -490,7 +490,7 @@ export class ClusterRaster {
       for (let g = 0; g < this.G; g++) if (f[g]! > 0 && this.usable[g] !== 1 && this.plan.isNew(g)) { this.fresh = true; break; } const G1 = Math.max(this.G, 1); for (let s = 0; s < 3; s++) this.stats.clusters[s] = u[G1 + 4 * s]!; this.stats.plants0 = u[G1 + 12]!; this.stats.debug = [...u.subarray(G1 + 16, G1 + 32)];
       this.stats.drawn = [u[G1 + 32]!, u[G1 + 33]!];
       this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!]; this.#useFrame = at0;
-      for (let s = 0; s < 3; s++) { const at = G1 + 42 + 6 * s, asked = u[G1 + 4 * s]! + (s ? 0 : u[G1 + 34]!); this.#use[s] = Math.max(asked / this.#cap[s]!, u[at - 2]! / this.#lcap[s]!); const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = Math.max(u[at + 2]!, asked - this.#cap[s]!, u[at - 2]! - this.#lcap[s]!); this.stats.overAsked[s] = u[at + 3]!; }
+      for (let s = 0; s < 3; s++) { const at = G1 + 42 + 6 * s, asked = u[G1 + 4 * s]! + (s ? 0 : u[G1 + 34]!); this.#use[s] = Math.max(asked / this.#cap[s]!, u[at - 2]! / this.#lcap[s]!); const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
       if (!this.#warned && this.stats.dropped.some((x) => x > 0)) { this.#warned = true; console.warn(`cluster cut: ${this.stats.dropped.join(', ')} clusters or list entries (camera, cascades) are not drawn: the lists hold ${this.#cap.join(', ')} clusters and ${this.#lcap.join(', ')} entries`); }
       if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (this.#pays && share < PAYS * 0.8) this.#trialEnd = this.stats.frames; this.#pays = share > (this.#pays ? PAYS * 0.8 : PAYS); }
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];

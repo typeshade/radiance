@@ -38,6 +38,8 @@
 // - the redo's second pass is the cut at that factor.
 // - no step fits (the coarsest cut asks for more than the room): pick takes the smallest step whose cut is as small as the
 //   last one's. What the lists do not hold is not drawn, and nfound[12] counts it. A still view then keeps that factor.
+// - the runs of part instances past the room of `runs` (openRuns): nothing of them is drawn, but their clusters are counted
+//   (tally) in nfound[9], and in the steps of the measure, so that the judge and the count of the loss know them.
 // The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
 // no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
@@ -80,7 +82,7 @@ declare const work: storage<array<u32>, "read_write">;            // [0] list en
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose (indirect: bound by prep, judge, runArgs and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
 declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn,
-                                                                   // [8] list entries asked for; kept from frame to frame: [10] the bits of the bound's factor, [11] cuts done again, [12] clusters (or list entries, when more) dropped, [13] the clusters asked for at the first try of the last redo, [14] the bits of the largest factor that is known not to fit in this view (0: none; the factor in use: no factor fits), [15] 1: no factor fitted at the last redo;
+                                                                   // [8] list entries asked for, [9] clusters of the runs that `runs` does not hold; kept from frame to frame: [10] the bits of the bound's factor, [11] cuts done again, [12] clusters (or list entries, when more) dropped (sort), [13] the clusters asked for at the first try of the last redo, [14] the bits of the largest factor that is known not to fit in this view (0: none; the factor in use: no factor fits), [15] 1: no factor fitted at the last redo;
                                                                    // [16 + i] and [16 + STEPS + i]: clusters and list entries that start (or end, below zero) at the factor 2^(i / 8)
 declare const dcount: storage<array<atomic<u32>>, "read_write">;  // per draw: clusters found, then (scatter) the cursor
 declare const dstart: storage<array<u32>, "read_write">;          // per draw: first entry of its run in list
@@ -197,13 +199,34 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
 // The block is left out when its bounds say so for every cluster: out of the view, all under a parent that is fine enough, or
 // all with an error that is too large and children to draw in their place (whose pages are then marked as wanted).
 function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+  const v = shut(b, tp, tq, s, mode, reach, rise, measure);
+  if (v > 0.) {
+    if (sel.opts.w > 0.5) {
+      for (let k: u32 = 0; k < ctable[b + 9]; k++) {
+        atomicMax(want[ctable[ctable[b + 8] + k]], bitcast<u32>(min(v, 1e6)));
+      }
+    }
+    return;
+  }
+  if (v < 0.) {
+    return;
+  }
+  const at = ctable[b];
+  const many = ctable[b + 1];
+  for (let k: u32 = 0; k < many; k++) {
+    consider(ctable[at + k], base, d0, ii, tp, tq, s, mode, tag, reach, rise, lim, measure);
+  }
+}
+// what the bounds of a block say. 0: its clusters are to be looked at, -1: none is drawn, over 0: their children are drawn, and
+// this is the largest error (over the bound) that wants them
+function shut(b: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f32, measure: bool): f32 {
   const c = tp + quatRotate(tq, vec3(bitcast<f32>(ctable[b + 10]), bitcast<f32>(ctable[b + 11]), bitcast<f32>(ctable[b + 12])) * s);
   const most = bitcast<f32>(ctable[b + 13]) * s;
   const rad = bitcast<f32>(ctable[b + 7]) * s + reach + most;
   for (let k = 0; k < 6; k++) {
     const pl = sel.planes[k];
     if (dot(pl.xyz, c) + pl.w < -rad) {
-      return;
+      return -1.;
     }
   }
   if (mode == 0 && !measure) {
@@ -212,25 +235,15 @@ function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, 
     const tri = max(rise / LAG, 1.);
     const kp = sel.eye.w * s * select(1. / tri, sel.few.y / rise, flags != 0);
     if (bitcast<f32>(ctable[b + 2]) * kp <= max(d - bitcast<f32>(ctable[b + 3]) * s, sel.few.w)) {
-      return;   // each parent's error is at most its bound: an ancestor is drawn
+      return -1.;   // each parent's error is at most its bound: an ancestor is drawn
     }
     const ko = sel.eye.w * s * select(1. / tri, sel.few.y / rise, (flags & 1) != 0);
     if (bitcast<f32>(ctable[b + 4]) * ko > max(d + bitcast<f32>(ctable[b + 5]) * s, sel.few.w)) {
       // each own error is over its bound, and the children are there: they are drawn
-      if (sel.opts.w > 0.5) {
-        const v = bitcast<u32>(min(most * ko / s / max(d - rad, 0.0001), 1e6));
-        for (let k: u32 = 0; k < ctable[b + 9]; k++) {
-          atomicMax(want[ctable[ctable[b + 8] + k]], v);
-        }
-      }
-      return;
+      return max(most * ko / s / max(d - rad, 0.0001), 0.000001);
     }
   }
-  const at = ctable[b];
-  const many = ctable[b + 1];
-  for (let k: u32 = 0; k < many; k++) {
-    consider(ctable[at + k], base, d0, ii, tp, tq, s, mode, tag, reach, rise, lim, measure);
-  }
+  return 0.;
 }
 
 // whether the box of cluster e, grown by r, touches the view
@@ -250,24 +263,17 @@ function inView(tp: vec3, tq: vec4, s: f32, e: u32, r: f32): bool {
   return true;
 }
 
-// One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
-// transform takes a point x of the cluster's frame to tp + quatRotate(tq, x * s). base: the global index of the asset's
-// page 0; d0: the batch's first draw. rise: the factor of the error bound. lim: the error over the bound under which the whole
-// instance is not drawn. measure: only count (the redo's first pass).
-function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
-  const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
-  const w13 = pages[r + 13];
+// The projected errors of the cluster at word r, over their bounds: x its parent's, y its own, z its own before the bound (pixels
+// over the bound tau). The transform is that of `consider`.
+function errorsOf(r: u32, w13: u32, tp: vec3, tq: vec4, s: f32, mode: u32, rise: f32): vec3 {
   const vox = ((w13 >> 24) & 1) != 0;
   const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
   const voxFirst = ((w13 >> 24) & 4) != 0;     // a voxel cluster made from triangle or card members
-  const instKids = ((w13 >> 24) & 16) != 0;    // an aggregate's first level: its children are part instances, always usable
-  const edgeErr = ((w13 >> 24) & 32) != 0;     // its error is one voxel edge, not a brick's four (the hero builder)
   const pr = vec4(bitcast<f32>(pages[r + 5]), bitcast<f32>(pages[r + 6]), bitcast<f32>(pages[r + 7]), bitcast<f32>(pages[r + 8]));
   const pe = bitcast<f32>(pages[r + 9]);
   const ow = vec4(bitcast<f32>(pages[r]), bitcast<f32>(pages[r + 1]), bitcast<f32>(pages[r + 2]), bitcast<f32>(pages[r + 3]));
   const oe = bitcast<f32>(pages[r + 4]);
   const oc = tp + quatRotate(tq, ow.xyz * s);
-  const child = base + select(pages[r + 10], u32(0), instKids);
   // the projected errors of the parent and of the cluster itself; the modes change them (B3b part 2):
   // mesh: a voxel cluster is never drawn and always wants its children; a cluster under a voxel group never yields to it.
   // voxel: the voxel clusters made from triangles (or cards) are the leaves; every other voxel cluster wants its children;
@@ -296,6 +302,70 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
       po = 0.;
     }
   }
+  return vec3(pp, po, poRaw);
+}
+// the list entries of cluster e: 1, or a voxel cluster's runs of 64 voxels, or (small) its bricks
+function voxelsOf(e: u32, r: u32, w13: u32): u32 {
+  const lb = (e >> 8) * 16384 + pages[r + 11] / 4 + ((w13 & 255) - 1) * 4;
+  return (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
+}
+// a cluster in the steps of the measure: drawn from the step at which its own error fits to the step at which its parent's does
+function step(po: f32, pp: f32, vox: bool, voxParent: bool, kids: bool, lim: f32, rise: f32, nb: u32): void {
+  const a = stepOf(select(0., select(lagged(po, rise), po, vox), kids));
+  const b = stepOf(min(select(lagged(pp, rise), pp, vox || voxParent), lim));
+  if (a < b) {
+    atomicAdd(nfound[16 + a], 1);
+    atomicAdd(nfound[16 + STEPS + a], nb);
+    if (b < STEPS) {
+      atomicSub(nfound[16 + b], 1);
+      atomicSub(nfound[16 + STEPS + b], nb);
+    }
+  }
+}
+// The clusters of one part instance whose run `runs` does not hold, counted as `block` and `consider` would draw them
+function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+  if (shut(b, tp, tq, s, mode, reach, rise, measure) != 0.) {
+    return;
+  }
+  for (let k: u32 = 0; k < ctable[b + 1]; k++) {
+    const e = ctable[ctable[b] + k];
+    const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
+    const w13 = pages[r + 13];
+    const vox = ((w13 >> 24) & 1) != 0;
+    const er = errorsOf(r, w13, tp, tq, s, mode, rise);
+    const kids = bitcast<f32>(pages[r + 4]) > 0. && usable[base + pages[r + 10]] != 0;
+    if (er.x > 1. && !(mode == 1 && vox) && !(kids && er.y > 1. && !measure) && inView(tp, tq, s, e, reach)) {
+      let nb: u32 = 1;
+      if (vox) {
+        nb = select((voxelsOf(e, r, w13) + 63) / 64, w13 & 255, er.z * select(1., 4., ((w13 >> 24) & 32) != 0) * sel.mode.z <= 2.);
+      }
+      if (measure) {
+        step(er.y, er.x, vox, ((w13 >> 24) & 2) != 0, kids, lim, rise, nb);
+      } else {
+        atomicAdd(nfound[9], 1);
+        atomicAdd(nfound[8], nb);
+      }
+    }
+  }
+}
+
+// One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
+// transform takes a point x of the cluster's frame to tp + quatRotate(tq, x * s). base: the global index of the asset's
+// page 0; d0: the batch's first draw. rise: the factor of the error bound. lim: the error over the bound under which the whole
+// instance is not drawn. measure: only count (the redo's first pass).
+function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+  const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
+  const w13 = pages[r + 13];
+  const vox = ((w13 >> 24) & 1) != 0;
+  const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
+  const instKids = ((w13 >> 24) & 16) != 0;    // an aggregate's first level: its children are part instances, always usable
+  const edgeErr = ((w13 >> 24) & 32) != 0;     // its error is one voxel edge, not a brick's four (the hero builder)
+  const oe = bitcast<f32>(pages[r + 4]);
+  const child = base + select(pages[r + 10], u32(0), instKids);
+  const er = errorsOf(r, w13, tp, tq, s, mode, rise);
+  const pp = er.x;
+  const po = er.y;
+  const poRaw = er.z;
   // the parent's error is under a pixel: an ancestor of this cluster is drawn in its place
   if (pp <= 1.) {
     return;
@@ -329,8 +399,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   // a voxel cluster: its last brick holds the count of its voxels (the first voxel's place and the mask)
   let nv: u32 = 0;
   if (vox) {
-    const lb = (e >> 8) * 16384 + pages[r + 11] / 4 + ((w13 & 255) - 1) * 4;
-    nv = (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
+    nv = voxelsOf(e, r, w13);
   }
   {
     // a voxel cluster goes to the part's voxel draw (draws + part: 64 voxels a list entry), or, when its brick projects to
@@ -340,17 +409,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     const nb = select(u32(1), select((nv + 63) / 64, w13 & 255, small), vox);
     const d = d0 + ((w13 >> 16) & 255) + select(u32(0), u32(sel.opts.z) * select(select(u32(1), u32(3), poRaw * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), small), vox);
     if (measure) {
-      // drawn from the step at which its own error fits to the step at which its parent's does
-      const a = stepOf(select(0., select(lagged(po, rise), po, vox), kids));
-      const b = stepOf(min(select(lagged(pp, rise), pp, vox || voxParent), lim));
-      if (a < b) {
-        atomicAdd(nfound[16 + a], 1);
-        atomicAdd(nfound[16 + STEPS + a], nb);
-        if (b < STEPS) {
-          atomicSub(nfound[16 + b], 1);
-          atomicSub(nfound[16 + STEPS + b], nb);
-        }
-      }
+      step(po, pp, vox, voxParent, kids, lim, rise, nb);
       return;
     }
     const f = vec4u(ii, e, d, nb | (tag << 8));
@@ -382,9 +441,10 @@ function factor(): f32 {
 export function judge(): void {
   const cap = sel.opts.y;
   const lcap = sel.mode.y;
-  const asked = atomicLoad(nfound[0]) + atomicLoad(nfound[6]);
+  const past = atomicLoad(nfound[9]);   // clusters of runs that found no room: the cut does not fit, however few they are
+  const asked = atomicLoad(nfound[0]) + atomicLoad(nfound[6]) + past;
   const listed = atomicLoad(nfound[8]);
-  const use = max(f32(asked) / cap, f32(listed) / lcap);
+  const use = max(max(f32(asked) / cap, f32(listed) / lcap), select(0., 1.001, past > 0));
   const rise = factor();
   if (sel.few.z > 0.5) {
     atomicStore(nfound[14], 0);   // another view or other pages: nothing is known
@@ -396,7 +456,6 @@ export function judge(): void {
   }
   work[4] = select(u32(0), u32(1), redo);
   if (!redo) {
-    atomicStore(nfound[12], lost(asked, listed));
     const lower = max(rise * clamp(sqrt(use / 0.75), 0.9, 0.98), 1.);
     atomicStore(nfound[10], bitcast<u32>(select(rise, lower, use < 0.75 && lower > known)));
     return;
@@ -407,7 +466,7 @@ export function judge(): void {
     atomicStore(nfound[14], bitcast<u32>(rise));
   }
   atomicAdd(nfound[11], 1);
-  for (let k: u32 = 0; k < 9; k++) {
+  for (let k: u32 = 0; k < 10; k++) {
     atomicStore(nfound[k], 0);
   }
   for (let k: u32 = 0; k < 2 * STEPS; k++) {
@@ -422,10 +481,6 @@ export function judge(): void {
     }
   }
 }
-// what the lists do not hold of n clusters and m list entries
-function lost(n: u32, m: u32): u32 {
-  return max(n - min(n, u32(sel.opts.y)), m - min(m, u32(sel.mode.y)));
-}
 // the smallest factor whose cut fits, from the measure
 @compute([1, 1, 1])
 export function pick(): void {
@@ -435,7 +490,7 @@ export function pick(): void {
   let n: u32 = 0;
   let m: u32 = 0;
   let at: u32 = STEPS;
-  // over a factor that this view overflowed at: the measure misses the runs of part instances past the room of `runs` (openRuns)
+  // over a factor that this view overflowed at: the measure does not know the room of `runs` (openRuns), only that of the clusters
   const known = bitcast<f32>(atomicLoad(nfound[14]));
   for (let i: u32 = 0; i < STEPS; i++) {
     n = n + atomicLoad(nfound[16 + i]);
@@ -457,7 +512,6 @@ export function pick(): void {
       }
     }
   }
-  atomicStore(nfound[12], select(lost(n, m), 0, fits));
   atomicStore(nfound[15], select(u32(1), 0, fits));
   const rise = exp2(f32(at) / 8.);
   work[3] = bitcast<u32>(rise);
@@ -568,12 +622,24 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
       if (at < room) {
         atomicStore(runsOut[2 + 2 * at], ii);
         atomicStore(runsOut[3 + 2 * at], (j << 20) | c);
+      } else {
+        // no room: what the run would draw is counted (as in chooseInst)
+        let lim: f32 = 1e30;
+        if (run.x >= 0. && mode == 0) {
+          lim = project(it.p.xyz + quatRotate(it.q, cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
+        }
+        for (let i: u32 = u32(run.y); i < u32(run.y) + u32(run.z); i++) {
+          const ip = pinst[i * 4];
+          const lp = lpart[ci.z + u32(pinst[i * 4 + 3].y)];
+          for (let q: u32 = 0; q < lp.y; q++) {
+            tally(lp.x + q * BLOCK, cmodel[j].w >> 12, it.p.xyz + quatRotate(it.q, ip.xyz * s), quatMul(it.q, pinst[i * 4 + 1]), s * ip.w, mode, reachOf(j), rise, lim, work[4] == 1);
+          }
+        }
       }
     }
   }
 }
-// the dispatch of chooseInst, and the count back to zero (a redo that does not run then has no run). Runs past the room
-// count as list entries past the list, so the bound rises and the loss shows
+// the dispatch of chooseInst, and the count back to zero (a redo that does not run then has no run)
 @compute([1, 1, 1])
 export function runArgs(): void {
   const asked = atomicLoad(runsOut[0]);
@@ -583,9 +649,6 @@ export function runArgs(): void {
   disp[6] = min(many, 65535);
   disp[7] = (many + 65534) / 65535;
   disp[8] = 1;
-  if (asked > many) {
-    atomicAdd(nfound[8], u32(sel.mode.y) + asked - many);
-  }
 }
 
 // engine-geo/2: one (visible plant, part instance) pair of a batch with an assembly. The instance's model-space transform
@@ -674,6 +737,13 @@ export function sort(lid: builtin<"local_invocation_index">): void {
   }
   const first = select(u32(0), work[6], late);
   work[0] = at;
+  if (!late) {
+    // what the picture lacks: the clusters past the room of `found` and of `runs`, or the list entries past that of `list`
+    const past = atomicLoad(nfound[9]);
+    const asked = atomicLoad(nfound[0]) + atomicLoad(nfound[6]);
+    const listed = atomicLoad(nfound[8]);
+    atomicStore(nfound[12], max(past + asked - min(asked, u32(sel.opts.y)), listed - min(listed, cap)));
+  }
   if (!late) {
     work[5] = at;
   }

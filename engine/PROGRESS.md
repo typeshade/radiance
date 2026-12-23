@@ -369,3 +369,12 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples, scene forest, de
   - The target of 0.97 to 1.03 is met at the first switch of the tree only, and for grass at two of three distances against the finer reference. Cause of the shrub's surplus not found: its levels are fitted to 1.00 to 1.02 offline.
   - Mean colour of the pixels that the plant covers whole, mesh / automatic: pine at 30 m 54, 57, 56 / 61, 63, 56, at 79 m 85, 92, 95 / 98, 104, 103. Grass 71, 76, 68 / 80, 85, 69. Rock 150, 157, 162 / 151, 157, 162. So far crowns are no longer grey, but 8 to 13 levels brighter than the mesh.
 - Step 7: the cluster path stays behind `geocards=1` and is not the default. It wins on stored bytes, on requests in five of seven views (aerial is equal, glade asks for one more), on bytes while the camera moves, and on time in aerial. It loses on bytes of a still view, on time in the other six views, on GPU memory and on the phone tier.
+
+# Stage tree-fix (faults that an independent check of the trees found)
+
+Configuration: RTX 2080, Chrome headless, 1920x1080, 4 samples. "Base" is commit 6ebb0dd with the stores store_maple, store_beech and store_oak.
+
+- 2026-12-23 fault 5, the count of what the lists drop. `openRuns` keeps half as many runs of part instances as `found` keeps clusters. A run past that room was one unknown, not a number of clusters. Now its clusters are counted by the rule of the cut (`tally`), into a counter of their own and into the steps of the measure. `sort` writes the count of the last cut.
+  - hero200, view in200, `geo=mesh&tau=1000000`, 8,192 clusters of room. The cut asks for 2,247,753 clusters. Before: 740,267 reported as dropped. Now: 2,239,561, which is 2,247,753 less 8,192.
+  - The same with 65,536 and 2,097,152 of room: 2,182,217 and 150,601, as before. maple200 with 1,024 to 1,048,576: 0 dropped, the factor of the bound 32 to 1.
+  - At the shipped room no run is past it, so the frame does the work of before. Lowest of three in ms, base and new: beech200 11.04 and 11.19 (in200), 11.23 and 11.30 (d25). maple200 3.78 and 3.80, 3.86 and 3.88.
