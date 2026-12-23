@@ -21,6 +21,9 @@ const AREA_RISE: f64 = 0.3;
 const AREA_MAX: f64 = 0.08;
 /// a piece of more triangles than this tests its collapses on several threads and keeps its state after each level
 pub const LARGE: usize = 20_000;
+/// a piece of more triangles than this takes a waiting collapse back as soon as its area has room for it (Later). The
+/// TypeScript converter tries every waiting one again whenever the area turns, which takes hours on such a piece
+const LONG: usize = 300_000;
 
 #[derive(Clone)]
 pub struct Level {
@@ -209,22 +212,35 @@ impl Heap {
         Some(r)
     }
 }
-/// a place of the heap, the cheapest first
-struct Next(f64, usize);
-impl PartialEq for Next {
-    fn eq(&self, o: &Next) -> bool {
+/// The collapses that the piece's area made wait, the smallest change of the area first: those that add, those that take
+#[derive(Default)]
+struct Later([BinaryHeap<Change>; 2]);
+/// a number that orders, the smallest first, and a collapse
+struct Change(f64, Wait);
+impl PartialEq for Change {
+    fn eq(&self, o: &Change) -> bool {
         self.cmp(o).is_eq()
     }
 }
-impl Eq for Next {}
-impl PartialOrd for Next {
-    fn partial_cmp(&self, o: &Next) -> Option<std::cmp::Ordering> {
+impl Eq for Change {}
+impl PartialOrd for Change {
+    fn partial_cmp(&self, o: &Change) -> Option<std::cmp::Ordering> {
         Some(self.cmp(o))
     }
 }
-impl Ord for Next {
-    fn cmp(&self, o: &Next) -> std::cmp::Ordering {
-        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+impl Ord for Change {
+    fn cmp(&self, o: &Change) -> std::cmp::Ordering {
+        o.0.total_cmp(&self.0).then((o.1.a, o.1.b).cmp(&(self.1.a, self.1.b)))
+    }
+}
+impl Later {
+    fn push(&mut self, grow: f64, x: Wait) {
+        self.0[(grow < 0.0) as usize].push(Change(grow.abs(), x));
+    }
+    /// the next one that changes the area by at most `room` (what may be added, what may be taken)
+    fn pop(&mut self, room: [f64; 2]) -> Option<Wait> {
+        let k = (0..2).find(|&k| self.0[k].peek().is_some_and(|x| x.0 <= room[k]))?;
+        self.0[k].pop().map(|x| x.1)
     }
 }
 
@@ -297,6 +313,10 @@ struct Piece<'a, M: Verts + ?Sized> {
     /// the collapse that last changed something about a point
     touched: Vec<u32>,
     heap: Heap,
+    /// a large piece's collapses in the heap that no thread has tested: those up to the cost `horizon`, and the others
+    near: Vec<Wait>,
+    far: Vec<Wait>,
+    horizon: f64,
     live: usize,
     grown: f64,
 }
@@ -411,7 +431,30 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
             }
         }
         let src = Bvh::new(tp.iter().map(|p| p.map(|i| x[i as usize])).collect());
-        Piece { m, look, tp, tv, alive: vec![true; nt], ptris, held, smp, src, q, w, border, locked, ver: vec![0; np], touched: vec![0; np], heap: Heap::default(), live: nt, grown: 0.0, x }
+        Piece {
+            m,
+            look,
+            tp,
+            tv,
+            alive: vec![true; nt],
+            ptris,
+            held,
+            smp,
+            src,
+            q,
+            w,
+            border,
+            locked,
+            ver: vec![0; np],
+            touched: vec![0; np],
+            heap: Heap::default(),
+            near: vec![],
+            far: vec![],
+            horizon: 0.0,
+            live: nt,
+            grown: 0.0,
+            x,
+        }
     }
     #[inline]
     fn has(&self, t: u32, p: u32) -> bool {
@@ -443,7 +486,15 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
     }
     fn push(&mut self, a: u32, b: u32) {
         if !self.locked[a as usize] {
-            self.heap.push(Wait { c: self.cost(a, b), a, b, v: self.version(a, b) });
+            let x = Wait { c: self.cost(a, b), a, b, v: self.version(a, b) };
+            self.heap.push(x);
+            if self.tp.len() > LARGE {
+                if x.c <= self.horizon {
+                    self.near.push(x);
+                } else {
+                    self.far.push(x);
+                }
+            }
         }
     }
     /// what the collapse of a onto b does to the uv copies of a, and whether it is allowed
@@ -596,30 +647,27 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
         }
         x
     }
-    /// the next collapses of the heap that have no test yet: at most `k`, cheapest first
-    fn ahead(&self, k: usize, known: &Map<u64, Test>) -> Vec<(u32, u32)> {
-        let mut out = vec![];
-        let mut open = BinaryHeap::new();
-        let h = &self.heap.0;
-        if !h.is_empty() {
-            open.push(Next(h[0].c, 0));
-        }
-        let mut seen = 0;
-        while let Some(Next(_, i)) = open.pop() {
-            let x = h[i];
-            if x.v == self.version(x.a, x.b) && !known.get(&pair(x.a, x.b)).is_some_and(|t| self.fresh(t, x.a, x.b)) {
-                out.push((x.a, x.b));
+    /// The collapses to test together when the heap comes to one of the cost `c` that has no test: those that the collapses
+    /// have put in below the cost `horizon`. Past it the next `k` are taken as well, and the horizon moves on
+    fn ahead(&mut self, c: f64, k: usize, known: &Map<u64, Test>) -> Vec<(u32, u32)> {
+        let ver = |x: &Wait| self.ver[x.a as usize] as u64 + ((self.ver[x.b as usize] as u64) << 20) == x.v;
+        let mut out: Vec<(u32, u32)> = self.near.drain(..).filter(|x| ver(x)).map(|x| (x.a, x.b)).collect();
+        if !(c < self.horizon) {
+            self.far.retain(ver);
+            self.horizon = f64::INFINITY;
+            if self.far.len() > k {
+                self.horizon = self.far.select_nth_unstable_by(k, |x, y| x.c.total_cmp(&y.c)).1.c;
             }
-            seen += 1;
-            if out.len() >= k || seen >= k * 6 {
-                break;
-            }
-            for j in [2 * i + 1, 2 * i + 2] {
-                if j < h.len() {
-                    open.push(Next(h[j].c, j));
+            let (horizon, out) = (self.horizon, &mut out);
+            self.far.retain(|x| {
+                let far = x.c > horizon;
+                if !far {
+                    out.push((x.a, x.b));
                 }
-            }
+                far
+            });
         }
+        out.retain(|&(a, b)| !known.get(&pair(a, b)).is_some_and(|t| self.fresh(t, a, b)));
         out
     }
     fn fresh(&self, t: &Test, a: u32, b: u32) -> bool {
@@ -684,6 +732,9 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
     fn level(&mut self, ask: &Ask) -> bool {
         // every edge again: a collapse over the last error may be under this one
         self.heap.0.clear();
+        self.near.clear();
+        self.far.clear();
+        self.horizon = f64::NEG_INFINITY;
         for t in 0..self.tp.len() as u32 {
             if !self.alive[t as usize] {
                 continue;
@@ -699,7 +750,8 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
         }
         let large = self.tp.len() > LARGE && rayon::current_num_threads() > 1;
         self.touched.fill(0);
-        let (mut now, mut wait): (u32, Vec<(u32, u32)>) = (0, vec![]);
+        let long = self.tp.len() > LONG;
+        let (mut now, mut wait, mut later): (u32, Vec<(u32, u32)>, Later) = (0, vec![], Later::default());
         let mut known: Map<u64, Test> = Map::default();
         let mut r = Room::default();
         while let Some(x) = self.heap.pop() {
@@ -710,9 +762,12 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
             let mut t = known.remove(&pair(a, b)).filter(|t| self.fresh(t, a, b));
             if t.is_none() && large {
                 if known.len() > 1 << 20 {
-                    known.clear();
+                    known.retain(|&k, t| self.fresh(t, (k >> 32) as u32, k as u32));
+                    if known.len() > 3 << 18 {
+                        known.clear();
+                    }
                 }
-                let mut l = self.ahead((self.live / 64).clamp(64, 1024), &known);
+                let mut l = self.ahead(x.c, (self.live / 64).clamp(64, 4096), &known);
                 l.push((a, b));
                 l.sort_unstable();
                 l.dedup();
@@ -727,7 +782,11 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
                 continue;
             }
             if self.waits(t.grow, ask.area) {
-                wait.push((a, b));
+                if long {
+                    later.push(t.grow, x);
+                } else {
+                    wait.push((a, b));
+                }
                 known.insert(pair(a, b), t);
                 continue;
             }
@@ -748,6 +807,15 @@ impl<'a, M: Verts + ?Sized> Piece<'a, M> {
             self.grown += t.grow;
             now += 1;
             self.collapse(a, b, &t.map[..t.n as usize], got, now, &mut r);
+            if long {
+                let most = ask.area.max(self.grown.abs());
+                while let Some(x) = later.pop([most - self.grown, most + self.grown]) {
+                    // one whose neighbourhood has changed is in the heap again already
+                    if x.v == self.version(x.a, x.b) {
+                        self.heap.push(x);
+                    }
+                }
+            }
         }
         now > 0
     }
