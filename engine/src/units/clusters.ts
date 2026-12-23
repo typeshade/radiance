@@ -75,8 +75,8 @@ const PX1080 = 1080 / (2 * Math.tan(Math.PI / 6));
  *  three pixels a voxel is a plain square) */
 const FEW_TRIANGLE = 1.5, FEW_SPLAT = 3;   // (a shadow cascade draws every voxel as one triangle: it is a few texels wide)
 /** the occlusion culling's 'auto': the share of the camera's clusters that must wait for the test to pay (measured,
- *  PROGRESS.md "Vis step 4"), the frames of a trial, and the frames from one trial to the next */
-const PAYS = 0.06, TRIAL = 12, TRIAL_EVERY = 120;
+ *  PROGRESS.md "Stage forest-fast"), the frames of a trial, and the frames from one trial to the next */
+const PAYS = 0.04, TRIAL = 12, TRIAL_EVERY = 120;
 /** the bytes of `found count` a frame starts from zero (the rest, the factor of the error bound, stays) and all of them (clusters.shade.ts nfound) */
 const COUNTS = 40, COUNTS_ALL = (16 + 2 * 128 + 1) * 4;
 /** the check of the lists' room (judge, pick and the second cut) is left out while its answer is known: a view that moved by at
@@ -524,7 +524,8 @@ export class ClusterRaster {
       this.stats.occluded = [u[G1 + 34]!, u[G1 + 35]!]; this.#useFrame = at0;
       for (let s = 0; s < 3; s++) { const at = G1 + 42 + 6 * s, asked = u[G1 + 4 * s]! + (s ? 0 : u[G1 + 34]!); this.#use[s] = Math.max(asked / this.#cap[s]!, u[at - 2]! / this.#lcap[s]!); const rise = Math.max(f[at]!, 1); if (rise !== this.stats.rise[s]) { this.stats.rise[s] = rise; this.stats.riseFrame = this.stats.frames; } this.stats.redone[s] = u[at + 1]!; this.stats.dropped[s] = u[at + 2]!; this.stats.overAsked[s] = u[at + 3]!; }
       if (!this.#warned && this.stats.dropped.some((x) => x > 0)) { this.#warned = true; console.warn(`cluster cut: ${this.stats.dropped.join(', ')} clusters or list entries (camera, cascades) are not drawn: the lists hold ${this.#cap.join(', ')} clusters and ${this.#lcap.join(', ')} entries`); }
-      if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (this.#pays && share < PAYS * 0.8) this.#trialEnd = this.stats.frames; this.#pays = share > (this.#pays ? PAYS * 0.8 : PAYS); }
+      // (off only in a calm view: while its pages arrive, little hides)
+      if (two) { const share = u[G1 + 34]! / Math.max(u[G1]!, 1); if (!this.#pays) this.#pays = share > PAYS; else if (share < PAYS * 0.8 && this.#calm >= CALM) { this.#pays = false; this.#trialEnd = this.stats.frames; } }
       this.stats.listed = [u[G1 + 24]!, this.#lcap[0]!];
       this.stats.inst = [u[G1 + 31]!, u[G1 + 1]!, u[G1 + 2]!, u[G1 + 3]!]; this.#wantBusy[k] = false; }, () => { this.#wantBusy[k] = false; });
   }
