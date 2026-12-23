@@ -185,6 +185,8 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
 The draws write light. Then come the exposure, the filter that puts the samples together (four samples a pixel, or one with the
 temporal filter), the bloom and the tone curve. `docs/picture.md` describes the passes and the switches `aa`, `scale`, `expo` and `bloom`.
 
+Indirect light that follows the sun is the switch `gi` (default 0): `docs/gi.md`.
+
 ## Resource model (src/resources)
 
 One manager for every unit kind. A unit has files, an expected GPU byte count, and optionally:

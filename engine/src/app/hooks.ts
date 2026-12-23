@@ -22,6 +22,9 @@ export function hooks(q: URLSearchParams): Hooks {
       // the field of view in radians: a narrow one draws the middle of a view larger (the supersampled references of tools/hero)
       app['setRaster'] = (kind: 'hw' | 'compute') => { e.setRaster(kind); };
       app['setPost'] = (p: Parameters<Engine['setPost']>[0]) => { e.setPost(p); };
+      app['setDebug'] = (view: number) => { e.setDebug(view); };
+      app['setGi'] = (on: boolean, tune?: Parameters<Engine['setGi']>[1]) => { e.setGi(on, tune); };
+      app['setSun'] = (dir: readonly [number, number, number], color?: readonly [number, number, number, number]) => { e.setSun(dir, color); };
       app['setTrim'] = (on: boolean) => { e.setTrim(on); };
       app['setShadowTurns'] = (on: boolean) => { e.setShadowTurns(on); };
       app['setOcclusion'] = (on: boolean | 'auto') => { e.setOcclusion(on); };

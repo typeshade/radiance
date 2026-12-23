@@ -13,6 +13,7 @@
 // - Far pictures of the trees are not ported (stage B2): a model's batch of far pictures is none (info.z 0),
 //   so a tree is drawn with its meshes up to its draw distance.
 // Pure names: nothing here knows a scene; models, materials and files come from the store's tables.
+import type { GiViews } from './gi.ts';
 import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';
@@ -55,7 +56,7 @@ export interface Draw { readonly mi: number; readonly k: number; readonly pi: nu
 /** what the culling kernel said of a frame, per model (main.js ns) */
 export interface KernelNeeds { frame: number; readonly lod: [Int8Array, Int8Array]; readonly dn: [Float32Array, Float32Array]; readonly x: Float32Array; readonly drawn: Int8Array; readonly xd: Float32Array; readonly cas: Int8Array; /** as x, to the plants' axes: how near the nearest trunk is */ readonly axis: Float32Array }
 export interface MeshRun { readonly f: number; readonly ranges: PageRange[]; readonly lods: Lod[] }
-export interface InstanceRun { readonly first: number; readonly count: number; readonly range: SlotRange; readonly perModel: Map<number, number> }
+export interface InstanceRun { readonly first: number; readonly count: number; readonly range: SlotRange; readonly perModel: Map<number, number>; /** the packed words, two a plant */ readonly words: Uint32Array }
 /** pool sizes (B2, by tier): vertex and index chunks in bytes (whole 64 KiB pages), instance slots a step */
 export interface PoolSizes { readonly vertexChunk: number; readonly indexChunk: number; readonly instanceStep: number }
 export const POOL_SIZES: Record<string, PoolSizes> = {
@@ -127,6 +128,9 @@ export class MeshRaster {
   #mesh: RasterProgram;
   #cull: RasterProgram;
   #place: RasterProgram;
+  /** the sets of instances that are here (units/gi.ts reads their places), and a count of their changes */
+  readonly placedRuns = new Set<InstanceRun>();
+  placedVersion = 0;
   /** the scene's height samples (the placement kernel stands instances on them); set before the first putInstances */
   heightView: GPUTextureView | null = null;
   #p!: Record<'opaque' | 'double' | 'leaf' | 'card' | 'shadow' | 'shadowLeaf' | 'shadowCard', GPURenderPipeline>;
@@ -151,7 +155,7 @@ export class MeshRaster {
   readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView; gain: GPUTextureView; tile: GPUTextureView }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
-    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView; /** the volumes of the indirect light (units/gi.ts) */ gi: GiViews }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
     const ops = eg.raster, models = man.models; this.NM = models.length;
     for (const mi of o.clustered ?? []) for (const p of models[mi]!.parts) for (const l of p.lods) if (l) this.#clusteredLods.add(l);
     // ---- tables: batches (model x LOD) and draws (model x LOD x part: a mesh, leaf cards or both)
@@ -374,10 +378,12 @@ export class MeshRaster {
     p.setBindGroup(0, this.#place.group(this.#placePipe, ['place'], { placing: { buffer: pb }, packed: { buffer: this.inst.packed }, models: { buffer: this.#modelsBuf }, insts: { buffer: this.inst.insts }, heightTex: this.heightView! }, 'place'));
     p.dispatchWorkgroups(Math.ceil(n / 64)); p.end(); q.submit([enc.finish()]);
     this.eg.free(pb);   // the work is submitted: the buffer goes when the GPU is done with it
-    return { first: at, count: n, range, perModel: adds };
+    const run: InstanceRun = { first: at, count: n, range, perModel: adds, words }; this.placedRuns.add(run); this.placedVersion++;
+    return run;
   }
   /** let go of a set of instances: its slots are cleared (no size: the culling kernel passes them by) and the range returns to the pool */
   dropInstances(r: InstanceRun): void {
+    this.placedRuns.delete(r); this.placedVersion++;
     const ops = this.eg.raster, enc = ops.encoder('clear instances');
     enc.clearBuffer(this.inst.insts, r.first * INST, r.count * INST); ops.queue.submit([enc.finish()]);
     for (const [m, c] of r.perModel) this.placed[m]! -= c;
@@ -397,7 +403,7 @@ export class MeshRaster {
       const m = man.materials[d.mat]!, pipe = this.#pipeOf(d), sp = d.card ? this.#p.shadowCard : m.alpha ? this.#p.shadowLeaf : this.#p.shadow;
       const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
       const vsE = d.card ? 'vsCard' : 'vs';
-      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover }, 'draw ' + i);
+      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover, ...sh.gi }, 'draw ' + i);
       for (const c of [0, 1]) this.#bgShadow[c]![i] = this.#mesh.group(sp, [vsE, 'fsShadow'], { frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
     });
     this.#stale = false;

@@ -5,6 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
+import { giRead, giFacing, logCoded } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 
 
@@ -21,6 +22,12 @@ declare const tileTex: texture_2d_array<f32>;
 declare const smpTile: sampler;               // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
+// the volumes of the indirect light (lib-gi.shade.ts); 1 x 1 x 1 without it
+declare const giA0: texture_3d<f32>;
+declare const giB0: texture_3d<f32>;
+declare const giA1: texture_3d<f32>;
+declare const giB1: texture_3d<f32>;
+declare const giSmp: sampler;                 // trilinear, repeat
 // the four planes (normal x, normal y, roughness, occlusion) from a sample of nraTex and one of roTex at the same
 // place: with block compression the normal is one BC5 image and roughness and occlusion another (units/ground.ts);
 // a 1 x 1 roTex says that nraTex holds all four (rgba8, or BC7 for all four)
@@ -217,7 +224,7 @@ function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
   // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
-  } else if (frame.opts.y > 6.5) {
+  } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
     const lv = f32(pages[r + 14] & 255);
     const key = select(select(e.y, e.y >> 8, frame.opts.y > 7.5), u32(lv), frame.opts.y > 8.5);
     o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
@@ -265,7 +272,7 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
   let o = place(it, ip.xyz + quatRotate(iq, (centre + select(off, vec3(0.), none)) * ip.w), quatRotate(iq, nrm), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + c)), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
-  } else if (frame.opts.y > 6.5) {
+  } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
     o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
@@ -355,7 +362,7 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
-  } else if (frame.opts.y > 6.5) {
+  } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
@@ -487,7 +494,7 @@ function brickVertex(vi: u32, ii: u32): VOut {
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
-  } else if (frame.opts.y > 6.5) {
+  } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
@@ -549,6 +556,7 @@ function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2, shine: f32): vec
     const c = clamp(abs(fract(vec3(f.misc.y) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.1), c, 0.6), f.misc.x < -0.5);
   }
+  if (frame.opts.y > 29.5) { outc = l.rgb; }   // 30: the indirect light
   return outc;
 }
 
@@ -562,7 +570,7 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (mask == 0 || (frame.ground.z > 0.5 && (mask & 1) == 0)) {
     discard;
   }
-  if (frame.opts.y > 27.5) {
+  if (frame.opts.y > 27.5 && frame.opts.y < 28.5) {
     return { color: vec4(1., 0., 1., 1.), moved: vec2(0.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
   }
   const outc = voxelLit(f, voxelColour(part, f.tile.rgb), throughOf(part.mat.y * voxelLeaf(part, f.tile.rgb), part.look.w, part.thru.xyz), part.lod.xy, part.lod.z);
@@ -794,6 +802,22 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
     spec = 0.04 * a2 / (3.14159 * dd * dd) * nl * min(occ * open * 2., 1.);
     amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ;
   }
+  if (frame.gi.x > 0.5) {
+    // the light of the volumes in place of it, where they know the place: on both sides of a leaf, on the front of anything else
+    const leaf = thr.x + thr.y + thr.z > 0.;
+    const g = giRead(world, select(ng, vec3(0.), leaf), frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA0, giB0, giA1, giB1, giSmp);
+    let e = giFacing(g.j, g.way, n);
+    if (leaf) {
+      e = e + thr * giFacing(g.j, g.way, -n);
+    }
+    amb = mix(amb, e * occ, g.w);
+    if (frame.opts.y > 29.5) {
+      return vec4(logCoded(mix(amb, e, g.w)), lit);
+    }
+  }
+  if (frame.opts.y > 29.5) {
+    return vec4(logCoded(amb), lit);
+  }
   const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   // the air on the way: under the crowns as far as the eye is, less where the point is in the open
   return vec4(applyFog(rgb, world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)), lit * occ * open);
@@ -939,7 +963,7 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
     const c = clamp(abs(fract(vec3(hue) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
     outc = select(vec3(0.3), mix(vec3(0.2), c, 0.9), f.misc.x < -0.5) * lit;
   }
-  if (frame.opts.y > 27.5) { outc = vec3(1., 0., 1.); }   // 28 (mask)
+  if (frame.opts.y > 27.5) { outc = select(vec3(1., 0., 1.), l.rgb, frame.opts.y > 29.5); }   // 28 (mask), 30: the indirect light
   return vec4(outc, alpha);
 }
 
@@ -1244,7 +1268,7 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
     discard;
   }
   const depth = vset.depth.x + vset.depth.y * visInvW(k.y);
-  if (frame.opts.y > 27.5) {
+  if (frame.opts.y > 27.5 && frame.opts.y < 28.5) {
     return { color: vec4(1., 0., 1., 1.), moved: vec2(0.), depth: depth };   // 28 (mask), as fsVoxel
   }
   const c = cfound[k.x >> 14];
@@ -1315,7 +1339,7 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   o.misc = vec4(voxelOpen(parts[d], it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
-  } else if (frame.opts.y > 6.5) {
+  } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy, parts[d].lod.z), 1.), moved: vec2(o.world.w, o.nrm.w), depth: depth };

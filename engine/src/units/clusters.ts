@@ -112,6 +112,8 @@ export class ClusterRaster {
   readonly deps: number[][] = [];
   readonly kept: ({ readonly rec: Uint32Array; readonly box: Float32Array } | null)[];
   readonly usable: Uint32Array;
+  /** by asset: how often a page of it came or went */
+  readonly pagesVersion: number[];
   readonly models: ModelOf[] = [];
   /** the cluster draws: model, its asset part index, catalog material */
   readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean; look: boolean }[] = [];
@@ -177,7 +179,7 @@ export class ClusterRaster {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
-    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g);
+    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g); this.pagesVersion = this.assets.map(() => 0);
     this.assets.forEach((a, ai) => a.pages.forEach((p) => this.deps.push(p.deps.map((d) => this.base[ai]! + d))));
     // the clustered models (scene model -> asset) and their draws (one per asset part of the model)
     const packed: Float32Array[] = [], runs: Float32Array[] = []; let nInst = 0;
@@ -218,7 +220,7 @@ export class ClusterRaster {
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)
     const tight = new StructData(out.partLayout, ND), pn = out.partLayout.size;
     for (let i = 0; i < ND; i++) { new Uint8Array(tight.bytes).set(new Uint8Array(this.#pv.bytes, i * this.#stride, pn), i * pn); tight.put('info', [0, this.draws[i]?.double || this.draws[i]?.alpha ? 1 : 0, 0, 0], i); }
-    if (packs.vis) this.vis = new VisRaster(eg, packs.vis, out.program, tight.bytes, this.draws.length, this.#cap[0]!, o);
+    this.#tight = tight.bytes; if (packs.vis) this.vis = new VisRaster(eg, packs.vis, out.program, tight.bytes, this.draws.length, this.#cap[0]!, o);
     if (packs.hzb) this.pyramid = new DepthPyramid(eg, packs.hzb, o.samples, o.formats.length > 1);
     this.#sel = new StructData(structOf(packs.clusters, 'sel'));
     // the camera's, the two cascades', and the camera's second phase
@@ -289,13 +291,22 @@ export class ClusterRaster {
     for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
     this.eg.raster.queue.writeBuffer(range.buffer, range.at, w);
     this.eg.raster.queue.writeBuffer(this.#cbox, range.at / PAGE * BOX, box);
-    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.#tableDirty = true;
+    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.pagesVersion[ai]!++; this.#tableDirty = true;
     return { g, range };
   }
   dropPage(r: PageRun): void {
     if ((this.slot[r.g] ?? -1) < 0) return;
-    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.#tableDirty = true;
+    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.#tableDirty = true;
   }
+  /** the part values of the draws (lib-plant.shade.ts Part), one after another */
+  #tight: ArrayBuffer; #partValues: GPUBuffer | null = null;
+  get partValues(): GPUBuffer {
+    if (this.vis) return this.vis.parts;
+    if (!this.#partValues) { this.#partValues = this.eg.buffer(this.#tight.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'part values'); this.eg.raster.queue.writeBuffer(this.#partValues, 0, this.#tight); }
+    return this.#partValues;
+  }
+  /** which pages are usable, now (else `select` finds out) */
+  settle(): void { if (this.#live && this.#tableDirty) this.#table(); }
   #assetOf(g: number): number { let ai = 0; while (ai + 1 < this.base.length && this.base[ai + 1]! <= g) ai++; return ai; }
   /** whether a page is wanted now: all its dependencies usable */
   canWant(g: number): boolean { return this.deps[g]!.every((d) => this.usable[d] === 1); }
@@ -352,7 +363,7 @@ export class ClusterRaster {
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         if (s) return out.program.group(P.shadow, ['vsCluster', 'fsClusterShadow'], { ...common, ctris, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
-        return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover }, 'cluster draw ' + i);
+        return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover, ...sh.gi }, 'cluster draw ' + i);
       });
       into.pre = this.draws.map((d, i) => {
         const t = d.mat >= 0 && d.alpha && !s && this.o.samples > 1 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
@@ -363,25 +374,25 @@ export class ClusterRaster {
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         if (s) return out.program.group(P.voxelShadow, ['vsVoxelSun'], common, 'voxel shadow ' + i);
-        return out.program.group(P.voxel, ['vsVoxel', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'voxel draw ' + i);
+        return out.program.group(P.voxel, ['vsVoxel', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'voxel draw ' + i);
       });
       into.bdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         if (s) return out.program.group(P.brickShadow, ['vsBrickSun'], common, 'brick shadow ' + i);
-        return out.program.group(P.brick, ['vsBrick', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'brick draw ' + i);
+        return out.program.group(P.brick, ['vsBrick', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'brick draw ' + i);
       });
       into.fdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         if (s) return out.program.group(P.fewShadow, ['vsVoxelFewSun'], common, 'few shadow ' + i);
-        return out.program.group(P.few, ['vsVoxelFew', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover }, 'few draw ' + i);
+        return out.program.group(P.few, ['vsVoxelFew', 'fsVoxel'], { ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'few draw ' + i);
       });
     });
     const s0 = this.#sets[0]!;
-    this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover },
+    this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi },
       [1, 2].map((s) => { const x = this.#sets[s]!; return { frame: out.frame[s]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp }; }));
     this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
     this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;

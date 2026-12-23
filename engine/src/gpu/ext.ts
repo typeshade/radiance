@@ -103,6 +103,8 @@ export function anisoSampler(g: Gpu, maxAnisotropy: number): GPUSampler {
 }
 /** the detail tiles' sampler (trilinear, repeat) as a native sampler for the plant raster (G12) */
 export function tileSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }); }
+/** the sampler of the volumes of the indirect light: trilinear, wrapping in all three */
+export function volumeSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat', magFilter: 'linear', minFilter: 'linear' }); }
 /** the picture chain's sampler: bilinear, held at the edge of the picture */
 export function screenSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ magFilter: 'linear', minFilter: 'linear' }); }
 /** a comparison sampler for the shadow maps */
@@ -188,6 +190,8 @@ export interface RasterOps {
   nativePass(p: object): GPURenderPassEncoder;
   /** the Device's texture as a native texture (Texture.texture is `object`, resources.ts:52) */
   nativeTexture(t: object): GPUTexture;
+  /** a query set for `count` timestamps of one's own, when the adapter has timestamp-query */
+  querySet(count: number): GPUQuerySet | null;
   /** the timestamp query set of the frame (two writes), when the adapter has timestamp-query */
   readonly timestamps: GPUQuerySet | null;
   /** a validation scope around work: the error message, or null */
@@ -210,6 +214,7 @@ export function rasterOps(g: Gpu): RasterOps {
     nativeEncoder: (e) => e as GPUCommandEncoder,
     nativePass: (p) => p as GPURenderPassEncoder,
     nativeTexture: (t) => t as GPUTexture,
+    querySet: (count) => (g.caps.timestamp ? d.createQuerySet({ type: 'timestamp', count }) : null),
     timestamps: g.caps.timestamp ? d.createQuerySet({ type: 'timestamp', count: 2 }) : null,
     scoped: async (work) => { d.pushErrorScope('validation'); try { work(); } finally { /* popped below */ } const e = await d.popErrorScope(); return e ? e.message : null; },
   };

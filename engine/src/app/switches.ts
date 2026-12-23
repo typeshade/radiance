@@ -5,7 +5,7 @@ declare const TEST_BUILD: boolean;
 export interface Switch<T> { readonly name: string; readonly def: T; readonly test: boolean; readonly what: string }
 
 /** the debug views with a name (B3: the cluster draws by cluster, by page slot, by level) */
-export const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9, parts: 27, mask: 28 };
+export const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, levels: 9, parts: 27, mask: 28, indirect: 30 };
 
 export const SWITCHES = {
   view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
@@ -28,6 +28,9 @@ export const SWITCHES = {
   scale: { name: 'scale', def: 1, test: false, what: 'with aa=taa: the side of the drawn picture over the side of the one on the screen (0.67 or 0.75: fewer pixels to draw, a softer picture)' },
   expo: { name: 'expo', def: 0, test: false, what: 'the exposure of the picture: 0 measured from its light (or the scene document\'s own), else this number (1: the light as it is)' },
   bloom: { name: 'bloom', def: -1, test: false, what: 'the share of the bloom in the picture: 0 none (-1: the engine\'s)' },
+  gi: { name: 'gi', def: 0, test: false, what: 'the indirect light: 0 by a rule, 1 gathered from the scene round the eye, so that it follows the sun (docs/gi.md)' },
+  givox: { name: 'givox', def: 0.25, test: false, what: 'with gi=1: metres a voxel of the fine volume, 128 x 64 x 128 round the eye' },
+  giratio: { name: 'giratio', def: 3, test: false, what: 'with gi=1: how many times larger the voxels of the coarse volume are' },
   trim: { name: 'trim', def: 1, test: true, what: 'test the triangles of the clusters one by one before they are drawn: 1, or 0 (an A/B)' },
   occ: { name: 'occ', def: 'auto', test: false, what: 'leave out the clusters that the picture\'s own depth hides: auto (while enough of them hide to pay for the test), 1 (always), 0 (never)' },
   res: { name: 'res', def: '', test: true, what: 'a fixed picture size WxH' },

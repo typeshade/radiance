@@ -27,6 +27,10 @@ export class Frame {
                       // this frame (rndNow), w: factor on the footprint of a texture read (1: as it is; under 1: sharper, for a picture that is enlarged)
   was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion)
   prevProj: mat4;     // world -> clip of the frame before, without its shift
+  // the indirect light that follows the sun (docs/gi.md)
+  gi: vec4;           // x: 1 when it is on, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
+  giMid0: vec4;       // xyz: the middle of the fine volume
+  giMid1: vec4;       // xyz: the middle of the coarse volume
 }
 
 // How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the

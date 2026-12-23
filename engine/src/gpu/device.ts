@@ -8,7 +8,7 @@ import { createDevice, type Device, type Texture, type Program, type Frame, type
 import { Ledger, textureBytes, type Category } from './ledger.ts';
 import { Allocator } from './allocator.ts';
 export { Allocator, OutOfMemory } from './allocator.ts';
-import { allocScoped, anisoSampler, screenSampler, shadowSampler, tileSampler, canvasSize, layeredTexture, nativeDevice, rasterOps, rawBuffer, rawTexture, readbackBuffer, type Gpu, type Layered, type RasterOps, closeGpu } from './ext.ts';
+import { allocScoped, anisoSampler, screenSampler, shadowSampler, tileSampler, volumeSampler, canvasSize, layeredTexture, nativeDevice, rasterOps, rawBuffer, rawTexture, readbackBuffer, type Gpu, type Layered, type RasterOps, closeGpu } from './ext.ts';
 import type { ProgramBindings } from './program-types.ts';
 
 export type { Layered } from './ext.ts';
@@ -25,7 +25,7 @@ export interface EngineGpu<N extends keyof ProgramBindings = keyof ProgramBindin
   sampler(o?: SamplerOptions): Sampler;
   aniso(maxAnisotropy: number): GPUSampler;
   /** native samplers for the plant raster (G12): the detail tiles', the shadow map's and the picture chain's */
-  nativeSampler(kind: 'tile' | 'shadow' | 'screen'): GPUSampler;
+  nativeSampler(kind: 'tile' | 'shadow' | 'screen' | 'volume'): GPUSampler;
   /** a buffer the canvas is copied into for reading (a picture test) */
   readback(size: number, owner: string): GPUBuffer;
   frame(): Frame;
@@ -84,7 +84,7 @@ export async function openEngineGpu<N extends keyof ProgramBindings>(gpu: Gpu, p
     },
     sampler(o) { samplers++; return device.sampler(o); },
     aniso(n) { samplers++; return anisoSampler(gpu, n); },
-    nativeSampler(kind) { samplers++; return kind === 'tile' ? tileSampler(gpu) : kind === 'screen' ? screenSampler(gpu) : shadowSampler(gpu); },
+    nativeSampler(kind) { samplers++; return kind === 'tile' ? tileSampler(gpu) : kind === 'volume' ? volumeSampler(gpu) : kind === 'screen' ? screenSampler(gpu) : shadowSampler(gpu); },
     readback(size, owner) { const b = scoped(() => readbackBuffer(gpu, size)); return alloc.add(b, size, 'readback', owner, 'read-back', destroyOf); },
     frame: () => device.frame(),
     raster: rasterOps(gpu),
