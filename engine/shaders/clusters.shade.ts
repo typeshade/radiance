@@ -73,9 +73,11 @@ declare const pages: storage<array<u32>>;       // the page pool
 declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p.xyz, scale), q, cell sphere (model space), (cell error or -1, part, 0, 0); after the instances the runs, 2 vec4 each: cell sphere, (cell error or -1, first instance, instances, 0)
 declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first vec4 of its runs in pinst, y runs, z first entry of its asset's parts in lpart
 declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first block in ctable, y blocks
-declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [3] the bits of the bound's factor and [4] 1 while the redo measures (copies: each thread of the cut reads them, and a read beside the atomic counters of nfound is slow), [6] entries found (capped), [7] (plant, run) pairs, [8 + j] first plant of
-                                                                   // batch j, [9 + n + j] first pair of batch j
-declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose, [15..17] of its chooseInst (indirect: bound by prep, judge and sort only)
+declare const runs: storage<array<u32>>;       // the runs openRuns kept, for chooseInst: from word 2, two words a run: the plant, batch << 20 | run
+declare const runsOut: storage<array<atomic<u32>>, "read_write">;   // the same buffer; [0] the runs asked for (0 after runArgs)
+declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [3] the bits of the bound's factor and [4] 1 while the redo measures (copies: each thread of the cut reads them, and a read beside the atomic counters of nfound is slow), [5] list entries asked for in phase 1, [6] entries found (capped), [7] the runs in `runs`, [8 + j] first plant of
+                                                                   // batch j
+declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose (indirect: bound by prep, judge, runArgs and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
 declare const nfound: storage<array<atomic<u32>>, "read_write">;  // [0] entries in found, [1] instances tested, [2] instances past the cell test, [3] aggregate clusters drawn, [4] triangles (or cards) and [5] voxels of the clusters drawn, [6] clusters that waited for phase 2, [7] those of them that were drawn,
                                                                    // [8] list entries asked for; kept from frame to frame: [10] the bits of the bound's factor, [11] cuts done again, [12] clusters (or list entries, when more) dropped, [13] the clusters asked for at the first try of the last redo, [14] the bits of the largest factor that is known not to fit in this view (0: none; the factor in use: no factor fits), [15] 1: no factor fitted at the last redo;
@@ -106,17 +108,6 @@ export function prep(): void {
   disp[0] = min(total, 65535);
   disp[1] = (total + 65534) / 65535;
   disp[2] = 1;
-  // the (plant, run of part instances) pairs of the batches with an assembly
-  let pairs: u32 = 0;
-  for (let j: u32 = 0; j < n; j++) {
-    work[9 + n + j] = pairs;
-    pairs = pairs + counts[cmodel[j].x] * cinst[j].y;
-  }
-  work[9 + 2 * n] = pairs;
-  work[7] = pairs;
-  disp[6] = min(pairs, 65535);
-  disp[7] = (pairs + 65534) / 65535;
-  disp[8] = 1;
 }
 
 // Whether a box (centre c, half sides ax, ay, az, grown by the wind's reach r) lies behind the pyramid's picture: its outline
@@ -402,7 +393,6 @@ export function judge(): void {
   const redo = (use > 1. && rise > known) || ((use < 0.25 || atomicLoad(nfound[15]) == 1) && rise > 1.1 * max(known, 1.));
   for (let k: u32 = 0; k < 3; k++) {
     disp[12 + k] = select(u32(0), disp[k], redo);
-    disp[15 + k] = select(u32(0), disp[6 + k], redo);
   }
   work[4] = select(u32(0), u32(1), redo);
   if (!redo) {
@@ -528,26 +518,87 @@ function quatMul(a: vec4, b: vec4): vec4 {
   return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
 }
 
-// engine-geo/2: one (visible plant, part instance) pair of a batch with an assembly. The instance's model-space transform
-// (ip, iq, scale) goes after the plant's: x -> it.p.xyz + quatRotate(it.q, (ip + quatRotate(iq, x * scale)) * it.p.w).
+// engine-geo/2: the runs of part instances to look into, over the visible plants of the batches with an assembly: those in the
+// view whose cell's aggregate is too coarse (choose draws the aggregate otherwise). A thread tests a run, so a far plant
+// costs its number of runs over 64, and no run of it reaches chooseInst.
 @compute([64, 1, 1])
-export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const n = u32(sel.opts.x);
   const w = wid.x + wid.y * 65535;
-  if (w >= work[9 + 2 * n]) {
+  if (w >= work[8 + n]) {
     return;
   }
   let j: u32 = 0;
   for (let k: u32 = 1; k < n; k++) {
-    if (work[9 + n + k] <= w) {
+    if (work[8 + k] <= w) {
       j = k;
     }
   }
   const ci = cinst[j];
-  const at = w - work[9 + n + j];
-  const k = at % ci.y;
+  if (ci.y == 0) {
+    return;
+  }
+  const ii = visible[batchBase[cmodel[j].x] + (w - work[8 + j])];
+  const it = insts[ii];
+  const s = it.p.w;
+  const mode = u32(sel.mode.x);
+  const rise = factor();
+  const room = (runsOut.length - 2) / 2;
+  for (let c: u32 = lid; c < ci.y; c = c + 64) {
+    const cs = pinst[ci.x + c * 2];
+    const run = pinst[ci.x + c * 2 + 1];
+    let open = true;
+    if (run.x >= 0.) {
+      // the cell's sphere holds its instances: out of the view, none of them is in it
+      const cc = it.p.xyz + quatRotate(it.q, cs.xyz * s);
+      for (let p = 0; p < 6; p++) {
+        const pl = sel.planes[p];
+        if (dot(pl.xyz, cc) + pl.w < -cs.w * s) {
+          open = false;
+        }
+      }
+      if (mode == 2 || (mode == 0 && project(cc, cs.w * s, run.x * s) * sel.few.y / rise <= 1.)) {
+        open = false;
+      }
+    }
+    if (open) {
+      const at = atomicAdd(runsOut[0], 1);
+      if (at < room) {
+        atomicStore(runsOut[2 + 2 * at], ii);
+        atomicStore(runsOut[3 + 2 * at], (j << 20) | c);
+      }
+    }
+  }
+}
+// the dispatch of chooseInst, and the count back to zero (a redo that does not run then has no run). Runs past the room
+// count as list entries past the list, so the bound rises and the loss shows
+@compute([1, 1, 1])
+export function runArgs(): void {
+  const asked = atomicLoad(runsOut[0]);
+  const many = min(asked, (runsOut.length - 2) / 2);
+  atomicStore(runsOut[0], 0);
+  work[7] = many;
+  disp[6] = min(many, 65535);
+  disp[7] = (many + 65534) / 65535;
+  disp[8] = 1;
+  if (asked > many) {
+    atomicAdd(nfound[8], u32(sel.mode.y) + asked - many);
+  }
+}
+
+// engine-geo/2: one (visible plant, part instance) pair of a batch with an assembly. The instance's model-space transform
+// (ip, iq, scale) goes after the plant's: x -> it.p.xyz + quatRotate(it.q, (ip + quatRotate(iq, x * scale)) * it.p.w).
+@compute([64, 1, 1])
+export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const w = wid.x + wid.y * 65535;
+  if (w >= work[7]) {
+    return;
+  }
+  const j = runs[3 + 2 * w] >> 20;
+  const k = runs[3 + 2 * w] & 0xFFFFF;
+  const ci = cinst[j];
   const cm = cmodel[j];
-  const ii = visible[batchBase[cm.x] + at / ci.y];
+  const ii = runs[2 + 2 * w];
   const it = insts[ii];
   const s = it.p.w;
   const cs = pinst[ci.x + k * 2];
@@ -561,25 +612,9 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   if (lid == 0 && !measure) {
     atomicAdd(nfound[1], many);
   }
-  if (run.x >= 0.) {
-    // the cell's sphere holds its instances: out of the view, none of them is in it
-    const cc = it.p.xyz + quatRotate(it.q, cs.xyz * s);
-    for (let p = 0; p < 6; p++) {
-      const pl = sel.planes[p];
-      if (dot(pl.xyz, cc) + pl.w < -cs.w * s) {
-        return;
-      }
-    }
-    // the run has a cell: its aggregate stands for it (choose) while the cell's error projects to a pixel or less
-    if (mode == 2) {
-      return;
-    }
-    if (mode == 0) {
-      lim = project(cc, cs.w * s, run.x * s) * sel.few.y / rise;
-      if (lim <= 1.) {
-        return;
-      }
-    }
+  if (run.x >= 0. && mode == 0) {
+    // the run has a cell: its aggregate stands for it (choose) while the cell's error projects to the bound or less (openRuns)
+    lim = project(it.p.xyz + quatRotate(it.q, cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
   }
   if (lid == 0 && !measure) {
     atomicAdd(nfound[2], many);
@@ -597,14 +632,31 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   }
 }
 
-@compute([1, 1, 1])
-export function sort(): void {
+// the draws in 64 shares: what each asks for (sums, a thread a share), then (sort) each share from the sums before it
+function shareOf(nd: u32): u32 {
+  return (nd + 63) / 64;
+}
+@compute([64, 1, 1])
+export function sums(lid: builtin<"local_invocation_index">): void {
+  const nd = u32(sel.opts.z) * 4;
+  const per = shareOf(nd);
+  let k: u32 = 0;
+  for (let d = lid * per; d < min((lid + 1) * per, nd); d++) {
+    k = k + atomicLoad(dcount[d]);
+  }
+  work[9 + u32(sel.opts.x) + lid] = k;
+}
+@compute([64, 1, 1])
+export function sort(lid: builtin<"local_invocation_index">): void {
   const nd = u32(sel.opts.z) * 4;   // the triangle and card draws, the voxel draws, the brick draws, the draws of voxels of a pixel
+  const per = shareOf(nd);
   const cap = u32(sel.mode.y);
   const late = sel.mode.w > 0.5;   // phase 2 goes on where phase 1 ended
-  let at: u32 = select(u32(0), work[0], late);
-  const first = select(u32(0), work[6], late);
-  for (let d: u32 = 0; d < nd; d++) {
+  let at: u32 = select(u32(0), work[5], late);
+  for (let k: u32 = 0; k < lid; k++) {
+    at = at + work[9 + u32(sel.opts.x) + k];
+  }
+  for (let d = lid * per; d < min((lid + 1) * per, nd); d++) {
     const k = atomicLoad(dcount[d]);
     dstart[d] = at;
     dargs[d * 4] = select(select(u32(384), u32(6), d >= u32(sel.opts.z) * 2), u32(192), d >= u32(sel.opts.z) * 3);
@@ -614,7 +666,15 @@ export function sort(): void {
     at = at + k;
     atomicStore(dcount[d], 0);
   }
+  // the last share ends where the list ends
+  if (lid != 63) {
+    return;
+  }
+  const first = select(u32(0), work[6], late);
   work[0] = at;
+  if (!late) {
+    work[5] = at;
+  }
   const total = min(atomicLoad(nfound[0]), u32(sel.opts.y));
   disp[3] = (total - first + 63) / 64;
   disp[4] = 1;
