@@ -1,6 +1,6 @@
 // Trees built from parts, offline: one asset of a tree's variants, from the full-resolution source.
 // usage: bun tools/hero/build.ts <export dir> [out dir = engine/out/store_hero] [tree = fir]
-// The tree is an entry of tools/hero/trees.json: its materials, the models' parts, the library's levels, the thresholds.
+// The tree is an entry of tools/hero/trees.json (HERO_TREES: another file, as tools/b3/forest_trees.json): its materials, the models' parts, the library's levels, the thresholds.
 // The export is that of export_source.py (the fir's glTF) or export_usd.py (every USD tree).
 // Writes <out>/<id>/p<k>.bin (pages, format B3P1), <out>/<id>/<model>.inst (part instances, HIN1),
 // <out>/geo.json (engine-geo/2, docs/scene.md "Assemblies") and <out>/build.json (figures).
@@ -13,7 +13,7 @@
 //   crown, starting at the edge above every instance's root error (scaled) and halving to the tree's top
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
-import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, type Cluster, type Group } from '../b3/build.ts';
+import { Mesh, buildPart, buildClusters, packAsset, extraFlags, clusterBytes, type Cluster, type Group, type PartOpts } from '../b3/build.ts';
 import { Samples, voxelize, type VoxCtx } from '../b3/voxel.ts';
 import { sphereOfPoints, sphereOfSpheres, rng, ROOT_ERR, morton3, HEADER, PAGE_BYTES, type Sphere } from '../b3/lib.ts';
 import { pieceLevels, type PieceOut } from './pieces.ts';
@@ -35,17 +35,22 @@ interface TreeConf {
   anchor?: number[];
   /** library parts stored at the size of their largest instance, so that a part's error is one in the tree */
   normalise?: boolean;
-  library: Record<string, { alpha: boolean; triangles_mm?: number[] }>;
+  library: Record<string, { alpha: boolean; triangles_mm?: number[]; /** the floor of its parts that have one instance (loose pieces of a grid cell) */ loose_floor_mm?: number }>;
   /** the finest voxel of a library part (about a needle's width) and its levels; an aggregate cell holds cell_voxels a side */
   /** the aggregate starts at this edge or above: broad leaves cost less as triangles than as voxels up to it */
   aggregate_m?: number;
   voxel_m: number; voxel_levels: number; cell_voxels: number; floor_mm: number;
+  /** the library's floor where it is not the skeleton's */
+  library_floor_mm?: number;
+  /** how the skeleton's levels are built (tools/b3/build.ts PartOpts), and its materials whose upper levels are voxels as an
+   *  aggregate's are (thin branches: their triangles do not go down) */
+  skeleton?: PartOpts & { voxels?: string[] };
   /** broad leaves: the aggregate's coverage is fitted to the crown's true outline (cover.ts) */
   fit_cover?: boolean;
   /** flat sRGB colours that stand for the textures a source does not have */
   standin?: Record<string, number[]>;
 }
-const CONF = (JSON.parse(readFileSync(new URL('./trees.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'utf8')) as Record<string, TreeConf>)[TREE]!;
+const CONF = (JSON.parse(readFileSync(process.env['HERO_TREES'] ?? new URL('./trees.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'utf8')) as Record<string, TreeConf>)[TREE]!;
 if (!CONF) throw new Error(`tools/hero/trees.json has no tree ${TREE}`);
 const ID = CONF.id, STORE_MAT = CONF.materials;
 const TWIG_VOXEL_M = Number(process.env['HERO_TWIG_VOXEL'] ?? CONF.voxel_m);
@@ -54,11 +59,12 @@ const CELL_VOXELS = CONF.cell_voxels;
 /** the finest triangle levels whose error is under FLOOR_M are left out: the group's products become the finest there is.
  *  0.5 mm is a pixel at 1080 lines from 0.47 m: a trunk's source triangles say no more to an eye farther off than that */
 const FLOOR_M = Number(process.env['HERO_FLOOR_MM'] ?? CONF.floor_mm) / 1000;
+const LIB_FLOOR_M = process.env['HERO_FLOOR_MM'] || CONF.library_floor_mm === undefined ? FLOOR_M : CONF.library_floor_mm / 1000;
 const GROUP_BYTES = PAGE_BYTES - HEADER - 2048;
 
 interface Meta {
   variants: { mesh: string; node: string; parts: { mat: string; file: string; nv: number; nt: number; uv: string }[]; instances: number; twig_tris: number; lo: number[]; hi: number[] }[];
-  twigs: { id: number; nv: number; nt: number; radius: number; mat?: string; scale?: number[] }[];
+  twigs: { id: number; nv: number; nt: number; radius: number; mat?: string; scale?: number[]; loose?: 1 }[];
   textures: Record<string, string>;
 }
 const meta = JSON.parse(readFileSync(`${SRC}/meta.json`, 'utf8')) as Meta;
@@ -197,7 +203,8 @@ for (const tw of meta.twigs) {
   const ctx = sampleMesh(M, T, uvo, tex(mat), step * 2 ** sTwig, 2, 77 + tw.id, false);
   let cur: number[] = [], rootErr = 0, pc: PieceOut | null = null;
   if (conf.triangles_mm) {
-    pc = pieceLevels(M, T, part, C, G, { errs: conf.triangles_mm.map((x) => x / 1000).filter((x) => x > FLOOR_M), floor: FLOOR_M, double: conf.alpha, groupBytes: GROUP_BYTES });
+    const floor = tw.loose && conf.loose_floor_mm ? conf.loose_floor_mm / 1000 : LIB_FLOOR_M;
+    pc = pieceLevels(M, T, part, C, G, { errs: conf.triangles_mm.map((x) => x / 1000).filter((x) => x > floor), floor, double: conf.alpha, groupBytes: GROUP_BYTES });
     rootErr = pc.rootErr; cur = pc.blocks.flatMap((b) => b.clusters);
     // the samples of a whole piece go to the first cluster of its block: a voxel group takes whole blocks
     if (TWIG_LEVELS) for (const b of pc.blocks) { const l: number[] = []; for (const p of b.pieces) { const s = pc.pieces[p]!; for (let i = 0; i < s.length; i += 3) l.push(...(ctx.triSamples.get(`${s[i]},${s[i + 1]},${s[i + 2]}`) ?? [])); } b.clusters.forEach((c, i) => { C[c]!.smp = Int32Array.from(i ? [] : l); }); }
@@ -205,10 +212,11 @@ for (const tw of meta.twigs) {
     const l: number[] = []; for (let i = 0; i < t.length; i += 3) l.push(...(ctx.triSamples.get(`${t[i]},${t[i + 1]},${t[i + 2]}`) ?? []));
     cur.push(C.length); C.push({ tris: t, level: 0, own: sphereOfPoints(M.pidP, Array.from(t, (v) => M.vpid[v]!)), ownErr: 0, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part, smp: Int32Array.from(l) });
   }
-  const levels: number[] = [], bytes: number[] = [cur.reduce((s, c) => s + clusterBytes(C[c]!), 0)];
+  // the voxel levels come above the triangle levels (packAsset orders a part's groups by level)
+  const triLevels = pc ? pc.levels.length - 1 : 0, levels: number[] = [], bytes: number[] = [cur.reduce((s, c) => s + clusterBytes(C[c]!), 0)];
   for (let k = 0; k < TWIG_LEVELS; k++) {
     const nxt: number[] = [];
-    for (const mem of pc && k === 0 ? pc.blocks.map((b) => b.clusters) : chunks(cur, 8)) { const r = voxelLevel(M, ctx, mem, sTwig + k, part, k + 1, FLAG_EDGE_ERR, sTwig); if (r) { nxt.push(...r.prods); rootErr = Math.max(rootErr, r.err); } }
+    for (const mem of pc && k === 0 ? pc.blocks.map((b) => b.clusters) : chunks(cur, 8)) { const r = voxelLevel(M, ctx, mem, sTwig + k, part, triLevels + k + 1, FLAG_EDGE_ERR, sTwig); if (r) { nxt.push(...r.prods); rootErr = Math.max(rootErr, r.err); } }
     levels.push(step * 2 ** (sTwig + k)); bytes.push(nxt.reduce((s, c) => s + clusterBytes(C[c]!), 0)); cur = nxt;
     if (cur.length <= 1) break;
   }
@@ -230,11 +238,12 @@ for (const [vi, v] of meta.variants.entries()) {
   for (let k = 0; k < sp.length; k++) {
     const mat = sp[k]!, part = base + k;
     if (mat === crown) { twigPart = part; continue; }
-    const p = byMat.get(mat)!; const t0 = performance.now();
+    const p = byMat.get(mat); const t0 = performance.now();
+    if (!p) { parts[part] = { model, part: k, mat, alpha: false, uvo: [0, 0, 1, 1] }; meshes[part] = new Mesh(lo, step); continue; }   // the material is the library's alone
     const { M, T, uvo } = gridMesh(f32(p.file + '.pos'), f32(p.file + '.nrm'), f32(p.file + '.uv'), u32(p.file + '.idx'), off[vi]!);
     meshes[part] = M;
     const ctx = sampleMesh(M, T, uvo, tex(p.mat), 0.02, 1, 1000 + part, true);
-    const res = buildPart(M, T, part, C, G, ctx, false);
+    const res = buildPart(M, T, part, C, G, ctx, !!CONF.skeleton?.voxels?.includes(p.mat), CONF.skeleton);
     parts[part] = { model, part: k, mat, alpha: false, uvo };
     (figs['parts'] as unknown[]).push({ part, model, mat: p.mat, triangles: T.length / 3, clusters: res.clusters.length, levels: res.levels, roots: res.roots.length, rootTris: res.roots.reduce((s, r) => s + C[r]!.tris.length / 3, 0), ms: Math.round(performance.now() - t0) });
     console.log(`${model} ${p.mat}: ${T.length / 3} triangles, ${res.clusters.length} clusters, ${res.levels} levels, ${res.roots.length} roots, ${Math.round(performance.now() - t0)} ms`);
@@ -342,7 +351,7 @@ if (existsSync(OUTD + '/' + ID)) rmSync(OUTD + '/' + ID, { recursive: true });
 mkdirSync(OUTD, { recursive: true });
 for (const f of [0.25, 0.5, 1, 2]) { let b = 0, n = 0; C.forEach((c) => { if (!c.voxel && c.memberOf >= 0 && G[c.memberOf]!.how !== 'voxel' && G[c.memberOf]!.err <= f / 1000) { b += clusterBytes(c); n++; } }); console.log(`under ${f} mm: ${n} clusters, ${b} B`); }
 {
-  const drop = G.map((g) => g.how !== 'voxel' && g.err <= FLOOR_M), gone = C.map((c) => c.memberOf >= 0 && drop[c.memberOf]!);
+  const drop = G.map((g) => g.how !== 'voxel' && g.err <= (g.part >= libFirst ? LIB_FLOOR_M : FLOOR_M)), gone = C.map((c) => c.memberOf >= 0 && drop[c.memberOf]!);
   G.forEach((g, gi) => { if (!drop[gi]) for (const m of g.members) if (gone[m]) throw new Error('a dropped cluster in a kept group'); });
   const gAt: number[] = [], cAt: number[] = []; let gn = 0, cn = 0; drop.forEach((d) => gAt.push(d ? -1 : gn++)); gone.forEach((d) => cAt.push(d ? -1 : cn++));
   C.forEach((c) => { if (c.src >= 0 && drop[c.src]) { c.src = -1; c.ownErr = 0; } else if (c.src >= 0) c.src = gAt[c.src]!; if (c.memberOf >= 0) c.memberOf = gAt[c.memberOf]!; });

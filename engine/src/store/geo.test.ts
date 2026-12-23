@@ -49,6 +49,13 @@ describe('checkGeoIndex', () => {
     const b = page(1), g: GeoIndexDoc = { format: GEO_FORMAT, assets: { rock: { id: 'rock', ...asset([rec(b), { ...rec(b), p: 'a/p1.bin', deps: [0] }]) } } };
     expect(checkGeoIndex(g, () => b)).toEqual([]);
   });
+  test('pages packed into one file are read at their places, and a place outside the file is a fault', () => {
+    const b = page(1), c = page(2), f = new Uint8Array(b.length + c.length); f.set(b); f.set(c, b.length);
+    const g = (at: number): GeoIndexDoc => ({ format: GEO_FORMAT, assets: { rock: { id: 'rock', ...asset([{ ...rec(b), p: 'packs/a.bin', at: 0 } as never, { ...rec(c, [0]), p: 'packs/a.bin', at } as never]) } } });
+    expect(checkGeoIndex(g(b.length), () => f)).toEqual([]);
+    expect(checkGeoIndex(g(b.length + 4), () => f).length).toBe(1);
+    expect(checkGeoIndex(g(-4), () => f).join()).toContain('a place in a packed file is 0 to 26214400');
+  });
   test('names a missing page, a root with dependencies and a dependency on itself', () => {
     const b = page(1), g: GeoIndexDoc = { format: GEO_FORMAT, assets: [{ id: 'rock', ...asset([{ ...rec(b), deps: [1] }, { ...rec(b), p: 'a/p1.bin', deps: [1] }]) }] };
     expect(checkGeoIndex(g, (p) => (p === 'a/p1.bin' ? null : b))).toEqual(['rock page 0: the root page depends on nothing', 'rock page 1: dependency 1 is not another page of the asset', 'rock page 1: a/p1.bin missing']);

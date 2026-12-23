@@ -21,6 +21,7 @@ import type { MeshRaster } from './meshes.ts';
 import { depthOf, VisRaster } from './vis.ts';
 import { DepthPyramid } from './pyramid.ts';
 import { clusterBoxes } from '../store/cluster-box.ts';
+import { pushBlocks, type TablePage } from './blocks.ts';
 import { SlotPlan } from '../resources/slots.ts';
 import { GEO_FORMATS, geoAssetList, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
 
@@ -35,7 +36,7 @@ export const materialPart = (P: Pick<GeoAssetRec['parts'][number], 'part' | 'lib
   Math.min(P.lib && asm ? P.matPart ?? asm.part : P.part, count - 1);
 
 /** the part-instance buffer (4 vec4 an instance): (p.xyz, scale), q (x, y, z, w), the cell's sphere (model space, or
- *  zeros), (the cell's error or -1 when the instance has no cell, part, 0, 0) */
+ *  zeros), (the cell's error or -1 when the instance has no cell, part, 0, 0). `d.inst` in runs of one cell (byCell) */
 export function packInstances(d: AssemblyData): Float32Array {
   const f = new Float32Array(d.inst.length * 16);
   d.inst.forEach((x, i) => {
@@ -45,6 +46,21 @@ export function packInstances(d: AssemblyData): Float32Array {
     f[o + 12] = c ? c.err : -1; f[o + 13] = x.part;
   });
   return f;
+}
+/** the instances ordered by cell, so that a cell's lie next to each other */
+export const byCell = (d: AssemblyData): AssemblyData => ({ inst: d.inst.map((x, i) => [x, i] as const).sort((a, b) => a[0].cell - b[0].cell || a[1] - b[1]).map((x) => x[0]), cells: d.cells });
+/** the most part instances of a run (the cut takes a run in one workgroup) */
+export const RUN = 16;
+/** the runs of a model's instances (d: byCell), 2 vec4 each: the cell's sphere (or zeros), (its error or -1, first instance
+ *  counted from `first`, instances, 0). The cut tests a run's cell once for all of it */
+export function packRuns(d: AssemblyData, first: number): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i < d.inst.length;) {
+    const cell = d.inst[i]!.cell, c = cell !== 0xffffff ? d.cells[cell] : undefined; let n = 1;
+    while (n < RUN && d.inst[i + n]?.cell === cell) n++;
+    out.push(...(c ? c.sphere : [0, 0, 0, 0]), c ? c.err : -1, first + i, n, 0); i += n;
+  }
+  return Float32Array.from(out);
 }
 
 const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
@@ -92,7 +108,7 @@ export class ClusterRaster {
   /** per global page: its slot (or -1), its dependencies (global), its clusters' parts */
   readonly slot: Int32Array;
   readonly deps: number[][] = [];
-  readonly partsOf: (Uint8Array | null)[];
+  readonly kept: ({ readonly rec: Uint32Array; readonly box: Float32Array } | null)[];
   readonly usable: Uint32Array;
   readonly models: ModelOf[] = [];
   /** the cluster draws: model, its asset part index, catalog material */
@@ -113,7 +129,7 @@ export class ClusterRaster {
   #selBuf: GPUBuffer[];
   #sets: { work: GPUBuffer; disp: GPUBuffer; found: GPUBuffer; nfound: GPUBuffer; dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; list: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[]; vdraw: (GPUBindGroup | null)[]; bdraw: (GPUBindGroup | null)[]; fdraw: (GPUBindGroup | null)[] }[];
   #late: { dcount: GPUBuffer; dstart: GPUBuffer; dargs: GPUBuffer; bg?: Record<string, GPUBindGroup>; draw: (GPUBindGroup | null)[]; vdraw: (GPUBindGroup | null)[]; bdraw: (GPUBindGroup | null)[]; fdraw: (GPUBindGroup | null)[] } | null = null;
-  #pinst: GPUBuffer; #cinst: GPUBuffer; #lpart: GPUBuffer; #ltable: GPUBuffer; #ltableN = 0;
+  #pinst: GPUBuffer; #cinst: GPUBuffer; #lpart: GPUBuffer;
   /** per asset: its first entry in lpart (one entry an asset part) */
   #lbase: number[] = []; #lparts = 0;
   #cmodel: GPUBuffer; #cbox: GPUBuffer; #ctable: GPUBuffer; #ctableN = 0; #usableBuf: GPUBuffer; #want: GPUBuffer; #wantBack: GPUBuffer[]; #wantBusy = [false, false]; #wantAt = 0; #wantPending = -1;
@@ -155,10 +171,10 @@ export class ClusterRaster {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
-    this.G = g; this.slot = new Int32Array(g).fill(-1); this.partsOf = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g);
+    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g);
     this.assets.forEach((a, ai) => a.pages.forEach((p) => this.deps.push(p.deps.map((d) => this.base[ai]! + d))));
     // the clustered models (scene model -> asset) and their draws (one per asset part of the model)
-    const packed: Float32Array[] = []; let nInst = 0;
+    const packed: Float32Array[] = [], runs: Float32Array[] = []; let nInst = 0;
     for (const [mi, ai] of clustered) {
       if (!this.assets[ai]) continue;
       const A = this.assets[ai]!, name = man.models[mi]!.name, parts: number[] = [], drawBase = this.draws.length, mp = man.models[mi]!.parts;
@@ -166,7 +182,7 @@ export class ClusterRaster {
       // engine-geo/2: the model's assembly (its part instances; materialPart: the material its library parts draw with)
       const rec = A.assembly?.models.find((x) => x.model === name), data = rec ? o.assemblies?.get(assemblyKey(A.id, name)) : undefined;
       const asm = rec && data && data.inst.length ? { part: Math.min(rec.part, mp.length - 1), first: nInst, count: data.inst.length } : null;
-      if (asm && data) { packed.push(packInstances(data)); nInst += data.inst.length; }
+      if (asm && data) { const d = byCell(data); packed.push(packInstances(d)); runs.push(packRuns(d, nInst)); nInst += d.inst.length; }
       // a part index is the draw's offset: every asset part of the asset gets a draw slot (parts of other models stay empty)
       // the material is the scene model's (the index's `mat` counts the store catalog's materials, not the scene's)
       A.parts.forEach((p, k) => { const lib = !!p.lib && !!asm, sp = mp[materialPart(p, asm, mp.length)]!, mat = p.model === name || lib ? sp.mat : -1, m = man.materials[Math.max(mat, 0)]!; this.draws.push({ mi, ap: k, mat, alpha: !!m.alpha, double: !!m.double }); });
@@ -214,14 +230,15 @@ export class ClusterRaster {
     if (packs.hzb) this.#late = { dcount: eg.buffer(ND * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'late draw counts'), dstart: eg.buffer(ND * 16, B.STORAGE, 'culling', 'clusters', 'late draw starts'), dargs: eg.buffer(ND * 64, B.STORAGE | B.INDIRECT, 'culling', 'clusters', 'late draw args'), draw: [], vdraw: [], bdraw: [], fdraw: [] };
     // engine-geo/2: the part instances (fixed while the scene is open), per clustered model its instances and the first
     // entry of its asset's parts in lpart, and the library parts' cluster table (rebuilt with ctable)
-    const pdata = new Float32Array(Math.max(nInst, 1) * 16); { let at = 0; for (const f of packed) { pdata.set(f, at); at += f.length; } }
+    // (after the instances, each model's runs: runAt)
+    const pdata = new Float32Array(Math.max(nInst, 1) * 16 + runs.reduce((s, r) => s + r.length, 0)), runAt: [number, number][] = []; { let at = 0; for (const f of packed) { pdata.set(f, at); at += f.length; } for (const r of runs) { runAt.push([at / 4, r.length / 8]); pdata.set(r, at); at += r.length; } }
     this.#pinst = eg.buffer(pdata.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'part instances'); ops.queue.writeBuffer(this.#pinst, 0, pdata);
     let lb = 0; for (const a of this.assets) { this.#lbase.push(lb); lb += a.parts.length; }
     this.#lparts = lb;
-    const ci = new Uint32Array(NC * 4); this.models.forEach((M, j) => { if (M.asm) ci.set([M.asm.first, M.asm.count, this.#lbase[M.asset]!, 0], j * 4); });
+    const ci = new Uint32Array(NC * 4); { let k = 0; this.models.forEach((M, j) => { if (M.asm) ci.set([...runAt[k++]!, this.#lbase[M.asset]!, 0], j * 4); }); }
     this.#cinst = eg.buffer(NC * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'model instances'); ops.queue.writeBuffer(this.#cinst, 0, ci);
     this.#lpart = eg.buffer(Math.max(lb, 1) * 8, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'library parts');
-    this.#ltable = eg.buffer(1024 * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'library table'); this.#ltableN = 1024;
+   
     this.#cmodel = eg.buffer(NC * 16, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'clustered models');
     this.#cbox = eg.buffer(o.slots * BOX, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster boxes');
     if (this.draws.length > 4095) throw new Error(`${this.draws.length} cluster draws, the cut reads at most 4095`);
@@ -251,16 +268,16 @@ export class ClusterRaster {
     const ai = this.#assetOf(g), A = this.assets[ai]!;
     const range = this.pool.alloc(bytes.length, owner);
     // B3b part 2: every cluster goes to the table with its part (triangle, card and voxel clusters alike: one cut rule)
-    const w = new Uint32Array(bytes.slice().buffer), n = w[1]!, parts = new Uint8Array(n);
-    for (let c = 0; c < n; c++) { const r = HEAD + c * REC; parts[c] = (w[r + 13]! >> 16) & 255; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
+    const w = new Uint32Array(bytes.slice().buffer), n = w[1]!, box = clusterBoxes(w, A.lo, A.step);
+    for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
     this.eg.raster.queue.writeBuffer(range.buffer, range.at, w);
-    this.eg.raster.queue.writeBuffer(this.#cbox, range.at / PAGE * BOX, clusterBoxes(w, A.lo, A.step));
-    this.slot[g] = range.at / PAGE; this.partsOf[g] = parts; this.stats.pages++; this.#tableDirty = true;
+    this.eg.raster.queue.writeBuffer(this.#cbox, range.at / PAGE * BOX, box);
+    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.#tableDirty = true;
     return { g, range };
   }
   dropPage(r: PageRun): void {
     if ((this.slot[r.g] ?? -1) < 0) return;
-    this.slot[r.g] = -1; this.partsOf[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.#tableDirty = true;
+    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.#tableDirty = true;
   }
   #assetOf(g: number): number { let ai = 0; while (ai + 1 < this.base.length && this.base[ai + 1]! <= g) ai++; return ai; }
   /** whether a page is wanted now: all its dependencies usable */
@@ -272,31 +289,24 @@ export class ClusterRaster {
     // dependencies point to coarser pages; resolve in a fixed point (the chains are short)
     for (let g = 0; g < G; g++) u[g] = this.slot[g]! >= 0 ? 1 : 0;
     for (let changed = true; changed;) { changed = false; for (let g = 0; g < G; g++) if (u[g] && this.deps[g]!.some((d) => !u[d])) { u[g] = 0; changed = true; } }
-    const cm = new Uint32Array(Math.max(this.models.length, 1) * 4), entries: number[] = [];
+    const cm = new Uint32Array(Math.max(this.models.length, 1) * 4), table: number[] = []; this.tableSize = this.libSize = 0;
+    const pagesOf = (ai: number): TablePage[] => { const b = this.base[ai]!; return this.assets[ai]!.pages.flatMap((_, k) => { const pg = this.kept[b + k]; return u[b + k] && pg ? [{ ...pg, slot: this.slot[b + k]! }] : []; }); };
+    const child = (ai: number) => (page: number) => { const g = this.base[ai]! + page; return { g, usable: u[g] === 1 }; };
+    const count = (pages: readonly TablePage[], of: (p: number) => boolean): number => pages.reduce((s, pg) => { for (let c = 0; c < pg.rec.length / REC; c++) if (of((pg.rec[c * REC + 13]! >>> 16) & 255)) s++; return s; }, 0);
     this.models.forEach((M, j) => {
-      const at = entries.length, want = new Set(M.parts), b = this.base[M.asset]!, A = this.assets[M.asset]!;
-      for (let k = 0; k < A.pages.length; k++) { const g = b + k, parts = this.partsOf[g]; if (!u[g] || !parts) continue; for (let c = 0; c < parts.length; c++) if (want.has(parts[c]!)) entries.push((this.slot[g]! << 8) | c); }
-      cm.set([this.mesh.modelFirst[M.mi]!, at, entries.length - at, M.drawBase | (b << 12)], j * 4);
+      const want = new Set(M.parts), pages = pagesOf(M.asset), of = (p: number) => want.has(p), [at, n] = pushBlocks(table, pages, of, child(M.asset));
+      this.tableSize += count(pages, of); cm.set([this.mesh.modelFirst[M.mi]!, at, n, M.drawBase | (this.base[M.asset]! << 12)], j * 4);
     });
-    // engine-geo/2: the library parts' clusters of usable pages, per asset part (lpart), for the assets of assembly models
-    const lp = new Uint32Array(Math.max(this.#lparts, 1) * 2), lib: number[] = [];
+    // engine-geo/2: the library parts' clusters, per asset part (lpart), for the assets of assembly models
+    const lp = new Uint32Array(Math.max(this.#lparts, 1) * 2);
     for (const ai of new Set(this.models.filter((M) => M.asm).map((M) => M.asset))) {
-      const A = this.assets[ai]!, b = this.base[ai]!;
-      A.parts.forEach((P, k) => {
-        if (!P.lib) return;
-        const at = lib.length;
-        for (let pg = 0; pg < A.pages.length; pg++) { const g = b + pg, parts = this.partsOf[g]; if (!u[g] || !parts) continue; for (let c = 0; c < parts.length; c++) if (parts[c] === k) lib.push((this.slot[g]! << 8) | c); }
-        lp.set([at, lib.length - at], (this.#lbase[ai]! + k) * 2);
-      });
+      const pages = pagesOf(ai);
+      this.assets[ai]!.parts.forEach((P, k) => { if (!P.lib) return; const of = (p: number) => p === k; lp.set(pushBlocks(table, pages, of, child(ai)), (this.#lbase[ai]! + k) * 2); this.libSize += count(pages, of); });
     }
-    this.libSize = lib.length;
     const ops = this.eg.raster, q = ops.queue;
-    if (lib.length > this.#ltableN) { this.eg.free(this.#ltable); this.#ltableN = Math.max(lib.length, this.#ltableN * 2); this.#ltable = this.eg.buffer(this.#ltableN * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'library table'); this.#stale = true; }
-    if (lib.length) q.writeBuffer(this.#ltable, 0, new Uint32Array(lib));
     q.writeBuffer(this.#lpart, 0, lp);
-    if (entries.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(entries.length, this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
-    if (entries.length) q.writeBuffer(this.#ctable, 0, new Uint32Array(entries));
-    this.tableSize = entries.length;
+    if (table.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(table.length, this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
+    if (table.length) q.writeBuffer(this.#ctable, 0, new Uint32Array(table));
     q.writeBuffer(this.#cmodel, 0, cm); q.writeBuffer(this.#usableBuf, 0, u);
     this.#tableDirty = false; this.#tables++;
   }
@@ -310,7 +320,7 @@ export class ClusterRaster {
       const r: Record<string, GPUBindingResource> = { sel: { buffer: this.#selBuf[at]! }, hzb, insts: { buffer: out.insts }, counts: { buffer: out.sets[s]!.counts }, visible: { buffer: out.sets[s]!.visible }, batchBase: { buffer: out.batchBase },
         cmodel: { buffer: this.#cmodel }, cbox: { buffer: this.#cbox }, ctable: { buffer: this.#ctable }, usable: { buffer: this.#usableBuf }, pages: { buffer: pool }, work: { buffer: st.work }, disp: { buffer: st.disp }, found: { buffer: st.found }, nfound: { buffer: st.nfound },
         dcount: { buffer: st.dcount }, dstart: { buffer: st.dstart }, dargs: { buffer: st.dargs }, list: { buffer: st.list }, want: { buffer: this.#want },
-        pinst: { buffer: this.#pinst }, cinst: { buffer: this.#cinst }, ltable: { buffer: this.#ltable }, lpart: { buffer: this.#lpart } };
+        pinst: { buffer: this.#pinst }, cinst: { buffer: this.#cinst }, lpart: { buffer: this.#lpart } };
       const P = this.#pipes; into.bg = at === 3 ? { chooseLate: this.#prog.group(P.chooseLate, ['chooseLate'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) } : { prep: this.#prog.group(P.prep, ['prep'], r), choose: this.#prog.group(P.choose, ['choose'], r), chooseInst: this.#prog.group(P.chooseInst, ['chooseInst'], r), judge: this.#prog.group(P.judge, ['judge'], r), pick: this.#prog.group(P.pick, ['pick'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) };
       const pinst = { buffer: this.#pinst };
       into.draw = this.draws.map((d, i) => {

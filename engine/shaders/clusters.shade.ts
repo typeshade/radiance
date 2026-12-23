@@ -16,9 +16,10 @@
 // - sort (one thread): the start of each draw's run in `list` and the indirect draw records (384 vertices: 128
 //   triangles at most; a missing triangle is a point), and the dispatch of `scatter`.
 // - scatter (one thread an entry): each found cluster into its draw's run.
-// - chooseInst (64 threads a (plant, part instance) pair; engine-geo/2 assemblies, docs/scene.md "Assemblies"): an
-//   instance whose cell's error projects to a pixel or less is not drawn (its aggregate voxels are, in `choose`); else its
-//   library part's resident clusters (ltable) go through the same rule with the instance's transform after the plant's.
+// - chooseInst (64 threads a (plant, run of part instances) pair; engine-geo/2 assemblies, docs/scene.md "Assemblies"): a run
+//   is at most RUN instances of one cell. While the cell's error projects to a pixel or less none is drawn (its aggregate voxels
+//   are, in `choose`). Else the library parts' resident clusters go through the same rule with each instance's
+//   transform after the plant's, dealt out to the threads in one sequence.
 // Occlusion (stage vis, the camera's view, sel.occ.x = 1), in two phases with no hole and no lag:
 // - phase 1: a cluster that lay behind last frame's depth pyramid, seen from last frame's camera, waits in the upper half of
 //   `found`. The rest is drawn, and the pyramid is made from this frame's depth.
@@ -59,16 +60,15 @@ declare const insts: storage<array<Inst>>;
 declare const counts: storage<array<u32>>;      // the culling kernel's plants a batch
 declare const visible: storage<array<u32>>;     // the culling kernel's plant lists
 declare const batchBase: storage<array<u32>>;   // first slot of each batch in `visible`
-declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first entry in ctable, z entries, w first draw | the global index of its asset's page 0 << 12
+declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first block in ctable, z blocks, w first draw | the global index of its asset's page 0 << 12
 declare const cbox: storage<array<vec4>>;       // per page slot and cluster (128 a slot), 2 vec4: the centre and the half sides of the box of its triangles, cards or voxels, in the cluster's frame (m)
-declare const ctable: storage<array<u32>>;      // the clusters of usable pages: page slot << 8 | cluster index
+declare const ctable: storage<array<u32>>;      // the clusters of usable pages in blocks (src/units/blocks.ts): per block BLOCK words, and at the places these name the clusters (page slot << 8 | cluster index) and the global pages of their children
 declare const usable: storage<array<u32>>;      // per global page: 1 when it and its dependencies are resident
 declare const pages: storage<array<u32>>;       // the page pool
-declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p.xyz, scale), q, cell sphere (model space), (cell error or -1, part, 0, 0)
-declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first instance in pinst, y instances, z first entry of its asset's parts in lpart
-declare const ltable: storage<array<u32>>;      // the library parts' clusters of usable pages: page slot << 8 | cluster index
-declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first entry in ltable, y entries
-declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [3] the bits of the bound's factor and [4] 1 while the redo measures (copies: each thread of the cut reads them, and a read beside the atomic counters of nfound is slow), [6] entries found (capped), [7] (plant, instance) pairs, [8 + j] first plant of
+declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p.xyz, scale), q, cell sphere (model space), (cell error or -1, part, 0, 0); after the instances the runs, 2 vec4 each: cell sphere, (cell error or -1, first instance, instances, 0)
+declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first vec4 of its runs in pinst, y runs, z first entry of its asset's parts in lpart
+declare const lpart: storage<array<vec2u>>;     // per (asset, part): x first block in ctable, y blocks
+declare const work: storage<array<u32>, "read_write">;            // [0] list entries asked for (more than list holds: some are not drawn), [1] the phase's first entry in found, [2] entries that wait for phase 2, [3] the bits of the bound's factor and [4] 1 while the redo measures (copies: each thread of the cut reads them, and a read beside the atomic counters of nfound is slow), [6] entries found (capped), [7] (plant, run) pairs, [8 + j] first plant of
                                                                    // batch j, [9 + n + j] first pair of batch j
 declare const disp: storage<array<u32>, "read_write">;            // [0..2] dispatch of choose, [3..5] of scatter, [6..8] of chooseInst, [9..11] of chooseLate, [12..14] of the redo's choose, [15..17] of its chooseInst (indirect: bound by prep, judge and sort only)
 declare const found: storage<array<vec4u>, "read_write">;         // x plant, y slot << 8 | cluster, z draw, w list entries (1, or a voxel cluster's runs of 64 voxels, or its bricks) | (instance + 1) << 8; past the capacity: the clusters that wait for phase 2
@@ -84,6 +84,7 @@ declare const want: storage<array<atomic<u32>>, "read_write">;    // per global 
 
 const STEPS: u32 = 128;   // steps of the bound's factor, eight an octave
 const LAG: f32 = 4.;
+const BLOCK: u32 = 14;   // words of a block in ctable (block)
 
 @compute([1, 1, 1])
 export function prep(): void {
@@ -100,7 +101,7 @@ export function prep(): void {
   disp[0] = min(total, 65535);
   disp[1] = (total + 65534) / 65535;
   disp[2] = 1;
-  // the (plant, part instance) pairs of the batches with an assembly
+  // the (plant, run of part instances) pairs of the batches with an assembly
   let pairs: u32 = 0;
   for (let j: u32 = 0; j < n; j++) {
     work[9 + n + j] = pairs;
@@ -188,8 +189,69 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const rise = factor();
   const measure = work[4] == 1;
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
-    consider(ctable[cm.y + c], cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j), rise, 1e30, measure);
+    block(cm.y + c * BLOCK, cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j), rise, 1e30, measure);
   }
+}
+
+// One block of clusters: at most 16 of one part and level that lie together, all voxels or none, all under a voxel group or
+// none. Its words: 0 its clusters' place in ctable, 1 their number, 2 the largest parent error, 3 how far the parents' spheres reach from the
+// block's middle, 4 the smallest own error (0: one of them has no usable children), 5 how far the own spheres' centres lie from
+// the middle, 6 flags (1 voxels, 2 under a voxel group), 7 the radius that holds its triangles, cards and voxels, 8 the
+// place and 9 the number of its children's pages, 10 to 12 the middle, 13 the largest own error.
+// The block is left out when its bounds say so for every cluster: out of the view, all under a parent that is fine enough, or
+// all with an error that is too large and children to draw in their place (whose pages are then marked as wanted).
+function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+  const c = tp + quatRotate(tq, vec3(bitcast<f32>(ctable[b + 10]), bitcast<f32>(ctable[b + 11]), bitcast<f32>(ctable[b + 12])) * s);
+  const most = bitcast<f32>(ctable[b + 13]) * s;
+  const rad = bitcast<f32>(ctable[b + 7]) * s + reach + most;
+  for (let k = 0; k < 6; k++) {
+    const pl = sel.planes[k];
+    if (dot(pl.xyz, c) + pl.w < -rad) {
+      return;
+    }
+  }
+  if (mode == 0 && !measure) {
+    const d = length(sel.eye.xyz - c);
+    const flags = ctable[b + 6];
+    const tri = max(rise / LAG, 1.);
+    const kp = sel.eye.w * s * select(1. / tri, sel.few.y / rise, flags != 0);
+    if (bitcast<f32>(ctable[b + 2]) * kp <= max(d - bitcast<f32>(ctable[b + 3]) * s, 0.0001)) {
+      return;   // each parent's error is at most its bound: an ancestor is drawn
+    }
+    const ko = sel.eye.w * s * select(1. / tri, sel.few.y / rise, (flags & 1) != 0);
+    if (bitcast<f32>(ctable[b + 4]) * ko > d + bitcast<f32>(ctable[b + 5]) * s) {
+      // each own error is over its bound, and the children are there: they are drawn
+      if (sel.opts.w > 0.5) {
+        const v = bitcast<u32>(min(most * ko / s / max(d - rad, 0.0001), 1e6));
+        for (let k: u32 = 0; k < ctable[b + 9]; k++) {
+          atomicMax(want[ctable[ctable[b + 8] + k]], v);
+        }
+      }
+      return;
+    }
+  }
+  const at = ctable[b];
+  const many = ctable[b + 1];
+  for (let k: u32 = 0; k < many; k++) {
+    consider(ctable[at + k], base, d0, ii, tp, tq, s, mode, tag, reach, rise, lim, measure);
+  }
+}
+
+// whether the box of cluster e, grown by r, touches the view
+function inView(tp: vec3, tq: vec4, s: f32, e: u32, r: f32): bool {
+  const bx = ((e >> 8) * 128 + (e & 255)) * 2;
+  const bc = tp + quatRotate(tq, cbox[bx].xyz * s);
+  const bh = cbox[bx + 1].xyz * s;
+  const ax = quatRotate(tq, vec3(bh.x, 0., 0.));
+  const ay = quatRotate(tq, vec3(0., bh.y, 0.));
+  const az = quatRotate(tq, vec3(0., 0., bh.z));
+  for (let k = 0; k < 6; k++) {
+    const pl = sel.planes[k];
+    if (dot(pl.xyz, bc) + pl.w < -(abs(dot(pl.xyz, ax)) + abs(dot(pl.xyz, ay)) + abs(dot(pl.xyz, az)) + r)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
@@ -243,8 +305,10 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
     return;
   }
   if (oe > 0. && po > 1. && sel.opts.w > 0.5 && !instKids && !measure) {
-    // the camera's cut wants the children's page: to fetch it, or (resident) to keep it
-    atomicMax(want[child], bitcast<u32>(min(po, 1e6)));
+    // the camera's cut wants the children's page: to fetch it, or (resident) to keep it. Only for what is in the view
+    if (inView(tp, tq, s, e, reach + oe * s)) {
+      atomicMax(want[child], bitcast<u32>(min(po, 1e6)));
+    }
   }
   if (mode == 1 && vox) {
     return;   // mesh: never a voxel (its children are wanted above; an aggregate's instances are drawn by chooseInst)
@@ -260,14 +324,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   const ax = quatRotate(tq, vec3(bh.x, 0., 0.));
   const ay = quatRotate(tq, vec3(0., bh.y, 0.));
   const az = quatRotate(tq, vec3(0., 0., bh.z));
-  let inside: bool = true;
-  for (let k = 0; k < 6; k++) {
-    const pl = sel.planes[k];
-    if (dot(pl.xyz, bc) + pl.w < -(abs(dot(pl.xyz, ax)) + abs(dot(pl.xyz, ay)) + abs(dot(pl.xyz, az)) + reach)) {
-      inside = false;
-    }
-  }
-  if (!inside) {
+  if (!inView(tp, tq, s, e, reach)) {
     return;
   }
   if (instKids && !measure) {
@@ -463,19 +520,18 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const ii = visible[batchBase[cm.x] + at / ci.y];
   const it = insts[ii];
   const s = it.p.w;
-  const b = (ci.x + k) * 4;
-  const ip = pinst[b];
-  const iq = pinst[b + 1];
-  const cs = pinst[b + 2];
-  const ix = pinst[b + 3];
+  const cs = pinst[ci.x + k * 2];
+  const run = pinst[ci.x + k * 2 + 1];
+  const first = u32(run.y);
+  const many = u32(run.z);
   const mode = u32(sel.mode.x);
   const rise = factor();
   const measure = work[4] == 1;
   let lim: f32 = 1e30;
   if (lid == 0 && !measure) {
-    atomicAdd(nfound[1], 1);
+    atomicAdd(nfound[1], many);
   }
-  if (ix.x >= 0.) {
+  if (run.x >= 0.) {
     // the cell's sphere holds its instances: out of the view, none of them is in it
     const cc = it.p.xyz + quatRotate(it.q, cs.xyz * s);
     for (let p = 0; p < 6; p++) {
@@ -484,25 +540,30 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
         return;
       }
     }
-    // the instance has a cell: its aggregate stands for it (choose) while the cell's error projects to a pixel or less
+    // the run has a cell: its aggregate stands for it (choose) while the cell's error projects to a pixel or less
     if (mode == 2) {
       return;
     }
     if (mode == 0) {
-      lim = project(cc, cs.w * s, ix.x * s) * sel.few.y / rise;
+      lim = project(cc, cs.w * s, run.x * s) * sel.few.y / rise;
       if (lim <= 1.) {
         return;
       }
     }
   }
   if (lid == 0 && !measure) {
-    atomicAdd(nfound[2], 1);
+    atomicAdd(nfound[2], many);
   }
-  const lp = lpart[ci.z + u32(ix.y)];
-  const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
-  const tq = quatMul(it.q, iq);
-  for (let c: u32 = lid; c < lp.y; c = c + 64) {
-    consider(ltable[lp.x + c], cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, ci.x + k + 1, reachOf(j), rise, lim, measure);
+  let seq: u32 = lid;   // this thread's next block, counted from the start of the instance at hand
+  for (let i: u32 = first; i < first + many; i++) {
+    const ip = pinst[i * 4];
+    const lp = lpart[ci.z + u32(pinst[i * 4 + 3].y)];
+    const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
+    const tq = quatMul(it.q, pinst[i * 4 + 1]);
+    for (; seq < lp.y; seq = seq + 64) {
+      block(lp.x + seq * BLOCK, cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, i + 1, reachOf(j), rise, lim, measure);
+    }
+    seq = seq - lp.y;
   }
 }
 

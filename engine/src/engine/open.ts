@@ -13,7 +13,7 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, ViewRec } from '../store/types.ts';
-import { checkAgainstStore, checkHeightField, DamagedFile, decodeInstances, readGeoIndex, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
+import { checkAgainstStore, checkHeightField, DamagedFile, decodeInstances, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
 import { openPage } from '../store/page-codec.ts';
@@ -28,6 +28,9 @@ import { assemblyKey, ClusterRaster, geoAssets, pageId, type AssemblyData, type 
 /** B3: 64 KiB page slots of the cluster page pool by tier (one buffer, made whole at the first page). A scene with fewer
  *  pages gets a slot for each, and the roots always have theirs (resources/slots.ts slotCount). */
 const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256, phone: 128 };
+/** megabytes of packed files (several cluster pages each) kept in the CPU's memory by tier (resources/packs.ts) */
+const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16, phone: 8 };
+import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
@@ -174,9 +177,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let pageReq = 0, pageBytes = 0, error: string | null = null;
   const never = new AbortController().signal;
   const get = async (u: string, reload = false): Promise<Uint8Array> => { const b = await browserFetch(u, { timeoutMs: 30000, reload, signal: never }); pageReq++; pageBytes += b.length; return b; };
+  // the instance tables of several assets may lie in one packed file: fetched once
+  const once = new Map<string, Promise<Uint8Array>>(), getOnce = (u: string): Promise<Uint8Array> => { let p = once.get(u); if (!p) once.set(u, p = get(u)); return p; };
   /** a file of the cluster store the scene cannot do without: damaged, it is fetched once more past the caches, then the open stops */
   const getSound = async <T>(u: string, read: (b: Uint8Array) => T, at = ''): Promise<T> => {
-    try { try { return read(await get(u)); } catch (e) { if (!(e instanceof DamagedFile)) throw e; return read(await get(u, true)); } } catch (e) { closeGpu(gpu); throw new Error(at + (e as Error).message); }
+    try { try { return read(await getOnce(u)); } catch (e) { if (!(e instanceof DamagedFile)) throw e; return read(await get(u, true)); } } catch (e) { closeGpu(gpu); throw new Error(at + (e as Error).message); }
   };
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
@@ -203,17 +208,19 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const assemblies = new Map<string, AssemblyData>();
   if (geoAt) await Promise.all([...clustered].map(async ([mi, ai]) => {
     const A = geoList[ai]!, name = man.models[mi]!.name, rec = A.assembly?.models.find((x) => x.model === name); if (!rec) return;
-    assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => decodeInstances(b, rec.inst, A.parts), `cluster index ${geoAt}, asset ${A.id}: `));
+    assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => decodeInstances(sliceOf(b, rec.inst), rec.inst, A.parts), `cluster index ${geoAt}, asset ${A.id}: `));
   }));
   const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(bcOn ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()) }), info = modelInfo(man, scene, { imp: false });
   // the cluster pages of the clustered models' assets: one unit each, registered parents first (a page's parent is the
   // first page it depends on; the root page of an asset is a first unit)
   const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>(), pageRecs = new Map<string, readonly [GeoPageRec, GeoAsset]>();
+  // a packed file's bytes: up to the end of the last page in it
+  const packBytes = new Map<string, number>(); for (const A of geoList) for (const P of A.pages) packBytes.set(P.p, Math.max(packBytes.get(P.p) ?? 0, (P.at ?? 0) + P.n));
   { const usedAssets = new Set(clustered.values()); let g = 0;
     geoList.forEach((A, ai) => {
       const k0 = g; g += A.pages.length; if (!usedAssets.has(ai)) return;
       const dep = depthsOf(A), order = A.pages.map((_, k) => k).sort((a, b) => dep[a]! - dep[b]! || a - b);
-      for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); pageRecs.set(id, [P, A]); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: P.n }], gpuBytes: 65536, pool: 'pages', ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!), needs: P.deps.map((d) => pageId(A.id, d)) } : { first: true }) }); }
+      for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); pageRecs.set(id, [P, A]); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: packBytes.get(P.p)! }], gpuBytes: 65536, pool: 'pages', ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!), needs: P.deps.map((d) => pageId(A.id, d)) } : { first: true }) }); }
     }); }
   const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(o.geometry?.slots || (PAGE_SLOTS[tier.name] ?? 512), pageList.filter((p) => !p.deps.length).length, pageList.length);
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
@@ -243,8 +250,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   }
   const deflated = (url: string) => [...recOf.entries()].some(([k, r]) => !!r.z && url.endsWith('/' + k));
   const decoded = new WeakMap<Uint8Array, Map<number, Promise<ImageBitmap>>>();
+  // the packed files of cluster pages: held a while for the pages a moving camera asks for next
+  const packUrls = new Set([...packBytes].filter(([p, n]) => geoList.some((A) => A.pages.some((P) => P.p === p && P.at !== undefined && P.n < n))).map(([p]) => new URL(p, geoBase).href));
+  const heldPacks = new PackCache((PACK_HELD_MB[tier.name] ?? 32) * 1e6, (url) => packUrls.has(url)), fetchPacked = heldPacks.wrap(browserFetch);
   const fetchAhead: typeof browserFetch = async (url, fo) => {
-    const b = await browserFetch(url, fo), rs = cutsOf.get(url);
+    const b = await fetchPacked(url, fo), rs = cutsOf.get(url);
     if (rs && !closed && !deflated(url)) {
       const m = new Map<number, Promise<ImageBitmap>>();
       for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1])); p.catch(() => undefined); m.set(r[0], p); }
@@ -352,7 +362,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       const t = eg.texture({ size: [n, n], format: mixFormat }, 'terrain', u.id); t.write(px); mixTex = t; mixLanded(); return null;
     }
     const pg = pageUnits.get(u.id);
-    if (pg !== undefined) { if (!clusters) return null; const [P, A] = pageRecs.get(u.id)!, r = clusters.putPage(pg, await openPage(bytes[0]!, P, A.pages.length, A.parts.length, inflate), u.id); await eg.check(); return r; }
+    if (pg !== undefined) { if (!clusters) return null; const [P, A] = pageRecs.get(u.id)!, r = clusters.putPage(pg, await openPage(sliceOf(bytes[0]!, P), P, A.pages.length, A.parts.length, inflate), u.id); await eg.check(); return r; }
     const far = units.far.find((p) => u.id === 'first:' + p.file.p);
     if (far || units.tiles.has(u.id)) await heightReady;
     alive();
@@ -597,7 +607,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setOcclusion(on) { if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
-      return { ready, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
+      return { ready, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq - heldPacks.stats.hits, bytes: st.wireBytes + pageBytes - heldPacks.stats.hitBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         frame: { cpuMs: frameMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },

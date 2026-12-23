@@ -1,0 +1,575 @@
+{
+ "pine_tree_01": {
+  "id": "pine_tree_01",
+  "materials": {
+   "bark": 0,
+   "trunk_a": 1,
+   "twig": 2,
+   "dead_branches": 3,
+   "trunk_b": 4,
+   "trunk_c": 5
+  },
+  "models": {
+   "pine_tree_01_a_LOD0": [
+    "bark",
+    "trunk_a",
+    "twig",
+    "dead_branches"
+   ],
+   "pine_tree_01_b_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches",
+    "trunk_b"
+   ],
+   "pine_tree_01_c_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches",
+    "trunk_c"
+   ]
+  },
+  "crown": "twig",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "twig": {
+    "alpha": true,
+    "stems": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "bark",
+    "dead_branches"
+   ]
+  }
+ },
+ "pine_sapling_medium": {
+  "id": "pine_sapling_medium",
+  "materials": {
+   "bark": 0,
+   "twig": 1,
+   "dead_branches": 2
+  },
+  "models": {
+   "pine_sapling_medium_a_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches"
+   ],
+   "pine_sapling_medium_b_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches"
+   ],
+   "pine_sapling_medium_c_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches"
+   ]
+  },
+  "crown": "twig",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "twig": {
+    "alpha": true,
+    "stems": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "bark",
+    "dead_branches"
+   ]
+  }
+ },
+ "fir_sapling_medium": {
+  "id": "fir_sapling_medium",
+  "materials": {
+   "branches": 0,
+   "twigs": 1,
+   "branches_dead": 2
+  },
+  "models": {
+   "fir_sapling_medium_a_LOD0": [
+    "branches",
+    "twigs",
+    "branches_dead"
+   ],
+   "fir_sapling_medium_b_LOD0": [
+    "branches",
+    "twigs",
+    "branches_dead"
+   ],
+   "fir_sapling_medium_c_LOD0": [
+    "branches",
+    "twigs",
+    "branches_dead"
+   ]
+  },
+  "crown": "twigs",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "twigs": {
+    "alpha": true,
+    "stems": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "branches",
+    "branches_dead"
+   ]
+  }
+ },
+ "fir_sapling": {
+  "id": "fir_sapling",
+  "materials": {
+   "branches": 0,
+   "twigs": 1
+  },
+  "models": {
+   "fir_sapling_a": [
+    "branches",
+    "twigs"
+   ],
+   "fir_sapling_b": [
+    "branches",
+    "twigs"
+   ],
+   "fir_sapling_c": [
+    "branches",
+    "twigs"
+   ]
+  },
+  "crown": "twigs",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "twigs": {
+    "alpha": true,
+    "stems": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 1.5,
+  "library_floor_mm": 1,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "branches"
+   ]
+  }
+ },
+ "pine_sapling_small": {
+  "id": "pine_sapling_small",
+  "materials": {
+   "bark": 0,
+   "twig": 1
+  },
+  "models": {
+   "pine_sapling_small_a": [
+    "bark",
+    "twig"
+   ],
+   "pine_sapling_small_b": [
+    "bark",
+    "twig"
+   ],
+   "pine_sapling_small_c": [
+    "bark",
+    "twig"
+   ]
+  },
+  "crown": "twig",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "twig": {
+    "alpha": true,
+    "stems": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 1.5,
+  "library_floor_mm": 1,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "bark"
+   ]
+  }
+ },
+ "fir_tree_01": {
+  "id": "fir_tree_01",
+  "materials": {
+   "bark": 0,
+   "trunk_a": 1,
+   "twig": 2,
+   "dead_branches": 3,
+   "trunk_b": 4,
+   "trunk_c": 5
+  },
+  "models": {
+   "fir_tree_01_a_LOD0": [
+    "bark",
+    "trunk_a",
+    "twig",
+    "dead_branches"
+   ],
+   "fir_tree_01_b_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches",
+    "trunk_b"
+   ],
+   "fir_tree_01_c_LOD0": [
+    "bark",
+    "twig",
+    "dead_branches",
+    "trunk_c"
+   ]
+  },
+  "crown": "twig",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "twig": {
+    "alpha": true,
+    "stems": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "bark",
+    "dead_branches"
+   ]
+  }
+ },
+ "island_tree_01": {
+  "id": "island_tree_01",
+  "materials": {
+   "trunk": 0,
+   "leaves": 1,
+   "branches": 2
+  },
+  "models": {
+   "island_tree_01": [
+    "trunk",
+    "leaves",
+    "branches"
+   ]
+  },
+  "crown": "leaves",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "leaves": {
+    "alpha": true,
+    "triangles_mm": [
+     4
+    ]
+   },
+   "branches": {
+    "alpha": false,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "fit_cover": true,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": []
+  }
+ },
+ "island_tree_02": {
+  "id": "island_tree_02",
+  "materials": {
+   "trunk": 0,
+   "leaves": 1,
+   "branches": 2
+  },
+  "models": {
+   "island_tree_02": [
+    "trunk",
+    "leaves",
+    "branches"
+   ]
+  },
+  "crown": "leaves",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "leaves": {
+    "alpha": true,
+    "triangles_mm": [
+     4
+    ]
+   },
+   "branches": {
+    "alpha": false,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "fit_cover": true,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": []
+  }
+ },
+ "island_tree_03": {
+  "id": "island_tree_03",
+  "materials": {
+   "trunk": 0,
+   "leaves": 1,
+   "branches": 2
+  },
+  "models": {
+   "island_tree_03": [
+    "trunk",
+    "leaves",
+    "branches"
+   ]
+  },
+  "crown": "leaves",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "leaves": {
+    "alpha": true,
+    "triangles_mm": [
+     4
+    ]
+   },
+   "branches": {
+    "alpha": false,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "fit_cover": true,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": []
+  }
+ },
+ "tree_small_02": {
+  "id": "tree_small_02",
+  "materials": {
+   "branches": 0,
+   "leaves": 1,
+   "trunk": 2
+  },
+  "models": {
+   "tree_small_02": [
+    "branches",
+    "leaves",
+    "trunk"
+   ]
+  },
+  "crown": "leaves",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "leaves": {
+    "alpha": true,
+    "triangles_mm": [
+     4
+    ]
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 3,
+  "library_floor_mm": 1,
+  "fit_cover": true,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "branches"
+   ]
+  }
+ },
+ "jacaranda_tree": {
+  "id": "jacaranda_tree",
+  "materials": {
+   "branches": 0,
+   "trunk": 1,
+   "leaves": 2
+  },
+  "models": {
+   "jacaranda_tree": [
+    "branches",
+    "trunk",
+    "leaves"
+   ]
+  },
+  "crown": "leaves",
+  "anchor": [
+   0,
+   1,
+   0
+  ],
+  "library": {
+   "leaves": {
+    "alpha": true,
+    "triangles_mm": [
+     4
+    ],
+    "loose_m": 6,
+    "loose_floor_mm": 8
+   },
+   "branches": {
+    "alpha": false,
+    "triangles_mm": [
+     4
+    ],
+    "loose": "skeleton"
+   }
+  },
+  "voxel_m": 0.0185,
+  "voxel_levels": 2,
+  "cell_voxels": 16,
+  "floor_mm": 6,
+  "library_floor_mm": 1,
+  "fit_cover": true,
+  "skeleton": {
+   "group": 8,
+   "keep": 0.25,
+   "stall": 0.6,
+   "voxelErr": 1,
+   "voxels": [
+    "branches"
+   ]
+  }
+ }
+}

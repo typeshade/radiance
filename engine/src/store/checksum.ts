@@ -2,7 +2,7 @@
 // reads 16 bytes a step with 32-bit multiplies, so it needs no table and no asynchronous call. Each step is a bijection of
 // the word it reads, so damage inside one 32-bit word (a flipped bit, a wrong byte) always changes the sum; other
 // damage goes unseen once in 2^32. It guards against damage, not against a person who writes both the file and its sum.
-import type { GeoAssetRec, GeoIndexDoc } from './contract.ts';
+import { sliceOf, type GeoAssetRec, type GeoIndexDoc } from './contract.ts';
 
 const P1 = 0x9e3779b1 | 0, P2 = 0x85ebca77 | 0, P3 = 0xc2b2ae3d | 0, P4 = 0x27d4eb2f, P5 = 0x165667b1;
 const round = (a: number, w: number): number => { const x = (a + Math.imul(w, P2)) | 0; return Math.imul((x << 13) | (x >>> 19), P1); };
@@ -37,8 +37,8 @@ export function indexSum(b: Uint8Array): { named: string; is: string } | null {
 /** the text of an index with the checksum of each file it names (`h` of a page and of an instance file, over the bytes as
  *  they are stored) and its own (`sum`). `read`: a file's stored bytes by its path in the index. The builders write this. */
 export function indexText(g: GeoIndexDoc, read: (p: string) => Uint8Array): string {
-  const one = (a: GeoAssetRec): GeoAssetRec => ({ ...a, pages: a.pages.map((p) => ({ ...p, h: sumOf(read(p.p)) })),
-    ...(a.assembly ? { assembly: { ...a.assembly, models: a.assembly.models.map((m) => ({ ...m, inst: { ...m.inst, h: sumOf(read(m.inst.p)) } })) } } : {}) });
+  const one = (a: GeoAssetRec): GeoAssetRec => ({ ...a, pages: a.pages.map((p) => ({ ...p, h: sumOf(sliceOf(read(p.p), p)) })),
+    ...(a.assembly ? { assembly: { ...a.assembly, models: a.assembly.models.map((m) => ({ ...m, inst: { ...m.inst, h: sumOf(sliceOf(read(m.inst.p), m.inst)) } })) } } : {}) });
   const assets = Array.isArray(g.assets) ? (g.assets as readonly GeoAssetRec[]).map(one) : Object.fromEntries(Object.entries(g.assets as Readonly<Record<string, GeoAssetRec>>).map(([id, a]) => [id, one(a)]));
   const { format, sum: _, assets: __, ...rest } = g as GeoIndexDoc & Record<string, unknown>;
   const text = JSON.stringify({ format, sum: ZERO, assets, ...rest });

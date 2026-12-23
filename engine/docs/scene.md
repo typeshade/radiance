@@ -217,6 +217,23 @@ model holds a table of part instances. All models of an asset share its library 
   builder's four (a brick). Such a voxel cluster has flag bit 5 (32). The cut's brick-splat test (a brick of at most
   two pixels, whatever the view's bound) multiplies its projected error by 4.
 
+## Packed files
+
+A page's record may hold `at`: the page is the `n` bytes from place `at` of the file `p`. The file then holds more than one page.
+A part-instance table (`inst`) may hold `at` too. Checksums (`h`) stay on each page and each table. The
+index's own checksum covers the same bytes as before. A file is at most 25 MiB, the most that the host serves.
+
+`tools/b3/store.ts` packs a store. Its files are:
+
+- `packs/first-<k>`: the root pages of every asset, in runs of at most 512 KB. Each view asks for all of them.
+- `packs/inst-<k>`: the part-instance tables.
+- `packs/<asset>-<k>`: the other pages of one asset in the index's order (coarse to fine). A run is at most 256 KB, and a new
+  one starts where the finest level starts. A view that wants one page of a run fetches the run.
+
+The host serves whole files, so a run is the smallest thing that a view can fetch. The engine keeps the bytes of the last
+runs (`src/resources/packs.ts`, 32 MB on a desktop, 16 on a laptop, 8 on a phone). So a run is one request, whichever of its
+pages come first.
+
 ## Sizes
 
 The forest's document (`out/site_engine/scenes/forest.scene.json`) is 32,836 B, against the live scene file

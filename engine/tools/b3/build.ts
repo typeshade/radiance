@@ -297,7 +297,7 @@ function clusterSimplify(M: Mesh, T: ArrayLike<number>, target: number): { tris:
 /** (sphere, error) as f32 names a group in its page (check.ts finds a cluster's source group by it): two groups made from
  *  siblings of one group can have the same sphere and the same voxel error, so the error is raised by 2^-20 until unique */
 const groupKeys = new WeakMap<Group[], Set<string>>();
-function uniqueKey(G: Group[], s: Sphere, e: number): number {
+export function uniqueKey(G: Group[], s: Sphere, e: number): number {
   let set = groupKeys.get(G); if (!set) groupKeys.set(G, set = new Set());
   const key = (x: number) => [...s, x].map((v) => Math.fround(v)).join(',');
   while (set.has(key(e))) e *= 1 + 2 ** -20;
@@ -306,7 +306,21 @@ function uniqueKey(G: Group[], s: Sphere, e: number): number {
 
 export interface PartOut { clusters: Cluster[]; groups: Group[]; roots: number[]; levels: number; srcTris: number; l0Tris: number; sloppy: number; stuckEnd: boolean }
 
-export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G: Group[], vox?: VoxCtx, aggregate = !!vox): PartOut {
+/** how a part's hierarchy is made. The defaults are those of store_b3 and of the hero's fir */
+export interface PartOpts {
+  /** the clusters of a group at the start (it doubles to 8 where borders hold too much), and the triangles a group keeps */
+  readonly group?: number; readonly keep?: number;
+  /** a level that keeps more than this share of its group's triangles is not made */
+  readonly stall?: number;
+  /** the error of a voxel level, in voxel edges (1: the record's flag 32) */
+  readonly voxelErr?: number;
+}
+/** flag of a voxel cluster whose error is one voxel edge (docs/scene.md) */
+const FLAG_EDGE_ERR = 32;
+
+export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G: Group[], vox?: VoxCtx, aggregate = !!vox, o: PartOpts = {}): PartOut {
+  const KEEP = o.keep ?? 0.5, STOP = o.stall ?? STALL, VERR = o.voxelErr ?? ERR_PER_VOXEL;
+  const voxCluster = (c: Cluster) => { if (VERR === 1) extraFlags.set(c, FLAG_EDGE_ERR); C.push(c); };
   const first = C.length, gfirst = G.length;
   for (const t of buildClusters(M, T)) {
     const c: Cluster = { tris: t, level: 0, own: sphereOfPoints(M.pidP, Array.from(t, (v) => M.vpid[v]!)), ownErr: 0, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part };
@@ -315,35 +329,35 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
   }
   // the leaf cards: level-0 card clusters (error 0: the source cards); voxels take over above them (B3b)
   if (vox) for (const v of vox.cardClusters) C.push({ tris: new Int32Array(0), level: 0, own: v.sphere, ownErr: 0, par: null, parErr: ROOT_ERR, memberOf: -1, src: -1, part, cards: v.cards, smp: v.smp });
-  let cur = Array.from({ length: C.length - first }, (_, i) => first + i), level = 0, gsize = GROUP_MIN, sloppy = 0, stuckEnd = false;
+  let cur = Array.from({ length: C.length - first }, (_, i) => first + i), level = 0, gsize = o.group ?? GROUP_MIN, sloppy = 0, stuckEnd = false;
   while (cur.length > 1) {
     const { groups, isolated } = groupClusters(M, C, cur, gsize), nxt: number[] = []; let stuck = 0;
     groups.forEach((mem, gi) => {
       if (mem.length === 1 && groups.length > 1) { nxt.push(mem[0]!); return; }
       const T0: number[] = []; for (const c of mem) T0.push(...C[c]!.tris);
-      const n0 = T0.length / 3, target = Math.floor(n0 / 2), anyVox = mem.some((c) => !!C[c]!.voxel || !!C[c]!.cards);
+      const n0 = T0.length / 3, target = Math.floor(n0 * KEEP), anyVox = mem.some((c) => !!C[c]!.voxel || !!C[c]!.cards);
       let r: { tris: Int32Array<ArrayBufferLike>; err: number } = { tris: new Int32Array(0), err: 0 }, how: Group['how'] = 'collapse';
       if (!anyVox) r = simplify(M, T0, target);
-      const stalled = anyVox || r.tris.length / 3 > STALL * n0 || !r.tris.length;
+      const stalled = anyVox || r.tris.length / 3 > STOP * n0 || !r.tris.length;
       // where the triangles stop going down: aggregate geometry (alpha-tested, cards) goes on as voxels; an opaque group
       // that shares no border goes on as voxels or by vertex clustering, whichever has the smaller error
       let vg: ReturnType<typeof voxelGroup> = null;
       if (stalled && vox && (aggregate || (isolated[gi] && n0 > 16))) {
-        vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate);
+        vg = voxelGroup(vox, M, mem.map((c) => C[c]!), mem.reduce((s, c) => s + clusterBytes(C[c]!), 0), !aggregate, VERR);
         if (vg && !aggregate) {
           const rc = clusterSimplify(M, T0, target);
-          if (rc.tris.length && rc.tris.length / 3 <= STALL * n0) { const ec = measuredError(M, T0, rc.tris); if (ec <= vg.err) { vg = null; r = { tris: rc.tris, err: ec }; how = 'cluster'; sloppy++; } }
+          if (rc.tris.length && rc.tris.length / 3 <= STOP * n0) { const ec = measuredError(M, T0, rc.tris); if (ec <= vg.err) { vg = null; r = { tris: rc.tris, err: ec }; how = 'cluster'; sloppy++; } }
         }
         if (!vg && aggregate) { stuck++; nxt.push(...mem); return; }
       }
       if (vg) {
-        const gs = enclose(mem.map((c) => C[c]!.own), ERR_PER_VOXEL * M.step * 2 ** vg.s * Math.sqrt(3)), e = uniqueKey(G, gs, Math.max(vg.err, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
-        for (const pv of vg.prods) { prods.push(C.length); C.push({ tris: new Int32Array(0), level: level + 1, own: gs, ownErr: e, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }); }
+        const gs = enclose(mem.map((c) => C[c]!.own), VERR * M.step * 2 ** vg.s * Math.sqrt(3)), e = uniqueKey(G, gs, Math.max(vg.err, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
+        for (const pv of vg.prods) { prods.push(C.length); voxCluster({ tris: new Int32Array(0), level: level + 1, own: gs, ownErr: e, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }); }
         for (const c of mem) { C[c]!.par = gs; C[c]!.parErr = e; C[c]!.memberOf = gid; }
         G.push({ members: mem, products: prods, sphere: gs, err: e, level, how: 'voxel', part }); nxt.push(...prods); return;
       }
       if (stalled && how === 'collapse' && isolated[gi] && n0 > 16) { r = clusterSimplify(M, T0, target); how = 'cluster'; sloppy++; }
-      if (r.tris.length / 3 > STALL * n0 || !r.tris.length) { stuck++; nxt.push(...mem); return; }
+      if (r.tris.length / 3 > STOP * n0 || !r.tris.length) { stuck++; nxt.push(...mem); return; }
       // strictly above every member's error (x 1.0001): a group never shares (sphere, error) with its source group, which
       // keeps (childPage, sphere, error) a unique name of a group in the page
       const gs = sphereOfSpheres(mem.map((c) => C[c]!.own)), gid = G.length, prods: number[] = [];
@@ -379,10 +393,10 @@ export function buildPart(M: Mesh, T: Int32Array, part: number, C: Cluster[], G:
       for (let k = 0; k < top.length; k += 8) {
         const mem = top.slice(k, k + 8), bytes = mem.reduce((x, c) => x + clusterBytes(C[c]!), 0);
         if (bytes + HEADER > PAGE_BYTES) continue;
-        const vg = voxelGroup(vox, M, mem.map((c) => C[c]!), bytes, true); if (!vg) continue;
-        const gs = enclose(mem.map((c) => C[c]!.own), ERR_PER_VOXEL * M.step * 2 ** vg.s * Math.sqrt(3)), e = uniqueKey(G, gs, Math.max(vg.err, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
+        const vg = voxelGroup(vox, M, mem.map((c) => C[c]!), bytes, true, VERR); if (!vg) continue;
+        const gs = enclose(mem.map((c) => C[c]!.own), VERR * M.step * 2 ** vg.s * Math.sqrt(3)), e = uniqueKey(G, gs, Math.max(vg.err, ...mem.map((c) => C[c]!.ownErr * 1.0001))), gid = G.length, prods: number[] = [];
         const lv = Math.max(...mem.map((c) => C[c]!.level));
-        for (const pv of vg.prods) { prods.push(C.length); C.push({ tris: new Int32Array(0), level: lv + 1, own: gs, ownErr: e, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }); }
+        for (const pv of vg.prods) { prods.push(C.length); voxCluster({ tris: new Int32Array(0), level: lv + 1, own: gs, ownErr: e, par: null, parErr: ROOT_ERR, memberOf: -1, src: gid, part, voxel: pv.vox, smp: pv.smp }); }
         for (const c of mem) { C[c]!.par = gs; C[c]!.parErr = e; C[c]!.memberOf = gid; }
         G.push({ members: mem, products: prods, sphere: gs, err: e, level: lv, how: 'voxel', part }); made++;
       }

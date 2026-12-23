@@ -213,15 +213,15 @@ export function voxelize(S: Samples, idx: Int32Array, s: number, M: Mesh, solid 
 
 /** a voxel group: the members' samples at the smallest s whose error is above the members' and whose bytes are at most
  *  half the members' (or the part's top) */
-export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number, solid = false): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {
+export function voxelGroup(ctx: VoxCtx, M: Mesh, mem: Cluster[], memBytes: number, solid = false, errPerVoxel = ERR_PER_VOXEL): { prods: { vox: VoxCluster; smp: Int32Array; sphere: Sphere }[]; err: number; s: number } | null {
   const all = new Set<number>(); for (const c of mem) for (const i of c.smp ?? []) all.add(i);
   if (!all.size) return null;
   const idx = Int32Array.from(all), maxErr = Math.max(...mem.map((c) => c.ownErr));
-  let s = Math.max(0, Math.ceil(Math.log2(maxErr * 1.0001 / (ERR_PER_VOXEL * M.step)) + 1e-9));
-  if (ERR_PER_VOXEL * M.step * 2 ** s <= maxErr) s++;
+  let s = Math.max(0, Math.ceil(Math.log2(maxErr * 1.0001 / (errPerVoxel * M.step)) + 1e-9));
+  if (errPerVoxel * M.step * 2 ** s <= maxErr) s++;
   for (; s < 16; s++) {
     const prods = voxelize(ctx.S, idx, s, M, solid), bytes = prods.reduce((x, p) => x + 64 + p.vox.bytes.length, 0);
-    if (prods.length && (bytes <= memBytes * 0.5 || (prods.length === 1 && prods[0]!.vox.nBricks <= 2))) return { prods, err: ERR_PER_VOXEL * M.step * 2 ** s, s };
+    if (prods.length && (bytes <= memBytes * 0.5 || (prods.length === 1 && prods[0]!.vox.nBricks <= 2))) return { prods, err: errPerVoxel * M.step * 2 ** s, s };
   }
   return null;
 }

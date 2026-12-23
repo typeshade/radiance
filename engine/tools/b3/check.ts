@@ -7,16 +7,22 @@
 //   monotone    parent error >= own error, parent sphere encloses own sphere
 //   swap        each mesh group's products have the same open (odd) edges by position as its members (no crack in a swap)
 //   cuts        random eyes x random usable residency sets: no drawn cluster with a drawn ancestor (overlap), every
-//               level-0 cluster covered (hole), every odd edge of the drawn set is an open edge of the source (crack)
-//   likeness    each level's cut against the source (the store's LOD 0): Hausdorff both ways (sampled) and silhouette
+//               level-0 cluster covered (hole), every odd edge of the drawn set is an open edge of the finest cut (crack)
+//   spheres     a cluster's sphere, with its error, holds its triangles or its voxels' middles
+//   instances   each part instance names a library part and lies in its cell's sphere
+//   likeness    each level's cut against the finest cut: Hausdorff both ways (sampled) and silhouette
 //               IoU (orthographic, 8 directions, 256 px)
 //   negative    corrupt a parent error, drop a cluster's triangles, drop a dependency: the checks must fail
 // Writes engine/out/report/b3/builder/check.json and prints a table.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { OUT, REPORT, NONE, isRootErr, FLAG_VOXEL, PAGE_BYTES, readPage, loadCatalog, decodeLod, TriGrid, rng, type PageCluster, type Sphere } from './lib.ts';
+import { inflateRawSync } from 'node:zlib';
+import { unfilterPage } from '../../src/store/page-codec.ts';
+import { sumOf } from '../../src/store/checksum.ts';
+import { decodeInstances, sliceOf, type GeoAssetRec, type GeoPageRec } from '../../src/store/contract.ts';
+import { OUT, REPORT, NONE, isRootErr, FLAG_VOXEL, PAGE_BYTES, readPage, TriGrid, rng, type PageCluster, type Sphere } from './lib.ts';
 
-interface GeoPart { model: string; part: number; mat: number; alpha: boolean; voxel: boolean; levels: number }
-interface GeoAsset { id: string; step: number; lo: number[]; parts: GeoPart[]; models: { name: string; sphere: number[] }[]; pages: { p: string; n: number; clusters: number; levels: number[]; deps: number[]; voxel?: number }[]; root: number; roots?: number[] }
+interface GeoPart { model: string; part: number; mat: number; alpha: boolean; voxel?: boolean; levels?: number; lib?: 1 }
+interface GeoAsset { id: string; step: number; lo: number[]; parts: GeoPart[]; pages: (GeoPageRec & { clusters: number; levels: number[]; voxel?: number })[]; root: number; roots?: number[]; assembly?: GeoAssetRec['assembly'] }
 
 const K = 1080 / (2 * Math.tan(Math.PI / 6));   // pixels per metre at 1 m: 1080 px over a 60 degree field
 const TAU = 1;
@@ -28,14 +34,25 @@ interface Asset {
   memberOf: Int32Array; groups: { members: number[]; products: number[]; page: number }[];
   /** per cluster: decoded positions (metres) of its vertices */
   pos: Float64Array[]; q: Uint32Array[];
-  deps: number[][];
+  deps: readonly (readonly number[])[];
+}
+
+const files = new Map<string, Uint8Array>();
+const file = (p: string) => { let b = files.get(p); if (!b) files.set(p, b = new Uint8Array(readFileSync(`${OUT}/${p}`))); return b; };
+/** a page as the engine reads it: its slice of the file, its checksum, inflated and unfiltered */
+function pageOf(pg: GeoPageRec, k: number, errors: string[]): Uint8Array {
+  const b = sliceOf(file(pg.p), pg);
+  if (b.length !== pg.n) errors.push(`page ${k}: ${b.length} B, index names ${pg.n}`);
+  if (pg.h !== undefined && sumOf(b) !== pg.h) errors.push(`page ${k}: checksum ${sumOf(b)}, index names ${pg.h}`);
+  const o = pg.z ? unfilterPage(new Uint8Array(inflateRawSync(b))) : b;
+  if (pg.z && o.length !== pg.raw) errors.push(`page ${k}: ${o.length} B inflated, index names ${pg.raw}`);
+  return o;
 }
 
 function decodeAsset(geo: GeoAsset, override?: Map<number, Uint8Array>): { a: Asset; errors: string[] } {
   const errors: string[] = [], cl: PageCluster[] = [];
   geo.pages.forEach((pg, k) => {
-    const buf = override?.get(k) ?? new Uint8Array(readFileSync(`${OUT}/${pg.p}`));
-    if (buf.length !== pg.n) errors.push(`page ${k}: ${buf.length} B, index names ${pg.n}`);
+    const buf = override?.get(k) ?? pageOf(pg, k, errors);
     if (buf.length > PAGE_BYTES) errors.push(`page ${k}: over 64 KiB`);
     try {
       const r = readPage(buf, k);
@@ -66,7 +83,7 @@ function rebuild(geo: GeoAsset, cl: PageCluster[], errors: string[]): Asset {
     prodKey.set(c0.page + '|' + key4(c0.par, c0.parErr), gi);
   }
   cl.forEach((c, i) => {
-    if (c.childPage === NONE) { if (c.level !== 0) errors.push(`page ${c.page} cluster ${c.index}: level ${c.level} without a child page`); return; }
+    if (c.childPage === NONE) { if (c.ownErr !== 0 && !(c.flags & 16)) errors.push(`page ${c.page} cluster ${c.index}: error ${c.ownErr} without a child page`); return; }
     const g = prodKey.get(c.childPage + '|' + key4(c.own, c.ownErr));
     if (g === undefined) errors.push(`page ${c.page} cluster ${c.index}: no group in page ${c.childPage} with its own sphere and error`);
     else groups[g]!.products.push(i);
@@ -121,22 +138,25 @@ function oddEdges(a: Asset, ids: Iterable<number>, into = new Map<string, number
 const odd = (m: Map<string, number>) => new Set([...m].filter(([, n]) => n % 2).map(([e]) => e));
 
 /** groups whose products keep their members' open edges; the others (vertex clustering of an isolated group) free their descendants' borders */
-function swaps(a: Asset): { bad: number; free: Uint8Array } {
-  let bad = 0; const free = new Uint8Array(a.cl.length);
+function swaps(a: Asset): { bad: number; free: Uint8Array; beside: Set<string> } {
+  let bad = 0; const free = new Uint8Array(a.cl.length), beside = new Set<string>();
+  // the open edges that a group gives up when it goes on as voxels or by vertex clustering: the triangles beside it keep them
+  const gives = (g: Asset['groups'][number], op: Set<string>) => { for (const e of odd(oddEdges(a, g.members.filter((m) => !(a.cl[m]!.flags & 9))))) if (!op.has(e)) beside.add(e); };
   const order = a.groups.map((_, i) => i).sort((x, y) => Math.min(...a.groups[x]!.members.map((m) => a.cl[m]!.level)) - Math.min(...a.groups[y]!.members.map((m) => a.cl[m]!.level)));
   for (const gi of order) {
-    const g = a.groups[gi]!; if (g.members.some((m) => a.cl[m]!.flags & 1) || g.products.some((m) => a.cl[m]!.flags & 1)) { for (const p of g.products) free[p] = 1; continue; }
+    const g = a.groups[gi]!; if (g.members.some((m) => a.cl[m]!.flags & 1) || g.products.some((m) => a.cl[m]!.flags & 1)) { gives(g, new Set()); for (const p of g.products) free[p] = 1; continue; }
     const om = odd(oddEdges(a, g.members)), op = odd(oddEdges(a, g.products));
     const same = om.size === op.size && [...om].every((e) => op.has(e));
-    if (!same || g.members.some((m) => free[m])) { if (!same) bad++; for (const p of g.products) free[p] = 1; }
+    if (!same || g.members.some((m) => free[m])) { if (!same) { bad++; gives(g, op); } for (const p of g.products) free[p] = 1; }
   }
-  return { bad, free };
+  return { bad, free, beside };
 }
 
-interface CutResult { skippedMulti: number; drawnVoxel: number; cuts: number; overlap: number; hole: number; crack: number; skippedFree: number; drawnMean: number; usableMean: number }
-function cuts(a: Asset, srcOdd: Set<string>, srcMulti: Set<string>, free: Uint8Array, n: number, seed: number): CutResult {
-  const R = rng(seed), res: CutResult = { skippedMulti: 0, drawnVoxel: 0, cuts: 0, overlap: 0, hole: 0, crack: 0, skippedFree: 0, drawnMean: 0, usableMean: 0 };
-  const sph = a.geo.models.map((m) => m.sphere); const s0 = sph.reduce((b, s) => (s[3]! > b[3]! ? s : b), sph[0]!);
+interface CutResult { /** open edges beside a group that is drawn as voxels or was simplified by vertex clustering */ beside: number; skippedMulti: number; drawnVoxel: number; cuts: number; overlap: number; hole: number; crack: number; skippedFree: number; drawnMean: number; usableMean: number }
+function cuts(a: Asset, srcOdd: Set<string>, srcMulti: Set<string>, free: Uint8Array, beside: Set<string>, n: number, seed: number): CutResult {
+  const R = rng(seed), res: CutResult = { beside: 0, skippedMulti: 0, drawnVoxel: 0, cuts: 0, overlap: 0, hole: 0, crack: 0, skippedFree: 0, drawnMean: 0, usableMean: 0 };
+  // the largest root's sphere stands for the plant's
+  const s0 = a.cl.filter((_, i) => a.memberOf[i]! < 0).map((c) => c.own).reduce((b, s) => (s[3] > b[3] ? s : b));
   const order = a.cl.map((_, i) => i).sort((x, y) => a.cl[y]!.level - a.cl[x]!.level);
   for (let k = 0; k < n; k++) {
     // an eye: a random direction, at 0.3 to 300 radii from the largest model's sphere (log uniform)
@@ -159,15 +179,16 @@ function cuts(a: Asset, srcOdd: Set<string>, srcMulti: Set<string>, free: Uint8A
       mn[i] = lo + drawn[i]!; mx[i] = hi + drawn[i]!;
     }
     let ov = 0, ho = 0;
-    a.cl.forEach((c, i) => { if (mx[i]! > 1) ov++; if (c.level === 0 && c.childPage === NONE && mn[i]! < 1) { ho++; if (process.env['B3_DEBUG'] && ho === 1) console.log('hole at', c.page, c.index, 'part', c.part, 'eye', eye, 'usable', usable.join(',')); } });
+    a.cl.forEach((c, i) => { if (mx[i]! > 1) ov++; if (c.childPage === NONE && mn[i]! < 1) { ho++; if (process.env['B3_DEBUG'] && ho === 1) console.log('hole at', c.page, c.index, 'part', c.part, 'eye', eye, 'usable', usable.join(',')); } });
     // cracks: odd edges of the drawn set that are not open edges of the source
-    const ids: number[] = []; drawn.forEach((v, i) => { if (v && !(a.cl[i]!.flags & 1) && !a.geo.parts[a.cl[i]!.part]!.voxel) ids.push(i); });
+    const ids: number[] = []; drawn.forEach((v, i) => { if (v && !(a.cl[i]!.flags & 1) && !(a.cl[i]!.flags & 8)) ids.push(i); });
     const em = oddEdges(a, ids), users = new Map<string, boolean>();
     for (const i of ids) { const c = a.cl[i]!, Q = a.q[i]!; for (let t = 0; t < c.nt; t++) for (let kk = 0; kk < 3; kk++) { const e = ekey(c.part, Q, c.tris[t * 3 + kk]!, Q, c.tris[t * 3 + (kk + 1) % 3]!); users.set(e, (users.get(e) ?? true) && !!free[i]); } }
     let cr = 0;
     for (const [e, cnt] of em) if (cnt % 2 && !srcOdd.has(e)) {
       if (srcMulti.has(e)) res.skippedMulti++;
       else if (users.get(e)) res.skippedFree++;
+      else if (beside.has(e)) res.beside++;
       else {
         cr++;
         if (process.env['B3_DEBUG'] && cr === 1) {
@@ -251,60 +272,91 @@ const args = process.argv.slice(2), nCuts = Number(args[args.indexOf('--cuts') +
 const geoAll = JSON.parse(readFileSync(`${OUT}/geo.json`, 'utf8')) as { assets: Record<string, GeoAsset> };
 const ids = args.filter((x, i) => !x.startsWith('--') && args[i - 1] !== '--cuts');
 const list = ids.length ? ids : Object.keys(geoAll.assets);
-const cat = loadCatalog(); mkdirSync(REPORT, { recursive: true });
+mkdirSync(REPORT, { recursive: true });
 const reportPath = `${REPORT}/check.json`;
 let report: { assets: Record<string, unknown>; negative?: unknown } = { assets: {} };
 try { report = JSON.parse(readFileSync(reportPath, 'utf8')); } catch { /* first run */ }
 
-async function sourceOf(geo: GeoAsset, gp: GeoPart): Promise<{ P: Float64Array; T: Uint32Array; odd: Set<string>; multi: Set<string>; partIndex: number } | null> {
-  const A = cat.assets[geo.id]!, m = A.models!.find((x) => x.name === gp.model)!, p = m.parts[gp.part]!, l = p.lods[0];
-  if (!l || !l.ni) return null;
-  const S = await decodeLod(A, m, l), pi = geo.parts.indexOf(gp);
-  const Q = new Uint32Array(S.nv * 3); for (let i = 0; i < S.nv * 3; i++) Q[i] = Math.min(65535, Math.max(0, Math.round((S.pos[i]! - geo.lo[i % 3]!) / geo.step)));
-  const cnt = new Map<string, number>();
-  for (let t = 0; t < S.idx.length; t += 3) {
-    const v = [S.idx[t]!, S.idx[t + 1]!, S.idx[t + 2]!], k = v.map((x) => `${Q[x * 3]},${Q[x * 3 + 1]},${Q[x * 3 + 2]}`);
-    if (k[0] === k[1] || k[1] === k[2] || k[0] === k[2]) continue;
-    for (let j = 0; j < 3; j++) { const a = k[j]!, b = k[(j + 1) % 3]!, e = pi + '|' + (a < b ? a + '|' + b : b + '|' + a); cnt.set(e, (cnt.get(e) ?? 0) + 1); }
+/** The finest cut of a part: every triangle cluster that has nothing finer. It is the source of the levels above it: its open
+ *  edges are the only ones that a cut may show. The builder's floor is the distance from it to the asset's own mesh. */
+function finest(a: Asset): { odd: Set<string>; multi: Set<string>; ids: number[] } {
+  const ids: number[] = []; a.cl.forEach((c, i) => { if (c.childPage === NONE && !(c.flags & 9)) ids.push(i); });
+  const cnt = oddEdges(a, ids);
+  return { ids, odd: odd(cnt), multi: new Set([...cnt].filter(([, n]) => n > 2).map(([e]) => e)) };
+}
+
+/** Spheres hold what they stand for: a cluster's own sphere (with its error) its triangles and voxels. The count of those that do
+ *  not, and the largest reach outside, in metres. The cut and the culling both trust this sphere. */
+function spheres(a: Asset): { out: number; by: number } {
+  let n = 0, by = 0;
+  a.cl.forEach((c, i) => {
+    let d = 0; const o = c.own, far = (x: number, y: number, z: number) => { d = Math.max(d, Math.hypot(x - o[0], y - o[1], z - o[2]) - o[3]); };
+    if (c.flags & 1) {
+      const e = a.geo.step * 2 ** (c.s ?? 0);
+      for (let b = 0; b < c.nv; b++) {
+        const w0 = c.verts[b * 4]!, w1 = c.verts[b * 4 + 1]!, m = [c.verts[b * 4 + 2]!, c.verts[b * 4 + 3]!], q = [w0 & 0xffff, w0 >>> 16, w1 & 0xffff];
+        for (let k = 0; k < 64; k++) if ((m[k >> 5]! >>> (k & 31)) & 1) { const p = [k & 3, (k >> 2) & 3, k >> 4].map((v, x) => a.geo.lo[x]! + (q[x]!) * a.geo.step + (v + 0.5) * e); far(p[0]!, p[1]!, p[2]!); }
+      }
+    } else { const P = a.pos[i]!; for (const v of new Set(c.tris)) far(P[v * 3]!, P[v * 3 + 1]!, P[v * 3 + 2]!); }   // the vertex window is shared: only what its triangles name
+    if (d > c.ownErr + 1e-6) { n++; by = Math.max(by, d - c.ownErr); }
+  });
+  return { out: n, by };
+}
+
+/** The part instances: each names a library part and a cell, and its part's roots lie in its cell's sphere. */
+function instances(a: Asset): { errors: string[]; out: number; by: number; count: number } {
+  const errors: string[] = []; let out = 0, by = 0, count = 0;
+  // a library part's own sphere: about the box of its finest clusters' vertices
+  const box = new Map<number, number[]>(), hold = new Map<number, Sphere>();
+  const finest = (f: (part: number, x: number, y: number, z: number) => void): void => a.cl.forEach((c, i) => { if (!a.geo.parts[c.part]!.lib || c.childPage !== NONE) return; const P = a.pos[i]!; for (const v of new Set(c.tris)) f(c.part, P[v * 3]!, P[v * 3 + 1]!, P[v * 3 + 2]!); });
+  finest((k, x, y, z) => { let b = box.get(k); if (!b) box.set(k, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]); [x, y, z].forEach((v, t) => { b![t] = Math.min(b![t]!, v); b![t + 3] = Math.max(b![t + 3]!, v); }); });
+  for (const [k, b] of box) hold.set(k, [(b[0]! + b[3]!) / 2, (b[1]! + b[4]!) / 2, (b[2]! + b[5]!) / 2, 0]);
+  finest((k, x, y, z) => { const h = hold.get(k)!; h[3] = Math.max(h[3], Math.hypot(x - h[0], y - h[1], z - h[2])); });
+  const turn = (q: readonly number[], v: readonly number[]) => { const t = [2 * (q[1]! * v[2]! - q[2]! * v[1]!), 2 * (q[2]! * v[0]! - q[0]! * v[2]!), 2 * (q[0]! * v[1]! - q[1]! * v[0]!)]; return [v[0]! + q[3]! * t[0]! + (q[1]! * t[2]! - q[2]! * t[1]!), v[1]! + q[3]! * t[1]! + (q[2]! * t[0]! - q[0]! * t[2]!), v[2]! + q[3]! * t[2]! + (q[0]! * t[1]! - q[1]! * t[0]!)]; };
+  for (const m of a.geo.assembly?.models ?? []) {
+    const b = sliceOf(file(m.inst.p), m.inst); if (m.inst.h !== undefined && sumOf(b) !== m.inst.h) errors.push(`${m.model}: instance checksum`);
+    const D = decodeInstances(b, m.inst, a.geo.parts as unknown as Parameters<typeof decodeInstances>[2]);
+    if (D.inst.length !== m.inst.count) errors.push(`${m.model}: ${D.inst.length} instances, index names ${m.inst.count}`);
+    for (const x of D.inst) {
+      count++; if (!a.geo.parts[x.part]?.lib) { errors.push(`${m.model}: an instance of part ${x.part}, which is no library part`); break; }
+      const c = D.cells[x.cell]; if (!c) continue;
+      for (const s of [hold.get(x.part)!]) { const r = turn(x.q, [s[0] * x.s, s[1] * x.s, s[2] * x.s]), d = Math.hypot(x.p[0]! + r[0]! - c.sphere[0]!, x.p[1]! + r[1]! - c.sphere[1]!, x.p[2]! + r[2]! - c.sphere[2]!) + s[3] * x.s - c.sphere[3]!; if (d > 1e-3) { out++; by = Math.max(by, d); } }
+    }
   }
-  return { P: S.pos, T: S.idx, odd: odd(cnt), multi: new Set([...cnt].filter(([, n]) => n > 2).map(([e]) => e)), partIndex: pi };
+  return { errors, out, by, count };
 }
 
 async function checkAsset(geo: GeoAsset, override?: Map<number, Uint8Array>, mutate?: (a: Asset) => void, quick = false) {
   const t0 = performance.now(), { a, errors } = decodeAsset(geo, override);
   if (mutate) { mutate(a); const e2: string[] = []; const b = rebuild(geo, a.cl, e2); Object.assign(a, b); errors.push(...e2); }
-  const mono = monotone(a), sw = swaps(a);
-  const srcOdd = new Set<string>(), srcMulti = new Set<string>(); const srcs = new Map<number, Awaited<ReturnType<typeof sourceOf>>>();
-  for (const gp of geo.parts) { if (gp.voxel) continue; const s = await sourceOf(geo, gp); if (s) { srcs.set(s.partIndex, s); for (const e of s.odd) srcOdd.add(e); for (const e of s.multi) srcMulti.add(e); } }
-  const cr = cuts(a, srcOdd, srcMulti, sw.free, quick ? 32 : nCuts, 11);
-  const levels: Record<string, unknown>[] = [];
-  if (likeness && !quick) for (const [pi, s] of srcs) {
-    const gp = geo.parts[pi]!, sph = geo.models.find((m) => m.name === gp.model)!.sphere;
-    const masks = [0, 1, 2, 3, 4, 5, 6, 7].map((d) => silhouette(s!.P, s!.T, d, sph));
-    for (let L = 0; L < gp.levels; L++) {
+  const mono = monotone(a), sw = swaps(a), src = finest(a), sph = spheres(a), ins = instances(a); errors.push(...ins.errors);
+  const cr = cuts(a, mutate || override ? finest(decodeAsset(geo).a).odd : src.odd, src.multi, sw.free, sw.beside, quick ? 32 : nCuts, 11);
+  const levels: Record<string, unknown>[] = [], parts = [...new Set(a.cl.map((c) => c.part))].sort((x, y) => x - y);
+  if (likeness && !quick) for (const pi of parts) {
+    const base = soup(a, src.ids.filter((i) => a.cl[i]!.part === pi)); if (!base.T.length) continue;
+    const s0 = a.cl.filter((c, i) => c.part === pi && a.memberOf[i]! < 0).map((c) => c.own).reduce((b, s) => (s[3] > b[3] ? s : b)), top = Math.max(...a.cl.filter((c) => c.part === pi).map((c) => c.level));
+    const masks = [0, 1, 2, 3, 4, 5, 6, 7].map((d) => silhouette(base.P, base.T, d, s0));
+    for (let L = 1; L <= top; L++) {
       const ids = levelCut(a, pi, L); if (!ids.length) continue;
-      const nVox = ids.filter((i) => a.cl[i]!.flags & 1).length; if (nVox === ids.length) continue;
-      const sp = soup(a, ids), h = hausdorff(sp.P, sp.T, s!.P, s!.T, 6000);
-      const io = [0, 1, 2, 3, 4, 5, 6, 7].map((d) => iou(silhouette(sp.P, sp.T, d, sph), masks[d]!));
-      levels.push({ part: pi, level: L, clusters: ids.length, voxelClusters: nVox, tris: sp.T.length / 3, err_mm: sp.err * 1000, h_cut_to_src_mm: h.ab * 1000, h_src_to_cut_mm: h.ba * 1000, mean_mm: (h.abMean + h.baMean) * 500, iou_min: Math.min(...io), iou_mean: io.reduce((x, y) => x + y, 0) / 8 });
+      const nVox = ids.filter((i) => a.cl[i]!.flags & 1).length; if (nVox) continue;
+      const sp = soup(a, ids), h = hausdorff(sp.P, sp.T, base.P, base.T, 3000);
+      const io = [0, 1, 2, 3, 4, 5, 6, 7].map((d) => iou(silhouette(sp.P, sp.T, d, s0), masks[d]!));
+      levels.push({ part: pi, level: L, clusters: ids.length, tris: sp.T.length / 3, err_mm: sp.err * 1000, h_cut_to_src_mm: h.ab * 1000, h_src_to_cut_mm: h.ba * 1000, mean_mm: (h.abMean + h.baMean) * 500, iou_min: Math.min(...io), iou_mean: io.reduce((x, y) => x + y, 0) / 8 });
     }
   }
-  // voxel parts: the opacity mass of each level's cut (area the voxels stand for: -2 v^2 ln(1 - coverage), summed); a
-  // level that thickens with distance would grow it
+  // voxels: the opacity mass of each level's cut (the area the voxels stand for: -2 v^2 ln(1 - coverage), summed); a level that
+  // thickens with distance would grow it
   const voxLevels: Record<string, unknown>[] = [];
-  geo.parts.forEach((gp, pi) => {
-    if (!gp.voxel) return;
-    for (let L = 0; L < gp.levels; L++) {
-      const ids = levelCut(a, pi, L); let area = 0, nVox = 0, nBr = 0, vc = 0;
-      for (const i of ids) {
-        const c = a.cl[i]!; if (!(c.flags & 1)) continue; vc++; nBr += c.nv; const v = geo.step * 2 ** (c.s ?? 0);
-        for (const w of c.vox ?? []) { const cov = Math.min((w >>> 28) / 15, 14.5 / 15); area += -2 * v * v * Math.log(1 - cov); nVox++; }
-      }
-      if (vc) voxLevels.push({ part: pi, level: L, clusters: ids.length, voxelClusters: vc, bricks: nBr, voxels: nVox, area_m2: +area.toFixed(3) });
+  for (const pi of parts) for (let L = 0; L <= Math.max(...a.cl.filter((c) => c.part === pi).map((c) => c.level)); L++) {
+    const ids = levelCut(a, pi, L); let area = 0, nVox = 0, nBr = 0, vc = 0;
+    for (const i of ids) {
+      const c = a.cl[i]!; if (!(c.flags & 1)) continue; vc++; nBr += c.nv; const v = geo.step * 2 ** (c.s ?? 0);
+      for (const w of c.vox ?? []) { const cov = Math.min((w >>> 28) / 15, 14.5 / 15); area += -2 * v * v * Math.log(1 - cov); nVox++; }
     }
-  });
-  const pass = !errors.length && !mono.length && !cr.overlap && !cr.hole && !cr.crack;
-  return { pass, errors: errors.slice(0, 8), nErrors: errors.length, monotone: mono.length, monoFirst: mono.slice(0, 3), swapBad: sw.bad, freeClusters: sw.free.reduce((s, v) => s + v, 0), cuts: cr, levels, voxLevels, clusters: a.cl.length, groups: a.groups.length, pages: a.pages, ms: Math.round(performance.now() - t0) };
+    if (vc) voxLevels.push({ part: pi, level: L, clusters: ids.length, voxelClusters: vc, bricks: nBr, voxels: nVox, area_m2: +area.toFixed(3) });
+  }
+  const pass = !errors.length && !mono.length && !cr.overlap && !cr.hole && !cr.crack && !sph.out && !ins.out;
+  return { pass, errors: errors.slice(0, 8), nErrors: errors.length, monotone: mono.length, monoFirst: mono.slice(0, 3), spheres: sph, instances: { count: ins.count, out: ins.out, by: ins.by }, swapBad: sw.bad, freeClusters: sw.free.reduce((s, v) => s + v, 0), cuts: cr, levels, voxLevels, clusters: a.cl.length, groups: a.groups.length, pages: a.pages, ms: Math.round(performance.now() - t0) };
 }
 
 const rows: string[] = [];
@@ -314,10 +366,10 @@ for (const id of list) {
   report.assets[id] = r;
   const lv = r.levels as { level: number; err_mm: number; h_cut_to_src_mm: number; h_src_to_cut_mm: number; iou_min: number }[];
   const worst = lv.length ? `Hmax ${Math.max(...lv.map((l) => Math.max(l.h_cut_to_src_mm, l.h_src_to_cut_mm))).toFixed(1)} mm, IoU min ${Math.min(...lv.map((l) => l.iou_min)).toFixed(3)}` : '';
-  rows.push(`| ${id} | ${r.pass ? 'PASS' : 'FAIL'} | ${r.clusters} | ${r.groups} | ${r.pages} | ${r.nErrors} | ${r.monotone} | ${r.swapBad} | ${r.cuts.cuts} | ${r.cuts.overlap} | ${r.cuts.hole} | ${r.cuts.crack} | ${r.cuts.drawnMean.toFixed(1)} | ${worst} |`);
+  rows.push(`| ${id} | ${r.pass ? 'PASS' : 'FAIL'} | ${r.clusters} | ${r.groups} | ${r.pages} | ${r.nErrors} | ${r.monotone} | ${r.swapBad} | ${r.cuts.cuts} | ${r.cuts.overlap} | ${r.cuts.hole} | ${r.cuts.crack} | ${r.spheres.out} (${(r.spheres.by * 1000).toFixed(2)} mm) | ${r.instances.count} / ${r.instances.out} (${(r.instances.by * 1000).toFixed(1)} mm) | ${r.cuts.drawnMean.toFixed(1)} | ${worst} |`);
   console.log(rows[rows.length - 1]); if (!r.pass) console.log('  ', r.errors, r.monoFirst);
 }
-console.log('| asset | result | clusters | groups | pages | format/hierarchy errors | monotone | swap open-edge changes | cuts | overlap | hole | crack | drawn mean | likeness |');
+console.log('| asset | result | clusters | groups | pages | format/hierarchy errors | monotone | swap open-edge changes | cuts | overlap | hole | crack | spheres that do not hold | instances / outside their cell | drawn mean | likeness |');
 
 if (neg) {
   // negative tests on the first asset of the list: each must fail

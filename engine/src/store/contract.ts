@@ -364,11 +364,15 @@ export const FLAG_INST_KIDS = 16;
 export const FLAG_EDGE_ERR = 32;
 /** the largest length a cluster index or a page may name (m): positions, radii, errors, the box of an assembly */
 export const GEO_METRES = 10000;
+/** the most bytes of a file on the host (Cloudflare Workers static assets: 25 MiB) */
+export const PACK_BYTES = 25 * 1024 * 1024;
 /** the parent error of a root cluster is over this (the builders write the largest f32) */
 const ROOT_ERR = 1e37;
 /** The bytes of a stored file are not the ones its index stands for. The resource manager (`damaged`) fetches the file once
  *  more past the caches, then gives the unit up. */
 export class DamagedFile extends Error { readonly damaged = true; }
+/** the bytes of a record in the file that holds it: a packed file's slice at `at`, or the whole file */
+export const sliceOf = (b: Uint8Array, rec: { readonly at?: number; readonly n: number }): Uint8Array => (rec.at === undefined ? b : b.subarray(rec.at, rec.at + rec.n));
 /** a stored file's length and checksum against its record (no checksum in the record: the length alone) */
 export function checkStored(b: Uint8Array, rec: { readonly p: string; readonly n: number; readonly h?: string }): void {
   if (b.length !== rec.n) throw new DamagedFile(`${rec.p}: the file holds ${b.length} B, the index names ${rec.n} B`);
@@ -383,11 +387,11 @@ function boundFault(what: string, x: number, y: number, z: number, r: number, e:
 /** a part of an asset. `lib` (engine-geo/2): a library part, drawn only through an assembly's part instances; its
  *  `model` is empty, and the draw takes the material of the model's part `matPart`, or without it of the assembly's `part`. */
 export interface GeoPartRec { readonly model: string; readonly part: number; readonly mat: number; readonly alpha?: boolean; readonly uvo: readonly number[]; readonly lib?: number; /** a cut-out part: the coarsest texture level (texels a side) that still holds the opacity of its surface */ readonly cut?: number; /** a library part: the model part whose material it takes (a branch's bark beside its leaves), in every model of the assembly */ readonly matPart?: number }
-/** a page file: its stored bytes `n`; `z` 1: stored in the order of src/store/page-codec.ts and deflated (raw), `raw` its bytes inflated */
-export interface GeoPageRec { readonly p: string; readonly n: number; readonly z?: number; readonly raw?: number; /** the checksum of the stored file (checksum.ts, 8 hex digits) */ readonly h?: string; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
+/** a page: the file `p` that holds it, its place `at` in a packed file (absent: the file is the page) and its stored bytes `n`; `z` 1: stored in the order of src/store/page-codec.ts and deflated (raw), `raw` its bytes inflated */
+export interface GeoPageRec { readonly p: string; readonly at?: number; readonly n: number; readonly z?: number; readonly raw?: number; /** the checksum of the stored file (checksum.ts, 8 hex digits) */ readonly h?: string; readonly clusters: number; readonly levels?: readonly number[]; readonly deps: readonly number[] }
 /** engine-geo/2: one model's part instances. `part`: the model's part (scene model part index) whose material the
  *  library parts take; `inst`: the instance file (relative to the index), its bytes, instance and cell counts. */
-export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly n: number; readonly h?: string; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
+export interface GeoAssemblyModelRec { readonly model: string; readonly part: number; readonly inst: { readonly p: string; readonly at?: number; readonly n: number; readonly h?: string; readonly count: number; readonly cells: number; readonly lo: readonly number[]; readonly size: readonly number[] } }
 export interface GeoAssetRec { readonly id: string; readonly step: number; readonly lo: readonly number[]; readonly parts: readonly GeoPartRec[]; readonly pages: readonly GeoPageRec[]; readonly root?: number; readonly assembly?: { readonly models: readonly GeoAssemblyModelRec[] } }
 
 /** one part instance, decoded (model space): position, uniform scale, rotation (x, y, z, w), asset part, its cell */
@@ -515,12 +519,14 @@ export function geoIndexFaults(g: GeoIndexDoc): string[] {
       if (!m.inst || typeof m.inst.p !== 'string') { bad.push(`${at}: no instance file`); continue; }
       if (!int(m.inst.count, 0, 0xffffff) || !int(m.inst.cells, 0, 0xffffff) || m.inst.n !== 16 + m.inst.count * 16 + m.inst.cells * 32) bad.push(`${at}: ${m.inst.p}: ${m.inst.count} instances and ${m.inst.cells} cells are not a file of ${m.inst.n} B`);
       const box = boxFault(m.inst); if (box) bad.push(`${at}: ${m.inst.p}: ${box}`);
+      if (m.inst.at !== undefined && !int(m.inst.at, 0, PACK_BYTES)) bad.push(`${at}: ${m.inst.p}: at ${m.inst.at}, a place in a packed file is 0 to ${PACK_BYTES}`);
       hash(`${at}: ${m.inst.p}`, m.inst.h);
     }
     let sound = true;
     a.pages.forEach((p, k) => {
       const at = `${a.id} page ${k}`, size = p.z ? p.raw : p.n;
       if (typeof p.p !== 'string' || !int(p.n, 1, 2 * PAGE_BYTES) || !int(size, 16, PAGE_BYTES) || size! % 4 || !int(p.clusters, 0, 255)) bad.push(`${at}: a file p, n ${p.n} B${p.z ? ` and raw ${p.raw} B` : ''} (a page is 16 to ${PAGE_BYTES} B in whole words), clusters ${p.clusters} (at most 255)`);
+      if (p.at !== undefined && !int(p.at, 0, PACK_BYTES)) bad.push(`${at}: at ${p.at}, a place in a packed file is 0 to ${PACK_BYTES}`);
       if (!Array.isArray(p.deps)) { bad.push(`${at}: no dependency list`); sound = false; return; }
       if (k === 0 && p.deps.length) bad.push(`${at}: the root page depends on nothing`);
       for (const d of p.deps) if (!int(d, 0, a.pages.length - 1) || d === k) { bad.push(`${at}: dependency ${d} is not another page of the asset`); sound = false; }
@@ -555,11 +561,13 @@ export function checkGeoIndex(g: GeoIndexDoc, read: (p: string) => Uint8Array | 
     if (!a.parts?.length || !Array.isArray(a.pages)) continue;
     for (const m of a.assembly?.models ?? []) {
       if (!m.inst) continue;
-      const b = read(m.inst.p); if (!b) { bad.push(`${a.id} assembly ${m.model}: ${m.inst.p} missing`); continue; }
+      const f = read(m.inst.p); if (!f) { bad.push(`${a.id} assembly ${m.model}: ${m.inst.p} missing`); continue; }
+      const b = sliceOf(f, m.inst);
       try { decodeInstances(b, m.inst, a.parts); } catch (e) { bad.push(`${a.id} assembly ${m.model}: ${(e as Error).message}`); }
     }
     a.pages.forEach((p, k) => {
-      const s = read(p.p); if (!s) { bad.push(`${a.id} page ${k}: ${p.p} missing`); return; }
+      const file = read(p.p); if (!file) { bad.push(`${a.id} page ${k}: ${p.p} missing`); return; }
+      const s = sliceOf(file, p);
       if (p.z || p.h !== undefined) try { checkStored(s, p); } catch (e) { bad.push((e as Error).message); return; }
       if (p.z && !open) { bad.push(`${p.p}: a deflated page, and no way to open it was given`); return; }
       let b = s; if (p.z) try { b = open!(s); } catch (e) { bad.push(`${p.p}: ${(e as Error).message}`); return; }
