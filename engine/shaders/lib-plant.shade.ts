@@ -24,11 +24,13 @@ export class Part {
   cyl: vec4;     // the cylinder round the model, as the culling kernel has it (lib-common.shade.ts, plantDistance);
                  // w: the distance at which the far picture takes over (0: the model has none)
   clo: vec4;     // cards: xyz corner of the box of the card centres, w: the half size (m) that the stored value 255 stands for.
-                 // clusters: x, y: how open the tree's wood is to the light around, at the foot and what the top adds (mesh.shade.ts woodOpen; x 0: not given)
+                 // clusters: x, y: how open the tree's wood is to the light around, at the foot and what the top adds (mesh.shade.ts woodOpen; x 0: not given),
+                 // z: 1 where the part itself is wood
   csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD
   lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD.
-                 // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean); z, w: a thin leaf's
-                 // reflectance straight on and the share of the light around that comes through its crown (mesh.shade.ts lightOf; 0, 1: none)
+                 // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean); z: the reflectance
+                 // straight on of a material with a look (mesh.shade.ts lightOf; 0: no look), w: the share of the light around that comes through
+                 // the crown to a leaf (1: not given)
   info: vec4u;   // x: first slot of this draw's batch in `visible`, y: cards: first record, z: cards: first texture rectangle
   // The look of a material that the catalog gives as numbers (docs/scene.md, "The look of a material"). look.w 0: none of it.
   look: vec4;    // rgb: factor on the image's colour (linear light), w: 1 an opaque surface, 2 a thin leaf (the image's fourth plane is its translucency)

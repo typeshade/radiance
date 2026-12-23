@@ -206,13 +206,13 @@ export class ClusterRaster {
     this.#pv = new StructData(out.partLayout, ND, (this.#stride = Math.ceil(out.partLayout.size / 256) * 256));
     this.draws.forEach((d, i) => {
       const M = this.models.find((x) => x.mi === d.mi)!, A = this.assets[M.asset]!, P = A.parts[d.ap]!;
-      const pi = materialPart(P, M.asm, man.models[d.mi]!.parts.length);
+      const pi = materialPart(P, M.asm, man.models[d.mi]!.parts.length), look = man.materials[Math.max(d.mat, 0)]!.look;
       mesh.partValues(this.#pv, i, { mi: d.mi, pi, mat: Math.max(d.mat, 0), k: 0, b: mesh.modelFirst[d.mi]! });
       this.#pv.put('qmin', [A.lo[0]!, A.lo[1]!, A.lo[2]!, 0], i);
       const qs = new Float32Array(this.#pv.bytes, (i * this.#stride + out.partLayout.fields.find((f) => f.name === 'qstep')!.offset), 4);
       this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
       if (P.cut) new Float32Array(this.#pv.bytes, i * this.#stride + out.partLayout.fields.find((f) => f.name === 'dt')!.offset, 4)[3] = P.cut;
-      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(man.materials[Math.max(d.mat, 0)]!.look?.mean ?? [0.7, 0.8]), ...(man.materials[Math.max(d.mat, 0)]!.look?.leaf ?? [0, 1])], i); this.#pv.put('clo', [...(man.materials[Math.max(d.mat, 0)]!.look?.wood ?? [0, 0]), 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
+      this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(look?.mean ?? [0.7, 0.8]), ...(look?.leaf ?? [look ? 0.04 : 0, 1])], i); this.#pv.put('clo', [...(look?.wood ?? [0, 0]), look?.wood && !look.leaf ? 1 : 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)

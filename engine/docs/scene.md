@@ -332,11 +332,11 @@ A material with a look has no alpha, and its model comes from cluster pages. Its
 | `aniso` | how much finer than a pixel the images are asked for. Absent: 8 |
 | `trunk` | the texel size on the trunk and the trunk's radius |
 
-- Light: `look.leaf` switches the light of a thin leaf on (`lightOf` in `shaders/mesh.shade.ts`). The leaf passes the
+- Light: a material with a look has its own light (`lightOf` in `shaders/mesh.shade.ts`). A leaf (`look.leaf`) passes the
   sun by the cosine. It passes the sky and the ground light from its back. Its highlight is a microfacet lobe with a
   rise at the edge. The light around is weaker by the share of the crown.
-  `look.wood` does the same for the wood. Without the field the leaf keeps the light of
-  a material without a look. Triangles and voxels take the same light.
+  `look.wood` does the same for the wood, whose reflectance straight on is 0.04. A material without a look keeps the
+  light it had. Triangles and voxels take the same light.
 - Voxels: a voxel of the store holds a mix of the two flat colours. The shader takes the place between the two as the
   share of leaves, and mixes the two mean colours with it. So a new image needs no new build of the pages. The `standin`
   colours of `tools/hero/trees.json` must stay as they are, because `from` names them.

@@ -217,18 +217,23 @@ export function shadeLight(n: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32,
   return base * open + sunCol.rgb * (through * (0.5 + 0.5 * open) + thrown * open);
 }
 
-// shadeLight of a thin leaf, from one evaluation: the light on the side n faces, and thr times the light on its back
+// shadeLight of a thin leaf, from one evaluation: the light on the side n faces, and thr times the light on its back. The
+// light is a part that both sides get (all) and a part that changes its sign with the side (one)
 export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32): vec3 {
   const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * 0.7);
   const ground = vec3(0.18, 0.16, 0.10);
-  const both = 1. + thr;
-  const less = 1. - thr;
-  const base = ((ground + sky) * both + (sky - ground) * (less * n.y)) * (0.5 * sunCol.w * (1. - 0.55 * cover));
   const s = dot(n, sun.xyz);
-  const through = vec3(0.120, 0.160, 0.117) * (k * cover) * (0.12 * both + 0.55 * (max(s + 0.6, 0.) + thr * max(0.6 - s, 0.)));
+  const front = max(0.6 + s, 0.);
+  const rear = max(0.6 - s, 0.);
   const gap = 1. - cover;
-  const thrown = vec3(0.105, 0.085, 0.045) * (back.w * gap * gap) * (0.5 * both + (0.5 * dot(n, back.xyz)) * less);
-  return base * open + sunCol.rgb * (through * (0.5 + 0.5 * open) + thrown * open);
+  const b = 0.5 * sunCol.w * (1. - 0.55 * cover) * open;
+  const t = k * cover * (0.5 + 0.5 * open);
+  const r = 0.5 * back.w * gap * gap * open;
+  const green = sunCol.rgb * vec3(0.120, 0.160, 0.117);
+  const brown = sunCol.rgb * (vec3(0.105, 0.085, 0.045) * r);
+  const all = (sky + ground) * b + green * (t * (0.12 + 0.275 * (front + rear))) + brown;
+  const one = (sky - ground) * (b * n.y) + green * (t * 0.275 * (front - rear)) + brown * dot(n, back.xyz);
+  return all + one + thr * (all - one);
 }
 
 // toe: frame.expo.w. 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a

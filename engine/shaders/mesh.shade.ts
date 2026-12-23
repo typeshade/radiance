@@ -81,7 +81,7 @@ function woodOpen(p: Part, it: Inst, y: f32): f32 {
 // the same for a voxel of a colour, which stands for wood and leaves (voxelLeaf). occ: what a leaf has there (placeWith)
 function voxelOpen(p: Part, it: Inst, y: f32, c: vec3, occ: f32): f32 {
   if (p.clo.x <= 0.) {
-    return occ;
+    return occ * p.lod.w;
   }
   return mix(woodOpen(p, it, y), occ * p.lod.w, voxelLeaf(p, c));
 }
@@ -201,7 +201,12 @@ function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
   const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
   const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
   let o = place(it, ip.xyz + quatRotate(iq, local * ip.w), quatRotate(iq, n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU((e.y * 131 + t) ^ (e.z * 2654435761) ^ (e.x * 40503))), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
-  if (part.clo.x > 0. && part.lod.z <= 0.) { o.misc = vec4(woodOpen(part, it, o.world.y), o.misc.yzw); }
+  // the crown over a leaf, or the height of the wood
+  if (part.clo.z > 0.) {
+    o.misc = vec4(woodOpen(part, it, o.world.y), o.misc.yzw);
+  } else {
+    o.misc = vec4(o.misc.x * part.lod.w, o.misc.yzw);
+  }
   // the debug views 7 (by cluster), 8 (by page slot), 9 (by level): misc.x -1 marks a cluster draw, y and z the colour
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
@@ -511,15 +516,15 @@ function throughOf(k: f32, look: f32, tint: vec3): vec3 {
 // What a voxel shows, by the light of a triangle (surface): a voxel stands for a piece of the same surface, so a tree does
 // not change its light where the one takes over from the other. through: the light that passes through the part (Part
 // mat.y, and its colour, throughOf); ro: the mean roughness and occlusion of its material, in place of the texel's (Part
-// lod.xy). base: the voxel's colour in linear light (voxelColour). leaf: the numbers of a thin leaf (lightOf; the crown's share is in f.misc.x, voxelOpen).
-function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2, leaf: vec2): vec3 {
+// lod.xy). base: the voxel's colour in linear light (voxelColour). shine: Part lod.z (lightOf).
+function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2, shine: f32): vec3 {
   let n = normalize(f.nrm);
   // the voxel's normal is the mean of the surfaces in it (two-sided leaves): it faces the eye
   if (dot(n, frame.eye.xyz - f.world) < 0.) {
     n = -n;
   }
   const albedo = base * mix(0.82, 1.12, f.misc.z);
-  const l = lightOf(albedo, n, n, f.world, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x, false, leaf);
+  const l = lightOf(albedo, n, n, f.world, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x, false, shine);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = base ** vec3(1. / 2.2); }
@@ -546,7 +551,7 @@ export function fsVoxel(f: VOut): VoxelOut {
   if (frame.opts.y > 27.5) {
     return { color: vec4(1., 0., 1., 1.), mask: mask };   // 28 (mask): the plants flat magenta, the ground black
   }
-  const outc = voxelLit(f, voxelColour(part, f.tile.rgb), throughOf(part.mat.y * voxelLeaf(part, f.tile.rgb), part.look.w, part.thru.xyz), part.lod.xy, vec2(part.lod.z, 1.));
+  const outc = voxelLit(f, voxelColour(part, f.tile.rgb), throughOf(part.mat.y * voxelLeaf(part, f.tile.rgb), part.look.w, part.thru.xyz), part.lod.xy, part.lod.z);
   return { color: vec4(outc, 1.), mask: mask };
 }
 
@@ -734,11 +739,10 @@ function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2)
 // way the card faces. occ: how open the surface's small shapes leave it (the texture's occlusion); open: how open the
 // plant's own shape leaves the point to the light around (the occlusion of the vertex; shadeLight). spline: a smooth read of
 // the shadow map (sunShadow). Only a material with a look asks for it: for every material it costs half a millisecond.
-// leaf: a thin leaf whose material has numbers of its own (Part lod.zw). x: its reflectance straight on, 0 for every other
-// surface; y: the share of the light around that comes through its crown. Such a leaf passes light as it reflects it, by
-// the cosine on the side the light falls on (a path tracer shows it so: straight on, at the side and against the sun), and
-// it passes the light of the sky and the ground too.
-function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32, spline: bool, leaf: vec2): vec4 {
+// shine: the reflectance straight on of a material with a look (Part lod.z), 0 for every other surface. A leaf of such a
+// material passes light as it reflects it, by the cosine on the side the light falls on (a path tracer shows it so: straight
+// on, at the side and against the sun), and it passes the light of the sky and the ground too.
+function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32, spline: bool, shine: f32): vec4 {
   const L = frame.sun.xyz;
   const toEye = frame.eye.xyz - world;
   const V = normalize(toEye);
@@ -748,7 +752,8 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
   const lit = mix(1., sunShadow(world, ng, spline), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
-  const thin = leaf.x > 0.;
+  // (its wood passes no light: thr is 0, and the formulas of a leaf are those of any surface)
+  const thin = spline || shine > 0.;
   // light through thin leaves: the far side glows when the sun is behind it
   const through = thr * max(-ndl, 0.) * select(0.55 + 0.9 * max(dot(V, -L), 0.) ** 3., 1., thin);
   const a2 = rough * rough * rough * rough;
@@ -767,8 +772,8 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
     const e = 1. - vl * inv;
     const e2 = e * e;
     const nv = abs(ndv);
-    spec = 0.5 * a2 * nl * (leaf.x + (1. - leaf.x) * e2 * e2 * e) / max(dd * dd * mix(2. * nl * nv, nl + nv, rough * rough), 0.000001);
-    amb = shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open * leaf.y) * occ;
+    spec = 0.5 * a2 * nl * (shine + (1. - shine) * e2 * e2 * e) / max(dd * dd * mix(2. * nl * nv, nl + nv, rough * rough), 0.000001);
+    amb = shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ;
   } else {
     const ndh = max(dot(n, normalize(L + V)), 0.);
     const dd = ndh * ndh * (a2 - 1.) + 1.;
@@ -903,7 +908,7 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
   const cell = floor(cellOf(f, tl)) + vec2(f.tile.w * 131., f.misc.y * 57.);
   nxy = nxy + (vec2(hash21(cell), hash21(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
   const n = bumped(ng, dp1, dp2, du1, du2, nxy);
-  const l = lightOf(albedo, n, ng, f.world, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x, look, select(vec2(0., 1.), part.lod.zw, look));
+  const l = lightOf(albedo, n, ng, f.world, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x, look, select(0., part.lod.z, look));
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
@@ -1108,7 +1113,7 @@ export function fsImp(f: VOut): vec4 {
   // is near 0.85, and what is under that is the shape's. The product stays what the picture holds.
   const both = b0.z * inv;
   const fine = max(both, 0.85);
-  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine, false, vec2(0., 1.));
+  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine, false, 0.);
   let outc = tonemap(l.rgb * frame.expo.x, frame.expo.w);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(l.a); }
@@ -1291,5 +1296,5 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   } else if (frame.opts.y > 6.5) {
     o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
-  return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy, vec2(parts[d].lod.z, 1.)), 1.), depth: depth };
+  return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy, parts[d].lod.z), 1.), depth: depth };
 }
