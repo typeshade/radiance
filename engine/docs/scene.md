@@ -217,6 +217,29 @@ model holds a table of part instances. All models of an asset share its library 
   builder's four (a brick). Such a voxel cluster has flag bit 5 (32). The cut's brick-splat test (a brick of at most
   two pixels, whatever the view's bound) multiplies its projected error by 4.
 
+### Trees from USD (`tools/hero/trees.json`)
+
+`tools/hero/build.ts` reads one entry of `tools/hero/trees.json` for each tree: materials, models, library materials,
+voxel edge, error floor and the USD files. A new tree is one entry.
+
+1. Run `tools/hero/export_usd.py <tree> <export dir>`. It writes the skeletons, the unique parts and the instances.
+2. Run `tools/hero/check_export.py <tree> <export dir>`. It compares triangles, bounds and sampled points with the USD.
+3. Run `bun tools/hero/build.ts <export dir> <store dir> <tree>`.
+4. Run `tools/hero/standins.py <tree> <store dir> <export dir>`. It writes the flat stand-in materials.
+5. Run `bun tools/hero/make_scenes.ts <export dir> <store dir> <tree>`.
+
+- A tree of two instance levels is flattened into its branch. A beech branch and its leaves are one part.
+- A part with bark and leaves becomes two library parts with one transform. The bark names `matPart`.
+- `triangles_mm` lists the errors of the triangle levels of a library material. A level simplifies each connected
+  surface (a leaf) alone and keeps its outline and its area. A group is a run of whole surfaces.
+- `aggregate_m` is the edge of the first voxels of the crown. With `voxel_levels: 0` a library part has no voxel level,
+  so its triangle levels go up to the crown's voxels.
+- `fit_cover` multiplies the coverage of each voxel level by one factor (on the optical depth). The builder draws the
+  outline of the triangles and of the voxels from 12 directions and takes the factor that makes the mean cover equal.
+- Stand-in: the USD files name no texture. `standin` holds a flat colour for each material (sRGB, 0 to 255). The
+  store's catalog has a place for the images, and the pages keep the uv. A texture replaces a stand-in with no new
+  build of the geometry.
+
 ## Packed files
 
 A page's record may hold `at`: the page is the `n` bytes from place `at` of the file `p`. The file then holds more than one page.
