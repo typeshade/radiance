@@ -16,7 +16,7 @@ export class Frame {
   camRight: vec4;     // xyz: camera right times tan(half fov) times aspect, w: 0 for the camera; a shadow map (the viewer is the sun): depth per metre along the light
   camUp: vec4;        // xyz: camera up times tan(half fov), w: metres a texel of this shadow map spans; for the camera less than 0: minus the metres a pixel spans at 1 m
   camFwd: vec4;       // xyz: view direction, w: the least distance the LOD is chosen for (a shadow map shows no more than its texels)
-  ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: 1 when the tier draws with one sample (no alpha to coverage: mesh fs dropOneSample), else 0, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
+  ground: vec4;       // x: metres across the terrain, y: vertices along one side of its grid, z: 1 when the tier draws with one sample (mesh.shade.ts dropOneSample), else 0, w: how deep a far picture's model stands in the ground (m; no far pictures: 0)
   expo: vec4;         // x: exposure of the picture: the eye's adaptation to the shade under the crowns (1 in the open),
                       // y: how strong the sunlight is that the crowns let through (shadeLight), z: how far the eye has adapted to the
                       // shade under the crowns (0 the open .. 1 closed crowns, times the adapt option; applyFog),
@@ -253,6 +253,14 @@ export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f3
   const all = (sky + ground) * b + green * (t * (0.12 + 0.275 * (front + rear))) + brown;
   const one = (sky - ground) * (b * n.y) + green * (t * 0.275 * (front - rear)) + brown * dot(n, back.xyz);
   return all + one + thr * (all - one);
+}
+
+// The light of a smooth surface with a noise of one step of the target (rg11b10: 1/64 of the value in red and green, 1/32 in blue).
+// Without it a clear sky shows the steps as bands. p: the pixel, turn: another noise every frame, so the filter gathers the mean.
+export function dithered(c: vec3, p: vec2, turn: f32): vec3 {
+  const n = fract(52.9829189 * fract(dot(p + turn * 5.588238, vec2(0.06711056, 0.00583715))) + turn);
+  const step = exp2(floor(log2(max(c, vec3(0.0001))))) * vec3(0.015625, 0.015625, 0.03125);
+  return c + (vec3(n, fract(n + 0.35), fract(n + 0.7)) - 0.5) * step;
 }
 
 // What a draw writes: the light toward the eye (post.shade.ts exposes it, blooms it and puts it through the tone curve), or, in a debug view,

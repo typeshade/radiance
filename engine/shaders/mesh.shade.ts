@@ -72,7 +72,9 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
   let world = it.p.xyz + quatRotate(it.q, local * it.p.w);
   const swung = windOffset(world, free, it.m.y, flutter, frame.eye.w, sway) * frame.opts.z;
   let moved = vec2(0.);
-  if (frame.was.y > 0.5) {
+  // (past 60 m the wind moves a leaf by about 0.03 pixels a frame)
+  const off = world - frame.eye.xyz;
+  if (frame.was.y > 0.5 && free > 0. && dot(off, off) < 3600.) {
     moved = windMotion(frame.prevProj, world + swung, swung, windOffset(world, free, it.m.y, flutter, frame.was.x, sway) * frame.opts.z);
   }
   world = world + swung;
@@ -696,7 +698,7 @@ function cardRnd(f: VOut, tl: vec2, foot: f32): f32 {
   return mix(h0, h1, lvl - l0);
 }
 
-// The opacity of a fragment of a cut-out part, for alpha to coverage. a: the opacity the texture gives, aw: how much it
+// The opacity of a fragment of a cut-out part, as a share of the samples (fsCover) or a yes or no (dropOneSample). a: the opacity the texture gives, aw: how much it
 // changes over a pixel, tl: the fragment's place among the rectangles (latticeOf), foot: rectangles of the texture per pixel.
 function cutout(a: f32, aw: f32, f: VOut, tl: vec2, foot: f32): f32 {
   // the edge of the cut-out one pixel wide whatever the distance
@@ -716,10 +718,10 @@ function cutout(a: f32, aw: f32, f: VOut, tl: vec2, foot: f32): f32 {
   return mix(alpha, min(far, 1.), smoothstep(0.25, 0.7, foot) * step(0.01, f.tile.z));
 }
 
-// The one-sample path (frame.ground.z > 0.5: the tier draws with one sample, and WebGPU refuses alpha to coverage there).
+// The one-sample path (frame.ground.z > 0.5: the tier draws with one sample, so a pixel has no share to give).
 // A fragment is there or it is not, so the opacity becomes a test: true when a fragment of opacity a is dropped. Where a
 // is the sharp edge of the cut-out (sharp 1) the test is at 0.5: the edge falls where the texture crosses the cut-off,
-// with no fringe (alpha to coverage would draw that pixel half covered). Where a is a share (sharp 0: the far card's mean
+// with no fringe (four samples would draw that pixel half covered). Where a is a share (sharp 0: the far card's mean
 // opacity, the fade of a card) the threshold is the card's own random number r (0..1), as in the shadow pass (fsShadow):
 // a card is there as a whole or not, and the share of the cards that are there is a. A threshold per pixel (an ordered
 // noise) gives the same share, but with one sample and no blend over frames it shows as speckle (B2.1 item 8).
@@ -944,6 +946,13 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
 @fragment
 export function fs(f: VOut, front: builtin<"front_facing">): Lit {
   return { color: surface(f, front, false, false, false), moved: vec2(f.world.w, f.nrm.w) };
+}
+// The leaf cards of the LOD files in a picture of four samples a pixel: the opacity as samples, as the clusters have it. Alpha
+// to coverage would do it too, but it needs a target with an alpha channel, of twice the bytes.
+@fragment
+export function fsCover(f: VOut, front: builtin<"front_facing">): VoxelOut {
+  const c = surface(f, front, false, false, false);
+  return { color: vec4(c.rgb, 1.), moved: vec2(f.world.w, f.nrm.w), mask: voxelSamples(c.a, f.tile.w) };
 }
 // the opaque triangle clusters
 @fragment

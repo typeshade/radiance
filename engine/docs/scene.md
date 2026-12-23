@@ -27,6 +27,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `instances[]` | sets, each of one kind (below); an instance names a mesh by its index in `meshes` |
 | `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |
 | `sky.fog` | fog density, >= 0 |
+| `exposure` | optional: how bright the picture is shown. `{ fixed }` is one exposure (1 shows the light as it is). Without `fixed` the engine measures the light of the picture. `min` and `max` are the least and the most exposure, and `stops` makes the picture brighter or darker. Defaults: 0.8, 5 and 0 (`docs/picture.md`) |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch }` (metres and radians, see "Axes and camera") |
 | `firstView` | the view the engine fetches for first |
 

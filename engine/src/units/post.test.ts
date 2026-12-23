@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { basis, mul, perspective, viewMatrix } from '../scene/math.ts';
-import { clipOf, halton, invert4, isCut, lightFormat, mul4, postBytes, sceneFormats, shiftOf, type Shot } from './post.ts';
+import { clipOf, glowSizes, halton, invert4, isCut, lightFormat, mul4, postBytes, sceneFormats, shiftOf, type Shot } from './post.ts';
 
 const shot = (o: { pos?: [number, number, number]; yaw?: number; pitch?: number; fov?: number; time?: number; sun?: number[] } = {}): Shot => {
   const b = basis(o.yaw ?? 0.4, o.pitch ?? -0.1), eye = o.pos ?? [12, 3, -40], fov = o.fov ?? Math.PI / 3;
@@ -29,9 +29,10 @@ describe('the temporal filter\'s numbers (units/post.ts)', () => {
     expect(isCut(a, shot({ sun: [0.001, 1, 0] }))).toBe(false);
     for (const o of [{ pos: [18, 3, -40] as [number, number, number] }, { yaw: 1.4 }, { fov: 0.5 }, { time: 7 }, { sun: [0.6, 0.8, 0] }]) expect(isCut(a, shot(o))).toBe(true);
   });
-  test('holds eight bytes a pixel of the screen, and draws light in four where the device can', () => {
-    expect(postBytes(1920, 1080, 'taa')).toBe(1920 * 1080 * 8); expect(postBytes(1920, 1080, 'none')).toBe(1920 * 1080 * 4);
-    expect(sceneFormats('taa', { rg11b10: true })).toEqual(['rg11b10ufloat', 'rg16float']); expect(lightFormat('none', { rg11b10: false })).toBe('rgba16float');
-    expect(lightFormat('msaa', { rg11b10: true })).toBe('rgba16float');   // alpha to coverage needs an alpha channel
+  test('holds eight bytes a pixel of the screen and the bloom\'s third of a byte, and draws light in four where the device can', () => {
+    const px = 1920 * 1080, glow = postBytes(1920, 1080, 'none') - px * 4;
+    expect(postBytes(1920, 1080, 'taa') - postBytes(1920, 1080, 'none')).toBe(px * 4); expect(glow / px).toBeGreaterThan(0.32); expect(glow / px).toBeLessThan(0.34);
+    expect(glowSizes(1920, 1080)).toEqual([[480, 270], [240, 135], [120, 67], [60, 33], [30, 16]]); expect(glowSizes(3, 2)[4]).toEqual([1, 1]);
+    expect(sceneFormats('taa', { rg11b10: true })).toEqual(['rg11b10ufloat', 'rg16float']); expect(lightFormat({ rg11b10: false })).toBe('rgba16float');
   });
 });

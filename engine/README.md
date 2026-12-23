@@ -156,7 +156,7 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
 - Hardware raster. The triangles, the leaf cards and the large voxels stay on the hardware, with their opacity test in the
   fragment stage. Both paths meet in the depth buffer of the main pass. Without the feature, or with `raster=hw`, the
   hardware draws every voxel.
-- Antialiasing. The buffer holds the 4 samples of the main pass (66 MB at 1920x1080). A voxel's coverage picks its samples
+- Antialiasing. The buffer holds the samples of the main pass (4 samples: 66 MB at 1920x1080, `aa=taa` and `aa=none`: a quarter). A voxel's coverage picks its samples
   with the random number of the hardware draw.
 - Light. A voxel takes the light of a triangle: the mean roughness and occlusion of its material's images stand in for the
   texel's (`clusters.shade.ts` `mean`, once a material).
@@ -179,6 +179,11 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
   times the frame time. The price is a softer picture on a 4K page. `pixels=8.3` (millions; `open()`: `maxPixels`) draws it whole.
 - Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`
   (camera cuts and walks, culled against not culled).
+
+## Picture chain (src/units/post.ts, shaders/post.shade.ts)
+
+The draws write light. Then come the exposure, the filter that puts the samples together (four samples a pixel, or one with the
+temporal filter), the bloom and the tone curve. `docs/picture.md` describes the passes and the switches `aa`, `scale`, `expo` and `bloom`.
 
 ## Resource model (src/resources)
 
@@ -295,7 +300,7 @@ stayed). Detail records write into the shared detail arrays (owner `detail`, cou
 
 ## Tiers and capabilities
 
-The phone tier draws with one sample and no alpha to coverage (WebGPU refuses it with one sample). There (B2.1
+The phone tier draws with one sample, so an edge has no share of a pixel to give. There (B2.1
 item 8) a cut-out's sharp edge is tested at 0.5, and a far card's mean opacity is tested against the card's own
 random number, as the shadow pass does. The store's per-level opacity gains keep the leaf share of each mip level.
 `openGpu` requests the limits in `ext.ts` `WANTED_LIMITS` (maxBufferSize, maxStorageBufferBindingSize, texture
@@ -310,7 +315,7 @@ optional features when present, exposed as `Gpu.caps`: `atomicVec2u` (`atomic-ve
 `frame/graph.ts` `runFrame` orders the passes from their declared reads and writes wherever they are declared
 (a read of `x@prev` is last frame's), refuses a cycle, leases transient targets from a `TargetPool` from their
 first to their last use, keeps them idle for the next frame and drops them when their description changes.
-The app runs `main` and `resolve` through it (MSAA and depth targets are leased). The shadow map clear runs once
+The app runs its passes through it (the scene's targets are leased). A pass that reads `depth@prev` keeps the last frame's target for one more frame. The shadow map clear runs once
 outside the graph (no casters in stage A).
 
 ## Binding
@@ -377,8 +382,8 @@ The old rule made a held step look unwanted and caused thrash under a budget (re
 |---|---|---|---|---|---|
 | G1 | adapter request, optional features, limits request | partial: the Device reports `info`, `limits`, `lost` of the device it is given (runtime/device.ts:62-70) but takes a device, so the request is the host's | runtime/device.ts:83 (createDevice) | #639 | `ext.ts` `openGpu`, `deviceRequest` |
 | G2 | typed loss, uncaptured errors | partial: `Device.lost` is a promise; no uncaptured error record | runtime/device.ts | #639 | `openGpu` records both |
-| G3 | canvas as a pass colour target | not a gap: PassTargets takes a canvas context (runtime/runtime.ts:119). The engine uses a native view of the canvas only as the resolve target (G4) | - | - | `canvasView` for the resolve |
-| G4 | MSAA resolve target | gap: PassTargets has no resolveTarget | runtime/runtime.ts:118 PassTargets | #1263 | `resolve`: empty pass with load + resolve |
+| G3 | canvas as a pass colour target | not a gap: PassTargets takes a canvas context (runtime/runtime.ts:119). The engine uses a native view of the canvas in its last pass | - | - | `canvasView` for the pass `resolve` |
+| G4 | MSAA resolve target | gap: PassTargets has no resolveTarget | runtime/runtime.ts:118 PassTargets | #1263 | not used now: `post.shade.ts` `gather` reads the four samples |
 | G5 | view of one layer, a dimension | gap: `Texture.view` takes mip levels only (resources.ts:64); DepthAttachment takes no host view (runtime.ts:140) | runtime/texture-view.ts:20 | - | `layerView`, `arrayView`, `depthLayer` (the one cast) |
 | G6 | copyExternalImageToTexture | gap | runtime texture writes | - | `Layered.putBitmap` |
 | G7 | sampler anisotropy | partial: the Device's sampler has filters, address and `compare` (resources.ts:162-174), no anisotropy, one address mode for all axes | runtime/sampler-options.ts | - | `anisoSampler`; the shadow sampler is the Device's (`compare`) |

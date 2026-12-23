@@ -32,7 +32,7 @@ const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256
 const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16, phone: 8 };
 import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
-import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Smooth } from '../units/post.ts';
+import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
@@ -71,7 +71,11 @@ export interface OpenOptions {
     /** the picture's edges: 'taa' (one sample a pixel, gathered over the frames), 'msaa' (four samples), 'none' (one sample); default: the tier's */
     readonly smooth?: Smooth;
     /** 'taa' only: the side of the picture that is drawn over the side of the picture on the screen (1; 0.67 and 0.75 are of use) */
-    readonly scale?: number };
+    readonly scale?: number;
+    /** how bright the picture is shown, in place of the scene's own `exposure` */
+    readonly exposure?: Exposure;
+    /** the share of the bloom in the picture (0: none) */
+    readonly bloom?: number };
   /** images: block-compress on load when the adapter can (`bc`, default on), and measure each image's error (`check`, a test) */
   readonly textures?: { readonly bc?: boolean; readonly check?: boolean };
   /** device features not to ask for, by their names in gpu/ext.ts Caps (a test of a device that lacks them) */
@@ -155,6 +159,9 @@ export interface Engine {
   setTrim(on: boolean): void;
   /** the picture chain's numbers, in place of its own (an A/B in one page), and its tests (units/post.ts PostChain) */
   setPost(p: { readonly test?: PostChain['test']; readonly tune?: Partial<PostChain['tune']> }): void;
+  /** the exposure of the last frame and the light it was set for (the metered mean, log2 of the luminance), read back from the
+   *  GPU: what to write into a scene document that fixes it */
+  exposure(): Promise<{ exposure: number; light: number }>;
   stats(): EngineStats;
   /** the canvas read back (a picture test; needs `readable`) */
   read(): Promise<{ w: number; h: number; data: Uint8Array }>;
@@ -346,7 +353,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // ---- the picture chain: the scene's passes draw light, one sample a pixel for the temporal filter or without it, else four
   const smooth: Smooth = SMOOTH.find((s) => s === o.render?.smooth) ?? (tier.samples > 1 ? 'msaa' : 'none'), S = smooth === 'msaa' ? 4 : 1, formats = sceneFormats(smooth, gpu.caps);
   const drawnPart = smooth === 'taa' ? Math.min(Math.max(o.render?.scale || 1, 0.5), 1) : 1;
-  const post = new PostChain(eg, raw.post, { smooth, canvas: gpu.format }); post.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  const post = new PostChain(eg, raw.post, { smooth, canvas: gpu.format, ...((o.render?.exposure ?? doc.exposure) ? { exposure: o.render?.exposure ?? doc.exposure! } : {}), ...(o.render?.bloom !== undefined ? { bloom: o.render.bloom } : {}) }); post.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
 
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
@@ -522,7 +529,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
   const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
-  type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; look: { exposure: number; toe: number; debug: boolean } };
+  type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; look: { exposure: number; toe: number; debug: boolean; now: number } };
   const sceneColor = (t: (name: string) => Texture, load: boolean) => [{ target: t('light'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 1] as const }), store: 'store' as const }, ...(smooth === 'taa' ? [{ target: t('moved'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 0] as const }), store: 'store' as const }] : [])];
   const native = (t: Texture) => eg.raster.nativeTexture(t.texture), SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
   const PASSES: PassDecl<Ctx, Texture>[] = [
@@ -580,9 +587,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     rm.applyNeeds(ids, scores); rm.pump(); rankedFrame = mesh.needs.frame >= 0 ? Math.min(frameNo, mesh.needs.frame + 1) : frameNo;
   };
   const t1 = performance.now();
+  const fitCanvas = () => { const r = size(); if (canvas.width !== r[0] || canvas.height !== r[1]) { canvas.width = r[0]; canvas.height = r[1]; } };
   /** record a frame and submit it; the promise ends when the GPU is done with it */
   const render = async (grab?: (e: object) => void, read = false): Promise<void> => {
-    const r = size(); if (canvas.width !== r[0] || canvas.height !== r[1]) { canvas.width = r[0]; canvas.height = r[1]; }
+    fitCanvas();
     const W = Math.max(1, Math.round(canvas.width * drawnPart)), Hh = Math.max(1, Math.round(canvas.height * drawnPart)), now = performance.now(), time = heldTime ?? (now - t1) / 1000;
     const camera: Camera = { ...cam, aspect: canvas.width / canvas.height, height: Hh }, way = basis(cam.yaw, cam.pitch);
     const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir });
@@ -598,8 +606,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
     clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
-    const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(smooth, gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
-    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0 } }, transients, pool, off);
+    const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
+    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
     mesh.endFrame(frame.encoder);
     if (grab) grab(frame.encoder);
     const drawn = frame.submit();   // (submitted when it returns: the reads below are of this frame)
@@ -650,7 +658,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     pool.trim(new Set()); await eg.dispose();
   })());
   const budgetInfo = (() => {
-    const [Wc, Hc] = size(), W0 = Math.round(Wc * drawnPart), H0 = Math.round(Hc * drawnPart), px = W0 * H0, colour = lightFormat(smooth, gpu.caps) === 'rgba16float' ? 8 : 4;
+    const [Wc, Hc] = size(), W0 = Math.round(Wc * drawnPart), H0 = Math.round(Hc * drawnPart), px = W0 * H0, colour = lightFormat(gpu.caps) === 'rgba16float' ? 8 : 4;
     const targets = px * 4 * S + px * colour * S + (smooth === 'taa' ? px * 8 : 0) + postBytes(Wc, Hc, smooth) + (clusters?.vis ? visBytes(W0, H0, S, tier.name === 'phone' ? 0 : FRAME_DEFAULTS.shadowMap) + visTileBytes(W0, H0) * 2 : 0) + (clusters?.pyramid ? pyramidBytes(...pyramidSize(W0, H0), smooth === 'taa') : 0), canvasB = Wc * Hc * 4 * 3;   // depth32 x S, the light x S, the motion and the last frame's depth, the picture chain's results, the visibility buffer and its tiles, the depth pyramid; the canvas's 3 swap images (eg.sync's estimate)
     const ps = POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, poolMin = mesh.vpool.chunkBytes + mesh.ipool.chunkBytes + ps.instanceStep * 56;
     let big = 0; for (const u of units.specs) if (!u.first) big = Math.max(big, u.gpuBytes + (u.transient ?? 0));
@@ -688,11 +696,20 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     },
     read() { alive(); return held(readOnce()); },
     bench(n) { alive(); return held(benchRun(n)); },
+    exposure() { alive(); return held(readExposure()); },
     close: () => shutdown(),
   };
   async function readOnce(): Promise<{ w: number; h: number; data: Uint8Array }> {
+    fitCanvas();   // (a new size takes the canvas's texture away)
     const row = Math.ceil(canvas.width * 4 / 256) * 256, b = eg.readback(row * canvas.height, 'shot');
     try { return await readCanvasInto(gpu, b, row, async (copy) => { await render(copy); }); } finally { eg.free(b); }
+  }
+  async function readExposure(): Promise<{ exposure: number; light: number }> {
+    const b = eg.readback(16, 'exposure');
+    try {
+      const enc = eg.raster.encoder('exposure'); enc.copyBufferToBuffer(post.eye, 0, b, 0, 16); eg.raster.queue.submit([enc.finish()]);
+      await b.mapAsync(1 /* READ */); const f = new Float32Array(b.getMappedRange().slice(0)); b.unmap(); return { exposure: f[0]!, light: f[2]! };
+    } finally { eg.free(b); }
   }
   async function benchRun(n: number): Promise<{ wall: number[]; gpu: number[] }> {
     benching = true; loopParked = false;

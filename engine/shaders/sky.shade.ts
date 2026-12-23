@@ -1,7 +1,7 @@
 "use typeshade";
 
 // The sky behind everything: one triangle at the far plane.
-import { Frame, skyColor, lightOut } from "./lib-common.shade.ts";
+import { Frame, skyColor, lightOut, dithered } from "./lib-common.shade.ts";
 
 declare const frame: uniform<Frame>;
 
@@ -25,7 +25,7 @@ function skyAt(f: VOut): vec4 {
   const hz = (1. - clamp(dir.y * 4., 0., 1.)) ** 2.;
   const s = max(dot(dir, frame.sun.xyz), 0.);
   c = mix(c, mix(vec3(0.55, 0.66, 0.74), vec3(1., 0.88, 0.66), s ** 6. * 0.7), hz * 0.85);
-  return vec4(lightOut(c, frame.opts.y), 1.);
+  return vec4(lightOut(dithered(c, f.clip.xy, frame.jit.z), frame.opts.y), 1.);
 }
 
 @fragment

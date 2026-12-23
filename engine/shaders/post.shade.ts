@@ -17,9 +17,12 @@ class Post {
                  // current frame is read (post.ts), w: 1 a test: this frame alone
   hide: vec4;    // x: a point was hidden in the last picture when what stood there moves this many pixels less or more in a frame than the point does, y: the weight of this frame beside such a surface,
                  // z: how sharp the current frame is read where there is no history
-  look: vec4;    // x: the exposure, y: over the last frame's, z: the toe of the tone curve, w: 1 a debug view: colours go to the screen as they are
+  look: vec4;    // x: the share of the bloom in the picture, y: 1 the old tone curve, z: its toe, w: 1 the coded picture goes to the screen (a test)
   fine: vec4;    // x: the strength of the sharpening, y: 1 a picture that is enlarged (else a large number), z: how sharp the history is read
                  // (0.5: Catmull-Rom), w: more weight of this frame where the history is read half a pixel off its grid
+  eye: vec4;     // x, y: the least and the most exposure (stops), z, w: the share of the way to a brighter and to a darker picture in this frame
+  key: vec4;     // x: the exposure (stops) for a picture of the mean luminance 1, y: the share of a change of the light that the
+                 // exposure takes up, z: the exposure stays while it is less than this off (stops), w: 1 at once (a cut)
 }
 
 declare const post: uniform<Post>;
@@ -31,6 +34,11 @@ declare const moved: texture_2d<f32>;               // the wind's part of the mo
 declare const history: texture_2d<f32>;             // the last result: rgb coded, a: how many frames it holds (heldOf)
 declare const picture: texture_2d<f32>;             // this frame's result
 declare const lin: sampler;                         // bilinear, clamped
+declare const glow: texture_2d<f32>;                // the bloom: level 0 of its chain, light
+declare const src: texture_2d<f32>;                 // a level of the chain
+declare const bins: storage<array<atomic<u32>>, "read_write">;   // the metering's histogram, a quarter stop a bin
+declare const eyeW: storage<array<f32>, "read_write">;           // x: the exposure, y: over the last frame's, z: the mean log2 luminance, w: log2 of the exposure
+declare const eyeR: storage<array<f32>>;
 
 @vertex
 export function vs(vi: builtin<"vertex_index">): vec4 {
@@ -105,6 +113,7 @@ export function blend(p: builtin<"position">): vec4 {
   const k = post.size.xy * post.src.zw;       // screen pixels a drawn pixel spans
   let m1 = vec3(0.);
   let m2 = vec3(0.);
+  let mp = vec3(0.);
   let cs = vec3(0.);
   let ws = 0.;
   let cw = vec3(0.);   // the same, wider: for a pixel with no history
@@ -114,10 +123,11 @@ export function blend(p: builtin<"position">): vec4 {
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
       const q = clamp(near + vec2i(i, j), vec2i(0, 0), hi);
-      const s = coded(textureLoad(hdr, q, 0).rgb * post.look.x);
+      const s = coded(textureLoad(hdr, q, 0).rgb * eyeR[0]);
       const c = toYCoCg(s);
       m1 = m1 + c;
       m2 = m2 + c * c;
+      mp = mp + s * s;
       const d = (vec2(near + vec2i(i, j)) + 0.5 - post.jit.xy - at) * k;
       const w = exp(-post.taa.z * dot(d, d));
       cs = cs + s * s * w;
@@ -134,7 +144,7 @@ export function blend(p: builtin<"position">): vec4 {
   }
   const cur = cs / max(ws, 0.0001);                    // pressed, not coded
   if (post.taa.w > 0.5) {
-    return stored(coded(textureLoad(hdr, clamp(near, vec2i(0, 0), hi), 0).rgb * post.look.x), p.xy, 0.);
+    return stored(coded(textureLoad(hdr, clamp(near, vec2i(0, 0), hi), 0).rgb * eyeR[0]), p.xy, 0.);
   }
   // Where this point was in the last picture. At an edge the pixel moves with what is in front of it. On one surface it moves
   // with its own point: the motion of the next pixel, frame after frame, would carry the ground of a walk off its place.
@@ -173,9 +183,12 @@ export function blend(p: builtin<"position">): vec4 {
   }
   m1 = m1 / 9.;
   const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * post.taa.y + 0.002;
+  // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
+  // that is held to it grows darker where leaves are seen before the sky)
+  m1 = toYCoCg(sqrt(mp / 9.));
   let h = historyAt(from);
-  if (abs(post.look.y - 1.) > 0.0005) {
-    h = coded(light(h) * post.look.y);                 // the last frame's exposure was another one
+  if (abs(eyeR[1] - 1.) > 0.0005) {
+    h = coded(light(h) * eyeR[1]);                 // the last frame's exposure was another one
   }
   // clipped along the line to the mean round the pixel: what was there and is gone, goes
   const v = toYCoCg(h) - m1;
@@ -204,14 +217,93 @@ export function blend(p: builtin<"position">): vec4 {
 @fragment
 export function gather(p: builtin<"position">): vec4 {
   const q = vec2i(p.xy);
-  const c = pressed(textureLoad(hdrMs, q, 0).rgb * post.look.x) + pressed(textureLoad(hdrMs, q, 1).rgb * post.look.x)
-          + pressed(textureLoad(hdrMs, q, 2).rgb * post.look.x) + pressed(textureLoad(hdrMs, q, 3).rgb * post.look.x);
+  const e = eyeR[0];
+  const c = pressed(textureLoad(hdrMs, q, 0).rgb * e) + pressed(textureLoad(hdrMs, q, 1).rgb * e)
+          + pressed(textureLoad(hdrMs, q, 2).rgb * e) + pressed(textureLoad(hdrMs, q, 3).rgb * e);
   return stored(sqrt(c * 0.25), p.xy, 0.);
 }
 
 @fragment
 export function copy(p: builtin<"position">): vec4 {
-  return stored(coded(textureLoad(hdr, vec2i(p.xy * post.size.zw * post.src.xy), 0).rgb * post.look.x), p.xy, 0.);
+  return stored(coded(textureLoad(hdr, vec2i(p.xy * post.size.zw * post.src.xy), 0).rgb * eyeR[0]), p.xy, 0.);
+}
+
+// ---- exposure. The light of 160 x 96 places of this frame's picture goes into a histogram of quarter stops, the middle of the
+// picture up to three times. The mean of its middle 80 % is the light that the eye is set for: a gap of bright sky or a dark
+// trunk close by moves it little.
+function count(gid: vec3u, c: vec3): void {
+  const l = log2(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0001));
+  const d = (vec2(gid.xy) + 0.5) / vec2(160., 96.) * 2. - 1.;
+  if (l > -12.) {   // (nothing was drawn where there is no light)
+    atomicAdd(bins[u32(clamp((l + 12.) * 4., 0., 63.))], 1 + u32(2.99 * max(1. - dot(d, d), 0.)));
+  }
+}
+@compute([8, 8, 1])
+export function meter(gid: builtin<"global_invocation_id">): void {
+  count(gid, textureLoad(hdr, vec2i((vec2(gid.xy) + 0.5) / vec2(160., 96.) * post.src.xy), 0).rgb);
+}
+@compute([8, 8, 1])
+export function meterMs(gid: builtin<"global_invocation_id">): void {
+  count(gid, textureLoad(hdrMs, vec2i((vec2(gid.xy) + 0.5) / vec2(160., 96.) * post.src.xy), 0).rgb);
+}
+@compute([1, 1, 1])
+export function adapt(): void {
+  let all: f32 = 0.;
+  for (let i = 0; i < 64; i++) {
+    all = all + f32(atomicLoad(bins[i]));
+  }
+  let before: f32 = 0.;
+  let sum: f32 = 0.;
+  let n: f32 = 0.;
+  for (let i = 0; i < 64; i++) {
+    const c = f32(atomicLoad(bins[i]));
+    const w = max(min(before + c, 0.9 * all) - max(before, 0.1 * all), 0.);
+    sum = sum + w * ((f32(i) + 0.5) * 0.25 - 12.);
+    n = n + w;
+    before = before + c;
+    atomicStore(bins[i], 0);
+  }
+  const mean = select(0., sum / max(n, 1.), n > 0.);
+  const goal = clamp(post.key.x - post.key.y * mean, post.eye.x, post.eye.y);
+  const old = eyeW[3];
+  const d = goal - old;
+  const step = sign(d) * max(abs(d) - post.key.z, 0.) * select(post.eye.w, post.eye.z, d > 0.);
+  const now = select(old + step, goal, post.key.w > 0.5);
+  eyeW[0] = exp2(now);
+  eyeW[1] = exp2(now - old);
+  eyeW[2] = mean;
+  eyeW[3] = now;
+}
+
+// ---- bloom: the picture at a quarter of its side, four times halved and gathered back up. The means are of coded values, so a
+// lone bright pixel does not make a blob.
+@fragment
+export function shrinkFirst(p: builtin<"position">): vec4 {
+  const uv = p.xy * 4. * post.size.zw;
+  const d = post.size.zw;
+  const s = textureSampleLevel(picture, lin, uv + vec2(-d.x, -d.y), 0.).rgb + textureSampleLevel(picture, lin, uv + vec2(d.x, -d.y), 0.).rgb
+          + textureSampleLevel(picture, lin, uv + vec2(-d.x, d.y), 0.).rgb + textureSampleLevel(picture, lin, uv + vec2(d.x, d.y), 0.).rgb;
+  return vec4(min(light(s * 0.25), vec3(60.)), 1.);
+}
+@fragment
+export function shrink(p: builtin<"position">): vec4 {
+  const ts: vec2u = textureDimensions(src);
+  const d = 1. / vec2(ts);
+  const uv = p.xy * 2. * d;
+  const s = textureSampleLevel(src, lin, uv, 0.).rgb * 4.
+          + textureSampleLevel(src, lin, uv + vec2(-d.x, -d.y), 0.).rgb + textureSampleLevel(src, lin, uv + vec2(d.x, -d.y), 0.).rgb
+          + textureSampleLevel(src, lin, uv + vec2(-d.x, d.y), 0.).rgb + textureSampleLevel(src, lin, uv + vec2(d.x, d.y), 0.).rgb;
+  return vec4(s * 0.125, 1.);
+}
+// a 3 x 3 tent of the smaller level, mixed (blend) with this one
+@fragment
+export function widen(p: builtin<"position">): vec4 {
+  const ts: vec2u = textureDimensions(src);
+  const d = 1. / vec2(ts);
+  const uv = p.xy * 0.5 * d;
+  const s = textureSampleLevel(src, lin, uv + vec2(-0.5, -0.5) * d, 0.).rgb + textureSampleLevel(src, lin, uv + vec2(0.5, -0.5) * d, 0.).rgb
+          + textureSampleLevel(src, lin, uv + vec2(-0.5, 0.5) * d, 0.).rgb + textureSampleLevel(src, lin, uv + vec2(0.5, 0.5) * d, 0.).rgb;
+  return vec4(s * 0.25, 1.);
 }
 
 // toe: 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a
@@ -221,6 +313,20 @@ function tonemap(c: vec3, toe: f32): vec3 {
   const x = c * 0.72;
   const m = (x * (2.51 * x + toe)) / (x * (2.43 * x + 0.59) + 0.14);
   return clamp(m, vec3(0.), vec3(1.)) ** vec3(1. / 2.2);
+}
+
+// The tone curve (Khronos PBR neutral): a colour under 0.76 is shown as it is, less a small part of its darkest channel (the
+// light that a glossy surface throws back). Over that its largest channel nears 1 and it goes slowly to white.
+function show(c0: vec3): vec3 {
+  const x = min(min(c0.r, c0.g), c0.b);
+  let c = c0 - select(0.04, x - 6.25 * x * x, x < 0.08);
+  const top = max(max(c.r, c.g), c.b);
+  if (top > 0.76) {
+    const n = 1. - 0.0576 / (top + 0.24 - 0.76);
+    c = mix(c * (n / top), vec3(n), 1. - 1. / (0.15 * (top - n) + 1.));
+  }
+  c = clamp(c, vec3(0.), vec3(1.));
+  return select(1.055 * c ** vec3(1. / 2.4) - 0.055, c * 12.92, c <= vec3(0.0031308));
 }
 
 @fragment
@@ -239,7 +345,17 @@ export function fs(p: builtin<"position">): vec4 {
     const k = sqrt(clamp(min(lo, 1. - top) / max(top, vec3(0.0001)), vec3(0.), vec3(1.))) * (-0.2 * post.fine.x);
     s = clamp((s + k * (a + b + c + d)) / (1. + 4. * k), vec3(0.), vec3(1.));
   }
-  return vec4(tonemap(light(s), post.look.z), 1.);
+  if (post.look.w > 0.5) {
+    return vec4(s, 1.);
+  }
+  let c = light(s);
+  if (post.look.x > 0.) {
+    c = mix(c, textureSampleLevel(glow, lin, p.xy * post.size.zw, 0.).rgb, post.look.x);
+  }
+  if (post.look.y > 0.5) {
+    return vec4(tonemap(c, post.look.z), 1.);
+  }
+  return vec4(show(c), 1.);
 }
 
 // a debug view: the draws wrote the screen's colours

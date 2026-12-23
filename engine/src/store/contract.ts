@@ -104,6 +104,9 @@ export interface SceneDoc {
   /** the direction toward the sun, and its colour (rgb) and the share of sky light (a) */
   readonly sun: { readonly dir: Vec3; readonly color: readonly [number, number, number, number] };
   readonly sky: { readonly fog: number };
+  /** how bright the picture is shown (optional; units/post.ts Exposure). `fixed`: this exposure, 1 shows the light as it is. Else the engine
+   *  measures the light of the picture: `min` and `max` are the least and the most exposure, `stops` makes it brighter or darker. */
+  readonly exposure?: { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number };
   readonly views: Readonly<Record<string, ViewRec>>;
   /** the view of the first picture (a hint: the engine fetches for it first) */
   readonly firstView: string;
@@ -206,6 +209,10 @@ export function checkScene(d: unknown): string[] {
   }
   if (!o.sun || !isVec(o.sun.dir, 3) || Math.hypot(...o.sun.dir) < 1e-6 || !isVec(o.sun.color, 4)) bad.push('sun: { dir: [x, y, z] not zero, color: [r, g, b, sky] }');
   if (!o.sky || !isNum(o.sky.fog) || o.sky.fog < 0) bad.push('sky.fog: >= 0');
+  if (o.exposure !== undefined) {
+    const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);
+    if (!x || typeof x !== 'object' || !pos(x.fixed) || !pos(x.min) || !pos(x.max) || !(x.stops === undefined || isNum(x.stops)) || (x.min ?? 0) > (x.max ?? Infinity)) bad.push('exposure: { fixed, min, max } over 0, min <= max, stops a number');
+  }
   if (!o.views || typeof o.views !== 'object' || !Object.keys(o.views).length) bad.push('views: at least one');
   else for (const [k, v] of Object.entries(o.views)) if (!v || !isVec(v.pos, 3) || !isNum(v.yaw) || !isNum(v.pitch)) bad.push(`views.${k}: { pos, yaw, pitch }`);
   if (typeof o.firstView !== 'string' || !o.views || typeof o.views !== 'object' || !(o.firstView in o.views)) bad.push(`firstView: ${JSON.stringify(o.firstView)} is not the name of a view${o.views && typeof o.views === 'object' ? ` (${Object.keys(o.views).slice(0, 8).join(', ')})` : ''}`);

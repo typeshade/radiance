@@ -25,6 +25,8 @@ test('broken documents are caught', () => {
   expect(schemaFaults({ ...d, instances: [{ kind: 'scatter', meshes: [0], count: 1.5, seed: 1, area: [0, 0, 1, 1] }] }).length).toBeGreaterThan(0);
   // rules the schema cannot say
   expect(checkScene({ ...d, firstView: 'nowhere' })).toContain('firstView: "nowhere" is not the name of a view (patch, above)');
+  expect(checkScene({ ...d, exposure: { fixed: 1.5 } })).toEqual([]); expect(checkScene({ ...d, exposure: { min: 1, max: 4, stops: -0.5 } })).toEqual([]);
+  for (const exposure of [{ fixed: 0 }, { min: 4, max: 1 }, { stops: Number.NaN }]) expect(checkScene({ ...d, exposure }).join()).toContain('exposure');
   expect(checkScene({ ...d, instances: [{ kind: 'list', items: [[9, 0, 0, 0, 0, 0]] }] }).length).toBeGreaterThan(0);
 });
 }

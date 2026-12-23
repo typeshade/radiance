@@ -28,6 +28,7 @@ export interface ProgramBindings {
     readonly fsVoxel: { readonly frame: StructValue; readonly part: StructValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly vsCard: { readonly frame: StructValue; readonly part: StructValue; readonly insts: ArrayValue; readonly visible: ArrayValue; readonly cards: ArrayValue; };
     readonly fs: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
+    readonly fsCover: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsCluster: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsClusterLook: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
     readonly fsCut: { readonly frame: StructValue; readonly part: StructValue; readonly colorTex: TextureValue; readonly nraTex: TextureValue; readonly roTex: TextureValue; readonly smp: SamplerValue; readonly gainTex: TextureValue; readonly tileTex: TextureValue; readonly smpTile: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly coverTex: TextureValue; };
@@ -99,10 +100,16 @@ export interface ProgramBindings {
   };
   readonly post: {
     readonly vs: {  };
-    readonly blend: { readonly post: StructValue; readonly hdr: TextureValue; readonly depthOne: TextureValue; readonly depthWas: TextureValue; readonly moved: TextureValue; readonly history: TextureValue; readonly lin: SamplerValue; };
-    readonly gather: { readonly post: StructValue; readonly hdrMs: TextureValue; };
-    readonly copy: { readonly post: StructValue; readonly hdr: TextureValue; };
-    readonly fs: { readonly post: StructValue; readonly picture: TextureValue; };
+    readonly blend: { readonly post: StructValue; readonly hdr: TextureValue; readonly depthOne: TextureValue; readonly depthWas: TextureValue; readonly moved: TextureValue; readonly history: TextureValue; readonly lin: SamplerValue; readonly eyeR: ArrayValue; };
+    readonly gather: { readonly post: StructValue; readonly hdrMs: TextureValue; readonly eyeR: ArrayValue; };
+    readonly copy: { readonly post: StructValue; readonly hdr: TextureValue; readonly eyeR: ArrayValue; };
+    readonly meter: { readonly post: StructValue; readonly hdr: TextureValue; readonly bins: ArrayValue; };
+    readonly meterMs: { readonly post: StructValue; readonly hdrMs: TextureValue; readonly bins: ArrayValue; };
+    readonly adapt: { readonly post: StructValue; readonly bins: ArrayValue; readonly eyeW: ArrayValue; };
+    readonly shrinkFirst: { readonly post: StructValue; readonly picture: TextureValue; readonly lin: SamplerValue; };
+    readonly shrink: { readonly lin: SamplerValue; readonly src: TextureValue; };
+    readonly widen: { readonly lin: SamplerValue; readonly src: TextureValue; };
+    readonly fs: { readonly post: StructValue; readonly picture: TextureValue; readonly lin: SamplerValue; readonly glow: TextureValue; };
     readonly fsPlain: { readonly post: StructValue; readonly hdr: TextureValue; };
     readonly fsPlainMs: { readonly hdrMs: TextureValue; };
   };

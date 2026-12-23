@@ -72,7 +72,7 @@ export function keep(gid: builtin<"global_invocation_id">): void {
       far = max(far, textureLoad(depthOne, vec2u(x, y), 0).x);
     }
   }
-  textureStore(dst, gid.xy, vec4(max(far, mix(textureLoad(held, gid.xy, 0).x, far, 0.04)), 0., 0., 1.));
+  textureStore(dst, gid.xy, vec4(max(far, mix(textureLoad(held, gid.xy, 0).x, far, 0.01)), 0., 0., 1.));
 }
 
 @compute([8, 8, 1])

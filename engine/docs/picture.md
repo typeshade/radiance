@@ -1,0 +1,63 @@
+# The picture chain
+
+The draws write light. Everything after them is in `src/units/post.ts` and `shaders/post.shade.ts`. This page says what each
+pass does, which switches there are, and what a scene document can fix. The measurements are in `PROGRESS.md`, stage picture-chain.
+
+## The passes
+
+1. The scene's passes write linear light, not exposed, into `light`. The format is `rg11b10ufloat` (4 bytes a sample), or
+   `rgba16float` (8 bytes) on a device that cannot draw into it. Sky, fog and far trees go the same way. No material holds a tone curve.
+2. `exposure` (compute) reads the light at 160 x 96 places and sets the exposure of this frame.
+3. `filter` puts the samples of a pixel together and writes a picture of 4 bytes a pixel (`rgb10a2unorm`). It holds exposed light, pressed under 1.
+4. `bloom` makes five smaller pictures, the first with a quarter of the side, and gathers them back up.
+5. `resolve` sharpens the picture a little (with the temporal filter only), adds the bloom, applies the tone curve and writes the canvas.
+
+A debug view (`debug`) writes the screen's colours and skips passes 2 to 4.
+
+## The edges: `aa`
+
+| `aa` | samples a pixel in a frame | pass `filter` |
+| --- | --- | --- |
+| `msaa` | 4 | their mean. The default of a tier that draws four samples |
+| `taa` | 1, moved by a part of a pixel each frame | the temporal filter |
+| `none` | 1 | a copy. The default of a tier that draws one sample |
+
+The temporal filter reads the last result where each point was.
+
+- The camera's part of the motion comes from the depth. Only the wind's part is written by the draws, into `moved` (4 bytes a
+  pixel). Past 60 m the draws write none.
+- A point that a nearer thing hid in the last frame starts anew. The test needs the last frame's depth.
+- The old colour is held to the colours round the pixel (3 standard deviations).
+- A jump of the camera, of the clock or of the sun, and a new size, drop the history (`isCut`).
+- A picture in which nothing moves gathers up to 40 frames and comes to rest.
+- The random cover of voxels and leaves takes another number in each frame. The filter gathers its mean.
+
+`scale=0.75` or `scale=0.67` with `aa=taa` draws a smaller picture, and the filter enlarges it. It is an option for a heavy view or a weak device.
+The picture is softer, above all while the camera walks.
+
+## The exposure
+
+The engine counts the light in quarter stops, with up to three times the weight in the middle of the picture. It takes the
+mean of the middle 80 % of the counts. The exposure takes up 55 % of a change of that light, so a dark wood stays darker than an
+open field. It stays between 0.8 and 5. A difference under 0.12 stops changes nothing. Toward a brighter picture it takes 1.2 seconds, toward a
+darker one 0.5 seconds. A cut sets it at once.
+
+A scene document can set it: `"exposure": { "fixed": 1.5 }`, or `{ "min": 1, "max": 3, "stops": -0.5 }`. The order is the
+switch `expo`, then `open()`'s `render.exposure`, then the document. `engine.exposure()` reads back the exposure of now and the light it was set for.
+
+## The tone curve
+
+It is the Khronos PBR neutral curve. Light under 0.76 is shown as it is, less a small part of its darkest channel. Over that it nears
+white slowly. So a green leaf keeps its green, and a blue sky stays blue.
+
+## Switches
+
+| switch | value | what |
+| --- | --- | --- |
+| `aa` | `msaa`, `taa`, `none` | the edges (empty: the tier's) |
+| `scale` | 0.5 to 1 | with `aa=taa`: the side of the drawn picture over the side of the screen's |
+| `expo` | number | a fixed exposure (0: measured) |
+| `bloom` | 0 to 1 | the share of the bloom (-1: the engine's 0.05) |
+
+`engine.setPost({ tune, test })` changes the filter's numbers in one page, for an A/B. `tune: { old: 1, bloom: 0 }` shows the tone curve and the
+exposure rule of before. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.
