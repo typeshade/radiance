@@ -817,3 +817,38 @@ Configuration: `convert solid` at commit 1ffbe6e, meshopt 0.6.2, 8 threads at lo
   - Held borders keep 15,456 of 15,560 border edges of the wall at every level.
   - A build takes 3 to 6 times as long in the hierarchy as the clusterlod scheme.
 - Next: all pieces, with a decision on the borders and on voxels for the cave walls.
+
+# Stage cave-store (all rocks and cave walls, and a scene from a layout)
+Configuration: the converter at commit 1ffbe6e with free borders, engine built from 6838978 with this stage's changes, 8 threads at low priority with other jobs beside it, RTX 2080, Chrome headless, 1920x1080, 4 samples, 2026-12-24. How to run it: `docs/convert.md`.
+- Decision: a border of a piece is free for every piece, and `--hold-borders` is the option. The layout buries the borders in the neighbours.
+- Decision: a group's error stays the largest distance. The p99 of the distance by area, with the maximum over 2 or over 4 as a floor, was tried on `SM_Wall6R` and is not kept.
+
+  | wall, mm a pixel | largest distance, `tau` 2: clusters, mean difference, outline pixels | p99 and maximum over 4, `tau` 1 |
+  | --- | --- | --- |
+  | 3.9 | 3,541, 11.3, 660 | 4,132, 10.2, 575 |
+  | 7.8 | 1,855, 14.2, 260 | 2,074, 13.5, 263 |
+  | 15.6 | 650, 19.1, 146 | 810, 16.8, 160 |
+- Both kinds lie on one curve of difference against clusters, so neither is better at the same number of triangles. The largest distance builds the levels in 11 s, the other in 29 to 33 s.
+- An asset of the index may name `tau`, its own factor of the error bound. The pieces `khs_*` take 2. In the main view this draws 42,624 clusters in place of 50,529, and 34,079 in place of 41,391 in the passage.
+- The store: 123 pieces, 63,826,715 source triangles, 1,015,629,172 B, 15.9 B a triangle. The builds took 702 s one after another, and the largest peak is 0.88 GB. `convert check` finds no fault.
+
+  | source | pieces | triangles | s | B a triangle |
+  | --- | --- | --- | --- | --- |
+  | Fab library | 19 | 25,821,518 | 266 | 15.1 |
+  | lava tube | 104 | 38,005,197 | 435 | 16.5 |
+- The worst by bytes a triangle: `ruin_arch` 36.6, `ruin_wall` 36.2, `ruin_pillar` 35.3, `khs_Floor05C` 29.1 and `khs_Floor05E` 26.1. The worst roots: `khs_Cupola03` 23,488 triangles, `khs_Ceiling06D` 11,287, `khs_Cupola01` 4,475, `khs_Ceiling03D` 4,252 and `khs_Wall6Q` 3,379. The median root has 79.
+- The scene: 33 pieces at 1,328 places. A corner of a piece moves by at most 35 mm, because a part instance holds a rounded rotation. The plain walls that keep the light out show in no pixel of the two views.
+- The two views, 1,024 page slots, from an empty cache. The bytes include 1.6 MB of index and 0.45 MB of programs. The GPU time is the median of 300 frames, at 61 to 77 C.
+
+  | view | clusters | requests | MB | GPU ms, `occ=auto` | GPU ms, `occ=1` | GPU memory, MB |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | main | 42,392 | 287 | 62.4 | 9.5 | 7.3 | 352 |
+  | passage | 33,772 | 276 | 59.7 | 8.8 | 6.9 | 352 |
+- The cut of the main view holds 4.35 M triangles. With `occ=1` the test of single triangles leaves 0.61 M of them.
+- With `tau=2` for every piece the main view takes 27.7 MB, 145 requests and 6.2 ms.
+- The next layout, still in work, has 4,063 places. The same store serves it: 54,412 clusters in the main view, 308 requests, 67.6 MB, 0 GPU errors.
+- Shortfalls:
+  - The default pool of 512 slots is too small for this scene. It leaves out 360 of 861 wanted pages in the main view, and an error of 2.0 pixels stays (2.9 in the passage). With 1,024 slots 32 pages stay out, with 1,536 none.
+  - `occ=auto` turns the occlusion test off here. It counts the clusters that wait for the second phase. With the test of single triangles no opaque cluster waits, so the count is 0.
+  - The error bounds the distance and not the normal. At `tau` 1 the columns lose their fine relief, because a coarse triangle has smooth normals. A normal map must carry it.
+  - The light is the engine's plain sky light, so the shaded parts are too bright and too blue for a cave.
