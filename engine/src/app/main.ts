@@ -86,7 +86,7 @@ async function main(): Promise<void> {
     e.setCamera(cam);
     if (n++ % 15 === 0) {
       const s = e.stats(), mb = (b: number) => (b / 1e6).toFixed(1);
-      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}\n${touch ? 'one finger looks, two fingers walk' : 'views 1-8  WASD + drag  F fly'}`;
+      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}\n${touch ? 'one finger looks, two fingers walk' : 'views 1-8  WASD + drag  F fly'}`;
     }
     requestAnimationFrame(tick);
   };

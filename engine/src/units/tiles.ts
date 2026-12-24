@@ -2,7 +2,7 @@
 // of two texture arrays each, and the table that says where a tile is (shaders/mesh.shade.ts fsRock).
 // - A tile is the unit of fetch, of GPU residency and of eviction: one manager unit, one slot of the pool. The browser decodes its
 //   two pictures, two short kernels put them together with four coarser levels of their own (shaders/tiles.shade.ts), and the
-//   block encoder of the images (ground.ts) makes BC3 and BC5 of them, 2 B a texel. Without the encoder: rgba8, 8 B.
+//   block encoder of the images (ground.ts) makes BC3 and BC5 of them (on a phone ETC2 and EAC), 2 B a texel. Without the encoder: rgba8, 8 B.
 // - The root of a piece, its level of one tile, is a first unit and never leaves. A tile that is not there shows the finest one
 //   above it, so there is no hole, and one that comes fades in from that.
 // - The picture says which tiles it wants: a kernel looks at a few drawn triangles of each cluster (ask), a read-back every few
@@ -13,7 +13,7 @@ import { levelLayout } from '../gpu/ledger.ts';
 import { layerView } from '../gpu/ext.ts';
 import { PoolFull } from '../gpu/pool.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
-import { bitmapOf, type Encoder } from './ground.ts';
+import { bitmapOf, BLOCK_FORMATS, type Encoder } from './ground.ts';
 import { fillTable, levelAt, NO_TILE, openTile, planTiles, rootOf, tilePath, tilesOf, tileWord, greyOf, tinted, type Tint, type TileAsset, type TileIndex, type TilePlan } from '../store/tiles.ts';
 
 const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const, T = { COPY_SRC: 1, COPY_DST: 2, TEXTURE: 4, STORAGE: 8, RENDER: 16 } as const;
@@ -31,8 +31,8 @@ const MOVING = 14, REST = 250;
 const SURE = 10;
 
 /** the bytes of a slot */
-export function tileSlotBytes(side: number, bc: boolean): number {
-  let n = 0; for (let l = 0; l < MIPS; l++) n += bc ? 2 * levelLayout('bc5-rg-unorm', side, side, l).bytesPerRow * levelLayout('bc5-rg-unorm', side, side, l).rows : 2 * 4 * (side >> l) ** 2;
+export function tileSlotBytes(side: number, blocks: boolean): number {
+  let n = 0; for (let l = 0; l < MIPS; l++) n += blocks ? 2 * levelLayout('bc5-rg-unorm', side, side, l).bytesPerRow * levelLayout('bc5-rg-unorm', side, side, l).rows : 2 * 4 * (side >> l) ** 2;
   return n;
 }
 /** the slots of the pool: `asked` of the scene (else 256) on a desktop, half on a laptop and on a phone, half of that again without block compression; at least the roots, at most the tiles there are and the layers the device takes */
@@ -81,13 +81,13 @@ export class TileSet {
 
   /** list: tileList of the pieces the scene draws; enc: the block encoder (null: rgba8); tints: the scene's, by asset */
   constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly index: TileIndex, readonly list: ReturnType<typeof tileList>, readonly slots: number, readonly enc: Encoder | null, readonly tints: Readonly<Record<string, Tint>> = {}, /** the scene's repeating detail: its piece is the first of the list */ readonly detail: { readonly metres: number; readonly assets: Readonly<Record<string, number>> } | null = null) {
-    const ops = eg.raster, S = this.#side = index.tile + 2 * index.edge, own = 'tiles', bc = !!enc;
+    const ops = eg.raster, S = this.#side = index.tile + 2 * index.edge, own = 'tiles', bc = !!enc, f = enc ? BLOCK_FORMATS[enc.blocks] : null;
     this.#pieces = list.pieces.map((p) => ({ ...p, a: index.assets[p.id]!, own: new Uint32Array(tilesOf(index.assets[p.id]!)).fill(NO_TILE), dirty: true })); this.#by = new Map(this.#pieces.map((p) => [p.id, p]));
     for (const t of list.tiles) this.#refs[t.at] = t;
     this.#free = Array.from({ length: slots }, (_, i) => slots - 1 - i);
     this.#area = new Float32Array(list.total); this.#times = new Uint8Array(list.total); this.#until = new Float64Array(list.total); this.#late = new Uint8Array(list.total); this.#gone = new Uint8Array(list.total);
     const pool = (format: GPUTextureFormat, label: string): GPUTexture => eg.rawTexture({ size: [S, S, slots], format, mipLevelCount: MIPS, usage: T.TEXTURE | T.COPY_DST, label }, slots * tileSlotBytes(S, bc) / 2, 'images', own);
-    this.a = pool(bc ? 'bc3-rgba-unorm' : 'rgba8unorm', 'tiles, colour'); this.b = pool(bc ? 'bc5-rg-unorm' : 'rgba8unorm', 'tiles, normal');
+    this.a = pool(f?.rgba ?? 'rgba8unorm', 'tiles, colour'); this.b = pool(f?.rg ?? 'rgba8unorm', 'tiles, normal');
     this.table = eg.buffer(Math.max(list.total, 1) * 4, B.STORAGE | B.COPY_DST, 'images', own, 'tile table');
     this.#asks = eg.buffer(Math.max(list.total, 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', own, 'tile wishes');
     this.#back = [0, 1].map((k) => eg.buffer(Math.max(list.total, 1) * 4, B.COPY_DST | B.MAP_READ, 'readback', own, 'tile wishes back ' + k));
@@ -144,8 +144,7 @@ export class TileSet {
     p.setPipeline(P.halve);
     for (let l = 1; l < MIPS; l++) { const w = Math.ceil((S >> l) / 8); p.setBindGroup(0, this.#prog.group(P.halve, ['halve'], { job, srcA: layerView(X.a, { level: l - 1 }), srcB: layerView(X.b, { level: l - 1 }), outA: layerView(X.a, { level: l }), outB: layerView(X.b, { level: l }) }, 'halve')); p.dispatchWorkgroups(w, w); }
     if (this.enc) for (let k = 0; k < 2 * MIPS; k++) {
-      const entry = k < MIPS ? 'bc3' : 'bc5', pipe = this.enc.pipe[entry], L = this.#levels;
-      p.setPipeline(pipe); p.setBindGroup(0, this.enc.prog.group(pipe, [entry], { enc: { buffer: X.levels, offset: k * 256, size: 16 }, src: layerView(k < MIPS ? X.a : X.b, { level: k % MIPS }), out: { buffer: X.blocks! } }, 'encode tile')); p.dispatchWorkgroups(Math.ceil(L[k * 64]! * L[k * 64 + 1]! / 64));
+      const L = this.#levels; this.enc.run(p, k < MIPS ? 'rgba' : 'rg', { enc: { buffer: X.levels, offset: k * 256, size: 16 }, src: layerView(k < MIPS ? X.a : X.b, { level: k % MIPS }), out: { buffer: X.blocks! } }, L[k * 64]! * L[k * 64 + 1]!);
     }
     p.end();
     for (let k = 0; k < 2 * MIPS; k++) {

@@ -1,0 +1,15 @@
+// an own decoder of ETC2 RGB, ETC2 RGBA and EAC RG11, from the format's description: the check of the encoder where no texture unit reads them
+(() => {
+  const ST = [[2, 8], [5, 17], [9, 29], [13, 42], [18, 60], [24, 80], [33, 106], [47, 183]], EA = [[3, 6, 9, 15], [3, 7, 10, 13], [2, 5, 8, 13], [2, 4, 6, 13], [3, 6, 8, 12], [3, 7, 9, 11], [4, 7, 8, 11], [3, 5, 8, 11], [2, 6, 8, 10], [2, 5, 8, 10], [2, 4, 8, 10], [2, 5, 7, 10], [3, 4, 7, 10], [1, 2, 3, 10], [4, 6, 8, 9], [3, 5, 7, 9]];
+  const cl = (x, t = 255) => Math.max(0, Math.min(t, x));
+  const rgb = (b, o, put) => { const w0 = (b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]) >>> 0, w1 = (b[o + 4] << 24 | b[o + 5] << 16 | b[o + 6] << 8 | b[o + 7]) >>> 0, B = (s, n) => (w0 >>> s) & ((1 << n) - 1); let c1, c2;
+    if (!B(1, 1)) { c1 = [28, 20, 12].map((s) => B(s, 4) * 17); c2 = [24, 16, 8].map((s) => B(s, 4) * 17); }
+    else { const p = [27, 19, 11].map((s) => B(s, 5)), d = [24, 16, 8].map((s) => (B(s, 3) << 29) >> 29), q = p.map((v, i) => v + d[i]); if (q[0] < 0 || q[0] > 31 || q[1] < 0 || q[1] > 31) throw Error('T or H block');
+      if (q[2] < 0 || q[2] > 31) { const e6 = (v) => v << 2 | v >> 4, e7 = (v) => v << 1 | v >> 6; const O = [e6(B(25, 6)), e7(B(24, 1) << 6 | B(17, 6)), e6(B(16, 1) << 5 | B(11, 2) << 3 | B(7, 3))], H = [e6(B(2, 5) << 1 | B(0, 1)), e7(w1 >>> 25), e6((w1 >>> 19) & 63)], V = [e6((w1 >>> 13) & 63), e7((w1 >>> 6) & 127), e6(w1 & 63)];
+        for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) put(x, y, O.map((v, i) => cl((x * (H[i] - v) + y * (V[i] - v) + 4 * v + 2) >> 2))); return; }
+      const e5 = (v) => v << 3 | v >> 2; c1 = p.map(e5); c2 = q.map(e5); }
+    const t1 = ST[B(5, 3)], t2 = ST[B(2, 3)], f = B(0, 1); for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) { const k = x * 4 + y, z = f ? y > 1 : x > 1, m = (z ? t2 : t1)[(w1 >>> k) & 1] * ((w1 >>> (16 + k)) & 1 ? -1 : 1); put(x, y, (z ? c2 : c1).map((v) => cl(v + m))); } };
+  const eac = (b, o, put, fine) => { const T = EA[b[o + 1] & 15], u = b[o + 1] >> 4; for (let k = 0; k < 16; k++) { let i = 0; for (let j = 0; j < 3; j++) { const n = k * 3 + j; i = i << 1 | (b[o + 2 + (n >> 3)] >> (7 - (n & 7))) & 1; } const m = i < 4 ? -T[i] : T[i - 4] - 1; put(k >> 2, k & 3, fine ? Math.round(cl(b[o] * 8 + 4 + (u ? m * u * 8 : m), 2047) / 2047 * 255) : cl(b[o] + m * u)); } };
+  window.decode = (e, b, bw, stride) => { const S = bw * 4, d = new Uint8Array(S * S * 4), sz = e === 'etc2rgb' ? 8 : 16; for (let y = 0; y < bw; y++) for (let x = 0; x < bw; x++) { const o = y * stride + x * sz, at = (i, j) => ((y * 4 + j) * S + x * 4 + i) * 4; const col = (i, j, c) => { const p = at(i, j); d[p] = c[0]; d[p + 1] = c[1]; d[p + 2] = c[2]; if (sz === 8) d[p + 3] = 255; };
+    if (e === 'etc2rgb') rgb(b, o, col); else if (e === 'etc2rgba') { eac(b, o, (i, j, v) => { d[at(i, j) + 3] = v; }, false); rgb(b, o + 8, col); } else { eac(b, o, (i, j, v) => { d[at(i, j)] = v; }, true); eac(b, o + 8, (i, j, v) => { d[at(i, j) + 1] = v; }, true); } } return d; };
+})();

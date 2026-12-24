@@ -17,6 +17,8 @@
 //   - 'bc7': one BC7 mode 6 array of all four (1 B a texel, 1/4); `ro` is a 1 x 1 stand-in.
 //   The shaders read the planes from `nraTex` and `roTex`; a 1 x 1 `roTex` says that `nraTex` holds all four
 //   (mesh.shade.ts planes, terrain.shade.ts all4). Without the encoder: one rgba8 array of all four, as before.
+// A phone has no BC. Where the adapter has `texture-compression-etc2`, shaders/etcenc.shade.ts writes blocks of the same size: ETC2 RGB for
+// BC1, ETC2 RGBA for BC3, EAC RG11 for BC5. With neither, the pair stays rgba8.
 // The scratch pair is freed as soon as its blocks are copied; at most two encodes at a time (`Encoder.lock`), so the
 // ledger holds at most two scratch pairs over the compressed pairs. Without the feature (or `bc` off): rgba8 as before.
 // ASTC and ETC2 encoders are not written: an adapter without BC gets rgba8.
@@ -40,28 +42,45 @@ export type NraCodec = 'bc5' | 'bc7';
 export const NRA_CODEC: NraCodec = 'bc5';
 export interface EncodeStats { images: number; encodeMs: number[]; putMs: number[]; scratchPeak: number; readonly checks: TexCheck[] }
 
-/** the entries of shaders/bcenc.shade.ts: bc5 encodes red and green, bc5ba blue and alpha */
-const ENTRIES = ['bc1', 'bc3', 'bc5', 'bc5ba', 'bc7', 'texels'] as const;
-type Entry = (typeof ENTRIES)[number];
+/** the block formats a device has: `bc` on a desktop, `etc2` on a phone. A block of the one takes the bytes of the other's */
+export type Blocks = 'bc' | 'etc2';
+/** what a block holds: `rgb` a colour, `rgba` a colour and its alpha, `rg` two unrelated channels (`ba`: the image's blue and alpha),
+ *  `all` four of them (BC7: `bc` alone); `texels` the encoder's check */
+type Entry = 'rgb' | 'rgba' | 'rg' | 'ba' | 'all' | 'texels';
+/** the entries of shaders/bcenc.shade.ts and etcenc.shade.ts */
+const ENTRIES: Readonly<Record<Blocks, Readonly<Partial<Record<Entry, string>>>>> = {
+  bc: { rgb: 'bc1', rgba: 'bc3', rg: 'bc5', ba: 'bc5ba', all: 'bc7', texels: 'texels' }, etc2: { rgb: 'etc2rgb', rgba: 'etc2rgba', rg: 'eac', ba: 'eacba', texels: 'texels' },
+};
+export const BLOCK_FORMATS: Readonly<Record<Blocks, { readonly rgb: GPUTextureFormat; readonly rgba: GPUTextureFormat; readonly rg: GPUTextureFormat }>> = {
+  bc: { rgb: 'bc1-rgba-unorm', rgba: 'bc3-rgba-unorm', rg: 'bc5-rg-unorm' }, etc2: { rgb: 'etc2-rgb8unorm', rgba: 'etc2-rgba8unorm', rg: 'eac-rg11unorm' },
+};
+/** the block formats to use on a device; null: rgba8 */
+export const blocksOf = (caps: { readonly bc: boolean; readonly etc2: boolean }, wanted = true): Blocks | null => !wanted ? null : caps.bc ? 'bc' : caps.etc2 ? 'etc2' : null;
 
 /** the compute encoder of the block formats, and its numbers */
 export class Encoder {
   readonly prog: RasterProgram;
-  pipe!: Record<Entry, GPUComputePipeline>;
+  #pipe!: Partial<Record<Entry, GPUComputePipeline>>;
+  readonly nra: NraCodec;
   readonly stats: EncodeStats = { images: 0, encodeMs: [], putMs: [], scratchPeak: 0, checks: [] };
   readonly #ready: Promise<void>;
   #free: number;
   readonly #waiting: (() => void)[] = [];
   #scratch = 0;
   /** slots: encodes at a time (each holds its scratch pair: the ledger holds at most `slots` scratch pairs) */
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly measure: boolean, readonly slots = 2, readonly nra: NraCodec = NRA_CODEC) {
-    this.prog = new RasterProgram(eg.raster, pack, 'bcenc');
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly measure: boolean, readonly slots = 2, nra: NraCodec = NRA_CODEC, readonly blocks: Blocks = 'bc') {
+    this.nra = blocks === 'bc' ? nra : 'bc5'; const names = Object.entries(ENTRIES[blocks]) as [Entry, string][];
+    this.prog = new RasterProgram(eg.raster, pack, blocks === 'bc' ? 'bcenc' : 'etcenc');
     this.#free = slots;
     // the pipelines are compiled off the page's thread while the first files come; the first encode waits for them
-    this.#ready = Promise.all(ENTRIES.map((n) => eg.raster.computeAsync({ layout: 'auto', compute: { module: this.prog.module, entryPoint: n } }))).then((p) => {
-      this.pipe = Object.fromEntries(ENTRIES.map((n, i) => [n, p[i]!])) as Record<Entry, GPUComputePipeline>;
+    this.#ready = Promise.all(names.map(([, n]) => eg.raster.computeAsync({ layout: 'auto', compute: { module: this.prog.module, entryPoint: n } }))).then((p) => {
+      this.#pipe = Object.fromEntries(names.map(([k], i) => [k, p[i]!]));
     });
     this.#ready.catch(() => undefined);
+  }
+  /** a dispatch over `blocks` blocks (`texels`: texels) into a compute pass: the blocks of a level (`enc`: shaders' Enc) from an rgba8 image */
+  run(p: GPUComputePassEncoder, k: Entry, res: { readonly enc: GPUBindingResource; readonly src: GPUTextureView; readonly out: GPUBindingResource }, blocks: number): void {
+    const pipe = this.#pipe[k]!; p.setPipeline(pipe); p.setBindGroup(0, this.prog.group(pipe, [ENTRIES[this.blocks][k]!], res, 'encode')); p.dispatchWorkgroups(Math.ceil(blocks / 64));
   }
   /** at most `slots` encodes at a time (a load waits for a slot), after the pipelines are made */
   async lock<T>(work: () => Promise<T>): Promise<T> {
@@ -73,24 +92,24 @@ export class Encoder {
   hold(bytes: number): void { this.#scratch += bytes; this.stats.scratchPeak = Math.max(this.stats.scratchPeak, this.#scratch); }
 }
 
-export async function prepPipelines(eg: EngineGpu<'texprep'>, bc?: { readonly pack: RasterPack; readonly on: boolean; readonly measure?: boolean; readonly nra?: NraCodec }) {
+export async function prepPipelines(eg: EngineGpu<'texprep'>, blocks?: { readonly pack: RasterPack; readonly kind: Blocks | null; readonly measure?: boolean; readonly nra?: NraCodec }) {
   const p = eg.programs.texprep;
   // the three compile in parallel (B2.1 item 2: one after another they cost the opening about three compiles)
   const [unpack, mipColor, mipNra, box] = await Promise.all([p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
     p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'box', targets: ['rgba8unorm'] })]);
-  return { unpack, mipColor, mipNra, box, enc: bc?.on ? new Encoder(eg, bc.pack, !!bc.measure, 2, bc.nra ?? NRA_CODEC) : null };
+  return { unpack, mipColor, mipNra, box, enc: blocks?.kind ? new Encoder(eg, blocks.pack, !!blocks.measure, 2, blocks.nra ?? NRA_CODEC, blocks.kind) : null };
 }
 export type Prep = Awaited<ReturnType<typeof prepPipelines>>;
 type Draw = Prep['unpack'];
 
 /** the formats of a pair: rgba8, or the block formats when the encoder is on. ro: the roughness, occlusion array's
  *  format, or null when `nra` holds all four planes (the pair then has a 1 x 1 stand-in) */
-export const pairFormats = (enc: boolean, alpha: boolean, size: number, codec: NraCodec = NRA_CODEC): { color: GPUTextureFormat; nra: GPUTextureFormat; ro: GPUTextureFormat | null } =>
+export const pairFormats = (enc: Blocks | null, alpha: boolean, size: number, codec: NraCodec = NRA_CODEC): { color: GPUTextureFormat; nra: GPUTextureFormat; ro: GPUTextureFormat | null } =>
   enc && size >= 4 && size % 4 === 0
-    ? { color: alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm', ...(codec === 'bc5' ? { nra: 'bc5-rg-unorm', ro: 'bc5-rg-unorm' } as const : { nra: 'bc7-rgba-unorm', ro: null }) }
+    ? { color: BLOCK_FORMATS[enc][alpha ? 'rgba' : 'rgb'], ...(codec === 'bc5' ? { nra: BLOCK_FORMATS[enc].rg, ro: BLOCK_FORMATS[enc].rg } : { nra: 'bc7-rgba-unorm' as const, ro: null }) }
     : { color: 'rgba8unorm', nra: 'rgba8unorm', ro: null };
 
-/** the block formats of the planes' arrays of a codec (the encoded images of a load) */
+/** the block formats of the planes' arrays of a codec (the encoded images of a load; ETC2's blocks have the same bytes) */
 const planeFormats = (codec: NraCodec): string[] => codec === 'bc5' ? ['bc5-rg-unorm', 'bc5-rg-unorm'] : ['bc7-rgba-unorm'];
 
 /** the GPU bytes a load of one layer holds for a while over its pair (under the pair's owner, category `work`, freed
@@ -112,9 +131,9 @@ export class TexturePair {
   /** roughness and occlusion (BC5), or a 1 x 1 stand-in when `nra` holds all four planes (the shaders' sign) */
   readonly ro: Layered;
   readonly compressed: boolean;
-  /** prep: its encoder decides the formats; alpha: a layer holds an alpha-tested material (BC3, not BC1) */
+  /** prep: its encoder decides the formats; alpha: a layer holds an alpha-tested material (a format with alpha) */
   constructor(readonly eg: EngineGpu<'texprep'>, readonly size: number, readonly layers: number, readonly div: number, readonly owner: string, prep?: Prep, readonly alpha = false) {
-    const levels = Math.log2(size) + 1, f = pairFormats(!!prep?.enc, alpha, size, prep?.enc?.nra);
+    const levels = Math.log2(size) + 1, f = pairFormats(prep?.enc?.blocks ?? null, alpha, size, prep?.enc?.nra);
     this.compressed = f.color !== 'rgba8unorm';
     this.color = eg.layered({ size: [size, size, layers], format: f.color, mipLevelCount: levels }, 'images', owner, 'colour');
     this.nra = eg.layered({ size: [size, size, layers], format: f.nra, mipLevelCount: levels }, 'images', owner, 'nra');
@@ -148,7 +167,7 @@ export class TexturePair {
   async put(prep: Prep, m: Material, layer: number, [cb, nb]: Bitmaps, gains?: readonly number[]): Promise<void> {
     const S = this.size;
     if (cb.width !== S || cb.height !== S || nb.width !== 2 * S || nb.height !== S * 1.5) throw new Error(`texture size of ${m.name}`);
-    if (m.alpha && this.color.format === 'bc1-rgba-unorm') throw new Error(`${m.name} is alpha-tested: its pair needs BC3`);
+    if (m.alpha && this.compressed && !this.alpha) throw new Error(`${m.name} is alpha-tested: its pair needs a format with alpha`);
     if (!this.compressed || !prep.enc) return this.#build(prep, layer, cb, nb, gains, this.color, this.nra, layer);
     const enc = prep.enc;
     return enc.lock(async () => {
@@ -196,12 +215,12 @@ export class TexturePair {
     type Job = { src: Layered; dst: Layered; level: number; entry: Entry; at: number; stride: number; bx: number; by: number };
     const jobs: Job[] = []; let total = 0;
     // the colour; the planes: the normal (red, green) and the roughness, occlusion (blue, alpha) of the one rgba8 image
-    const images: [Layered, Layered, Entry][] = [[sc, this.color, this.color.format === 'bc1-rgba-unorm' ? 'bc1' : 'bc3']];
-    if (this.nra.format === 'bc5-rg-unorm') images.push([sn, this.nra, 'bc5'], [sn, this.ro, 'bc5ba']); else images.push([sn, this.nra, 'bc7']);
+    const images: [Layered, Layered, Entry][] = [[sc, this.color, this.alpha ? 'rgba' : 'rgb']];
+    if (enc.nra === 'bc5') images.push([sn, this.nra, 'rg'], [sn, this.ro, 'ba']); else images.push([sn, this.nra, 'all']);
     for (const [src, dst, entry] of images) {
       for (let l = 0; l < levels; l++) {
         const lay = levelLayout(dst.format, S, S, l), stride = Math.ceil(lay.bytesPerRow / 256) * 256;
-        jobs.push({ src, dst, level: l, entry, at: total, stride, bx: lay.bytesPerRow / (dst.format === 'bc1-rgba-unorm' ? 8 : 16), by: lay.rows });
+        jobs.push({ src, dst, level: l, entry, at: total, stride, bx: lay.bytesPerRow / (entry === 'rgb' ? 8 : 16), by: lay.rows });
         total += stride * lay.rows;
       }
     }
@@ -212,12 +231,7 @@ export class TexturePair {
     ops.queue.writeBuffer(params, 0, pv);
     return (e: GPUCommandEncoder) => {
     const p = e.beginComputePass();
-    jobs.forEach((j, i) => {
-      const pipe = enc.pipe[j.entry];
-      p.setPipeline(pipe);
-      p.setBindGroup(0, enc.prog.group(pipe, [j.entry], { enc: { buffer: params, offset: i * 256, size: 16 }, src: layerView(j.src.texture, { level: j.level }), out: { buffer: blocks } }, 'encode'));
-      p.dispatchWorkgroups(Math.ceil(j.bx * j.by / 64));
-    });
+    jobs.forEach((j, i) => enc.run(p, j.entry, { enc: { buffer: params, offset: i * 256, size: 16 }, src: layerView(j.src.texture, { level: j.level }), out: { buffer: blocks } }, j.bx * j.by));
     p.end();
     for (const j of jobs) {
       const lay = levelLayout(j.dst.format, S, S, j.level);
@@ -229,7 +243,7 @@ export class TexturePair {
   /** measurement: level 0 of both images as the sampler reads them, compressed and rgba8; PSNR per channel */
   async #check(enc: Encoder, m: Material, sc: Layered, sn: Layered, layer: number, held: object[]): Promise<void> {
     const eg = this.eg, ops = eg.raster, S = this.size, n = S * S, own = this.owner;
-    const two = this.nra.format === 'bc5-rg-unorm', V = two ? 5 : 4;
+    const two = enc.nra === 'bc5', V = two ? 5 : 4;
     const out = eg.buffer(n * 4 * V, BU.STORAGE | BU.COPY_SRC, 'work', own, 'check'); held.push(out);
     const back = eg.buffer(n * 4 * V, BU.COPY_DST | BU.MAP_READ, 'readback', own, 'check back'); held.push(back);
     const params = eg.buffer(V * 256, BU.UNIFORM | BU.COPY_DST, 'work', own, 'check params'); held.push(params);
@@ -237,7 +251,7 @@ export class TexturePair {
     const views = [layerView(sc.texture), layerView(this.color.texture, { layer }), layerView(sn.texture), layerView(this.nra.texture, { layer }), ...(two ? [layerView(this.ro.texture, { layer })] : [])];
     const pv = new Uint32Array(V * 64); views.forEach((_v, i) => pv.set([S, S, 0, i * n], i * 64)); ops.queue.writeBuffer(params, 0, pv);
     const e = ops.encoder('check blocks'), p = e.beginComputePass();
-    views.forEach((v, i) => { p.setPipeline(enc.pipe.texels); p.setBindGroup(0, enc.prog.group(enc.pipe.texels, ['texels'], { enc: { buffer: params, offset: i * 256, size: 16 }, src: v, out: { buffer: out } }, 'check')); p.dispatchWorkgroups(Math.ceil(n / 64)); });
+    views.forEach((v, i) => enc.run(p, 'texels', { enc: { buffer: params, offset: i * 256, size: 16 }, src: v, out: { buffer: out } }, n));
     p.end(); e.copyBufferToBuffer(out, 0, back, 0, n * 4 * V); ops.queue.submit([e.finish()]);
     await back.mapAsync(BU.MAP_READ);
     const w = new Uint8Array(back.getMappedRange().slice(0)); back.unmap();
@@ -248,9 +262,9 @@ export class TexturePair {
       const mse = se / Math.max(k, 1); return mse === 0 ? 99 : +(10 * Math.log10(255 * 255 / mse)).toFixed(2);
     };
     const ground = this.layers > 1, opaque = (i: number) => w[i * 4 + 3]! >= 128;
-    if (this.color.format === 'bc3-rgba-unorm') enc.stats.checks.push({ owner: this.owner, layer, cls: 'colour alpha-tested', format: this.color.format, size: S, psnr: [psnr(0, 1, [0, 1, 2]), psnr(0, 1, [0, 1, 2], opaque), psnr(0, 1, [3])], channels: 'rgb all, rgb where a>=0.5, alpha' });
+    if (this.alpha) enc.stats.checks.push({ owner: this.owner, layer, cls: 'colour alpha-tested', format: this.color.format, size: S, psnr: [psnr(0, 1, [0, 1, 2]), psnr(0, 1, [0, 1, 2], opaque), psnr(0, 1, [3])], channels: 'rgb all, rgb where a>=0.5, alpha' });
     else enc.stats.checks.push({ owner: this.owner, layer, cls: ground ? 'colour ground' : 'colour opaque', format: this.color.format, size: S, psnr: [psnr(0, 1, [0, 1, 2])], channels: 'rgb' });
     const ro = (c: number) => two ? psnr(2, 4, [c], undefined, [c - 2]) : psnr(2, 3, [c]);
-    enc.stats.checks.push({ owner: this.owner, layer, cls: ground ? 'nra ground' : m.alpha ? 'nra alpha-tested' : 'nra', format: two ? 'bc5-rg-unorm x2' : this.nra.format, size: S, psnr: [psnr(2, 3, [0, 1]), ro(2), ro(3)], channels: 'normal xy, roughness, occlusion' });
+    enc.stats.checks.push({ owner: this.owner, layer, cls: ground ? 'nra ground' : m.alpha ? 'nra alpha-tested' : 'nra', format: two ? this.nra.format + ' x2' : this.nra.format, size: S, psnr: [psnr(2, 3, [0, 1]), ro(2), ro(3)], channels: 'normal xy, roughness, occlusion' });
   }
 }

@@ -1152,4 +1152,27 @@ Open:
 | 128 (now) | 50, 41, 10, 0 % | 208, 34.2 | 95 | 321 |
 | 256 | 84, 15, 1, 0 % | 318, 37.8 | 190 | 416 |
 
-34 of the slots hold the roots of the pieces. Not run: a phone.
+34 of the slots hold the roots of the pieces.
+
+**Blocks for a phone.** A phone has no BC, so its tiles were rgba8: 2.9 MB each, and the pool held the roots alone. WebGPU promises that an adapter without BC has ETC2 and ASTC. `shaders/etcenc.shade.ts` writes ETC2 RGB, ETC2 RGBA and EAC RG11 in the places of BC1, BC3 and BC5, with the same bytes. It serves the tiles, the ground, the forest materials and the detail tile of the rocks. The detail tile of a plant material stays rgba8, as before.
+
+Error and time on 68 tiles of the cave (`tools/blocks/check.cjs`), RTX 2080, 528 x 528 texels, the finest level of a slot. The time is GPU time, 20 dispatches in a row, a quiet machine:
+
+| | BC | ETC2, EAC |
+| --- | --- | --- |
+| colour, PSNR | 39.3 dB | 39.5 dB |
+| fourth channel (normal's z, occlusion) | 50.4 dB | 49.9 dB |
+| normal's x and y | 50.0 dB | 49.3 dB |
+| angle of the normal, mean and 95 % | 0.50, 1.41 degrees | 0.53, 1.38 degrees |
+| encode, both images | 0.05 ms | 0.23 ms |
+| pool of 128 tiles | 95 MB | 95 MB (rgba8: 380 MB) |
+
+- The images of the forest scene, view `deep` (`texcheck=1`): opaque colour 39.2 dB with BC and 40.0 with ETC2, alpha-tested colour 37.4 and 38.8, its alpha 37.0 and 39.3, the ground 33.6 and 34.8.
+- The four coarser levels of a slot add a third to the time.
+- Tried first: every step against every texel, with the ends of the range. It took 1.4 ms for the two images and gained nothing (40.36 dB against 40.37 on 14 tiles). The T and H modes of ETC2 are not tried by the encoder.
+- The cave at 1071x2288, `tier=phone&budget=460&pixels=1.5`: with ETC2 it opens with 128 slots and 380 MB. With `bc=0` it does not open: it needs 518 MB. The picture differs from the rgba8 one by 1.07 of 255 in the mean (main) and 1.22 (passage), and with BC by 1.22 and 1.40.
+- ASTC 4 x 4 has the same bytes. It was not tried, because ETC2 is as good as BC here.
+
+What ran and what did not: an RTX 2080 has no ETC2 textures. Chrome's software adapter has them. It read the blocks of the 68 tiles as an own decoder does: equal to the bit in ETC2, and within 1 of 255 in EAC. The whole engine opened on that adapter with real ETC2 textures and no GPU error, but its picture did not settle in 200 s. The pictures above come from the RTX 2080, where the page decoded the blocks in compute (`tools/blocks/phone_shim.js`). A real phone did not run, so its encode time is not known.
+
+**The status line** of the page names the block format, the resident tiles and the slots, for example `textures etc2 121/128 tiles`.

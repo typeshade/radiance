@@ -182,7 +182,7 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
 
 ## Texture tiles of the scanned rocks (src/units/tiles.ts, src/store/tiles.ts, shaders/tiles.shade.ts)
 
-- A tile is one manager unit and one layer of two texture arrays (BC3: the colour and the normal's z, BC5: the normal's x and y), 2 B a texel, with two coarser levels.
+- A tile is one manager unit and one layer of two texture arrays (BC3: the colour and the normal's z, BC5: the normal's x and y), 2 B a texel, with four coarser levels. A phone has no BC: there the arrays are ETC2 RGBA and EAC RG11 (`shaders/etcenc.shade.ts`), with the same bytes.
 - `fsRock` (`shaders/mesh.shade.ts`) takes the level from the screen derivatives, reads one word of the tile table and then the two arrays, each with 8-fold anisotropy. The word names the finest resident tile over the place, so there is no hole.
 - `ask` looks at three drawn triangles of each cluster and adds their pixels to the tile they need, by the same rule. The CPU reads the sums every 6 frames.
 - `planTiles` holds the tiles that at least 0.04 % of the picture asks for. The wish for a smaller one goes to the tile above. When the pool is too small, every wish goes up a level.

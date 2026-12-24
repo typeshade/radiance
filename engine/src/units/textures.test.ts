@@ -1,16 +1,16 @@
 // The image formats of a texture pair (units/ground.ts) and the ledger's bytes of the block formats it uses.
 import { expect, test } from 'bun:test';
-import { Encoder, loadScratch, NRA_CODEC, pairFormats } from './ground.ts';
+import { BLOCK_FORMATS, blocksOf, Encoder, loadScratch, NRA_CODEC, pairFormats } from './ground.ts';
 import { textureBytes, levelLayout } from '../gpu/ledger.ts';
 
 test('pair formats: BC1 opaque colour, BC3 alpha-tested colour, two BC5 planes (or BC7); rgba8 without the encoder or below a block', () => {
   expect(NRA_CODEC).toBe('bc5');
-  expect(pairFormats(true, false, 1024)).toEqual({ color: 'bc1-rgba-unorm', nra: 'bc5-rg-unorm', ro: 'bc5-rg-unorm' });
-  expect(pairFormats(true, true, 256)).toEqual({ color: 'bc3-rgba-unorm', nra: 'bc5-rg-unorm', ro: 'bc5-rg-unorm' });
+  expect(pairFormats('bc', false, 1024)).toEqual({ color: 'bc1-rgba-unorm', nra: 'bc5-rg-unorm', ro: 'bc5-rg-unorm' });
+  expect(pairFormats('bc', true, 256)).toEqual({ color: 'bc3-rgba-unorm', nra: 'bc5-rg-unorm', ro: 'bc5-rg-unorm' });
   // the BC7 option: one array of all four planes, no ro array (the pair's 1 x 1 stand-in says so to the shaders)
-  expect(pairFormats(true, false, 1024, 'bc7')).toEqual({ color: 'bc1-rgba-unorm', nra: 'bc7-rgba-unorm', ro: null });
-  expect(pairFormats(false, true, 256)).toEqual({ color: 'rgba8unorm', nra: 'rgba8unorm', ro: null });
-  expect(pairFormats(true, false, 2)).toEqual({ color: 'rgba8unorm', nra: 'rgba8unorm', ro: null });
+  expect(pairFormats('bc', false, 1024, 'bc7')).toEqual({ color: 'bc1-rgba-unorm', nra: 'bc7-rgba-unorm', ro: null });
+  expect(pairFormats(null, true, 256)).toEqual({ color: 'rgba8unorm', nra: 'rgba8unorm', ro: null });
+  expect(pairFormats('bc', false, 2)).toEqual({ color: 'rgba8unorm', nra: 'rgba8unorm', ro: null });
 });
 
 test('GPU bytes of the planes: two BC5 are 2 B a texel, twice BC7 and half of rgba8', () => {
@@ -33,6 +33,13 @@ test('block-format bytes: a full mip chain, levels under a block count one whole
   expect(levelLayout('bc1-rgba-unorm', S, S, 10)).toEqual({ bytesPerRow: 8, rows: 1, copy: [4, 4], bytes: 8 });
   expect(rgba / bc1).toBeGreaterThan(7.99);
   expect(rgba / bc3).toBeGreaterThan(3.99);
+});
+
+test('a device without BC takes ETC2 and EAC, and their blocks have the same bytes', () => {
+  expect(blocksOf({ bc: true, etc2: true })).toBe('bc'); expect(blocksOf({ bc: false, etc2: true })).toBe('etc2'); expect(blocksOf({ bc: false, etc2: false })).toBe(null); expect(blocksOf({ bc: true, etc2: true }, false)).toBe(null);
+  expect(pairFormats('etc2', false, 1024)).toEqual({ color: 'etc2-rgb8unorm', nra: 'eac-rg11unorm', ro: 'eac-rg11unorm' });
+  expect(pairFormats('etc2', true, 1024)).toEqual({ color: 'etc2-rgba8unorm', nra: 'eac-rg11unorm', ro: 'eac-rg11unorm' });
+  for (const k of ['rgb', 'rgba', 'rg'] as const) for (let l = 0; l < 11; l++) expect(levelLayout(BLOCK_FORMATS.etc2[k], 1024, 1024, l)).toEqual(levelLayout(BLOCK_FORMATS.bc[k], 1024, 1024, l));
 });
 
 test('the encoder runs at most `slots` encodes at a time, after its pipelines; a failed encode lets its slot go', async () => {
