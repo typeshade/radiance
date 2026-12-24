@@ -140,6 +140,8 @@ export interface AssetRec {
   readonly materials: readonly MaterialRec[];
   readonly models?: readonly ModelRec[];
   readonly metres?: number;
+  /** a ground that is a scan (tools/ground_scan.py): the metres from the lowest to the highest point. Its fourth plane is then the height, not the occlusion */
+  readonly tall?: number;
 }
 
 export interface Catalog {

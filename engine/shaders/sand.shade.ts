@@ -1,11 +1,14 @@
 "use typeshade";
 
-// Bare ground (docs/sand.md): the surface of a scene with `terrain.sand`, in place of terrain.shade.ts. Nothing is stored for it.
+// Bare ground (docs/sand.md): the surface of a scene with `terrain.sand`, in place of terrain.shade.ts. Its reliefs are
+// made here. One or two scans of real ground give the finest layer where the scene has them (tools/ground_scan.py).
 //   bake, mip   once at the start: four small reliefs that repeat (crust, gravel, ripples, grain), with their mip levels. A texel holds the slope
 //               (rg), the height (b) and a number of its own (a: how pale, which stone). The mip levels are plain means, so a part of the
 //               relief that falls under a pixel goes over into the mean slope and the mean colour, and nothing flickers;
-//   vs, fs      the drawn ground: where each relief lies (slope, hollows, noise), a short march through the relief near the eye, the light.
-import { Frame, applyFog, hash21, lightOut, shadeLight, shadowTaps, terrainHeight, terrainNormal, vnoise } from "./lib-common.shade.ts";
+//   vs          the ground's grid, in tiles that are finer near the eye. The crust moves its vertices up and down, so lumps and plates have an outline
+//               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
+//   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
+import { Frame, applyFog, hash21, lightOut, shadeLight, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
 import { fmix32, triGrid } from "./lib-detail.shade.ts";
 import { giFacing, giRead, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 
@@ -13,7 +16,9 @@ class Sand {
   share: vec4;   // how strong: ripples, crust, gravel, grain
   wind: vec4;    // x, y: the way the wind goes (unit, x and z), z: how strong the relief is seen as depth (0: shading alone), w: metres of a ripple over 0.1
   look: vec4;    // x: patches of colour, y: damp, z: how far the march reaches (m), w: glints
-  more: vec4;    // x: where the patches of the ripples lie (the noise's offset)
+  more: vec4;    // x: where the patches of the ripples lie (the noise's offset). The ground's pictures as scans: y, z: metres of relief of the
+                 // first (gravel) and the second (fine), w: how many there are (0: the picture gives the colour alone)
+  mesh: vec4;    // x: metres of a tile's side, y: height of the ground under the eye
   stone: vec4;   // rgb: the colour of the gravel, over the sand's, w: ground texture's metres
 }
 
@@ -23,6 +28,8 @@ declare const bakeW: texture_storage_2d_array<"rgba8unorm", "write">;
 declare const bakeR: texture_2d_array<f32>;
 declare const relief: texture_2d_array<f32>;
 declare const colorTex: texture_2d_array<f32>;
+declare const nraTex: texture_2d_array<f32>;     // the scans' normal x, y (BC5); or all four planes (roTex 1 x 1)
+declare const roTex: texture_2d_array<f32>;      // their roughness, height (BC5)
 declare const smp: sampler;                      // anisotropic, repeat
 declare const smpTile: sampler;                  // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
@@ -35,12 +42,15 @@ declare const nearTex: texture_2d<f32>;
 declare const giSmp: sampler;
 declare const coverTex: texture_2d<f32>;
 declare const heightTex: texture_2d<f32>;
+declare const tiles: storage<array<vec4>>;       // a drawn tile: x, z of its corner, quads a side, how far from the eye it is drawn so (m)
 
 // ---- the reliefs. Metres across one repeat, metres from the lowest to the highest point, the largest slope a texel holds
 const SIDE: f32 = 1024.;
 function acrossOf(l: i32): f32 { return select(select(select(0.25, 4.8, l == 2), 1.1, l == 1), 3.1, l == 0); }
-function tallOf(l: i32): f32 { return select(select(select(0.0007, 0.011, l == 2), 0.024, l == 1), 0.11, l == 0); }
+function tallOf(l: i32): f32 { return select(select(select(0.0007, 0.011, l == 2), 0.024, l == 1), 0.15, l == 0); }
 function steepOf(l: i32): f32 { return select(select(select(1.5, 1., l == 2), 2.5, l == 1), 3., l == 0); }
+
+const LEVEL: f32 = 0.33;   // the crust's height that lies at the height of the ground's own grid
 
 // ---- making them
 function rnd(c: vec2, n: f32, s: f32): vec2 {
@@ -75,15 +85,16 @@ function crustOf(p0: vec2): vec2 {
   const p = p0 + 0.010 * vec2(fbm(p0, 14., 5, 71.), fbm(p0, 14., 5, 91.));
   const lump = fbm(p, 4., 7, 3.);
   const rough = fbm(p, 40., 5, 17.);
-  let h = 0.30 + 0.36 * lump;
+  let h = 0.26 + 0.34 * lump;
   let pale = 0.6 * lump;
   for (let o = 0; o < 4; o++) {
     const n = array<f32, 4>(7., 15., 31., 64.)[o];
-    const tall = array<f32, 4>(0.40, 0.26, 0.15, 0.08)[o];
-    const many = array<f32, 4>(0.45, 0.5, 0.5, 0.55)[o];
+    const tall = array<f32, 4>(0.36, 0.26, 0.14, 0.07)[o];
+    const many = array<f32, 4>(0.6, 0.6, 0.55, 0.5)[o];
     const q = p * n;
     const c = floor(q);
     let best = 0.;
+    let ditch = 0.;
     let tone = 0.;
     for (let j = -1; j <= 1; j++) {
       for (let i = -1; i <= 1; i++) {
@@ -104,7 +115,8 @@ function crustOf(p0: vec2): vec2 {
           }
           const d = mix(length(w), side * 1.12, 0.7) / (0.32 + 0.3 * r.y) + 0.45 * rough;
           // a flat top that leans, a side that falls off steeply
-          const y = (1. - smoothstep(0.62, 1., d)) * (0.55 + 0.45 * e.y + 1.2 * dot(t, w));
+          const y = (1. - smoothstep(array<f32, 4>(0.66, 0.66, 0.6, 0.6)[o], 1., d)) * (0.6 + 0.4 * e.y + 2.2 * dot(t, w));
+          ditch = max(ditch, 1. - smoothstep(1., 1.35, d));
           if (y > best) {
             best = y;
             tone = e.y;
@@ -112,8 +124,9 @@ function crustOf(p0: vec2): vec2 {
         }
       }
     }
-    h = h + tall * best;
-    pale = pale + tall * 1.5 * best * (tone - 0.35);
+    // (the ground lies lower round a clod, where it broke away)
+    h = h + tall * best - 0.12 * tall * ditch * (1. - min(best * 3., 1.));
+    pale = pale + array<f32, 4>(0.5, 0.5, 0.4, 0.3)[o] * best * (tone - 0.4) - 0.10 * ditch * (1. - min(best * 3., 1.));
   }
   h = h + 0.12 * rough + 0.07 * abs(fbm(p, 90., 3, 27.));
   return vec2(clamp(h, 0., 1.), clamp(0.5 + pale + 0.35 * rough, 0., 1.));
@@ -176,8 +189,8 @@ function rippleOf(p: vec2): vec2 {
         const e = rnd(g, n, 221. + f32(k));
         const v = q - g - r;
         const w = exp(-1.5 * dot(v, v));
-        const an = (e.x - 0.5) * 1.05;
-        const f = 3.2 * (0.86 + 0.28 * e.y);    // waves a cell: 48 a repeat
+        const an = (e.x - 0.5) * 0.75;
+        const f = 3.2 * (0.92 + 0.16 * e.y);    // waves a cell: 48 a repeat
         const ph = 6.2832 * (f * (v.x * cos(an) + v.y * sin(an)) + fract(e.x * 9.7 + r.x * 3.1));
         z = z + w * vec2(cos(ph), sin(ph));
         all = all + w;
@@ -226,14 +239,8 @@ interface VOut {
   clip: builtin<"position">;
   world: vec3;
   nrm: vec3;
-}
-@vertex
-export function vs(vi: builtin<"vertex_index">): VOut {
-  const n = u32(frame.ground.y);
-  const g = vec2(f32(vi % n), f32(vi / n)) / f32(n - 1);
-  const xz = (g - 0.5) * frame.ground.x;
-  const world = vec3(xz.x, terrainHeight(heightTex, xz, frame.ground.x), xz.y);
-  return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: terrainNormal(heightTex, xz, frame.ground.x) };
+  lies: vec4;    // how much of each relief lies here: crust, gravel, ripples; w: how damp
+  tone: vec4;    // noise of four sizes, for the colour
 }
 /** the sun's shadow map, as terrain.shade.ts reads it */
 function sunShadow(world: vec3, n: vec3): f32 {
@@ -274,7 +281,9 @@ function offOf(v: vec2, s: f32): vec2 {
 function seam(w: vec3): vec3 {
   const a = w * w;
   const b = a * a * a;
-  return b / (b.x + b.y + b.z);
+  // (a patch that would hardly show gets nothing, so it is not read)
+  const c = max(b / (b.x + b.y + b.z) - 0.06, vec3(0.));
+  return c / (c.x + c.y + c.z);
 }
 function windOf(p: vec2): vec2 {
   return vec2(dot(p, sand.wind.xy), p.y * sand.wind.x - p.x * sand.wind.y);
@@ -283,26 +292,43 @@ function windOf(p: vec2): vec2 {
 function hasStone(a: f32, few: f32): f32 {
   return smoothstep(few - 0.06, few + 0.06, a);
 }
+/** the uv of a scan where the ground's own coordinates are p (m) */
+function scanUV(p: vec2): vec2 {
+  return p / sand.stone.w;
+}
+function scanHigh(uv: vec2, l: i32, lod: f32): f32 {
+  if (textureDimensions(roTex, 0).x < 2) { return textureSampleLevel(nraTex, smpTile, uv, l, lod).a; }
+  return textureSampleLevel(roTex, smpTile, uv, l, lod).g;
+}
 function stoneTall(t: vec4, few: f32): f32 {
   return max(t.b - 0.09, 0.) * hasStone(t.a, few);
 }
-/** the height of the ground's relief (m) at the place q near p, at the mip levels lod */
-function heightAt(q: vec2, k: Lie, lod: vec3): f32 {
+/** the height of the crust at the place q, 0..1 */
+function crustAt(q: vec2, w: vec3, a: vec2, b: vec2, c: vec2, lod: f32): f32 {
+  const u = q / acrossOf(0);
+  let s = 0.;
+  if (w.x > 0.) { s = s + w.x * textureSampleLevel(relief, smpTile, u + a, 0, lod).b; }
+  if (w.y > 0.) { s = s + w.y * textureSampleLevel(relief, smpTile, u + b, 0, lod).b; }
+  if (w.z > 0.) { s = s + w.z * textureSampleLevel(relief, smpTile, u + c, 0, lod).b; }
+  return s;
+}
+/** the height of the gravel and the ripples (m) at the place q, at the mip levels lod */
+function fineAt(q: vec2, k: Lie, lod: vec3): f32 {
   let h = 0.;
-  if (k.share.x > 0.01) {
-    const u = q / acrossOf(0);
+  if (k.share.y > 0.01 && sand.more.w > 0.5) {
+    // (the sand lies up to the height k.few of the scan: what stands above it is seen)
+    const u = scanUV(q);
     let s = 0.;
-    if (k.w0.x > 0.02) { s = s + k.w0.x * textureSampleLevel(relief, smpTile, u + k.a0, 0, lod.x).b; }
-    if (k.w0.y > 0.02) { s = s + k.w0.y * textureSampleLevel(relief, smpTile, u + k.b0, 0, lod.x).b; }
-    if (k.w0.z > 0.02) { s = s + k.w0.z * textureSampleLevel(relief, smpTile, u + k.c0, 0, lod.x).b; }
-    h = h + k.share.x * tallOf(0) * s;
-  }
-  if (k.share.y > 0.01) {
+    if (k.w1.x > 0.) { s = s + k.w1.x * scanHigh(u + k.a1, 0, lod.y); }
+    if (k.w1.y > 0.) { s = s + k.w1.y * scanHigh(u + k.b1, 0, lod.y); }
+    if (k.w1.z > 0.) { s = s + k.w1.z * scanHigh(u + k.c1, 0, lod.y); }
+    h = h + max(s - k.few, 0.) * sand.more.y;
+  } else if (k.share.y > 0.01) {
     const u = q / acrossOf(1);
     let s = 0.;
-    if (k.w1.x > 0.02) { s = s + k.w1.x * stoneTall(textureSampleLevel(relief, smpTile, u + k.a1, 1, lod.y), k.few); }
-    if (k.w1.y > 0.02) { s = s + k.w1.y * stoneTall(textureSampleLevel(relief, smpTile, u + k.b1, 1, lod.y), k.few); }
-    if (k.w1.z > 0.02) { s = s + k.w1.z * stoneTall(textureSampleLevel(relief, smpTile, u + k.c1, 1, lod.y), k.few); }
+    if (k.w1.x > 0.) { s = s + k.w1.x * stoneTall(textureSampleLevel(relief, smpTile, u + k.a1, 1, lod.y), k.few); }
+    if (k.w1.y > 0.) { s = s + k.w1.y * stoneTall(textureSampleLevel(relief, smpTile, u + k.b1, 1, lod.y), k.few); }
+    if (k.w1.z > 0.) { s = s + k.w1.z * stoneTall(textureSampleLevel(relief, smpTile, u + k.c1, 1, lod.y), k.few); }
     h = h + tallOf(1) * s;
   }
   if (k.share.z > 0.01) {
@@ -310,8 +336,65 @@ function heightAt(q: vec2, k: Lie, lod: vec3): f32 {
   }
   return h;
 }
+/** the height of all of it (m) */
+function heightAt(q: vec2, k: Lie, lod: vec3): f32 {
+  let h = fineAt(q, k, lod);
+  if (k.share.x > 0.01) { h = h + k.share.x * tallOf(0) * crustAt(q, k.w0, k.a0, k.b0, k.c0, lod.x); }
+  return h;
+}
 function two(p: vec2): f32 {
   return 0.65 * vnoise(p) + 0.35 * vnoise(p * 2.3 + 7.1);
+}
+/** where the crust reads its relief at the place p: the weights of three patches and their offsets */
+class Three {
+  w: vec3;
+  a: vec2;
+  b: vec2;
+  c: vec2;
+}
+function threeOf(p: vec2, cell: f32, s: f32): Three {
+  const g = triGrid(p, cell);
+  return { w: seam(g.w), a: offOf(g.v0, s), b: offOf(g.v1, s), c: offOf(g.v2, s) };
+}
+/** the height of the ground between four samples (lib-common terrainHeight reads sixteen) */
+function roughHeight(p: vec2): f32 {
+  const n = f32(textureDimensions(heightTex, 0).x);
+  const u = clamp((p / frame.ground.x + 0.5) * (n - 1.), vec2(0.), vec2(n - 1.001));
+  const c = vec2i(floor(u));
+  const f = u - floor(u);
+  const a = mix(textureLoad(heightTex, c, 0).x, textureLoad(heightTex, c + vec2i(1, 0), 0).x, f.x);
+  return mix(a, mix(textureLoad(heightTex, c + vec2i(0, 1), 0).x, textureLoad(heightTex, c + vec2i(1, 1), 0).x, f.x), f.y);
+}
+@vertex
+export function vs(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): VOut {
+  const t = tiles[ii];
+  const quads = u32(t.z);
+  const i = vi % (quads + 1);
+  const j = vi / (quads + 1);
+  const step = sand.mesh.x / t.z;
+  // toward the end of its distance a tile's odd vertices slide onto the even ones, the vertices of the next coarser tile: no gap, no jump
+  const at0 = t.xy + vec2(f32(i), f32(j)) * step;
+  const far = length(vec3(at0 - frame.eye.xz, frame.eye.y - sand.mesh.y));
+  const go = clamp((far / t.w - 0.7) / 0.3, 0., 1.);
+  const p = at0 - vec2(f32(i & 1), f32(j & 1)) * (step * go);
+  const high = terrainHeightGrad(heightTex, p, frame.ground.x);
+  const y = high.x;
+  const ng = normalize(vec3(-high.y, 1., -high.z));
+  const flat = smoothstep(0.9, 0.985, ng.y);
+  // the hollow of the ground over a metre: the sand gathers there, out of the wind
+  const hollow = roughHeight(p + sand.wind.xy * 1.2) + roughHeight(p - sand.wind.xy * 1.2) - 2. * y;
+  const n1 = two(p * 0.31 + 3.7);
+  const n2 = two(p * 0.83 + 19.1);
+  const n3 = two(p * 2.9 + 41.7);
+  const n4 = two(p * 0.47 + 61.3);
+  const rip = sand.share.x * flat * smoothstep(0.70, 0.78, two(p * 0.43 + sand.more.x) + 0.2 * (n3 - 0.5) + clamp(hollow, -0.1, 0.1));
+  const grav = sand.share.z * (0.3 + 0.7 * smoothstep(0.4, 0.8, n2 + 0.35 * (n3 - 0.5) + 0.25 * (1. - flat))) * (1. - 0.85 * rip);
+  const crust = sand.share.y * (1. - 0.96 * rip) * (0.35 + 0.65 * smoothstep(0.25, 0.6, n3 * 0.5 + (1. - n1) * 0.5));
+  const damp = sand.look.y * smoothstep(0.5, 0.72, n4 + 0.2 * (n3 - 0.5) + clamp(hollow, 0., 0.15));
+  const k = threeOf(p, 1.6, 0.);
+  const lift = crust * tallOf(0) * sand.wind.z * (crustAt(p, k.w, k.a, k.b, k.c, log2(step * SIDE / acrossOf(0)) - 0.5 + go) - LEVEL);
+  const world = vec3(p.x, y + lift, p.y);
+  return { clip: frame.viewProj * vec4(world, 1.), world: world, nrm: ng, lies: vec4(crust, grav, rip, damp), tone: vec4(n1, n2, n3, n4) };
 }
 function wide(q: vec2, off: vec2, l: i32, dx: vec2, dy: vec2): vec4 {
   return textureSampleGrad(relief, smp, q / acrossOf(l) + off, l, dx / acrossOf(l), dy / acrossOf(l));
@@ -319,6 +402,38 @@ function wide(q: vec2, off: vec2, l: i32, dx: vec2, dy: vec2): vec4 {
 /** the slope that a texel holds */
 function slopeOf(t: vec4, l: i32): vec2 {
   return (t.xy * 255. - 128.) / 127. * steepOf(l);
+}
+
+/** a relief in the patches of a triangle grid. A patch that hardly shows is not read */
+function wideTri(q: vec2, l: i32, w: vec3, a: vec2, b: vec2, c: vec2, dx: vec2, dy: vec2): vec4 {
+  let s = vec4(0.);
+  if (w.x > 0.) { s = s + w.x * wide(q, a, l, dx, dy); }
+  if (w.y > 0.) { s = s + w.y * wide(q, b, l, dx, dy); }
+  if (w.z > 0.) { s = s + w.z * wide(q, c, l, dx, dy); }
+  return s;
+}
+/** a scan at one place: its colour (linear), and slope x, slope z, roughness, height */
+class Scan {
+  color: vec3;
+  sh: vec4;
+}
+function scanOne(uv: vec2, l: i32, dx: vec2, dy: vec2): Scan {
+  const c = textureSampleGrad(colorTex, smp, uv, l, dx, dy).rgb ** vec3(2.2);
+  const t = textureSampleGrad(nraTex, smp, uv, l, dx, dy);
+  let ro = t.ba;
+  if (l == 0 && textureDimensions(roTex, 0).x >= 2) { ro = textureSampleGrad(roTex, smp, uv, l, dx, dy).rg; }
+  const n = (t.xy * 255. - 128.) / 127.5;
+  return { color: c, sh: vec4(-n / max(sqrt(max(1. - dot(n, n), 0.)), 0.2), ro) };
+}
+function scanTri(q: vec2, l: i32, k: Lie, dx: vec2, dy: vec2): Scan {
+  const u = scanUV(q);
+  const du = scanUV(dx);
+  const dv = scanUV(dy);
+  let s: Scan = { color: vec3(0.), sh: vec4(0.) };
+  if (k.w1.x > 0.) { const o = scanOne(u + k.a1, l, du, dv); s.color = s.color + k.w1.x * o.color; s.sh = s.sh + k.w1.x * o.sh; }
+  if (k.w1.y > 0.) { const o = scanOne(u + k.b1, l, du, dv); s.color = s.color + k.w1.y * o.color; s.sh = s.sh + k.w1.y * o.sh; }
+  if (k.w1.z > 0.) { const o = scanOne(u + k.c1, l, du, dv); s.color = s.color + k.w1.z * o.color; s.sh = s.sh + k.w1.z * o.sh; }
+  return s;
 }
 
 function groundAt(f: VOut): vec4 {
@@ -329,41 +444,39 @@ function groundAt(f: VOut): vec4 {
   const V = (frame.eye.xyz - f.world) / away;
   const L = frame.sun.xyz;
   const ng = normalize(f.nrm);
-  const flat = smoothstep(0.9, 0.985, ng.y);
 
   // ---- where what lies
-  // the hollow of the ground over a metre: the sand gathers there, out of the wind
-  const hollow = terrainHeight(heightTex, p + sand.wind.xy * 1.2, frame.ground.x) + terrainHeight(heightTex, p - sand.wind.xy * 1.2, frame.ground.x) - 2. * f.world.y;
-  const n1 = two(p * 0.31 + 3.7);
-  const n2 = two(p * 0.83 + 19.1);
-  const n3 = two(p * 2.9 + 41.7);
-  const rip = sand.share.x * flat * smoothstep(0.66, 0.74, two(p * 0.43 + sand.more.x) + 0.2 * (n3 - 0.5) + clamp(hollow, -0.1, 0.1));
-  const grav = sand.share.z * (0.3 + 0.7 * smoothstep(0.4, 0.8, n2 + 0.35 * (n3 - 0.5) + 0.25 * (1. - flat))) * (1. - 0.85 * rip);
-  const crust = sand.share.y * (1. - 0.96 * rip) * (0.35 + 0.65 * smoothstep(0.25, 0.6, n3 * 0.5 + (1. - n1) * 0.5));
+  const crust = f.lies.x;
+  const grav = f.lies.y;
+  const rip = f.lies.z;
+  const n1 = f.tone.x;
+  const n2 = f.tone.y;
+  const n3 = f.tone.z;
   let k: Lie = { w0: vec3(0.), a0: vec2(0.), b0: vec2(0.), c0: vec2(0.), w1: vec3(0.), a1: vec2(0.), b1: vec2(0.), c1: vec2(0.), bend: vec2(0.), few: 1.05 - 0.85 * min(grav, 1.), share: vec4(crust, grav, rip, sand.share.w) };
-  const g0 = triGrid(p, 1.6);
-  k.w0 = seam(g0.w);
-  k.a0 = offOf(g0.v0, 0.);
-  k.b0 = offOf(g0.v1, 0.);
-  k.c0 = offOf(g0.v2, 0.);
-  const g1 = triGrid(p, 0.7);
-  k.w1 = seam(g1.w);
-  k.a1 = offOf(g1.v0, 31.);
-  k.b1 = offOf(g1.v1, 31.);
-  k.c1 = offOf(g1.v2, 31.);
+  const t0 = threeOf(p, 1.6, 0.);
+  const t1 = threeOf(p, 0.7, 31.);
+  const scans = sand.more.w > 0.5;
+  if (scans) { k.few = 0.70 - 0.5 * min(grav, 1.); }
+  k.w0 = t0.w;
+  k.a0 = t0.a;
+  k.b0 = t0.b;
+  k.c0 = t0.c;
+  k.w1 = t1.w;
+  k.a1 = t1.a;
+  k.b1 = t1.b;
+  k.c1 = t1.c;
   k.bend = (vec2(vnoise(p * 0.9 + 5.3), vnoise(p * 0.7 + 23.9)) - 0.5) * 0.34;
 
   // ---- into the depth: the way of the eye goes on through the relief until it is under it
   const foot = max(min(length(dx), length(dy)), 0.0001);
-  const lod = log2(vec3(foot) * SIDE / vec3(acrossOf(0), acrossOf(1), acrossOf(2) * sand.wind.w));
-  const tall = crust * tallOf(0) + 0.8 * tallOf(1) + rip * tallOf(2) * sand.wind.w;
+  const lod = log2(vec3(foot) * vec3(SIDE, select(SIDE, f32(textureDimensions(colorTex, 0).x), scans), SIDE) / vec3(acrossOf(0), select(acrossOf(1), sand.stone.w, scans), acrossOf(2) * sand.wind.w));
+  const tall = select(0.8 * tallOf(1), (1. - k.few) * sand.more.y, scans) + rip * tallOf(2) * sand.wind.w;
   const vt = max(dot(V, ng), 0.1);
   const way = (V.xz - ng.xz * dot(V, ng)) / vt;     // metres along the ground for a metre of depth
   const deep = sand.wind.z * (1. - smoothstep(0.6, 1., away / sand.look.z));
   let q = p;
-  let h = 0.5 * tall;
   if (deep > 0.01 && tall > 0.0005) {
-    const STEPS = 10;
+    const STEPS = 6;
     let y = 0.5 * tall;
     let last = y - 0.5 * tall;
     let hit = 1.;
@@ -372,7 +485,7 @@ function groundAt(f: VOut): vec4 {
     for (let i = 0; i <= STEPS; i++) {
       y = tall - dy0 * f32(i);
       const at = p + way * ((y - 0.5 * tall) * deep);
-      const gap = y - heightAt(at, k, lod);
+      const gap = y - fineAt(at, k, lod);
       if (gap <= 0.) {
         hit = f32(i) - gap / min(gap - gapWas, -0.000001);
         break;
@@ -384,22 +497,43 @@ function groundAt(f: VOut): vec4 {
     q = p + way * ((last - 0.5 * tall) * deep);
   }
 
-  // ---- what lies there
+  // ---- what lies there. h: its height (m)
+  let h = 0.;
   let slope = vec2(0.);
   let pale = 0.5;
   let stone = 0.;
   let id = 0.;
-  // the larger lumps: the crust again, four times as large, as slopes and colour alone
-  const swell = textureSampleGrad(relief, smp, p.yx * (0.23 / acrossOf(0)) + 0.31, 0, dx.yx * (0.23 / acrossOf(0)), dy.yx * (0.23 / acrossOf(0)));
-  slope = slope + slopeOf(swell, 0).yx * (0.6 * sand.share.y * (1. - 0.75 * rip));
+  // the larger lumps: the crust again, twice as large, as slopes and colour alone
+  const swell = textureSampleGrad(relief, smp, p.yx * (0.43 / acrossOf(0)) + 0.31, 0, dx.yx * (0.43 / acrossOf(0)), dy.yx * (0.43 / acrossOf(0)));
+  slope = slope + slopeOf(swell, 0).yx * (0.4 * sand.share.y * (1. - 0.75 * rip));
   if (crust > 0.01) {
-    const t = wide(q, k.a0, 0, dx, dy) * k.w0.x + wide(q, k.b0, 0, dx, dy) * k.w0.y + wide(q, k.c0, 0, dx, dy) * k.w0.z;
+    const t = wideTri(q, 0, k.w0, k.a0, k.b0, k.c0, dx, dy);
     slope = slope + slopeOf(t, 0) * crust;
     pale = mix(0.5, t.a, crust);
+    h = h + crust * tallOf(0) * t.b;
   }
-  if (grav > 0.01) {
-    const t = wide(q, k.a1, 1, dx, dy) * k.w1.x + wide(q, k.b1, 1, dx, dy) * k.w1.y + wide(q, k.c1, 1, dx, dy) * k.w1.z;
+  let rough0 = 0.95;
+  let fine = vec3(0.);
+  let pebble = vec3(0.);
+  if (scans) {
+    const g = scanTri(q, 0, k, dx, dy);
+    stone = smoothstep(k.few - 0.03, k.few + 0.05, g.sh.w) * step(0.01, grav);
+    pebble = g.color;
+    fine = pebble;
+    h = h + max(g.sh.w - k.few, 0.) * sand.more.y * step(0.01, grav);
+    let low = vec2(0.);
+    if (sand.more.w > 1.5 && stone < 0.98) {
+      const d = scanTri(q, 1, k, dx, dy);
+      fine = d.color;
+      low = d.sh.xy * 1.3 * sand.share.w;
+    }
+    slope = slope * (1. - 0.35 * stone) + mix(low, g.sh.xy * 0.75, stone);
+    rough0 = mix(0.95, g.sh.z, stone);
+  }
+  if (grav > 0.01 && !scans) {
+    const t = wideTri(q, 1, k.w1, k.a1, k.b1, k.c1, dx, dy);
     stone = hasStone(t.a, k.few);
+    h = h + tallOf(1) * stoneTall(t, k.few);
     slope = slope * (1. - 0.7 * stone) + slopeOf(t, 1) * max(stone, 0.4 * grav);
     id = clamp((t.a - k.few) / max(1. - k.few, 0.05), 0., 1.);
   }
@@ -409,27 +543,26 @@ function groundAt(f: VOut): vec4 {
     const s = slopeOf(t, 2) * rip;
     slope = slope + sand.wind.xy * s.x + vec2(-sand.wind.y, sand.wind.x) * s.y;
     pale = pale + 0.35 * (t.a - 0.4) * rip;
+    h = h + rip * tallOf(2) * sand.wind.w * t.b;
   }
   let speck = 0.5;
-  if (away < 6. && sand.share.w > 0.) {
+  if (away < 6. && sand.share.w > 0. && !scans) {
     const t = wide(q, vec2(0.), 3, dx, dy);
     slope = slope + slopeOf(t, 3) * (0.5 * sand.share.w * (1. - stone));
     speck = t.a;
   }
-  h = heightAt(q, k, lod);
-  // how closed in: the height against the mean of the ground round it (a coarser level of the relief), two sizes
-  const low = heightAt(q, k, max(lod, vec3(0.)) + 3.);
-  const lower = heightAt(q, k, max(lod, vec3(0.)) + 5.);
-  const open = clamp(1. + 30. * min(h - low, 0.) + 18. * min(h - lower, 0.), 0.2, 1.);
+  // how closed in: the height against the mean of the ground round it (a coarser level of the relief)
+  const under = max(heightAt(q, k, max(lod, vec3(0.)) + 4.) - h, 0.);
+  const open = 1. - 0.55 * under / (under + 0.012);
 
   // ---- the colour
-  const wideCol = textureSampleGrad(colorTex, smp, p / sand.stone.w, 0, dx / sand.stone.w, dy / sand.stone.w).rgb ** vec3(2.2);
-  const n4 = two(p * 0.47 + 61.3);
-  const damp = sand.look.y * smoothstep(0.5, 0.72, n4 + 0.2 * (n3 - 0.5) + clamp(hollow, 0., 0.15)) * (1. - 0.5 * stone);
+  let wideCol = fine;
+  if (!scans) { wideCol = textureSampleGrad(colorTex, smp, p / sand.stone.w, 0, dx / sand.stone.w, dy / sand.stone.w).rgb ** vec3(2.2); }
+  const damp = f.lies.w * (1. - 0.5 * stone);
   const patch = 1. + sand.look.x * (0.9 * (n1 - 0.5) + 0.7 * (n2 - 0.5) + 0.5 * (n3 - 0.5));
-  let albedo = wideCol * 0.64 * patch * (0.45 + 1.1 * pale) * (1. + 0.7 * sand.look.x * (swell.a - 0.5)) * (0.93 + 0.14 * speck);
+  let albedo = wideCol * 0.64 * patch * clamp(1. + 1.7 * (pale - 0.5), 0.3, 1.6) * (1. + 1.6 * sand.look.x * (swell.a - 0.5)) * (0.93 + 0.14 * speck);
   albedo = albedo * mix(vec3(1.), vec3(1.06, 1., 0.9), clamp(2. * (n2 - 0.5) + 0.5, 0., 1.) * sand.look.x);
-  albedo = mix(albedo, wideCol * 0.64 * sand.stone.rgb * (0.55 + 0.9 * id), stone);
+  albedo = mix(albedo, select(wideCol * (0.55 + 0.9 * id), pebble, scans) * 0.64 * sand.stone.rgb, stone);
   albedo = albedo * mix(vec3(1.), vec3(0.56, 0.53, 0.5), damp);
 
   // ---- the light
@@ -437,20 +570,20 @@ function groundAt(f: VOut): vec4 {
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
   const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
   let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, away));
-  // the ground itself turned away from the sun: no crest on it is lit from behind. Then the relief's own shadow, three places toward the sun
+  // the ground itself turned away from the sun: no crest on it is lit from behind. Then the relief's own shadow, two places toward the sun
   const up = max(dot(L, ng), 0.);
   lit = lit * smoothstep(0., 0.12, up);
-  if (lit > 0.01 && deep > 0.01) {
+  if (lit > 0.01 && sand.wind.z > 0.) {
     const toward = (L.xz - ng.xz * dot(L, ng)) / max(up, 0.1);
     let over = 0.;
-    for (let i = 1; i <= 3; i++) {
-      const y = 0.0035 * f32(i * i) + 0.5 * foot * f32(i);   // (no step under a pixel, or single pixels turn black)
+    for (let i = 1; i <= 2; i++) {
+      const y = 0.005 * f32(i * i * i) + 0.5 * foot * f32(i);   // (no step under a pixel, or single pixels turn black)
       over = max(over, (heightAt(q + toward * y, k, lod) - h - y) / (0.002 + 0.25 * y + 0.4 * foot));
     }
-    lit = lit * (1. - deep * clamp(over, 0., 1.));
+    lit = lit * (1. - sand.wind.z * clamp(over, 0., 1.));
   }
   const ndl = max(dot(n, L), 0.);
-  const rough = mix(0.95, 0.55, damp);
+  const rough = mix(rough0, 0.55, damp);
   const hv = normalize(L + V);
   const a2 = rough * rough * rough * rough;
   const ndh = max(dot(n, hv), 0.);
@@ -458,10 +591,12 @@ function groundAt(f: VOut): vec4 {
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * ndl;
   // light that comes back out of the hollows of a pale ground
   const shut = vec3(open) / (1. - min(albedo, vec3(0.9)) * (1. - open));
-  let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * shut;
+  // the sides of small lumps light each other: the light from around tells them apart less than the sun does
+  const soft = normalize(n + 0.6 * ng);
+  let amb = shadeLight(soft, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * shut;
   if (frame.gi.x > 0.5) {
     const g = giRead(f.world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
-    amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * shut, g.w);
+    amb = mix(amb, giFacing(g, soft) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * shut, g.w);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   // a grain that throws the sun back: each turns its own way, so few of them shine at a time

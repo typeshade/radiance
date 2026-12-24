@@ -44,7 +44,7 @@ export interface Tables {
   readonly pieces: readonly (readonly Piece[])[];
   readonly materials: readonly Material[];
   readonly models: readonly Model[];
-  readonly ground: readonly { readonly mat: number; readonly metres: number }[];
+  readonly ground: readonly { readonly mat: number; readonly metres: number; readonly tall?: number }[];
   readonly detail: { readonly layers: number; readonly files: readonly number[]; readonly layer_bytes: number };
   readonly geo: { readonly vertices: number; readonly indices: number };
   readonly cards: { readonly rows: number; readonly most: number };
@@ -79,7 +79,7 @@ export function tables(cat: Catalog, scene: Scene): Tables {
   };
   const ground = scene.ground.map((id) => {
     const A = cat.assets[id]; if (!A || A.kind !== 'ground') throw new StoreError(`the store has no ground ${id}`);
-    return { mat: material(id, 0, true), metres: A.metres ?? 1 };
+    return { mat: material(id, 0, true), metres: A.metres ?? 1, ...(A.tall ? { tall: A.tall } : {}) };
   });
   let vb = 0, ib = 0, rows = 0, most = 0;
   const models = scene.models.map((name, mi): Model => {

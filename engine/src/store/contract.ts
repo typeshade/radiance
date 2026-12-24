@@ -251,7 +251,7 @@ export function checkScene(d: unknown): string[] {
     }
     if (x?.moss !== undefined && (!x.moss || !isVec(x.moss.noise, 4) || !Array.isArray(x.moss.on) || x.moss.on.length !== NG || !x.moss.on.every(isNum))) bad.push(`terrain.mix.moss: { noise: [scale, offset, lo, hi], on: one share per ground }`);
   }
-  if (t?.sand !== undefined) { bad.push(...checkSand(t.sand)); if (NG !== 1 || t.mix !== undefined) bad.push('terrain.sand: a scene with it has one ground and no terrain.mix'); }
+  if (t?.sand !== undefined) { bad.push(...checkSand(t.sand)); if (NG > 2 || t.mix !== undefined) bad.push('terrain.sand: a scene with it has one or two grounds (gravel, fine ground) and no terrain.mix'); }
   if (!Array.isArray(o.meshes) || !o.meshes.length) bad.push('meshes: at least one');
   else if (o.meshes.length > LIMITS.meshes) bad.push(`meshes: ${o.meshes.length}; at most ${LIMITS.meshes} (an instance names its mesh in 10 bits)`);
   else o.meshes.forEach((m, i) => {

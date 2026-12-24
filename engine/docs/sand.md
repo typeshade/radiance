@@ -1,8 +1,8 @@
 # Bare ground (`terrain.sand`)
 
-A scene with `terrain.sand` has bare ground: a broken crust, lumps, gravel, wind ripples and grain. The shader makes it. The scene document needs a few bytes for it, and no texture is downloaded.
+A scene with `terrain.sand` has bare ground: a broken crust, clods, gravel, wind ripples and grain. The shader makes the shapes. One or two scans of real ground can give the finest layer.
 
-The code is `shaders/sand.shade.ts` (the reliefs and the drawn ground) and `src/units/sand.ts` (the unit and the defaults).
+The code is `shaders/sand.shade.ts` (the reliefs and the drawn ground) and `src/units/sand.ts` (the unit, the tiles and the defaults).
 
 ## Switch
 
@@ -16,42 +16,60 @@ A scene without `terrain.sand` draws with `shaders/terrain.shade.ts` as before, 
 
 ## The fields
 
-A scene with `terrain.sand` has one ground and no `terrain.mix`. The ground's texture gives the colour of the sand. Its own detail is not drawn.
+A scene with `terrain.sand` has one or two grounds and no `terrain.mix`. "The grounds" below says what each one gives.
 
 | field | default | meaning |
 |---|---|---|
 | `crust` | 1 | how strong the broken crust and the lumps are, 0 to 2 |
 | `gravel` | 1 | how many stones lie on the ground, 0 to 2 |
 | `ripples` | 1 | how strong the wind ripples are, 0 to 2 |
-| `grain` | 1 | how strong the grain is within 6 m of the camera, 0 to 2 |
+| `grain` | 1 | how strong the finest layer is: the fine scan, or the made grain within 6 m of the camera, 0 to 2 |
 | `patches` | 0.6 | how far the colour goes from place to place, 0 to 1 |
 | `damp` | 0.5 | how dark the damp places are, 0 to 1 |
 | `glints` | 0 | single grains near the camera that throw the sun back, 0 to 1 |
 | `wind` | [1, 0.35] | the way the wind goes, along x and z. The ripples lie across it |
 | `ripple` | 0.075 | from crest to crest of the ripples (m) |
 | `seed` | 0 | another number lays the patches of ripples at other places |
-| `relief` | 1 | how much of the relief is seen as depth. 0: shading alone |
-| `reach` | 14 | how far from the camera the relief is seen as depth (m) |
-| `stone` | [0.85, 0.84, 0.86] | the colour of the gravel over the colour of the sand |
+| `relief` | 1 | how much of the relief is seen as depth. 0: a flat ground with shading alone |
+| `reach` | 9 | how far from the camera the gravel and the ripples are seen as depth (m) |
+| `stone` | [0.95, 0.95, 0.98] | the colour of the gravel over the colour of the sand |
+
+## The grounds
+
+| grounds | what the shader takes from them |
+|---|---|
+| one, without `tall` | the colour of the sand. The shader makes the gravel and the grain |
+| one, with `tall` | the gravel and the fine ground between the stones: colour, slope, roughness and height |
+| two, both with `tall` | the first is the gravel, the second is the fine ground between the stones |
+
+`tall` is a number of the ground's record in the catalog: the metres from the lowest to the highest point of a scan. The fourth plane of such a ground is its height, not its occlusion.
+
+`tools/ground_scan.py` makes such a ground from the colour, normal, roughness and height images of a scan. It finds `tall` itself: it fits the slopes of the height image to the normals. `--colour` gives the scan the mean colour of the scene's sand.
+
+The scan of the gravel is filled with sand up to a height. Where there is much gravel, the fill is low. Where there is little, only the tops of the largest stones stand out.
 
 ## How it is made
 
 1. When the scene opens, a compute pass makes four reliefs that repeat: crust (3.1 m), gravel (1.1 m), ripples (4.8 m) and grain (0.25 m). Each has 1024 x 1024 texels and all its mip levels. They take 22.4 MB of GPU memory.
 2. A texel holds the slope, the height and one number of its own: how pale it is, or which stone it belongs to.
-3. The ground shader reads the crust and the gravel in patches of a triangle grid. Each patch reads another part of the relief, so no repeat shows.
-4. The ripples are one read, turned into the wind and bent by noise. The relief is a sum of short trains of waves, and the crests follow the phase of the sum. Where two trains meet out of step, a crest forks or ends.
-5. The slope of the ground, its hollows and noise say where each relief lies. Ripples lie only on flat ground.
-6. Each stone of the gravel has a number. The share of the gravel at a place says which numbers lie there. So a patch of gravel thins out stone by stone and has no edge.
-7. Within `reach`, the way of the eye goes on through the relief in ten steps until it is under the surface.
-8. The sun's light at a place is the shadow map, times the relief's own shadow, times the turn of the slope to the sun. Where the ground itself is turned away from the sun, no crest is lit.
-9. The light from around is `gi=1` or the light by rule. The height against the mean height round it says how closed in the place is.
+3. The ground is drawn in tiles of 1.2 m. A tile has 40, 20, 10 or 5 quads a side, by its distance from the camera. The processor leaves out the tiles outside the view.
+4. The vertex shader lifts and lowers the ground by the crust, up to 15 cm from the lowest to the highest point. So a clod has an outline, and it hides what is behind it.
+5. The vertex shader also says where each relief lies, from the slope of the ground, its hollows and noise. Ripples lie only on flat ground.
+6. Toward the end of its distance, a tile's odd vertices slide onto the even ones. So no gap and no jump shows where two steps meet.
+7. The fragment shader reads the crust and the scans in patches of a triangle grid. Each patch reads another part of the picture, so no repeat shows.
+8. The ripples are one read, turned into the wind and bent by noise. The relief is a sum of short trains of waves, and the crests follow the phase of the sum. Where two trains meet out of step, a crest forks or ends.
+9. Within `reach`, the way of the eye goes on through the gravel and the ripples in six steps until it is under the surface.
+10. The sun's light at a place is the shadow map, times the relief's own shadow, times the turn of the slope to the sun. Where the ground itself is turned away from the sun, no crest is lit.
+11. The light from around is `gi=1` or the light by rule. The height against the mean height round it says how closed in the place is.
 
-The mip levels are plain means. So a relief that is smaller than a pixel turns into its mean slope and its mean colour, and it does not flicker.
+The mip levels are plain means. So a relief that is smaller than a pixel turns into its mean slope and its mean colour.
 
 The measurements stand in `PROGRESS.md`, stage sand.
 
 ## Limits
 
-- The relief is not geometry. The outline of a lump against the background stays the outline of the height grid. A stone in the scene is not covered by the sand that lies before it.
-- The depth buffer holds the height grid. So the contact shadow and the depth of the haze belong to the grid, not to a crest.
+- The ground that is drawn stands up to 10 cm above the height map and up to 5 cm below it. `groundAt` gives the height map. A thin stone that lies flat in the scene can be covered in part.
+- The shadow map does not hold the crust. The crust shades itself in the ground shader, over a few centimetres.
+- The gravel and the ripples are not geometry. A stone has no outline of its own against the background.
 - The shader does not know where the rocks of the scene stand. So no dust and no drift of sand lie at their feet.
+- The light by rule (`gi=0`) gives the ground the light of an open sky. Under a roof that is wrong, and shaded sand looks blue there. `gi=1` has the light of the place.
