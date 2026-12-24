@@ -52,7 +52,8 @@ The cut on the GPU says what a view needs. It can do so only after its pipelines
 opening list is a file (`engine-opening/1`) that names the units each view held at rest, with their scores. The engine asks for the
 units of the opening view at once, and their files come while the pipelines compile.
 
-The list is a hint. A unit that the store does not have is passed over. A smaller picture than the one the list was made with takes
+The list is a hint. A unit that the store does not have is passed over. A picture that is higher than wide has a list of its own
+(`<view>@tall`), or none. A smaller picture than the one the list was made with takes
 only the pages whose error it still shows. The list lapses 1.5 s after the cut has answered, or when the eye is 3 m away.
 
 `opening.early` names the files that the open reads one after another (the catalog, the indexes). The engine fetches them together

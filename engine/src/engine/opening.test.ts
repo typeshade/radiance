@@ -2,21 +2,26 @@
 import { describe, expect, test } from 'bun:test';
 import { Ahead, openingWants, readOpening, type OpeningDoc } from './opening.ts';
 
-const doc: OpeningDoc = { format: 'engine-opening/1', height: 900, views: { a: [['page:x:1', 1.5], ['page:x:0', 40], ['tile:x:0', 0.25], ['page:x:2', 0.5]] } };
+const doc: OpeningDoc = { format: 'engine-opening/1', views: { a: { height: 900, units: [['page:x:1', 1.5], ['page:x:0', 40], ['tile:x:0', 0.25], ['page:x:2', 0.5]] }, 'a@tall': { height: 1800, units: [['page:x:0', 9]] } } };
 
 describe('the list', () => {
   test('is read, and anything else opens the scene without one', () => {
     expect(readOpening(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
-    for (const bad of [null, 3, {}, { ...doc, format: 'x' }, { ...doc, height: 0 }, { ...doc, views: { a: [['x']] } }]) expect(readOpening(bad)).toBeNull();
+    for (const bad of [null, 3, {}, { ...doc, format: 'x' }, { ...doc, views: { a: { height: 0, units: [] } } }, { ...doc, views: { a: { height: 9, units: [['x']] } } }]) expect(readOpening(bad)).toBeNull();
   });
   test('asks for the most wanted first, and nothing for a view it does not know', () => {
-    expect(openingWants(doc, 'a', 900).map((x) => x[0])).toEqual(['page:x:0', 'page:x:1', 'page:x:2', 'tile:x:0']);
-    expect(openingWants(doc, 'b', 900)).toEqual([]); expect(openingWants(null, 'a', 900)).toEqual([]);
+    expect(openingWants(doc, 'a', [1600, 900]).map((x) => x[0])).toEqual(['page:x:0', 'page:x:1', 'page:x:2', 'tile:x:0']);
+    expect(openingWants(doc, 'b', [1600, 900])).toEqual([]); expect(openingWants(null, 'a', [1600, 900])).toEqual([]);
   });
   test('asks a smaller picture for fewer pages: those whose error it still shows', () => {
-    expect(openingWants(doc, 'a', 450).map((x) => x[0])).toEqual(['page:x:0', 'tile:x:0']);
-    expect(openingWants(doc, 'a', 1800).map((x) => x[1])).toEqual([40, 1.5, 0.5, 0.25]);
+    expect(openingWants(doc, 'a', [800, 450]).map((x) => x[0])).toEqual(['page:x:0', 'tile:x:0']);
+    expect(openingWants(doc, 'a', [3200, 1800]).map((x) => x[1])).toEqual([40, 1.5, 0.5, 0.25]);
   });
+});
+
+test('a picture higher than wide has a list of its own, or none', () => {
+  expect(openingWants(doc, 'a', [824, 1800])).toEqual([['page:x:0', 9]]);
+  expect(openingWants({ ...doc, views: { a: doc.views['a']! } }, 'a', [824, 1800])).toEqual([]);
 });
 
 test('files come ahead at most `par` at once, each is given once, and one not begun is left to its reader', async () => {
