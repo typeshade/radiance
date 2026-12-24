@@ -13,7 +13,7 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, FileRec, ViewRec } from '../store/types.ts';
-import { Ahead, openingWants, readOpening } from './opening.ts';
+import { Ahead, inTime, openingWants, readOpening } from './opening.ts';
 import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
@@ -393,9 +393,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
-  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, openedAt = doc.views[openingView]!.pos;
-  const opening = openingWants(await openingP, openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
-  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); const stop = new AbortController().signal; ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal: stop })); }
+  const openingView = o.view !== undefined && Object.hasOwn(doc.views, o.view) ? o.view : doc.firstView, openedAt = doc.views[openingView]!.pos;
+  const opening = openingWants(await inTime(openingP), openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
+  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url, signal) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal })); }
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
@@ -688,6 +688,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the needs, as changes: the scores sent last, and the ones of now (CPU rules for the terrain and the
   // instance squares, the culling kernel's word for meshes, images and their detail records)
   const sent = new Map<string, number>(opening);
+  const leftOpening = () => Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3;
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
@@ -696,7 +697,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
     if (openingUntil.at) {
       if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
-      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(); ahead = null; }
+      if (performance.now() > openingUntil.at || leftOpening()) { openingUntil.at = 0; ahead?.close(); ahead = null; }
       else for (const [id, s] of opening) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
     }
     const ids: number[] = [], scores: number[] = [];
@@ -775,7 +776,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // starts meanwhile throws at once. Then the queue's work, then the allocations, the Device and the device.
   let ending: Promise<void> | null = null;
   const shutdown = (): Promise<void> => (ending ??= (async () => {
-    closed = true; ahead?.close(); rm.close();
+    closed = true; ahead?.close(true); rm.close();
     while (work.size) { await Promise.allSettled([...work]); await new Promise((ok) => setTimeout(ok, 0)); }
     await done(gpu).catch(() => {});
     pool.trim(new Set()); await eg.dispose();
@@ -799,7 +800,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
     groundAt: (x, z) => groundAt(HM, scene, x, z), size: scene.size,
-    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); },
+    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); if (ahead && leftOpening()) ahead.close(); },   // (the list's files stop at once; what it asked for goes with the next needs)
     setTime(t) { heldTime = t; },
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
