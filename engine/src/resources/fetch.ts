@@ -3,6 +3,7 @@
 import { FetchError, type Fetcher } from './types.ts';
 
 export const browserFetch: Fetcher = async (url, o) => {
+  if (o.signal.aborted) throw new FetchError(`${url} aborted`, url, 0);   // (its event has been: a listener would hear nothing)
   const ctl = new AbortController(), timer = o.timeoutMs ? setTimeout(() => ctl.abort(), o.timeoutMs) : 0;
   const stop = () => ctl.abort(); o.signal.addEventListener('abort', stop);
   try {

@@ -27,22 +27,32 @@ export function openingWants(o: OpeningDoc | null, view: string, size: readonly 
   return out.sort((a, b) => b[1] - a[1]);
 }
 
+/** how long an open waits for its list (ms) once all else is ready for the first files: a hint is not worth more */
+export const LIST_WAIT = 800;
+/** the list if it comes in time, else null */
+export function inTime<T>(list: Promise<T | null>, ms = LIST_WAIT): Promise<T | null> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([list, new Promise<null>((ok) => { t = setTimeout(() => ok(null), ms); })]).finally(() => clearTimeout(t));
+}
+
 /** Files on their way before the unit that reads them is asked for: at most `par` at once, in the order given. `take` gives the
  *  file to its reader, once; a file not begun yet is left to the reader. */
 export class Ahead {
-  readonly #get: (url: string) => Promise<Uint8Array>;
+  readonly #get: (url: string, stop: AbortSignal) => Promise<Uint8Array>;
   readonly #at = new Map<string, Promise<Uint8Array>>();
+  readonly #stops = new Map<string, AbortController>();
   readonly #queue: string[];
   #open = 0;
   #closed = false;
-  constructor(urls: Iterable<string>, par: number, get: (url: string) => Promise<Uint8Array>) {
+  constructor(urls: Iterable<string>, par: number, get: (url: string, stop: AbortSignal) => Promise<Uint8Array>) {
     this.#get = get; this.#queue = [...new Set(urls)].reverse();
     for (let i = 0; i < par; i++) this.#next();
   }
   #next(): void {
     const u = this.#closed ? undefined : this.#queue.pop(); if (u === undefined) return;
     this.#open++;
-    const p = this.#get(u), end = (): void => { this.#open--; this.#next(); };
+    const stop = new AbortController(), p = this.#get(u, stop.signal), end = (): void => { this.#open--; this.#stops.delete(u); this.#next(); };
+    this.#stops.set(u, stop);
     this.#at.set(u, p); p.then(end, () => { this.#at.delete(u); end(); });
   }
   take(url: string): Promise<Uint8Array> | null {
@@ -53,6 +63,6 @@ export class Ahead {
   }
   /** files on their way */
   get open(): number { return this.#open; }
-  /** begin no more, and let go of what nobody took */
-  close(): void { this.#closed = true; this.#queue.length = 0; this.#at.clear(); }
+  /** begin no more, and stop what nobody took. all: what a reader took and still waits for too (the engine's end) */
+  close(all = false): void { this.#closed = true; this.#queue.length = 0; const l = all ? [...this.#stops.keys()] : [...this.#at.keys()]; this.#at.clear(); for (const u of l) this.#stops.get(u)?.abort(); }
 }

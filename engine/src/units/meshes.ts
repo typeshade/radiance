@@ -251,12 +251,12 @@ export class MeshRaster {
 
   /** the culling's bind groups (again when the instance buffer is resized); each 'auto' layout is its own */
   #bindSets(): void {
+    this.version++;   // (who else binds the instance buffer binds again, whether or not the pipelines are here)
     if (!this.#sets || !this.#cullPipe) return;   // before `ready`: bound when the pipelines come
     this.#sets.forEach((st, s) => {
       const r: Record<string, GPUBindingResource> = { view: { buffer: this.#view[s]! }, insts: { buffer: this.inst.insts }, models: { buffer: this.#modelsBuf }, batchBase: { buffer: this.#batchBaseBuf }, counts: { buffer: st.counts }, visible: { buffer: st.visible }, partBatch: { buffer: this.#partBatchBuf }, args: { buffer: st.args }, hzb: this.o.shared.hzb, needs: { buffer: st.needs } };
       st.bg = this.#cull.group(this.#cullPipe, ['cull'], r, 'cull ' + s); st.bgF = this.#cull.group(this.#finishPipe, ['finish'], r, 'finish ' + s);
     });
-    this.version++;
   }
 
   // ---- the model table (cull.shade.ts Model): LOD distances, draw distance, the finest LOD here
