@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BLOCK, BLOCK_MAX, pushBlocks, type TablePage } from './blocks.ts';
+import { BLOCK, BLOCK_MAX, countOf, pieceOf, pushBlocks, putBlocks, scanPages, type TablePage } from './blocks.ts';
 
 const REC = 16, K = 935;
 /** a page of clusters: own sphere and error, parent sphere and error, child page, part, flags, level */
@@ -51,5 +51,15 @@ describe('pushBlocks', () => {
     const p = page(0, [1, 1, 2].map((child) => ({ own: [0, 0, 0, 1], oe: 0.1, par: [0, 0, 0, 2], pe: 0.4, child, level: 1 }))), out: number[] = [];
     const [at] = pushBlocks(out, [p], () => true, (k) => ({ g: 100 + k, usable: true })); expect(out.slice(out[at + 8]!, out[at + 8]! + out[at + 9]!)).toEqual([101, 102]); expect(f(out[at + 4]!)).toBeGreaterThan(0.09);
     const o2: number[] = [], [a2] = pushBlocks(o2, [p], () => true, (k) => ({ g: 100 + k, usable: k !== 2 })); expect(f(o2[a2 + 4]!)).toBe(0);
+  });
+});
+
+describe('pieces', () => {
+  test('a piece laid at a place of the table equals the blocks made there', () => {
+    const recs: Rec[] = Array.from({ length: 200 }, (_, i) => ({ own: [R() * 4, R() * 9, R() * 4, 0.3], oe: i % 5 ? 0.02 : 0, par: [0, 0, 0, 1], pe: 0.2, child: i % 9, part: i % 3, level: i % 4, flags: i % 7 ? 0 : 1 }));
+    const pages = [page(5, recs.slice(0, 100)), page(9, recs.slice(100))], of = (p: number): boolean => p !== 1, child = (g: number) => ({ g: 40 + g, usable: g !== 3 }), s = scanPages(pages), p = pieceOf(s, of, child);
+    const out: number[] = [1, 2, 3], [at, n] = pushBlocks(out, pages, of, child), table = new Uint32Array(3 + p.words.length); table.set([1, 2, 3]); putBlocks(table, 3, p);
+    expect([...table]).toEqual(out); expect(at).toBe(3); expect(p.blocks).toBe(n); expect(p.clusters).toBe(countOf(s, of)); expect(p.clusters).toBe(recs.filter((r) => r.part !== 1).length);
+    expect(s.kinds.get(0)).toBe(3);
   });
 });

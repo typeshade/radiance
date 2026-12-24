@@ -21,7 +21,7 @@ import type { MeshRaster } from './meshes.ts';
 import { depthOf, VisRaster, type VisOcc } from './vis.ts';
 import { DepthPyramid } from './pyramid.ts';
 import { clusterBoxes } from '../store/cluster-box.ts';
-import { pushBlocks, type TablePage } from './blocks.ts';
+import { pieceOf, putBlocks, scanPages, type Piece, type TablePage } from './blocks.ts';
 import { SlotPlan } from '../resources/slots.ts';
 import type { AskSet, TileSet } from './tiles.ts';
 import type { Weather } from './weather.ts';
@@ -327,33 +327,39 @@ export class ClusterRaster {
 
   /** per draw: 1 when a usable page has triangle or card clusters of its part, 2 when one has voxel clusters */
   readonly #has: Uint8Array;
+  /** by asset: its part of the table, and the slots of the usable pages it was made from */
+  readonly #pieces: { sum: Int32Array; kinds: ReadonlyMap<number, number>; models: Map<number, Piece>; libs: Map<number, Piece> }[] = [];
   /** usable pages and the table of their clusters per clustered model */
   #table(): void {
     const G = this.G, u = this.usable;
     // dependencies point to coarser pages; resolve in a fixed point (the chains are short)
     for (let g = 0; g < G; g++) u[g] = this.slot[g]! >= 0 ? 1 : 0;
     for (let changed = true; changed;) { changed = false; for (let g = 0; g < G; g++) if (u[g] && this.deps[g]!.some((d) => !u[d])) { u[g] = 0; changed = true; } }
-    const cm = new Uint32Array(Math.max(this.models.length, 1) * 4), table: number[] = []; this.tableSize = this.libSize = 0;
-    const pagesOf = (ai: number): TablePage[] => { const b = this.base[ai]!; return this.assets[ai]!.pages.flatMap((_, k) => { const pg = this.kept[b + k]; return u[b + k] && pg ? [{ ...pg, slot: this.slot[b + k]! }] : []; }); };
-    const child = (ai: number) => (page: number) => { const g = this.base[ai]! + page; return { g, usable: u[g] === 1 }; };
-    const count = (pages: readonly TablePage[], of: (p: number) => boolean): number => pages.reduce((s, pg) => { for (let c = 0; c < pg.rec.length / REC; c++) if (of((pg.rec[c * REC + 13]! >>> 16) & 255)) s++; return s; }, 0);
-    this.models.forEach((M, j) => {
-      const want = new Set(M.parts), pages = pagesOf(M.asset), of = (p: number) => want.has(p), [at, n] = pushBlocks(table, pages, of, child(M.asset));
-      this.tableSize += count(pages, of); cm.set([this.mesh.modelFirst[M.mi]!, at, n, M.drawBase | (this.base[M.asset]! << 12)], j * 4);
+    // the pieces of an asset stay while its usable pages and their slots do: a page that comes in costs its own asset, not the scene
+    this.assets.forEach((A, ai) => {
+      const b = this.base[ai]!, n = A.pages.length, was = this.#pieces[ai], sum = new Int32Array(n); let same = !!was;
+      for (let k = 0; k < n; k++) { sum[k] = u[b + k] && this.kept[b + k] ? this.slot[b + k]! + 1 : 0; if (same && was!.sum[k] !== sum[k]) same = false; }
+      if (same) return;
+      const pages: TablePage[] = []; for (let k = 0; k < n; k++) if (sum[k]) { const pg = this.kept[b + k]!; pages.push({ slot: this.slot[b + k]!, rec: pg.rec, box: pg.box }); }
+      const scan = scanPages(pages), child = (page: number) => ({ g: b + page, usable: u[b + page] === 1 }), models = new Map<number, Piece>(), libs = new Map<number, Piece>();
+      this.models.forEach((M, j) => { if (M.asset !== ai) return; const want = new Set(M.parts); models.set(j, pieceOf(scan, (p) => want.has(p), child)); });
+      // engine-geo/2: the library parts' clusters, per asset part (lpart), for the assets of assembly models
+      if (this.models.some((M) => M.asm && M.asset === ai)) A.parts.forEach((P, k) => { if (P.lib) libs.set(k, pieceOf(scan, (p) => p === k, child)); });
+      this.#pieces[ai] = { sum, kinds: scan.kinds, models, libs };
     });
-    // engine-geo/2: the library parts' clusters, per asset part (lpart), for the assets of assembly models
-    const lp = new Uint32Array(Math.max(this.#lparts, 1) * 2);
-    for (const ai of new Set(this.models.filter((M) => M.asm).map((M) => M.asset))) {
-      const pages = pagesOf(ai);
-      this.assets[ai]!.parts.forEach((P, k) => { if (!P.lib) return; const of = (p: number) => p === k; lp.set(pushBlocks(table, pages, of, child(ai)), (this.#lbase[ai]! + k) * 2); this.libSize += count(pages, of); });
-    }
+    const cm = new Uint32Array(Math.max(this.models.length, 1) * 4), lp = new Uint32Array(Math.max(this.#lparts, 1) * 2); this.tableSize = this.libSize = 0;
+    let words = 0; const laid: [number, Piece][] = [], lay = (p: Piece): number => { const at = words; laid.push([at, p]); words += p.words.length; return at; };
+    this.models.forEach((M, j) => { const p = this.#pieces[M.asset]!.models.get(j)!; this.tableSize += p.clusters; cm.set([this.mesh.modelFirst[M.mi]!, lay(p), p.blocks, M.drawBase | (this.base[M.asset]! << 12)], j * 4); });
+    for (const ai of new Set(this.models.filter((M) => M.asm).map((M) => M.asset))) for (const [k, p] of this.#pieces[ai]!.libs) { lp.set([lay(p), p.blocks], (this.#lbase[ai]! + k) * 2); this.libSize += p.clusters; }
+    const table = new Uint32Array(words); for (const [at, p] of laid) putBlocks(table, at, p);
     // what each draw can have: an indirect draw of nothing still costs the CPU and the GPU's front end
-    this.#has.fill(0); this.#bundles.clear();
-    for (const M of this.models) for (const pg of pagesOf(M.asset)) for (let c = 0; c < pg.rec.length / REC; c++) { const w = pg.rec[c * REC + 13]!; this.#has[M.drawBase + ((w >>> 16) & 255)]! |= (w >>> 24) & 1 ? 2 : 1; }
+    const had = this.#has.slice(); this.#has.fill(0);
+    for (const M of this.models) for (const [part, kind] of this.#pieces[M.asset]!.kinds) this.#has[M.drawBase + part]! |= kind;
+    if (had.some((x, i) => x !== this.#has[i])) this.#bundles.clear();
     const ops = this.eg.raster, q = ops.queue;
     q.writeBuffer(this.#lpart, 0, lp);
     if (table.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(table.length, this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
-    if (table.length) q.writeBuffer(this.#ctable, 0, new Uint32Array(table));
+    if (table.length) q.writeBuffer(this.#ctable, 0, table);
     q.writeBuffer(this.#cmodel, 0, cm); q.writeBuffer(this.#usableBuf, 0, u);
     this.#tableDirty = false; this.#tables++;
   }
