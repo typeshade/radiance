@@ -42,7 +42,7 @@ import { openGpu, closeGpu, canvasView, arrayView, depthLayer, done, readCanvasI
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
-import { Adapt, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
+import { Adapt, farHalf, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
 import { runFrame, targetSize, tierOf, TargetPool, voxelBound, type PassDecl, type TargetDesc } from '../frame/graph.ts';
 import { Settle, CaughtUp, Window } from '../metrics/metrics.ts';
 import type { Category } from '../gpu/ledger.ts';
@@ -519,7 +519,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: eg.raster.nativeTexture(HT.texture).createView(), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * FRAME_DEFAULTS.shadowFar / SHN }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: eg.raster.nativeTexture(HT.texture).createView(), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
   gi?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
   contact?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
@@ -603,7 +603,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
-    if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * FRAME_DEFAULTS.shadowFar / SHN]);
+    if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
     clusters?.needs(now, performance.now(), rm.stats().inFlight);
     const ids: number[] = [], scores: number[] = [];
     for (const [id, s] of now) if (sent.get(id) !== s) { const i = ix.get(id); if (i !== undefined) { ids.push(i); scores.push(s); sent.set(id, s); } }

@@ -52,3 +52,11 @@ test('the casters of a map are chosen for every point the shaders ask of it', ()
   }
   expect(asked).toBeGreaterThan(1000); expect(past).toBeGreaterThan(20);   // (points past shadowFar metres are asked for too)
 });
+test('over a small scene the far map stands still and holds all of it', () => {
+  for (const sun of [SUN, [-0.319, 0.913, 0.256], [0.94, 0.17, 0.3]]) {
+    const of = (pos: [number, number, number], size: number) => frameValues(cam({ pos }), 1920, 1080, 0, 0, FRAME_DEFAULTS, { size, heightMin: 0, grid: 257, groundDetail: 1, sun }), a = of([0, 2, 11], 72), m = a.sets[0]!['shadow1'] as Float32Array, b = of([30, 5, -20], 72).sets[0]!['shadow1'] as Float32Array;
+    expect(a.texel[2]!).toBeLessThan(0.06); expect(of([0, 2, 11], 420).texel[2]!).toBeCloseTo(2 * 190 / 2048, 9);
+    for (const k of [0, 1, 4, 5, 8, 9, 12, 13]) expect(b[k]!).toBeCloseTo(m[k]!, 6);
+    for (const x of [-36, 36]) for (const y of [0, 20]) for (const z of [-36, 36]) for (const r of [0, 1]) expect(Math.abs(m[r]! * x + m[4 + r]! * y + m[8 + r]! * z + m[12 + r]!)).toBeLessThan(1);
+  }
+});

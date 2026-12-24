@@ -15,6 +15,10 @@ export const FRAME_DEFAULTS: FrameOpts = { shadows: 1, detail: 1, debug: 0, wind
 /** what the draws need of the temporal filter: units/post.ts Shift */
 export interface Shift { readonly ndc: readonly [number, number]; readonly turn: number; readonly texture: number; readonly motion: boolean; readonly time: number; readonly prev: readonly number[] }
 
+/** Half the side (m) of the far shadow map. It goes shadowFar round the eye; over a scene that is smaller than that it stands still on the scene
+ *  (half its diagonal and a margin for what stands at the edge), so its texels are as fine as the scene allows: 5.6 cm on 72 m, not 18.6. */
+export function farHalf(o: Pick<FrameOpts, 'shadowFar'>, size: number): { readonly half: number; readonly still: boolean } { const half = 0.8 * size; return half < o.shadowFar ? { half, still: true } : { half: o.shadowFar, still: false }; }
+
 export type FrameValues = Record<string, number[] | Float32Array>;
 
 /** The eye's adaptation to the shade (0 the open, 1 under closed crowns): follows the cover over about half a second, at once after a jump or with the time held. */
@@ -37,9 +41,9 @@ export function frameValues(cam: Camera, width: number, height: number, time: nu
   const b = basis(cam.yaw, cam.pitch), th = Math.tan(cam.fov / 2), VP = mul(perspective(cam.fov, width / height, 0.15, 3000), viewMatrix(cam.pos, b));
   // the picture moved by a part of a pixel; what is culled is culled for the picture that stands still (`planes`)
   const still = Float32Array.from(VP); if (shift) for (let c = 0; c < 4; c++) { VP[c * 4]! += shift.ndc[0] * VP[c * 4 + 3]!; VP[c * 4 + 1]! += shift.ndc[1] * VP[c * 4 + 3]!; }
-  const SHN = o.shadowMap, CR = [o.split * 1.06, o.shadowFar], LM: Float32Array[] = [], LP: number[][][] = [];
+  const SHN = o.shadowMap, far = farHalf(o, scene.size), CR = [o.split * 1.06, far.half], LM: Float32Array[] = [], LP: number[][][] = [];
   for (let c = 0; c < 2; c++) {
-    const R = CR[c]!, tx = 2 * R / SHN, cx = Math.round(dot(SX, cam.pos) / tx) * tx, cy = Math.round(dot(SY, cam.pos) / tx) * tx, zn = dot(SUNd, cam.pos) + ZD, rg = 2 * ZD;
+    const R = CR[c]!, mid = c && far.still ? [0, scene.heightMin, 0] : cam.pos, tx = 2 * R / SHN, cx = Math.round(dot(SX, mid) / tx) * tx, cy = Math.round(dot(SY, mid) / tx) * tx, zn = dot(SUNd, cam.pos) + ZD, rg = 2 * ZD;
     LM.push(new Float32Array([SX[0] / R, SY[0] / R, -SUNd[0] / rg, 0, SX[1] / R, SY[1] / R, -SUNd[1] / rg, 0, SX[2] / R, SY[2] / R, -SUNd[2] / rg, 0, -cx / R, -cy / R, zn / rg, 1]));
     LP.push([[...SX, -cx + R], [-SX[0], -SX[1], -SX[2], cx + R], [...SY, -cy + R], [-SY[0], -SY[1], -SY[2], cy + R], [...SUNd, -(zn - rg)], [-SUNd[0], -SUNd[1], -SUNd[2], zn]]);
   }
