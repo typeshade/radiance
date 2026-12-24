@@ -52,7 +52,7 @@ The scan of the gravel is filled with sand up to a height. Where there is much g
 
 1. When the scene opens, a compute pass makes four reliefs that repeat: crust (3.1 m), gravel (1.1 m), ripples (4.8 m) and grain (0.25 m). Each has 1024 x 1024 texels and all its mip levels. They take 22.4 MB of GPU memory.
 2. A texel holds the slope, the height and one number of its own: how pale it is, or which stone it belongs to.
-3. The ground is drawn in tiles of 1.2 m. A tile has 40, 20, 10 or 5 quads a side, by its distance from the camera. The processor leaves out the tiles outside the view.
+3. The ground is drawn in tiles of 1.2 m. A tile has 32, 16, 8 or 4 quads a side, by its distance from the camera. The processor leaves out the tiles outside the view.
 4. The vertex shader lifts and lowers the ground by the crust, up to 15 cm from the lowest to the highest point. So a clod has an outline, and it hides what is behind it.
 5. The vertex shader also says where each relief lies, from the slope of the ground, its hollows and noise. Ripples lie only on flat ground.
 6. Toward the end of its distance, a tile's odd vertices slide onto the even ones. So no gap and no jump shows where two steps meet.

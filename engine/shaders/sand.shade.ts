@@ -438,8 +438,9 @@ function scanTri(q: vec2, l: i32, k: Lie, dx: vec2, dy: vec2): Scan {
 
 function groundAt(f: VOut): vec4 {
   const p = f.world.xz;
-  const dx = dpdx(p) * frame.jit.w;
-  const dy = dpdy(p) * frame.jit.w;
+  // (a little coarser than a pixel: the finest detail of a ground seen at a low angle would sparkle on a walk)
+  const dx = dpdx(p) * (1.6 * frame.jit.w);
+  const dy = dpdy(p) * (1.6 * frame.jit.w);
   const away = distance(f.world, frame.eye.xyz);
   const V = (frame.eye.xyz - f.world) / away;
   const L = frame.sun.xyz;
@@ -465,7 +466,7 @@ function groundAt(f: VOut): vec4 {
   k.a1 = t1.a;
   k.b1 = t1.b;
   k.c1 = t1.c;
-  k.bend = (vec2(vnoise(p * 0.9 + 5.3), vnoise(p * 0.7 + 23.9)) - 0.5) * 0.34;
+  if (rip > 0.01) { k.bend = (vec2(vnoise(p * 0.9 + 5.3), vnoise(p * 0.7 + 23.9)) - 0.5) * 0.34; }
 
   // ---- into the depth: the way of the eye goes on through the relief until it is under it
   const foot = max(min(length(dx), length(dy)), 0.0001);

@@ -16,7 +16,7 @@ const SIDE = 1024, LAYERS = 4, LEVELS = 11;
 export const SAND_BYTES = LAYERS * 4 * Array.from({ length: LEVELS }, (_, k) => (SIDE >> k) ** 2).reduce((a, b) => a + b, 0);
 
 /** the ground's tiles: quads a side of each step, and how far from the eye it goes, in sides of a tile. The last step goes on without an end */
-export const TILE = { side: 1.2, quads: [40, 20, 10, 5], reach: [6, 14, 34, 1e6], up: 0.1 } as const;
+export const TILE = { side: 1.2, quads: [32, 16, 8, 4], reach: [6, 14, 34, 1e6], up: 0.1 } as const;
 /** the tiles of a square ground: how many a side, and the lowest and the highest ground of each. heightAt: the height of the ground's own grid at x, z */
 export function tilesOf(size: number, heightAt: (x: number, z: number) => number): { readonly n: number; readonly side: number; readonly low: Float32Array; readonly high: Float32Array } {
   // (at most 160 a side: a larger ground has larger tiles)
