@@ -1,0 +1,25 @@
+{
+ "dir": "D:/UE/Export/textures",
+ "beech": {
+  "bark": { "c": "T_European_Beech_Bark_01_C.png", "n": "T_European_Beech_Bark_01_NAH.png", "extra": 2, "size": 2048, "steps": [4], "q": [50, 40], "tile": { "size": 512, "q": 35, "strip": 0 },
+   "strips": [[0, 2080, 4096], [2080, 3136, 2048], [3136, 3771, 2048], [3771, 4096, 1024]], "mm": 0.14, "trunk": { "mm": 0.56, "r": 0.35 }, "aniso": 2,
+   "tint": [0.4734, 0.4903, 0.5], "controls": [1, 1.3, 1.1], "normal": 1.5, "rough": { "strength": 2, "contrast": 1.3, "ao": 0.1, "min": 1.4, "max": 0.8 } },
+  "leaves": { "c": "T_European_Beech_Foliage_01_CA.png", "n": "T_European_Beech_Foliage_01_NT.png", "extra": 2, "size": 2048, "steps": [4], "q": [50, 40], "leaf": true, "mm": 0.066, "aniso": 1.5,
+   "tint": [0.3214, 0.3684, 0.5], "controls": [1, 1.15, 1], "normal": 1.0, "rough": { "strength": 2, "contrast": 0.5, "min": 0, "max": 1 }, "f0": 0.027, "thin": { "tint": [0.5, 0.4169, 0.2339], "controls": [0.8, 2.6, 1.5] } }
+ },
+ "oak": {
+  "bark": { "c": "T_English_Oak_Bark_01_C.png", "n": "T_English_Oak_Bark_01_NAH.png", "extra": 2, "size": 2048, "steps": [4], "q": [45, 35], "tile": { "size": 512, "q": 35, "strip": 0 },
+   "strips": [[0, 2080, 4096], [2080, 3136, 4096], [3136, 3680, 2048], [3680, 3935, 1024], [3935, 4096, 1024]], "mm": 0.14, "trunk": { "mm": 0.40, "r": 0.4 }, "aniso": 2,
+   "tint": [0.3797, 0.3965, 0.5], "controls": [1, 1.5, 1], "normal": 1.4, "rough": { "strength": 2, "contrast": 0.4, "ao": 1, "min": 0, "max": 1 } },
+  "leaves": { "c": "T_English_Oak_01_Foliage_CA.png", "n": "T_English_Oak_01_Foliage_NT.png", "extra": 2, "size": 2048, "steps": [4], "q": [50, 40], "leaf": true, "mm": 0.085, "aniso": 1.5,
+   "tint": [0.3339, 0.3549, 0.5], "controls": [1.2, 1, 1], "noise": { "tint": [0.7079, 0.6912, 0.7823], "amount": 0.5 }, "normal": 1.0, "rough": { "strength": 1.4, "contrast": 0.5413, "min": 0, "max": 1 }, "f0": 0.044, "thin": { "tint": [0.4517, 0.5240, 0.1329], "controls": [0.6, 0.7, 0.8] } }
+ },
+ "maple": {
+  "bark": { "c": "T_Norway_Maple_Bark_01_C.png", "n": "T_Norway_Maple_Bark_01_NAH.png", "extra": 3, "size": 2048, "steps": [4], "q": [45, 35], "tile": { "size": 512, "q": 35, "strip": 0 },
+   "strips": [[0, 2243, 4096], [2243, 3299, 2048], [3299, 3833, 4096], [3833, 4096, 2048]], "mm": 0.12, "trunk": { "mm": 0.34, "r": 0.3 }, "aniso": 2,
+   "tint": [0.4749, 0.5, 0.4630], "controls": [0.8, 1.6, 1.1], "normal": 2.0, "rough": { "from": 2, "strength": 1, "contrast": 0.3, "ao": 10, "min": 0.3, "max": 1 } },
+  "bark_alt": "bark",
+  "leaves": { "c": "T_Norway_Maple_Foliage_01_CA.png", "n": "T_Norway_Maple_Foliage_01_NT.png", "extra": 2, "size": 2048, "steps": [4], "q": [50, 40], "leaf": true, "mm": 0.19, "aniso": 1.5,
+   "tint": [0.3688, 0.3914, 0.5], "controls": [1.13, 1, 1], "normal": 0.8, "rough": { "strength": 6, "contrast": 1.4, "min": 0.25, "max": 1 }, "f0": 0.026, "thin": { "tint": [0.5104, 0.4312, 0.2557], "controls": [0.7, 2.4, 1.5] } }
+ }
+}

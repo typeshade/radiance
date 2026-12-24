@@ -1,0 +1,80 @@
+# Indirect light that follows the sun (`gi`)
+
+With `gi=1` the light of the sky and of the bounces comes from two volumes round the camera. With `gi=0` (the default)
+the engine uses the constant light of the sky and the cover map, as before.
+
+The code is `shaders/gi.shade.ts` (the kernels), `shaders/lib-gi.shade.ts` (the read in the draws) and `src/units/gi.ts` (what each frame does).
+
+## Switches
+
+| switch | default | meaning |
+|---|---|---|
+| `gi` | 0 | 1: the light of the volumes |
+| `givox` | 0.25 | metres a voxel of the fine volume |
+| `giratio` | 4 | how many times larger the voxels of the coarse volume are |
+| `debug=30` | | the indirect light alone, as 16 stops from 2^-14 to 2^2 |
+| `debug=31` | | the light of the picture before the lens and the tone curve, coded the same way |
+| `debug=32` | | what one unit of indirect light adds to a pixel, coded the same way |
+
+`gi=1` also brings in the leaf cards (`geocards=1`). A forest without its cards lets too much light through.
+
+`open()` takes the same values as `render.gi`, `render.giVoxel` and `render.giRatio`. `engine.setGi(on)` switches the light in an engine that was opened with it.
+
+## What a voxel holds
+
+A voxel is one word: a colour (5, 6 and 5 bits, square root), a normal (5 and 5 bits) and its kind.
+
+- A wall has a plane: 4 bits say where the plane lies along the normal. A way that stays in front of the plane goes on. So an opening keeps its size.
+- A wall with no one normal (a thin plate, a corner of many pieces) fills its voxel. It gives half of its light to each side.
+- A mist (leaves, a sliver of a wall) has an optical depth.
+- A rough wall gives less light than a flat one: its colour is made darker by the share of its area that shows.
+- Rock and leaves under the terrain are left out. The terrain is not in the shadow map, so the sun would light them.
+
+- In the coarse volume a wall that ends in a voxel counts when it covers half of the voxel. Without this rule each opening is a voxel too small.
+- The pieces of an assembly stand in the volumes one by one.
+- A leaf also lets light through. Its share is kept for each cell.
+
+The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
+
+## The order of the work
+
+1. `mean` finds the mean colour of each material when its images come.
+2. `splat`, `ground` and `resolve` fill blocks of 16 x 16 x 16 voxels, 6 in a frame at most.
+3. `trace` finds what the 32 ways of each cell meet, 8 blocks in a frame at most.
+4. `relight` gives each voxel its light, one volume in a frame.
+5. `gather` and `spread` give each cell its light and one direction for each colour. The cells go into the textures.
+
+Steps 4 and 5 are a round of 4 frames. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
+
+A frame fills or traces, never both. How much it does follows the measured time of the last frames (`Pace`). While blocks wait, every third frame at the latest belongs to the light alone.
+
+## The shade of what stands close by
+
+`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
+
+## Fine relief in the shade
+
+A cell knows one direction, and its light changes softly with the normal. So the bumps of a texture had almost no light and dark sides in the shade. `giRelief` (`shaders/lib-gi.shade.ts`) lights rocks and bare ground in four steps:
+
+1. It takes the light on the plain surface, without the bumps.
+2. It takes how much more or less light the cell gives to the normal of the bump, as a ratio, and raises the ratio to the power 1.8 (`TURN`).
+3. It reads the occlusion of the texture as a hollow. The hollow counts twice, and a fifth of the light is the least that stays.
+4. A bump that leans away from its surface sees more of that surface. That share of the light comes back in the colour of the surface.
+
+The power comes from a comparison with a path tracer on a grey copy of a cave. There the tops of low stones get 2.06 times the light of their sides, and the cells give 1.64 times. That is a power of 1.46. The rest makes up for the slopes that the coding of the texture tiles loses (`PROGRESS.md`, stage shade).
+
+`giShine` adds the light that a rough surface throws back toward the eye. It is 3 % of the light from the mirrored side, and more at a low angle.
+
+Leaves keep their own light, `giLeaf`.
+
+## Limits
+
+- A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
+- The sun on the voxels comes from the far shadow map (0.19 m a texel). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
+- The fine volume reaches 16 m from the camera and the coarse one 64 m. Farther off the constant light of the sky counts.
+- A cell keeps one direction for each colour. So a wall in a strong light from one side is 15 to 40 % too dark, and a gap between two stones is up to four times too bright.
+- A wall of 0.3 m lets 2.3 % of the light outside through, a wall of 0.5 m 0.9 %, and a wall of 1 m 0.01 %.
+- The reads in the draws cost the most where leaves lie over leaves many times (see `PROGRESS.md`).
+- A model that is not drawn from cluster pages is not in the volumes.
+- There are no mirror reflections. `giShine` knows the light of a cell and shows no picture of the room.
+- A cell with nothing within about four voxels holds no light. The air (`docs/air.md`) takes the light by rule there.

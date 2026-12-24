@@ -1,0 +1,30 @@
+// The opening list (engine/opening.ts): a hint that may be wrong or missing, and files that come once.
+import { describe, expect, test } from 'bun:test';
+import { Ahead, openingWants, readOpening, type OpeningDoc } from './opening.ts';
+
+const doc: OpeningDoc = { format: 'engine-opening/1', height: 900, views: { a: [['page:x:1', 1.5], ['page:x:0', 40], ['tile:x:0', 0.25], ['page:x:2', 0.5]] } };
+
+describe('the list', () => {
+  test('is read, and anything else opens the scene without one', () => {
+    expect(readOpening(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
+    for (const bad of [null, 3, {}, { ...doc, format: 'x' }, { ...doc, height: 0 }, { ...doc, views: { a: [['x']] } }]) expect(readOpening(bad)).toBeNull();
+  });
+  test('asks for the most wanted first, and nothing for a view it does not know', () => {
+    expect(openingWants(doc, 'a', 900).map((x) => x[0])).toEqual(['page:x:0', 'page:x:1', 'page:x:2', 'tile:x:0']);
+    expect(openingWants(doc, 'b', 900)).toEqual([]); expect(openingWants(null, 'a', 900)).toEqual([]);
+  });
+  test('asks a smaller picture for fewer pages: those whose error it still shows', () => {
+    expect(openingWants(doc, 'a', 450).map((x) => x[0])).toEqual(['page:x:0', 'tile:x:0']);
+    expect(openingWants(doc, 'a', 1800).map((x) => x[1])).toEqual([40, 1.5, 0.5, 0.25]);
+  });
+});
+
+test('files come ahead at most `par` at once, each is given once, and one not begun is left to its reader', async () => {
+  const asked: string[] = [], ends = new Map<string, (b: Uint8Array) => void>(), fails = new Map<string, (e: Error) => void>();
+  const a = new Ahead(['1', '2', '2', '3', '4'], 2, (u) => { asked.push(u); return new Promise((ok, bad) => { ends.set(u, ok); fails.set(u, bad); }); });
+  expect(asked).toEqual(['1', '2']); expect(a.take('4')).toBeNull();
+  const one = a.take('1')!; ends.get('1')!(new Uint8Array([7])); expect((await one)[0]).toBe(7); expect(a.take('1')).toBeNull();
+  await Promise.resolve(); expect(asked).toEqual(['1', '2', '3']);
+  fails.get('3')!(new Error('no')); await new Promise((ok) => setTimeout(ok, 0)); expect(a.take('3')).toBeNull(); expect(asked).toEqual(['1', '2', '3']); expect(a.open).toBe(1);
+  a.close(); expect(a.take('2')).toBeNull();
+});

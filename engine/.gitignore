@@ -1,0 +1,6 @@
+node_modules/
+*.log
+# build outputs, the copied store and measurements (tools/env.ts)
+out/
+# Python caches of the tools
+__pycache__/

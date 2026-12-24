@@ -12,3 +12,5 @@ skills-lock.json
 # Golden files are compared byte for byte with what the engine writes.
 test/golden/
 .radiance/
+# The streaming renderer moved in as it is; its own checks run in engine/.
+engine/
