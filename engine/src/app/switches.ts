@@ -11,7 +11,7 @@ export const SWITCHES = {
   view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
   store: { name: 'store', def: '', test: false, what: 'the store folder, in place of the scene document\'s (may be on another site)' },
   scene: { name: 'scene', def: 'scenes/forest.scene.json', test: false, what: 'the scene document (docs/scene.md)' },
-  par: { name: 'par', def: 6, test: false, what: 'files in flight after the first picture' },
+  par: { name: 'par', def: 32, test: false, what: 'files in flight after the first picture' },
   par0: { name: 'par0', def: 48, test: false, what: 'files in flight before the first picture' },
   budget: { name: 'budget', def: 0, test: false, what: 'GPU megabytes the streamed units may hold (0: the tier\'s)' },
   bc: { name: 'bc', def: 1, test: false, what: 'block-compress the images on the GPU at load when the adapter can (1), or keep them rgba8 (0)' },

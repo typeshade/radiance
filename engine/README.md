@@ -383,7 +383,7 @@ wrong kind (`colorTex: 1`, a sampler for a texture, a number for a struct) does 
 1. A file is fetched once while the units that want it wait on it. Changed: its bytes are kept afterwards only while another holder is wanted and not here (stage A kept them for good: finding 8).
 2. First units: 3 tries, 400 ms x 3^n apart, then a fatal message. First units are never evicted.
 3. Streamed units: wait min(2 s x 2^n, 60 s) after a failure. The next try uses cache `reload`.
-4. Time-out = 20000 + n x 0.008 x par ms. par = 6, par0 = 48. Prefetch takes at most half of par.
+4. Time-out = 20000 + n x 0.008 x par ms. par = 32, par0 = 48. Prefetch takes at most half of par.
 5. The queue runs by need. The first unit that does not fit the free slots stops the list; so does the first wanted unit the budget refuses (stage A let smaller, less wanted units pass it: finding 6).
 6. A 404 asks `newer` (at most every 10 s). If newer, the page is stale and asks for no more files.
 7. A spent (superseded) step is never fetched.

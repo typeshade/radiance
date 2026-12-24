@@ -123,6 +123,8 @@ export interface SceneDoc {
   readonly views: Readonly<Record<string, ViewRec>>;
   /** the view of the first picture (a hint: the engine fetches for it first) */
   readonly firstView: string;
+  /** what each view held at rest (optional; engine/opening.ts, docs/scene.md "Opening list"): its files come while the pipelines compile */
+  readonly opening?: { readonly file: FileRec; /** the files that the open reads one after another (the indexes), relative to the document: they are fetched together */ readonly early?: readonly string[] };
   /** B3 (optional): cluster geometry. `index`: the cluster store's index (format engine-geo/1, docs/scene.md "Cluster
    *  geometry"), relative to the document. The models it holds are drawn from its cluster pages in place of their LOD
    *  files. Absent: every model from its LOD files. */
@@ -360,6 +362,7 @@ export function checkScene(d: unknown): string[] {
   if (!o.sky || !isNum(o.sky.fog) || o.sky.fog < 0) bad.push('sky.fog: >= 0');
   else if (o.sky.air !== undefined) bad.push(...checkAir(o.sky.air));
   if (o.weather !== undefined) bad.push(...checkWeather(o.weather));
+  if (o.opening !== undefined && (!isFile(o.opening?.file) || !(o.opening.early === undefined || (Array.isArray(o.opening.early) && o.opening.early.every((x: unknown) => typeof x === 'string'))))) bad.push('opening: { file: { p, n }, early: file names }');
   if (o.exposure !== undefined) {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);
     if (!x || typeof x !== 'object' || !pos(x.fixed) || !pos(x.min) || !pos(x.max) || !(x.stops === undefined || isNum(x.stops)) || (x.min ?? 0) > (x.max ?? Infinity)) bad.push('exposure: { fixed, min, max } over 0, min <= max, stops a number');

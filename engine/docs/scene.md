@@ -35,6 +35,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `weather` | optional: what has come over the rocks that have texture tiles. `{ dust, foot, drips, places, relief, painting }`, each optional (`docs/weather.md`) |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch, fov? }` (metres and radians, see "Axes and camera"; `fov` is the height of the view, 60 degrees if absent) |
 | `firstView` | the view the engine fetches for first |
+| `opening` | optional: `{ file: { p, n } }`, the opening list (below) |
 
 Instance sets:
 
@@ -44,6 +45,21 @@ Instance sets:
 - `list`: `items` of `[mesh, x, z, turn, size, tint]`; x and z in metres, the last three in 0..1.
 - `scatter`: `count` instances of `meshes`, spread at random over `area` `[x0, z0, x1, z1]` with `seed`
   (mulberry32). The engine expands lists and scatters when the scene opens.
+
+## Opening list
+
+The cut on the GPU says what a view needs. It can do so only after its pipelines are compiled, and then it asks level by level. The
+opening list is a file (`engine-opening/1`) that names the units each view held at rest, with their scores. The engine asks for the
+units of the opening view at once, and their files come while the pipelines compile.
+
+The list is a hint. A unit that the store does not have is passed over. A smaller picture than the one the list was made with takes
+only the pages whose error it still shows. The list lapses 1.5 s after the cut has answered, or when the eye is 3 m away.
+
+`opening.early` names the files that the open reads one after another (the catalog, the indexes). The engine fetches them together
+with the list. The tool prints both for the scene document.
+
+Make it again when the geometry, the tiles or the views change: `node tools/opening.cjs <test site>;<store site> <scene> <view,view>
+[query]`.
 
 ## Axes and camera
 

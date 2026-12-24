@@ -21,7 +21,9 @@ async function bundle(dir: string, test: boolean): Promise<number> {
   for (const f of readdirSync(dir)) if (f.endsWith('.js')) rmSync(dir + '/' + f);
   const r = await Bun.build({ entrypoints: ['src/app/main.ts', 'src/app/orbit.ts'], outdir: dir, minify: true, splitting: true, target: 'browser', format: 'esm', plugins: [typeshadeRuntime], define: { TEST_BUILD: String(test) }, naming: { entry: '[name].js', chunk: 'chunk-[hash].js' } });
   if (!r.success) { console.log(r.logs); process.exit(1); }
-  cpSync('src/app/index.html', dir + '/index.html'); cpSync('src/app/orbit.html', dir + '/orbit.html');
+  // (what main.js imports and the programs, asked for with the page: else each is found only when the one before it has come)
+  const parts = [...readFileSync(dir + '/main.js', 'utf8').matchAll(/(?:from|import)"\.\/(chunk-[a-z0-9]+\.js)"/g)].map((m) => m[1]!);
+  writeFileSync(dir + '/index.html', readFileSync('src/app/index.html', 'utf8').replace('</head>', [...new Set(parts)].map((p) => `<link rel="modulepreload" href="./${p}">\n`).join('') + '<link rel="preload" href="./programs.json" as="fetch" crossorigin>\n</head>')); cpSync('src/app/orbit.html', dir + '/orbit.html');
   return r.outputs.reduce((s, o) => s + o.size, 0);
 }
 const shipped = await bundle(OUT, false), test = await bundle(TEST, true);

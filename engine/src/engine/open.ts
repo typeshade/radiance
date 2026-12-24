@@ -13,6 +13,7 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, FileRec, ViewRec } from '../store/types.ts';
+import { Ahead, openingWants, readOpening } from './opening.ts';
 import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
@@ -72,6 +73,8 @@ export interface OpenOptions {
   readonly size?: readonly [number, number];
   /** the most pixels to draw, in place of the tier's (frame/graph.ts TIERS); the browser enlarges the canvas to the page */
   readonly maxPixels?: number;
+  /** the view the host opens in (absent: the document's first): the files of its opening list come first */
+  readonly view?: string;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
     /** the picture's edges: 'taa' (one sample a pixel, gathered over the frames), 'msaa' (four samples), 'none' (one sample); default: the tier's */
@@ -200,6 +203,10 @@ export interface Engine {
   stats(): EngineStats;
   /** the canvas read back (a picture test; needs `readable`) */
   read(): Promise<{ w: number; h: number; data: Uint8Array }>;
+  /** the units that the view asks for now, each with its score: at rest, what an opening list holds (tools/opening.cjs) */
+  wanted(): [unit: string, score: number][];
+  /** the files that this open read one after another before the first unit (`opening.early` of the document) */
+  readonly early: readonly string[];
   /** n frames back to back, each waited for on the GPU: wall ms each, and the GPU ms the timestamps measured */
   bench(n: number): Promise<{ wall: number[]; gpu: number[] }>;
   /** the end: the frame loop stops, every fetch is aborted, every GPU allocation is freed, the Device is disposed
@@ -235,7 +242,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const gpuP = openGpu(canvas, { copySrc: !!o.readable, ...(o.without ? { without: o.without } : {}) }).then((g) => { stamp('gpu'); return g; });
   let pageReq = 0, pageBytes = 0, error: string | null = null;
   const never = new AbortController().signal;
-  const get = async (u: string, reload = false): Promise<Uint8Array> => { const b = await browserFetch(u, { timeoutMs: 30000, reload, signal: never }); pageReq++; pageBytes += b.length; return b; };
+  // the files the open reads one after another; with an opening list they are on their way together (`soon`)
+  const read1: string[] = [], soon = new Map<string, Promise<Uint8Array>>(), fetch1 = (u: string, reload = false) => browserFetch(u, { timeoutMs: 30000, reload, signal: never });
+  const get = async (u: string, reload = false): Promise<Uint8Array> => { const p = reload ? undefined : soon.get(u); soon.delete(u); if (!reload) read1.push(u); const b = await (p ? p.catch(() => fetch1(u)) : fetch1(u, reload)); pageReq++; pageBytes += b.length; return b; };
   // the instance tables of several assets may lie in one packed file: fetched once
   const once = new Map<string, Promise<Uint8Array>>(), getOnce = (u: string): Promise<Uint8Array> => { let p = once.get(u); if (!p) once.set(u, p = get(u)); return p; };
   /** a file of the cluster store the scene cannot do without: damaged, it is fetched once more past the caches, then the open stops */
@@ -244,6 +253,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   };
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
+  for (const p of doc.opening ? [doc.opening.file.p, ...doc.opening.early ?? []] : []) { const u = new URL(p, sceneUrl).href; if (!soon.has(u)) { const f = fetch1(u); f.catch(() => undefined); soon.set(u, f); } }
+  // (a hint: a list that does not come or is damaged is no list)
+  const openingP = doc.opening ? get(new URL(doc.opening.file.p, sceneUrl).href).then((b) => { checkStored(b, doc.opening!.file); return readOpening(json<unknown>(b)); }).catch((e: unknown) => { console.warn(`opening list, left out: ${String((e as Error)?.message ?? e)}`); return null; }) : Promise.resolve(null);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
   const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href)); stamp('files');
   const gpu: Gpu = await gpuP;
@@ -350,8 +362,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the packed files of cluster pages: held a while for the pages a moving camera asks for next
   const packUrls = new Set([...packBytes].filter(([p, n]) => geoList.some((A) => A.pages.some((P) => P.p === p && P.at !== undefined && P.n < n))).map(([p]) => new URL(p, geoBase).href));
   const heldPacks = new PackCache((PACK_HELD_MB[tier.name] ?? 32) * 1e6, (url) => packUrls.has(url)), fetchPacked = heldPacks.wrap(browserFetch);
+  let ahead: Ahead | null = null;
   const fetchAhead: typeof browserFetch = async (url, fo) => {
-    const b = await fetchPacked(url, fo), rs = cutsOf.get(url);
+    const early = fo.reload ? null : ahead?.take(url), b = await (early ? early.catch(() => fetchPacked(url, fo)) : fetchPacked(url, fo)), rs = cutsOf.get(url);
     if (rs && !closed && !deflated(url)) {
       const m = new Map<number, Promise<ImageBitmap>>();
       for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1]), fitOf.get(url)); p.catch(() => undefined); m.set(r[0], p); }
@@ -374,8 +387,13 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let lost = false;
   void gpu.lost.then((why) => { if (closed) return; lost = true; error = `the GPU device is lost (${why})`; gpu.errors.push(error); rm.close(); });
   const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
+  // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
+  const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
+  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, openedAt = doc.views[openingView]!.pos;
+  const opening = openingWants(await openingP, openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))[1]).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
+  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); const stop = new AbortController().signal; ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal: stop })); }
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
@@ -667,12 +685,18 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   };
   // the needs, as changes: the scores sent last, and the ones of now (CPU rules for the terrain and the
   // instance squares, the culling kernel's word for meshes, images and their detail records)
-  const sent = new Map<string, number>();
+  const sent = new Map<string, number>(opening);
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
     clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now, clusters?.stats.pages);
+    // the opening list stands until the cut has had its say about what came by it, or the eye has left
+    if (openingUntil.at) {
+      if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
+      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(); ahead = null; }
+      else for (const [id, s] of opening) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
+    }
     const ids: number[] = [], scores: number[] = [];
     for (const [id, s] of now) if (sent.get(id) !== s) { const i = ix.get(id); if (i !== undefined) { ids.push(i); scores.push(s); sent.set(id, s); } }
     for (const [id] of sent) if (!now.has(id)) { ids.push(ix.get(id)!); scores.push(0); sent.delete(id); }
@@ -749,7 +773,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // starts meanwhile throws at once. Then the queue's work, then the allocations, the Device and the device.
   let ending: Promise<void> | null = null;
   const shutdown = (): Promise<void> => (ending ??= (async () => {
-    closed = true; rm.close();
+    closed = true; ahead?.close(); rm.close();
     while (work.size) { await Promise.allSettled([...work]); await new Promise((ok) => setTimeout(ok, 0)); }
     await done(gpu).catch(() => {});
     pool.trim(new Set()); await eg.dispose();
@@ -798,6 +822,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
         clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
     },
+    wanted() { return [...sent]; }, early,
     read() { alive(); return held(readOnce()); },
     bench(n) { alive(); return held(benchRun(n)); },
     exposure() { alive(); return held(readExposure()); },
