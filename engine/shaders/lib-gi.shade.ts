@@ -99,12 +99,13 @@ export function giLeaf(p: vec3, n: vec3, thr: vec3, gi: vec4, mid0: vec3, mid1: 
     }
   }
   const inv = 1. / max(g.w, 0.0001);
-  const d = g.xyz * inv;
-  const k = clamp(length(d), 0.0001, 0.98);
-  const q = clamp(0.5 + 0.5 * dot(n, d) / k, 0., 1.);
-  const pw = 1. + 2. * k;
+  // (as giFacing. The power 1 + 2 k between 1 and 3 is the parabola through the powers 1, 2 and 3: a power costs a crown a millisecond)
+  const back = inverseSqrt(max(dot(g.xyz, g.xyz), 0.00000001));
+  const k = min(inv / back, 0.98);
+  const x = clamp(0.5 + 0.5 * dot(n, g.xyz) * back, 0., 1.);
+  const q = vec2(x, 1. - x);
   const low = (1. - k) / (1. + k);
-  const both = low + (1. - low) * (pw + 1.) * vec2(q, 1. - q) ** vec2(pw);
+  const both = low + (1. - low) * (2. + 2. * k) * q * ((1. - 2. * k) * (1. - k) + q * (4. * k * (1. - k) + q * (k * (2. * k - 1.))));
   return vec4(a * inv * (both.x + thr * both.y), inside);
 }
 
