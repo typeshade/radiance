@@ -1,4 +1,5 @@
 //! The offline converter of the engine's cluster stores. How to run it: docs/convert.md
+mod atlas;
 mod cache;
 mod check;
 mod coarse;
@@ -29,6 +30,8 @@ const USAGE: &str = "usage: convert [options] <command>
   forest <out folder> [asset ...]             the other assets, from LOD 0 of the forest's store (default: all of them)
   solid <id> <file.gltf|glb> <out folder>     a solid scanned mesh (rock, cave wall)
   store <out folder> <built folder> ...       one store from the folders that the others write
+  atlas <file.gltf|glb> <out folder> <colour.png> <normal.png> [occlusion.png]
+                                              the levels of a scan's pictures, the normal in the model's space
   check <store folder>                        reads a store back and checks it
 options:
   --check           read the result of a tree or of a store back
@@ -40,6 +43,7 @@ options of solid:
   --measure         compare the levels with the source, into build.json
   --hold-borders    an open border keeps each of its vertices at every level (default: it moves within the level's error)
   --clusterlod      the scheme of meshoptimizer's clusterlod, for a comparison
+  --drift <w>       how much of the texture's slide along the surface counts as error (default 0: none; 0.125: eight pixels are one)
   --normal <w>, --slide <w>, --group <n>, --again <n>, --no-update    see SolidOpts";
 
 struct Args {
@@ -70,6 +74,7 @@ fn args() -> Result<Args, String> {
             "--clusterlod" => a.solid = solid::SolidOpts { clusterlod: true, lock_borders: false, update: false, normal: 0.5, slide: 0.0, ..a.solid },
             "--normal" => a.solid.normal = value()?.parse().map_err(|_| "--normal needs a number")?,
             "--slide" => a.solid.slide = value()?.parse().map_err(|_| "--slide needs a number")?,
+            "--drift" => a.solid.drift = value()?.parse().map_err(|_| "--drift needs a number")?,
             "--again" => a.solid.again = value()?.parse().map_err(|_| "--again needs a number")?,
             "--group" => a.solid.group = value()?.parse().map_err(|_| "--group needs a number")?,
             _ if x.starts_with("--") => return Err(format!("no option {x}\n{USAGE}")),
@@ -93,6 +98,9 @@ fn run() -> tree::Res<()> {
         ["solid", id, src, out] => {
             solid::build(&solid::SolidJob { src: src.into(), out: out.into(), id: id.into(), o: a.solid })?;
             out
+        }
+        ["atlas", mesh, out, colour, normal, ref open @ ..] if open.len() < 2 => {
+            return atlas::build(&atlas::AtlasJob { mesh: mesh.into(), out: out.into(), colour: colour.into(), normal: normal.into(), open: open.first().map(|p| p.into()) });
         }
         ["store", out, ref from @ ..] if !from.is_empty() => {
             store::build(&a.source, Path::new(out), from)?;

@@ -903,6 +903,17 @@ The scene is the grey cave (proxies of the pieces, one opening). The reference i
 - In the forest at least 5 % of the clusters wait in each of the seven views, so `auto` was on before and stays on.
 - With the full count in place of a quarter, `auto` turned the test on in three of the twelve beech views and lost 0.1 to 0.6 ms there. The quarter follows from these counts.
 - A scene may ask for its page slots (`geometry.slots`). The cave scenes ask for 1,536.
+- The normal of a scan, two forms compared with a cut at 0.2 to 0.25 px that carries the scan's normal map (2026-12-24, 1920x1080, `tau=1`). Degrees between the two normals:
+
+  | view | median, p99, mean: mesh alone | the scan's map on the mesh | normal of the source in the model's space |
+  | --- | --- | --- | --- |
+  | cave, main | 7.4, 41, 9.7 | 5.4, 38.2, 7.8 | 2.8, 34.2, 4.8 |
+  | cave, passage | 5.8, 32.7, 7.4 | 3.3, 31.1, 5.1 | 1.4, 37.3, 3.8 |
+  | texels of level 0 on the screen | - | 0 to 0.7 mean | 0.5 to 2.7 mean |
+- So the finest level keeps the scan's map, and each coarser level holds the normal in the model's space. Where that normal is more than 80 degrees off the mesh, the texture coordinates of the coarse mesh are wrong and the mesh's normal counts. This lowers the rms error of both views from 12.1 to 7.5 degrees.
+- At `tau=1` the texture is more than 8 of its shown texels off its place in 0.89 % of the pixels of `main` and in 0.43 % of `passage`.
+- `convert solid --drift 0.125` removes this and gives a cave wall 11 to 19 times the triangles at the same error. The stored bytes stay equal, 34.2 and 34.3 MB. The option is off.
+- The vertex normals take 16.5 to 16.9 % of the stored bytes of the geometry pages (three pieces, about 60 pages of each). The page format did not change.
 
 # Stage picture-2 (the shade, a wide range of light, the filter at rest)
 Configuration: RTX 2080, Chrome headless, 1920x1080, 2026-12-24. Pictures and tools: `out/post_taa/r2`.

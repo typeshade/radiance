@@ -46,7 +46,27 @@ Options of `solid`:
 
 - `--hold-borders` keeps each vertex of an open border at every level. The root then cannot get smaller than the border. Without it, a border moves within the level's error. Use it for pieces that share a border line.
 - `--clusterlod` builds the scheme of meshoptimizer's clusterlod demo, written from its description, with its own estimate as the error. It serves as the reference.
+- `--drift <w>` counts `w` times the slide of the texture along the surface as error of a group. The default is 0. It
+  gives more triangles to a level: a cave wall had 214,000 in place of 18,800 at 47 mm error with 0.125.
 - `--normal`, `--slide`, `--group`, `--again` and `--no-update` set the fields of `SolidOpts`.
+
+## The pictures of a rock at every level
+
+`atlas` reads the mesh and the pictures of a scan. It writes each level of each picture as a plain numpy file.
+
+1. Run `convert --threads 6 atlas <file> <out dir> <colour.png> <normal.png> [occlusion.png]`.
+
+An 8K set takes about 12 s. The files of level `l` in `<out dir>` are these (`src/atlas.rs`):
+
+| file | content |
+| --- | --- |
+| `c.<l>.npy` | the colour, averaged in linear light |
+| `n.<l>.npy` | the normal of the source surface in the space of the model |
+| `t.<l>.npy` | the scan's own normal map, x and y, the two finest levels |
+| `o.<l>.npy` | the occlusion |
+
+The tool draws the triangles into the texture atlas. A texel under no triangle takes the colour round it, and it has no
+weight in the coarser levels. In the scans of the cave 22 to 32 % of the atlas is such empty space.
 
 ## Make a store of rocks
 

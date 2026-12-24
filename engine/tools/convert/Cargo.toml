@@ -14,6 +14,8 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 libdeflater = "1"
 # the store's LOD meshes are meshopt-coded
 meshopt = "0.6"
+# the pictures of a scan (a row at a time)
+png = "0.18"
 
 [profile.release]
 opt-level = 3

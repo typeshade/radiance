@@ -29,6 +29,9 @@ pub struct SolidOpts {
     pub normal: f32,
     /// the weight of a slide of the texture along the surface, against a distance from it
     pub slide: f32,
+    /// how much of the texture's slide along the surface counts as error: with 1/8 a level whose texture lies 8 pixels off is a
+    /// level that lies a pixel off
+    pub drift: f64,
     /// how often a group is simplified again where the collapse lost something
     pub again: usize,
     /// clusters of a group
@@ -40,7 +43,7 @@ pub struct SolidOpts {
 }
 impl Default for SolidOpts {
     fn default() -> Self {
-        SolidOpts { update: true, lock_borders: false, normal: 0.1, slide: 0.25, again: 3, group: 16, clusterlod: false, measure: false }
+        SolidOpts { update: true, lock_borders: false, normal: 0.1, slide: 0.25, drift: 0.0, again: 3, group: 16, clusterlod: false, measure: false }
     }
 }
 /// the share of the triangles that a step may leave; more is no progress
@@ -239,6 +242,8 @@ struct Work<'a> {
     /// each part's uv: origin and size
     uvo: &'a [[f64; 4]],
     src: &'a Near,
+    /// the source's triangles in the order that `src` names them: the part and the corners
+    list: &'a [(u16, [u32; 3])],
     o: &'a SolidOpts,
 }
 impl Work<'_> {
@@ -294,7 +299,7 @@ impl Work<'_> {
                     if idx.len() as f64 / 3.0 > STALL * n0 as f64 {
                         break;
                     }
-                    let Some(r) = self.finish(&l, idx, &pos, &look, &look0, carry, e) else { break };
+                    let Some(r) = self.finish(&l, idx, &pos, &look, &look0, carry, e, size) else { break };
                     // A thin fin costs the collapse next to nothing, and it is gone. The triangles at the lost places are held then
                     let held = hold_lost(&l, &r.lost, &mut lock);
                     if best.as_ref().is_none_or(|b| r.err as f64 * r.count() < b.err as f64 * b.count()) {
@@ -319,11 +324,11 @@ impl Work<'_> {
         if idx.is_empty() || idx.len() as f64 / 3.0 > STALL * n0 as f64 {
             return None;
         }
-        self.finish(&l, idx, &l.pos, &look0, &look0, carry, 2.0 * e * l.ext)
+        self.finish(&l, idx, &l.pos, &look0, &look0, carry, 2.0 * e * l.ext, size)
     }
     /// the vertices on the grid, the clusters, the measured error
     #[allow(clippy::too_many_arguments)]
-    fn finish(&self, l: &Local, idx: Vec<u32>, pos: &[P3], look: &[[f32; 5]], look0: &[[f32; 5]], carry: &[u32], estimate: f32) -> Option<Made> {
+    fn finish(&self, l: &Local, idx: Vec<u32>, pos: &[P3], look: &[[f32; 5]], look0: &[[f32; 5]], carry: &[u32], estimate: f32, scale: f32) -> Option<Made> {
         let m = self.m;
         let mut number = vec![NONE; l.v.len()];
         let mut verts: Vec<New> = vec![];
@@ -392,7 +397,43 @@ impl Work<'_> {
         for t in &tris {
             farther(self.src, t, size, &mut e2);
         }
-        Some(Made { verts, clusters, carry: to, err: e2.sqrt(), lost })
+        let slide = if self.o.drift > 0.0 { self.slide(&verts, &clusters) * scale as f64 * self.o.drift } else { 0.0 };
+        Some(Made { verts, clusters, carry: to, err: e2.sqrt().max(slide as f32), lost })
+    }
+    /// How far the texture of the new triangles lies from that of the source at the same place, in uv: 98 % of the area lies
+    /// nearer. (Beside a seam the nearest place of the source may be on the seam's other side: a few triangles always differ.)
+    fn slide(&self, verts: &[New], clusters: &[(u16, Vec<u32>)]) -> f64 {
+        let (mut l, mut sum) = (vec![], 0f64);
+        for (p, idx) in clusters {
+            let r = self.uvo[*p as usize];
+            let real = |uv: [u16; 2]| [0, 1].map(|a| uv[a] as f64 / 65535.0 * r[2 + a]);
+            for t in idx.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| &verts[t[k] as usize]);
+                let g = v.map(|v| v.q.map(|x| x as f32));
+                let (c, _) = middle(&g);
+                let j = self.src.find(c, -1.0).1 as usize;
+                let (sp, sv) = self.list[self.src.id[j] as usize];
+                if sp != *p {
+                    continue;
+                }
+                let w = nearest_on(c, &self.src.tris[j]);
+                let own = v.map(|v| real(v.uv));
+                let was = sv.map(|v| real(self.m.uv(v)));
+                let d = [0, 1].map(|a| (0..3).map(|k| own[k][a] / 3.0 - was[k][a] * w[k] as f64).sum::<f64>());
+                let e = [1, 2].map(|k| sub(g[k].map(|x| x as f64), g[0].map(|x| x as f64)));
+                let area = len(cross(e[0], e[1]));
+                sum += area;
+                l.push((d[0].hypot(d[1]), area));
+            }
+        }
+        l.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut left = sum * 0.02;
+        l.iter()
+            .find(|x| {
+                left -= x.1;
+                left <= 0.0
+            })
+            .map_or(0.0, |x| x.0)
     }
 }
 
@@ -577,7 +618,7 @@ struct Built {
     dag: Dag,
     levels: Vec<Level>,
 }
-fn levels(s: &mut Source, src: &Near, o: &SolidOpts, log: &dyn Fn(String)) -> Built {
+fn levels(s: &mut Source, src: &Near, list: &[(u16, [u32; 3])], o: &SolidOpts, log: &dyn Fn(String)) -> Built {
     let mut d = Dag::default();
     for (p, t) in s.parts.iter().enumerate() {
         let m = &s.m;
@@ -629,7 +670,7 @@ fn levels(s: &mut Source, src: &Near, o: &SolidOpts, log: &dyn Fn(String)) -> Bu
                 *x = if *x == NONE || *x == g as u32 { g as u32 } else { MANY };
             }
         }
-        let w = Work { m: &s.m, uvo: &s.uvo, src, o };
+        let w = Work { m: &s.m, uvo: &s.uvo, src, list, o };
         let hold = |p: u32| owner[p as usize] == MANY || border.get(p as usize) == Some(&true);
         let made: Vec<Option<Made>> = groups
             .par_iter()
@@ -803,9 +844,8 @@ pub fn build(job: &SolidJob) -> Res<()> {
     log(format!("{}: {} triangles in {} parts, {} vertices of {} corners, {} triangles flat or twice", job.id, s.triangles, s.parts.len(), s.m.vpid.len(), s.corners, s.flat));
     let list: Vec<(u16, [u32; 3])> = s.parts.iter().enumerate().flat_map(|(p, t)| t.chunks_exact(3).map(move |t| (p as u16, [t[0], t[1], t[2]]))).collect();
     let src = Near::new(&list.par_iter().with_min_len(1 << 13).map(|t| t.1.map(|v| s.m.q(s.m.pid(v)).map(|x| x as f32))).collect::<Vec<Tri>>());
-    let list = if job.o.measure { list } else { vec![] };
     log("the search tree of the source".into());
-    let b = levels(&mut s, &src, &job.o, &log);
+    let b = levels(&mut s, &src, &list, &job.o, &log);
     let d = b.dag;
     let made = start.elapsed().as_secs_f64();
     let cuts = if job.o.measure {
@@ -906,7 +946,7 @@ mod tests {
     fn run(mut s: Source, o: &SolidOpts, errs: &[f64]) -> (Built, Vec<Value>) {
         let list: Vec<(u16, [u32; 3])> = s.parts.iter().enumerate().flat_map(|(p, t)| t.chunks_exact(3).map(move |t| (p as u16, [t[0], t[1], t[2]]))).collect();
         let src = Near::new(&list.iter().map(|t| t.1.map(|v| s.m.q(s.m.pid(v)).map(|x| x as f32))).collect::<Vec<Tri>>());
-        let b = levels(&mut s, &src, o, &|_| ());
+        let b = levels(&mut s, &src, &list, o, &|_| ());
         let cuts = measure(&s, &b.dag, &src, &list, errs);
         (b, cuts)
     }
@@ -915,7 +955,7 @@ mod tests {
     #[test]
     fn a_cut_keeps_its_error_and_has_no_crack() {
         for lock_borders in [true, false] {
-            let (b, cuts) = run(sheet(80, false), &SolidOpts { lock_borders, ..Default::default() }, &ERRS);
+            let (b, cuts) = run(sheet(80, false), &SolidOpts { lock_borders, drift: 0.125, ..Default::default() }, &ERRS);
             assert!(b.levels.last().unwrap().triangles < 1500, "{}", b.levels.last().unwrap().triangles);
             for c in &cuts {
                 let f = |k: &str| c[k].as_f64().unwrap();
