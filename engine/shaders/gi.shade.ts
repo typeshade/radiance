@@ -25,7 +25,7 @@ class Gi {
   sky: vec4;            // rgb the light of the sky (times its strength)
   shadow: mat4;         // world -> clip of the far shadow map
   map: vec4;            // x: metres a texel of it, y: the depth bias, z: 1 there is a map
-  land: vec4;           // x: metres across the terrain, y: number of grounds, z: the share of the last round's light that the voxels take
+  land: vec4;           // x: metres across the terrain, y: number of grounds, z: the share of the last round's light that the voxels take, w: how much less a cell takes of the cells round it (spread)
 }
 class Run {
   a: vec4u;             // what a dispatch works on (each entry says)
@@ -35,7 +35,8 @@ declare const run: uniform<Run>;
 declare const insts: storage<array<Inst>>;
 declare const parts: storage<array<Part>>;
 declare const pages: storage<array<u32>>;
-declare const jobs: storage<array<vec4u>>;      // the clusters to splat: page slot << 8 | cluster, instance, draw, place of the block in `blocks`
+declare const jobs: storage<array<vec4u>>;      // the clusters to splat: page slot << 8 | cluster, instance, draw, place of the block in `blocks` | (1 + the part instance, or 0) << 8
+declare const pinst: storage<array<vec4>>;      // the part instances of the assemblies (clusters.shade.ts)
 declare const blocks: storage<array<vec4<i32>>>;   // the blocks at work: their lowest voxel, and volume << 8 | the block's place in the volume
 declare const acc: storage<array<atomic<i32>>, "read_write">;   // per voxel of the blocks at work: area of walls, of leaves, colour (3), normal (3) and place (3) of the walls
 declare const mats: storage<array<vec4>, "read_write">;         // per draw: the mean colour of its material and its opacity; then per ground
@@ -46,18 +47,17 @@ declare const lampW: storage<array<u32>, "read_write">;   // per voxel: the ligh
 declare const lamp: storage<array<u32>>;
 declare const fullW: storage<array<u32>, "read_write">;   // per 4 x 4 x 4 voxels: a bit for each that is not empty
 declare const full: storage<array<u32>>;
-declare const raysW: storage<array<u32>, "read_write">;
+declare const raysW: storage<array<u32>, "read_write">;   // per cell: its ways, 24 bits each (HIT, SKY or 0)
 declare const rays: storage<array<u32>>;
-declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 open, bits 0..26 the neighbours it sees
+declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 open, bits 27..30 the share of leaves among what its ways meet, bits 0..26 the neighbours it sees
 declare const cells: storage<array<u32>>;
-declare const rawW: storage<array<vec2u>, "read_write">;  // per cell: light (rgb9e5), way and weight (snorm8 x 4)
-declare const raw: storage<array<vec2u>>;
-declare const outA: storage<array<u32>, "read_write">;    // the texels, row by row: copied into the textures
-declare const outB: storage<array<u32>, "read_write">;
-declare const a0: texture_3d<f32>;
-declare const b0: texture_3d<f32>;
-declare const a1: texture_3d<f32>;
-declare const b1: texture_3d<f32>;
+declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: 1 an open cell, of the last: the share of leaves)
+declare const raw: storage<array<vec4u>>;
+declare const texels: storage<array<u32>, "read_write">;  // the texels, row by row, of one texture after the other: copied into the textures
+declare const giA: texture_3d<f32>;
+declare const giR: texture_3d<f32>;
+declare const giG: texture_3d<f32>;
+declare const giB: texture_3d<f32>;
 declare const giSmp: sampler;
 declare const colorTex: texture_2d<f32>;
 declare const groundTex: texture_2d_array<f32>;
@@ -69,6 +69,8 @@ declare const shadowSmp: sampler_comparison;
 const RAYS: u32 = 32;
 const ACC: u32 = 11;         // words of acc per voxel
 const UNIT: f32 = 1024.;     // of an area of a voxel's face
+const WORDS: u32 = 24;       // of rays per cell
+const CELLS: u32 = 131072;   // of a volume
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
@@ -87,9 +89,6 @@ function voxelAt(lv: u32, v: vec3<i32>): u32 {
 function cellAt(lv: u32, c: vec3<i32>): u32 {
   const w = vec3u(u32(c.x & 63), u32(c.y & 31), u32(c.z & 63));
   return ((lv * 256 + (w.x >> 3) + (w.y >> 3) * 8 + (w.z >> 3) * 32) * 512) + (w.x & 7) + (w.y & 7) * 8 + (w.z & 7) * 64;
-}
-function lum(c: vec3): f32 {
-  return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 function pack9e5(c0: vec3): u32 {
   const c = clamp(c0, vec3(0.), vec3(60000.));
@@ -179,6 +178,9 @@ function put(b: vec4<i32>, at: u32, g: vec3, area: f32, leaf: f32, c: vec3, n: v
   atomicAdd(acc[k + 9], i32(round(e.y)));
   atomicAdd(acc[k + 10], i32(round(e.z)));
 }
+function quatMul(a: vec4, b: vec4): vec4 {
+  return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
 function touches(lo: vec3, hi: vec3, b: vec4<i32>): bool {
   const m = vec3(f32(b.x), f32(b.y), f32(b.z));
   return hi.x >= m.x && hi.y >= m.y && hi.z >= m.z && lo.x <= m.x + 16. && lo.y <= m.y + 16. && lo.z <= m.z + 16.;
@@ -187,10 +189,18 @@ function touches(lo: vec3, hi: vec3, b: vec4<i32>): bool {
 @compute([64, 1, 1])
 export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const jb = jobs[run.a.x + wid.x];
-  const b = blocks[jb.w];
+  const to = jb.w & 255;
+  const b = blocks[to];
   const vs = u.lo[u32(b.w) >> 8].w;
   const p = parts[jb.z];
-  const it = insts[jb.y];
+  // the plant's place and turn, then the part instance's in it. (Values, not the record: a name for the record would write to it)
+  let ip: vec4 = insts[jb.y].p;
+  let iq: vec4 = insts[jb.y].q;
+  if (jb.w > 255) {
+    const k = ((jb.w >> 8) - 1) * 4;
+    ip = vec4(ip.xyz + quatRotate(iq, pinst[k].xyz * ip.w), ip.w * pinst[k].w);
+    iq = quatMul(iq, pinst[k + 1]);
+  }
   const base = (jb.x >> 8) * 16384;
   const r = base + 4 + (jb.x & 255) * 16;
   const w13 = pages[r + 13];
@@ -207,8 +217,8 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
       const at = p.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * p.qstep.xyz;
       const hq = vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) / 255.;
       const half: vec2 = hq * hq * bitcast<f32>(pages[r + 12]);
-      const g = (it.p.xyz + quatRotate(it.q, at * it.p.w)) / vs;
-      put(b, jb.w, g, 4. * half.x * half.y * it.p.w * it.p.w * mt.w / (vs * vs), 1., mt.rgb * (1. + thr) * 0.5, vec3(0., 1., 0.));
+      const g = (ip.xyz + quatRotate(iq, at * ip.w)) / vs;
+      put(b, to, g, 4. * half.x * half.y * ip.w * ip.w * mt.w / (vs * vs), 1., mt.rgb * (1. + thr) * 0.5, vec3(0., 1., 0.));
     }
     return;
   }
@@ -217,7 +227,7 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     const nb = w13 & 255;
     const sh = (w13 >> 8) & 255;
     const edge = f32(u32(1) << sh);
-    const face = edge * p.qstep.x * it.p.w / vs;
+    const face = edge * p.qstep.x * ip.w / vs;
     for (let k = lid; k < nb; k = k + 64) {
       const bw = base + pages[r + 11] / 4 + k * 4;
       const b0w = pages[bw];
@@ -235,16 +245,16 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
         const leafy = select(0., voxelLeaf(p, rgb), p.mat.y > 0.);
         const alb = voxelColour(p, rgb) * mix(vec3(1.), (1. + p.mat.y * select(vec3(0.9, 1., 0.5), p.thru.xyz, p.look.w > 1.5)) * 0.5, leafy);
         const cov = f32(vw >> 28) / 15.;
-        const n = quatRotate(it.q, octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.));
+        const n = quatRotate(iq, octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.));
         // the area in it: a covered share c of the face is an optical depth -ln(1 - c), and leaves show half of their area
         const depth = -log(1. - min(cov, 0.967));
-        const g = (it.p.xyz + quatRotate(it.q, (p.qmin.xyz + q * p.qstep.xyz) * it.p.w)) / vs;
+        const g = (ip.xyz + quatRotate(iq, (p.qmin.xyz + q * p.qstep.xyz) * ip.w)) / vs;
         const area = face * face * mix(min(cov * 1.5, 1.), 2. * depth, leafy);
         // a voxel wider than one of the volume fills all that it covers
         const m = u32(clamp(ceil(face * 1.1), 1., 4.));
         for (let z: u32 = 0; z < m * m * m; z++) {
           const o = ((vec3(f32(z % m), f32((z / m) % m), f32(z / (m * m))) + 0.5) / f32(m) - 0.5) * face;
-          put(b, jb.w, g + o, area / f32(m * m * m), leafy, alb, n);
+          put(b, to, g + o, area / f32(m * m * m), leafy, alb, n);
         }
       }
     }
@@ -264,7 +274,7 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
       const w0 = pages[vw];
       const w1 = pages[vw + 1];
       const q = p.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * p.qstep.xyz;
-      c[k] = (it.p.xyz + quatRotate(it.q, q * it.p.w)) / vs;
+      c[k] = (ip.xyz + quatRotate(iq, q * ip.w)) / vs;
       n = n + octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
     }
     if (!touches(min(min(c[0], c[1]), c[2]), max(max(c[0], c[1]), c[2]), b)) {
@@ -273,15 +283,38 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     const e1 = c[1] - c[0];
     const e2 = c[2] - c[0];
     const area = 0.5 * length(cross(e1, e2)) * mt.w;
-    n = quatRotate(it.q, normalize(n + vec3(0., 0.00001, 0.)));
+    n = quatRotate(iq, normalize(n + vec3(0., 0.00001, 0.)));
     const long = max(max(length(e1), length(e2)), length(e2 - e1));
+    if (long > 16.) {
+      // a triangle longer than the block: 40 x 40 places across the block, on the triangle's plane, along the axis it faces most
+      const fn = cross(e1, e2);
+      const k = select(select(u32(2), u32(1), abs(fn.y) >= abs(fn.z)), u32(0), abs(fn.x) >= max(abs(fn.y), abs(fn.z)));
+      const ka = (k + 1) % 3;
+      const kb = (k + 2) % 3;
+      const lo = vec3(f32(b.x), f32(b.y), f32(b.z)) - c[0];
+      const inv = 1. / fn[k];
+      const spot = 0.16 * length(fn) * abs(inv) * mt.w;
+      for (let i: u32 = 0; i < 1600; i++) {
+        let q = vec3(0.);
+        q[ka] = lo[ka] + (f32(i % 40) + 0.5) * 0.4;
+        q[kb] = lo[kb] + (f32(i / 40) + 0.5) * 0.4;
+        // the weights of the second and the third corner
+        const s1 = (q[ka] * e2[kb] - q[kb] * e2[ka]) * inv;
+        const s2 = (e1[ka] * q[kb] - e1[kb] * q[ka]) * inv;
+        if (s1 < 0. || s2 < 0. || s1 + s2 > 1.) {
+          continue;
+        }
+        put(b, to, c[0] + e1 * s1 + e2 * s2, spot, leaf, alb, n);
+      }
+      continue;
+    }
     const m = u32(clamp(ceil(long * 2.5), 1., 40.));
     const s = 1. / f32(m);
     for (let i: u32 = 0; i < m; i++) {
       for (let j: u32 = 0; j < m - i; j++) {
-        put(b, jb.w, c[0] + e1 * ((f32(i) + 0.3333) * s) + e2 * ((f32(j) + 0.3333) * s), area * s * s, leaf, alb, n);
+        put(b, to, c[0] + e1 * ((f32(i) + 0.3333) * s) + e2 * ((f32(j) + 0.3333) * s), area * s * s, leaf, alb, n);
         if (i + j + 1 < m) {
-          put(b, jb.w, c[0] + e1 * ((f32(i) + 0.6667) * s) + e2 * ((f32(j) + 0.6667) * s), area * s * s, leaf, alb, n);
+          put(b, to, c[0] + e1 * ((f32(i) + 0.6667) * s) + e2 * ((f32(j) + 0.6667) * s), area * s * s, leaf, alb, n);
         }
       }
     }
@@ -517,10 +550,26 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     return;
   }
   let backs: u32 = 0;
+  let w0: u32 = 0;   // the bits that wait for a whole word
+  let met = 0.;
+  let leaves = 0.;
   for (let k: u32 = 0; k < RAYS; k++) {
-    const h = cast(lv, p * vs, wayOf(c, k), at * RAYS + k + 77);
-    if (h == BACK) { backs = backs + 1; }
-    raysW[at * RAYS + k] = select(h, u32(0), h == BACK);
+    const h0 = cast(lv, p * vs, wayOf(c, k), at * RAYS + k + 77);
+    if (h0 == BACK) { backs = backs + 1; }
+    const h = select(h0, u32(0), h0 == BACK);
+    if ((h & HIT) != 0) {
+      met = met + 1.;
+      leaves = leaves + select(1., 0., isWall(vol[h & (HIT - 1)]));
+    }
+    // four ways in three words
+    const i = k & 3;
+    const to = at * WORDS + (k >> 2) * 3 + i;
+    if (i == 0) {
+      w0 = h;
+    } else {
+      raysW[to - 1] = w0 | (h << (32 - i * 8));
+      w0 = h >> (i * 8);
+    }
   }
   if (backs * 3 > RAYS) {
     cellW[at] = 0;   // it lies in the rock
@@ -537,7 +586,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     }
     if (open || i == 13) { sees = sees | (u32(1) << i); }
   }
-  cellW[at] = 2147483648 | sees;
+  cellW[at] = 2147483648 | sees | (u32(round(leaves / max(met, 1.) * 15.)) << 27);
 }
 
 // ---- the light. run.a.x: the volume
@@ -547,10 +596,15 @@ function sunAt(p: vec3, n: vec3, r: f32): f32 {
     return 1.;
   }
   const t = normalize(cross(n, select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(n.y) > 0.9)));
-  const s = cross(n, t);
+  return sunOver(p, t * r, cross(n, t) * r, vec3(0.));
+}
+// the mean of four places: p, off it by a and b to both sides, and by c up at two and down at two
+function sunOver(p: vec3, a: vec3, b: vec3, c1: vec3): f32 {
   let lit = 0.;
   for (let k: u32 = 0; k < 4; k++) {
-    const q = p + t * (r * select(-1., 1., (k & 1) != 0)) + s * (r * select(-1., 1., k > 1));
+    const i = select(-1., 1., (k & 1) != 0);
+    const j = select(-1., 1., k > 1);
+    const q = p + a * i + b * j + c1 * (i * j);
     const c = u.shadow * vec4(q, 1.);
     const uv = c.xy * vec2(0.5, -0.5) + 0.5;
     const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
@@ -582,22 +636,31 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
     if (c > 0.) {
       l = u.sunCol.rgb * (c * sunAt(q + u.sun.xyz * (vs * 0.6), n, vs * 0.35));
     }
-    const g = giRead(q + n * (vs * 0.25), n, vec4(u.gi.xyz, 0.5), u.mid0.xyz, u.mid1.xyz, a0, b0, a1, b1, giSmp);
-    l = alb * (l + giFacing(g.j, g.way, n) * (g.w * u.land.z));
+    const g = giRead(q + n * (vs * 0.25), n, vec4(u.gi.xyz, 0.5), u.mid0.xyz, u.mid1.xyz, giA, giR, giG, giB, giSmp);
+    l = alb * (l + giFacing(g, n) * (g.w * u.land.z));
   } else {
-    // leaves, or a wall seen from all its sides: half of the light of the sun goes back and half on
-    l = u.sunCol.rgb * (0.5 * sunAt(p + u.sun.xyz * (vs * 0.6), u.sun.xyz, vs * 0.3));
-    const g = giRead(p, vec3(0.), u.gi, u.mid0.xyz, u.mid1.xyz, a0, b0, a1, b1, giSmp);
+    // leaves, or a wall seen from all its sides: half of the light of the sun goes back and half on. The leaves of a voxel shade each other:
+    // four places in it say how much of it is lit
+    let lit = 1.;
+    if (u.map.z > 0.5) {
+      if (isWall(a)) {
+        lit = sunAt(p + u.sun.xyz * (vs * 0.6), u.sun.xyz, vs * 0.3);
+      } else {
+        lit = sunOver(p, vec3(vs * 0.27, 0., 0.), vec3(0., vs * 0.27, 0.), vec3(0., 0., vs * 0.27));
+      }
+    }
+    l = u.sunCol.rgb * (0.5 * lit);
+    const g = giRead(p, vec3(0.), u.gi, u.mid0.xyz, u.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + g.j * (2. * g.w * u.land.z));
   }
   lampW[at] = pack9e5(l);
 }
 @compute([64, 1, 1])
 export function gather(gid: builtin<"global_invocation_id">): void {
-  const at = run.a.x * 131072 + gid.x;
+  const at = run.a.x * CELLS + gid.x;
   const st = cells[at];
   if ((st >> 31) == 0) {
-    rawW[at] = vec2u(0, 0);
+    rawW[at] = vec4u(0, 0, 0, 0);
     return;
   }
   // the cell's place gives its ways (wayOf); its storage gives the place
@@ -606,9 +669,13 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   const lo = vec3i(u.lo[run.a.x].xyz) / 2;
   const c = lo + ((w - lo) & vec3<i32>(63, 31, 63));
   let j = vec3(0.);
-  let d = vec3(0.);
+  let dr = vec3(0.);
+  let dg = vec3(0.);
+  let db = vec3(0.);
   for (let k: u32 = 0; k < RAYS; k++) {
-    const h = rays[at * RAYS + k];
+    const i = at * WORDS + (k >> 2) * 3 + (k & 3);
+    const s = (k & 3) * 8;
+    const h = select((rays[i - min(k & 3, u32(1))] >> (32 - max(s, u32(1)))) | (rays[i] << s), rays[i], s == 0) & 16777215;
     if (h == 0) {
       continue;
     }
@@ -617,10 +684,13 @@ export function gather(gid: builtin<"global_invocation_id">): void {
       l = unpack9e5(lamp[h & (HIT - 1)]);
     }
     j = j + l;
-    d = d + wayOf(c, k) * lum(l);
+    const way = wayOf(c, k);
+    dr = dr + way * l.r;
+    dg = dg + way * l.g;
+    db = db + way * l.b;
   }
-  const way = d / max(lum(j), 0.0000001);
-  rawW[at] = vec2u(pack9e5(j / f32(RAYS)), pack4x8snorm(vec4(way, 1.)));
+  const m = max(j, vec3(0.0000001));
+  rawW[at] = vec4u(pack9e5(j / f32(RAYS)), pack4x8snorm(vec4(dr / m.r, 1.)), pack4x8snorm(vec4(dg / m.g, 0.)), pack4x8snorm(vec4(db / m.b, f32((st >> 27) & 15) / 15.)));
 }
 @compute([64, 1, 1])
 export function spread(gid: builtin<"global_invocation_id">): void {
@@ -631,7 +701,10 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   const open = (cells[at] >> 31) != 0;
   const st = select(u32(134217727), cells[at], open);
   let j = vec3(0.);
-  let d = vec3(0.);
+  let dr = vec3(0.);
+  let dg = vec3(0.);
+  let db = vec3(0.);
+  let thin = 0.;
   let s = 0.;
   for (let i: u32 = 0; i < 27; i++) {
     if (((st >> i) & 1) == 0) {
@@ -642,12 +715,20 @@ export function spread(gid: builtin<"global_invocation_id">): void {
     if (r.y == 0) {
       continue;
     }
-    const l = unpack9e5(r.x);
+    // (a cell farther off says less of this place: its ways fill the gaps between the cell's own)
+    const f = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z));
+    const l = unpack9e5(r.x) * f;
     j = j + l;
-    d = d + unpack4x8snorm(r.y).xyz * lum(l);
-    s = s + 1.;
+    dr = dr + unpack4x8snorm(r.y).xyz * l.r;
+    dg = dg + unpack4x8snorm(r.z).xyz * l.g;
+    db = db + unpack4x8snorm(r.w).xyz * l.b;
+    thin = thin + f * unpack4x8snorm(r.w).w;
+    s = s + f;
   }
-  const have = select(0.06, 1., open) * min(s, 1.);
-  outA[gid.x] = pack9e5(j * (have / max(s, 1.)));
-  outB[gid.x] = pack4x8snorm(vec4(d / max(lum(j), 0.0000001), 1.) * have);
+  const have = select(0.06, 1., open) * select(0., 1., s > 0.);
+  const m = max(j, vec3(0.0000001));
+  texels[gid.x] = pack9e5(j * (have / max(s, 0.0001)));
+  texels[gid.x + CELLS] = pack4x8snorm(vec4(dr / m.r, 1.) * have);
+  texels[gid.x + CELLS * 2] = pack4x8snorm(vec4(dg / m.g * have, 0.));
+  texels[gid.x + CELLS * 3] = pack4x8snorm(vec4(db / m.b, thin / max(s, 0.0001)) * have);
 }

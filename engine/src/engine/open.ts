@@ -30,6 +30,7 @@ const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16
 import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { GiLight, giTextures } from '../units/gi.ts';
+import { Contact } from '../units/contact.ts';
 import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
@@ -88,7 +89,7 @@ export interface OpenOptions {
    *  document's `geometry.index`; `mode` 'lod' draws every model from its LOD files (the old path, for A/B), 'auto'
    *  (default) draws the models the index holds from cluster pages (mesh clusters near, voxels far), 'mesh' the same
    *  with no voxel drawn, 'voxel' the finest voxel level at any distance (B3b); `tau`: the cut's error bound in pixels;
-   *  `cards`: models with leaf cards from cluster pages too (B3b) */
+   *  `cards`: models with leaf cards from cluster pages too (B3b); always so with `render.gi` */
   readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the camera's voxels take this many times `tau`, in place of the tier's (frame/graph.ts TIERS) */ readonly vtau?: number; readonly cards?: boolean;
     /** the page pool's slots, in place of the scene document's or the tier's (at least the scene's root pages, at most its pages) */
     readonly slots?: number;
@@ -132,7 +133,7 @@ export interface EngineStats {
   readonly textures: { readonly bc: boolean; readonly encoder: EncodeStats | null };
   readonly passes: readonly string[];
   /** the indirect light that follows the sun (units/gi.ts): its blocks filled and traced since the start and still to do, its rounds, GPU bytes and ms (null: not opened with it) */
-  readonly gi: (GiLight['stats'] & { readonly atRest: boolean }) | null;
+  readonly gi: (GiLight['stats'] & { /** GPU ms of the frames that did each kind of work (units/clock.ts) */ readonly ms: Readonly<Record<string, number[]>>; readonly atRest: boolean }) | null;
   readonly error: string | null;
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
@@ -159,8 +160,8 @@ export interface Engine {
   setOcclusion(on: boolean | 'auto'): void;
   /** the shadow maps drawn in turn (the default), or both in every frame (an A/B) */
   setShadowTurns(on: boolean): void;
-  /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune) */
-  setGi(on: boolean, tune?: Partial<GiLight['tune']>): void;
+  /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune, units/contact.ts Contact tune) */
+  setGi(on: boolean, tune?: Partial<GiLight['tune'] & Contact['tune']>): void;
   /** another debug view (render.debug), 0: the picture */
   setDebug(view: number): void;
   /** the test of single triangles (an A/B) */
@@ -235,7 +236,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let man = tables(cat, scene);
   // B3: the scene's models the cluster store holds (asset id and model name), each with its asset's place in the index
   const clustered = new Map<number, number>(), geoList = geo ? geoAssets(geo) : [];
-  if (geo) man.models.forEach((m, mi) => { if (!((scene.perModel[mi] ?? 0) > 0)) return; const ai = geoList.findIndex((a) => a.id === m.asset); if (ai >= 0 && clusterable(m, geoList[ai]!, !!o.geometry?.cards)) clustered.set(mi, ai); });
+  // (the light of the volumes knows only what is in cluster pages: without the leaves the ground under trees is as bright as a field)
+  const cardsToo = !!o.geometry?.cards || (o.render?.gi ?? 0) > 0;
+  if (geo) man.models.forEach((m, mi) => { if (!((scene.perModel[mi] ?? 0) > 0)) return; const ai = geoList.findIndex((a) => a.id === m.asset); if (ai >= 0 && clusterable(m, geoList[ai]!, cardsToo)) clustered.set(mi, ai); });
   // the first images of the clustered assets and of the grounds come from the index's one file, when it has one: their files in
   // the store also hold the coarsest LOD and the cards, which are then not drawn. The models keep their order
   const firstFile = geo?.first && geoAt ? { p: new URL(geo.first.p, new URL('./', geoAt)).href, n: geo.first.n, ...(geo.first.h !== undefined ? { h: geo.first.h } : {}) } : null;
@@ -332,7 +335,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
   const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check }); stamp('device');
   ledgerNow = () => eg.ledger.total;
@@ -516,8 +519,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: eg.raster.nativeTexture(HT.texture).createView(), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 3, texel: 2 * FRAME_DEFAULTS.shadowFar / SHN }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: eg.raster.nativeTexture(HT.texture).createView(), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * FRAME_DEFAULTS.shadowFar / SHN }) : null;
+  const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
   gi?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  contact?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
 
   // ---- terrain and sky
   // B3 item 0c: the first frames do not wait for the plant pipelines (they draw the terrain and the sky until then)
@@ -543,7 +548,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
   const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
-  type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; look: { exposure: number; toe: number; debug: boolean; now: number } };
+  type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; size: readonly [number, number]; look: { exposure: number; toe: number; debug: boolean; now: number } };
   const sceneColor = (t: (name: string) => Texture, load: boolean) => [{ target: t('light'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 1] as const }), store: 'store' as const }, ...(smooth === 'taa' ? [{ target: t('moved'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 0] as const }), store: 'store' as const }] : [])];
   const native = (t: Texture) => eg.raster.nativeTexture(t.texture), SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
   const PASSES: PassDecl<Ctx, Texture>[] = [
@@ -553,7 +558,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
       const ground = shownGround();
       clusters?.raster(c.frame.encoder);
-      c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' ? 'store' : 'discard' } }, (p) => {
+      c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' || giOn ? 'store' : 'discard' } }, (p) => {
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
         p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridBuf });
@@ -566,10 +571,12 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     { name: 'late', kind: 'render', reads: ['depth'], writes: SCENE, optional: true, record: (c, t) => {
       if (!clusters?.twoPhase) return;
       clusters.late(c.frame.encoder, eg.raster.nativeTexture(t('depth').texture), c.vp);
-      c.frame.pass({ color: sceneColor(t, true), depth: { target: t('depth'), load: 'load', store: smooth === 'taa' ? 'store' : 'discard' } }, (p) => { clusters.resolve(p.raw, 1); clusters.draw(p.raw, 0, 'opaque', 1); clusters.draw(p.raw, 0, 'cutout', 1); });
+      c.frame.pass({ color: sceneColor(t, true), depth: { target: t('depth'), load: 'load', store: smooth === 'taa' || giOn ? 'store' : 'discard' } }, (p) => { clusters.resolve(p.raw, 1); clusters.draw(p.raw, 0, 'opaque', 1); clusters.draw(p.raw, 0, 'cutout', 1); });
     } },
+    // what stands close by each point of this picture, for the draws of the next one
+    { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, native(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
-  const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi'])]);
+  const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi', 'contact'])]);
   const turns = new CascadeTurns();
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
@@ -616,7 +623,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
-    const giV = gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] };
+    const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
     const s0 = fv.sets[0]!, values = { ...s0, ...giV, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog: [doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)] };
     const sets = fv.sets.map((s) => ({ ...s, ...giV, fog: [doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)] }));
     const viewPl = planesOf(fv.still);
@@ -626,11 +633,11 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
     clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
-    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
+    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, size: [W, Hh], look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
     mesh.endFrame(frame.encoder);
     if (grab) grab(frame.encoder);
     const drawn = frame.submit();   // (submitted when it returns: the reads below are of this frame)
-    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); gi?.afterSubmit();
+    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); gi?.clock.read(); contact?.clock.read();
     eg.sync();
     await drawn;
   };
@@ -702,7 +709,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setRaster(kind) { if (clusters?.vis) clusters.vis.on = kind !== 'hw'; },
     setPost(p) { if (p.test !== undefined) post.test = p.test; Object.assign(post.tune, p.tune ?? {}); },
     setDebug(view) { R.debug = opts.debug = view; },
-    setGi(on, tune) { if (gi) { gi.on = on; Object.assign(gi.tune, tune ?? {}); } },
+    setGi(on, tune) { if (gi) { gi.on = on; for (const [k, v] of Object.entries(tune ?? {})) Object.assign(k in gi.tune ? gi.tune : contact!.tune, { [k]: v }); } },
     setTrim(on) { if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
     setOcclusion(on) { if (clusters) clusters.occlusion = on; },
@@ -712,7 +719,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + gidx.length / 3, ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
-        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, atRest: gi.atRest } : null,
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: !!prep.enc, encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null,
         clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null };
     },
     read() { alive(); return held(readOnce()); },

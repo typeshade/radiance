@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { giRead, giFacing, logCoded } from "./lib-gi.shade.ts";
+import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 
 
@@ -23,10 +23,11 @@ declare const smpTile: sampler;               // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
 // the volumes of the indirect light (lib-gi.shade.ts); 1 x 1 x 1 without it
-declare const giA0: texture_3d<f32>;
-declare const giB0: texture_3d<f32>;
-declare const giA1: texture_3d<f32>;
-declare const giB1: texture_3d<f32>;
+declare const giA: texture_3d<f32>;
+declare const giR: texture_3d<f32>;
+declare const giG: texture_3d<f32>;
+declare const giB: texture_3d<f32>;
+declare const nearTex: texture_2d<f32>;       // what stands close by each point of the last picture (contact.shade.ts)
 declare const giSmp: sampler;                 // trilinear, repeat
 // the four planes (normal x, normal y, roughness, occlusion) from a sample of nraTex and one of roTex at the same
 // place: with block compression the normal is one BC5 image and roughness and occlusion another (units/ground.ts);
@@ -805,20 +806,27 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   if (frame.gi.x > 0.5) {
     // the light of the volumes in place of it, where they know the place: on both sides of a leaf, on the front of anything else
     const leaf = thr.x + thr.y + thr.z > 0.;
-    const g = giRead(world, select(ng, vec3(0.), leaf), frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA0, giB0, giA1, giB1, giSmp);
-    let e = giFacing(g.j, g.way, n);
+    const g = giRead(world, select(ng, vec3(0.), leaf), frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
+    let e = giFacing(g, n);
     if (leaf) {
-      e = e + thr * giFacing(g.j, g.way, -n);
+      e = e + thr * giFacing(g, -n);
     }
+    e = e * nearShare(nearRead(world, frame.nearProj, frame.near, nearTex), g.thin, albedo);
     amb = mix(amb, e * occ, g.w);
-    if (frame.opts.y > 29.5) {
+    if (frame.opts.y > 29.5 && frame.opts.y < 30.5) {
       return vec4(logCoded(mix(amb, e, g.w)), lit);
     }
   }
-  if (frame.opts.y > 29.5) {
+  if (frame.opts.y > 29.5 && frame.opts.y < 30.5) {
     return vec4(logCoded(amb), lit);
   }
   const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
+  if (frame.opts.y > 30.5) {
+    // 31: the light that the draws write; 32: what each unit of the indirect light adds to it
+    const f = frame.expo.z * (0.5 + 0.5 * cover);
+    const one = applyFog(albedo * occ, world, frame.eye.xyz, L, frame.fog, f) - applyFog(vec3(0.), world, frame.eye.xyz, L, frame.fog, f);
+    return vec4(logCoded(select(applyFog(rgb, world, frame.eye.xyz, L, frame.fog, f), one, frame.opts.y > 31.5)), lit);
+  }
   // the air on the way: under the crowns as far as the eye is, less where the point is in the open
   return vec4(applyFog(rgb, world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)), lit * occ * open);
 }

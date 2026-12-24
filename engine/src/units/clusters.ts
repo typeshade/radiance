@@ -166,6 +166,8 @@ export class ClusterRaster {
   failed: string | null = null;
   #bound = -1;
   #stale = true;
+  /** the part instances of all assembly models (packInstances; ModelOf.asm says which are a model's), for the passes that stand them up themselves (units/gi.ts) */
+  readonly partInst: { readonly data: Float32Array; readonly buf: GPUBuffer };
   readonly #tris: GPUBuffer; readonly #trims: boolean;
   /** the camera's triangles one by one (trim), where the tier has the room for it */
   trim = true;
@@ -245,7 +247,7 @@ export class ClusterRaster {
     // entry of its asset's parts in lpart, and the library parts' cluster table (rebuilt with ctable)
     // (after the instances, each model's runs: runAt)
     const pdata = new Float32Array(Math.max(nInst, 1) * 16 + runs.reduce((s, r) => s + r.length, 0)), runAt: [number, number][] = []; { let at = 0; for (const f of packed) { pdata.set(f, at); at += f.length; } for (const r of runs) { runAt.push([at / 4, r.length / 8]); pdata.set(r, at); at += r.length; } }
-    this.#pinst = eg.buffer(pdata.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'part instances'); ops.queue.writeBuffer(this.#pinst, 0, pdata);
+    this.#pinst = eg.buffer(pdata.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'part instances'); ops.queue.writeBuffer(this.#pinst, 0, pdata); this.partInst = { data: pdata, buf: this.#pinst };
     let lb = 0; for (const a of this.assets) { this.#lbase.push(lb); lb += a.parts.length; }
     this.#lparts = lb;
     const ci = new Uint32Array(NC * 4); { let k = 0; this.models.forEach((M, j) => { if (M.asm) ci.set([...runAt[k++]!, this.#lbase[M.asset]!, 0], j * 4); }); }

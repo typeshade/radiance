@@ -11,7 +11,7 @@ The code is `shaders/gi.shade.ts` (the kernels), `shaders/lib-gi.shade.ts` (the 
 |---|---|---|
 | `gi` | 0 | 1: the light of the volumes |
 | `givox` | 0.25 | metres a voxel of the fine volume |
-| `giratio` | 3 | how many times larger the voxels of the coarse volume are |
+| `giratio` | 4 | how many times larger the voxels of the coarse volume are |
 | `debug=30` | | the indirect light alone, as 16 stops from 2^-14 to 2^2 |
 
 `open()` takes the same values as `render.gi`, `render.giVoxel` and `render.giRatio`. `engine.setGi(on)` switches the light in an engine that was opened with it.

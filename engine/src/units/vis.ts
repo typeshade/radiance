@@ -5,6 +5,7 @@
 // The voxels of the shadow cascades take the same way, before the camera's: their map is a part of the same buffer, a word a
 // texel, and one full triangle copies it into the cascade's depth (sun, drawSun).
 import type { EngineGpu } from '../gpu/device.ts';
+import type { GiViews } from './gi.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
 
 const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
@@ -24,7 +25,7 @@ export const visTileBytes = (w: number, h: number): number => Math.ceil(w / TILE
 export interface VisInputs { readonly frame: GPUBuffer; readonly insts: GPUBuffer; readonly pinst: GPUBuffer; readonly pages: GPUBuffer; readonly found: GPUBuffer; readonly list: GPUBuffer; readonly work: GPUBuffer; readonly dstart: GPUBuffer; readonly dargs: GPUBuffer; readonly disp: GPUBuffer; readonly cbox: GPUBuffer; readonly hzb: GPUTextureView }
 /** the depth pyramid that hides bricks: its picture's world -> clip and its size (null: none, no brick is tested) */
 export interface VisOcc { readonly vp: ArrayLike<number>; readonly size: readonly [number, number] | null }
-export interface VisLight { readonly smpTile: GPUSampler; readonly shadowMap: GPUTextureView; readonly shadowSmp: GPUSampler; readonly coverTex: GPUTextureView; readonly giA0: GPUTextureView; readonly giB0: GPUTextureView; readonly giA1: GPUTextureView; readonly giB1: GPUTextureView; readonly giSmp: GPUSampler }
+export interface VisLight extends GiViews { readonly smpTile: GPUSampler; readonly shadowMap: GPUTextureView; readonly shadowSmp: GPUSampler; readonly coverTex: GPUTextureView; }
 
 /** the cut of a shadow cascade, and its frame uniform */
 export type SunInputs = Omit<VisInputs, 'cbox' | 'hzb'>;

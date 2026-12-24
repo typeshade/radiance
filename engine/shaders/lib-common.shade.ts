@@ -31,6 +31,8 @@ export class Frame {
   gi: vec4;           // x: 1 when it is on, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
   giMid0: vec4;       // xyz: the middle of the fine volume
   giMid1: vec4;       // xyz: the middle of the coarse volume
+  nearProj: mat4;     // world -> clip of the picture that nearTex was made from (contact.shade.ts)
+  near: vec4;         // x, y: the texels of nearTex, z: how strong it is, w: 1 when it is there
 }
 
 // How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the

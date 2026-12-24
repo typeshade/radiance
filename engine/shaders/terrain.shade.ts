@@ -5,7 +5,7 @@
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, lightOut, shadeLight, shadowTaps } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { giRead, giFacing, logCoded } from "./lib-gi.shade.ts";
+import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 
 class Ground {
   scale: vec4;   // metres one repeat of each of the four ground textures covers
@@ -34,10 +34,11 @@ declare const smpTile: sampler;
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
 // the volumes of the indirect light (lib-gi.shade.ts); 1 x 1 x 1 without it
-declare const giA0: texture_3d<f32>;
-declare const giB0: texture_3d<f32>;
-declare const giA1: texture_3d<f32>;
-declare const giB1: texture_3d<f32>;
+declare const giA: texture_3d<f32>;
+declare const giR: texture_3d<f32>;
+declare const giG: texture_3d<f32>;
+declare const giB: texture_3d<f32>;
+declare const nearTex: texture_2d<f32>;       // what stands close by each point of the last picture (contact.shade.ts)
 declare const giSmp: sampler;                 // trilinear, repeat
 declare const coverTex: texture_2d<f32>;      // how much of the sky the crowns above a place hide, over the whole map
 declare const heightTex: texture_2d<f32>;     // the scene's height samples, metres (lib-common terrainHeight)
@@ -198,11 +199,14 @@ function groundAt(f: VOut): vec4 {
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * ndl;
   let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * nra.w;
   if (frame.gi.x > 0.5) {
-    const g = giRead(f.world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA0, giB0, giA1, giB1, giSmp);
-    amb = mix(amb, giFacing(g.j, g.way, n) * nra.w, g.w);
+    const g = giRead(f.world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
+    amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * nra.w, g.w);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   rgb = applyFog(rgb, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
+  if (frame.opts.y > 31.5) {
+    rgb = applyFog(albedo * nra.w, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)) - applyFog(vec3(0.), f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
+  }
   let outc = lightOut(rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
@@ -247,7 +251,7 @@ function groundAt(f: VOut): vec4 {
   }
   // the drawn ground's position, for a read-back against the CPU's groundAt (debug=13 x, 14 z, 15 y): a value v in 0..1
   // in 16 bits, r = b = floor(v * 255) / 255, g = fract(v * 255); x and z as x / size + 0.5, y as (y + 512) / 1024
-  if (frame.opts.y > 27.5) { outc = select(vec3(0.), logCoded(amb / max(nra.w, 0.01)), frame.opts.y > 29.5); }   // 28 (mask): the plants alone show, so a picture gives their coverage
+  if (frame.opts.y > 27.5) { outc = select(vec3(0.), logCoded(select(rgb, amb / max(nra.w, 0.01), frame.opts.y < 30.5)), frame.opts.y > 29.5); }   // 28 (mask): the plants alone show, so a picture gives their coverage
   if (frame.opts.y > 12.5 && frame.opts.y < 15.5) {
     let v = clamp((f.world.y + 512.) / 1024., 0., 1.);
     if (frame.opts.y < 13.5) { v = clamp(f.world.x / frame.ground.x + 0.5, 0., 1.); }
