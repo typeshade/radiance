@@ -173,6 +173,8 @@ export interface Engine {
   readonly firstView: string;
   /** the ground's height at (x, z), from the scene's height samples */
   groundAt(x: number, z: number): number;
+  /** the side of the scene's ground in metres, centred on the origin */
+  readonly size: number;
   setCamera(p: Pose): void;
   /** the clock of the wind, seconds; null: real time */
   setTime(t: number | null): void;
@@ -796,7 +798,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
-    groundAt: (x, z) => groundAt(HM, scene, x, z),
+    groundAt: (x, z) => groundAt(HM, scene, x, z), size: scene.size,
     setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); },
     setTime(t) { heldTime = t; },
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
