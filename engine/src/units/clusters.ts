@@ -538,6 +538,9 @@ export class ClusterRaster {
     this.vis?.record(enc, this.#k, 1, { vp, size: this.pyramid!.size });
     if (this.#wantPending >= 0) enc.copyBufferToBuffer(st.nfound, 16, this.#wantBack[this.#wantPending]!, Math.max(this.G, 1) * 4 + 128, 16);
   }
+  /** the mean colour of a draw whose rock has texture tiles, with the scene's tint (linear light), or null */
+  rockMean(i: number): readonly number[] | null { const d = this.draws[i]!, M = d.tiles && this.models.find((m) => m.mi === d.mi); return M ? this.o.tiles!.valuesOf(this.assets[M.asset]!.id)!.mean : null; }
+
   /** the clusters of this frame's cut, for the kernel that asks for texture tiles (units/tiles.ts): null when there was none. With
    *  `trim` once after `late`; without it `found` is the last phase's alone, so after each */
   askSet(): AskSet | null {

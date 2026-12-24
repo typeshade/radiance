@@ -118,10 +118,11 @@ export interface SceneDoc {
   /** B3 (optional): cluster geometry. `index`: the cluster store's index (format engine-geo/1, docs/scene.md "Cluster
    *  geometry"), relative to the document. The models it holds are drawn from its cluster pages in place of their LOD
    *  files. Absent: every model from its LOD files. */
-  readonly geometry?: { readonly index: string; /** the 64 KiB slots of the page pool that the scene asks for on a desktop; a laptop takes half of them and a phone a quarter. Absent: the tier's */ readonly slots?: number };
+  readonly geometry?: { readonly index: string; /** the 64 KiB slots of the page pool that the scene asks for on a desktop; a laptop takes half of them and a phone a quarter. Absent: the tier's */ readonly slots?: number; /** the cut's error bound in pixels, in place of 1. A scene whose pictures carry the relief (`textures`) may take more */ readonly tau?: number };
   /** the texture tiles of the scanned rocks (optional): the index of a store of tiles (store/tiles.ts, format engine-tiles/1), relative to
    *  the document. The clustered models whose asset it holds are drawn with it in place of their material's images */
-  readonly textures?: { readonly index: string; /** the tiles that the pool holds on a desktop (512 x 512 texels, 0.73 MB each). A laptop takes half of them and a phone a quarter. Absent: 256 */ readonly slots?: number };
+  readonly textures?: { readonly index: string; /** the tiles that the pool holds on a desktop (512 x 512 texels, 0.73 MB each). A laptop takes half of them and a phone a quarter. Absent: 256 */ readonly slots?: number;
+    /** by asset: the saturation of its colour and then a gain a channel (store/tiles.ts Tint) */ readonly tint?: Readonly<Record<string, readonly [r: number, g: number, b: number, sat: number]>> };
 }
 
 export class SceneError extends Error {}
@@ -224,7 +225,9 @@ export function checkScene(d: unknown): string[] {
     if (l !== undefined && (!l || typeof l !== 'object' || Object.entries(l).some(([k, v]) => !(k in most) || !isNum(v) || v < 0 || v > most[k]!))) bad.push('exposure.local: { contrast 0..1, shade 0..0.95, light 0..0.95, detail 0..2 }');
   }
   if (o.geometry?.slots !== undefined && (!Number.isInteger(o.geometry.slots) || o.geometry.slots < 1 || o.geometry.slots > LIMITS.pageSlots)) bad.push(`geometry.slots: a whole number 1..${LIMITS.pageSlots}`);
+  if (o.geometry?.tau !== undefined && !(isNum(o.geometry.tau) && o.geometry.tau >= 0.25 && o.geometry.tau <= 4)) bad.push('geometry.tau: the error bound in pixels, 0.25..4');
   if (o.textures !== undefined && (typeof o.textures?.index !== 'string' || (o.textures.slots !== undefined && (!Number.isInteger(o.textures.slots) || o.textures.slots < 1 || o.textures.slots > LIMITS.tileSlots)))) bad.push(`textures: { index: the index of a store of tiles, slots: a whole number 1..${LIMITS.tileSlots} }`);
+  if (o.textures?.tint !== undefined) for (const [id, t] of Object.entries(o.textures.tint ?? {})) if (!isVec(t, 4) || t.some((v, i) => (i < 3 ? v < 0.05 || v > 20 : v < 0 || v > 2))) bad.push(`textures.tint.${id}: [red, green, blue, saturation], the gains 0.05..20 and the saturation 0..2`);
   if (!o.views || typeof o.views !== 'object' || !Object.keys(o.views).length) bad.push('views: at least one');
   else for (const [k, v] of Object.entries(o.views)) if (!v || !isVec(v.pos, 3) || !isNum(v.yaw) || !isNum(v.pitch)) bad.push(`views.${k}: { pos, yaw, pitch }`);
   if (typeof o.firstView !== 'string' || !o.views || typeof o.views !== 'object' || !(o.firstView in o.views)) bad.push(`firstView: ${JSON.stringify(o.firstView)} is not the name of a view${o.views && typeof o.views === 'object' ? ` (${Object.keys(o.views).slice(0, 8).join(', ')})` : ''}`);

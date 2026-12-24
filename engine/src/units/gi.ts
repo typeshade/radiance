@@ -327,6 +327,8 @@ export class GiLight {
     const G = this.o.ground(), todo: { key: string; at: number; color: GPUTextureView | null; layer: number }[] = [], any = [...this.mesh.tex.values()][0]?.color; if (!any) return;
     this.clusters?.draws.forEach((d, i) => { const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (t) todo.push({ key: 'draw ' + i, at: i, color: t.color, layer: 0 }); });
     for (let i = 0; i < G.n; i++) todo.push({ key: 'ground ' + i, at: this.#draws + i, color: null, layer: i });
+    // the rocks with texture tiles name their mean colour, with the scene's tint on it (units/tiles.ts)
+    this.clusters?.draws.forEach((d, i) => { const m = d.tiles && !this.#meant.has('draw ' + i) ? this.clusters!.rockMean(i) : null; if (m) { this.#meant.add('draw ' + i); this.eg.raster.queue.writeBuffer(this.#mats, i * 16, new Float32Array([m[0]!, m[1]!, m[2]!, 1])); } });
     const now = todo.filter((t) => !this.#meant.has(t.key)); if (!now.length) return;
     const cp = enc.beginComputePass({ label: 'gi means' }), P = this.#pipes.mean; cp.setPipeline(P);
     for (const t of now) {

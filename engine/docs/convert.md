@@ -92,13 +92,18 @@ The format:
 - The quality is 48 for level 2 and coarser, and for every level whose texel is over 1 mm on the rock. Level 1 has 40. Level 0 has 40 down to a texel of 0.5 mm, and 32 below.
 - Each picture carries the numbers of a film grain (AV1 6.8.20) that stands for 0.8 of the fine detail that the coder left out. The decoder makes the grain again. The seed comes from the name of the tile.
 
-`index` has these options:
+`index` has one option. `--rough x` is the roughness of a piece whose picture names none (0.85).
 
-- `--family r,g,b`: one colour in linear light that the pieces share. A piece's mean goes 80 % of the way to its hue and half of the way to its brightness, and a strong colour loses up to 30 % of its saturation. This changes `tint` and `sat` in the index and no tile.
-- `--rough x`: the roughness of a piece whose picture names none (0.85).
+The index gives for each piece: `size` (texels a side), `metres` (what the whole picture spans on the rock), `rough`, `mean` (the mean colour in
+linear light) and the bytes of each tile.
 
-The index gives for each piece: `size` (texels a side), `metres` (what the whole picture spans on the rock), `rough`, `mean`, `tint`, `sat` and the bytes of
-each tile. `mean` is the mean colour in linear light with the tint and the saturation on it.
+The colours of the scans do not fit together, and a scene gives each piece a tint (`docs/scene.md`, "Texture tiles"). To make the tints:
+
+1. Write a file with the mean colour of each family in linear light, by the start of a piece's name: `{ "cliff": [0.41, 0.37, 0.34], ... }`.
+2. Run `python tools/rock_tiles.py tint <atlas dir> <scene file> <family file>`. It writes `textures.tint` of the scene and no tile.
+
+A piece takes the saturation that its family needs, and at least 0.6. Then a gain for each channel brings the mean of the picture to the family's.
+The longest start of a name counts.
 
 ## Make a store of rocks
 

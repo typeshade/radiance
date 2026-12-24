@@ -1063,9 +1063,11 @@ export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
     const slot = i32(word & 65535);
     const a = textureSampleGrad(rockA, smp, p, slot, du1 * k, du2 * k);
     const b = textureSampleGrad(rockB, smp, p, slot, du1 * k, du2 * k);
-    albedo = a.rgb ** vec3(2.2) * part.look.rgb;
-    const grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-    albedo = max(vec3(grey) + (albedo - grey) * part.axis.w, vec3(0.));
+    // the scene's tint: the saturation, then a gain that keeps black and white (store/tiles.ts tinted)
+    const c0 = a.rgb ** vec3(2.2);
+    const grey = dot(c0, vec3(0.2126, 0.7152, 0.0722));
+    const c1 = max(vec3(grey) + (c0 - grey) * part.axis.w, vec3(0.));
+    albedo = c1 * part.look.rgb / (1. + c1 * (part.look.rgb - 1.));
     const v = (vec3(b.xy, a.a) * 255. - 128.) / 127.5;
     if (have == 0) {
       n = bumped(ng, dp1, dp2, du1, du2, v.xy);

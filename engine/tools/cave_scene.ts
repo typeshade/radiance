@@ -3,8 +3,9 @@
 // assembly of the scene (docs/scene.md "Assemblies"): its parts are library parts, its places are the part instances, and one
 // instance of the assembly stands in the scene. The sand map becomes the terrain. The layout's plain walls that keep the
 // light out become one more piece.
-// usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--slots=<n>] [--mark]
+// usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--slots=<n>] [--tiles=<index>,<n>] [--mark]
 //   --scans: the pieces that take an error of two pixels in place of one (a pattern of ids, default ^khs_)     --slots: the 64 KiB page slots the scene asks for (default 1536)
+//   --tiles: the index of the pieces' texture tiles, relative to the scene (docs/scene.md "Texture tiles"), and the slots of their pool (default 384). `rock_tiles.py tint` adds the tint
 //   <store dir>: from tools/rock_store.ts     --mark: the plain walls are red, so a picture shows where they can be seen
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
@@ -26,6 +27,8 @@ export interface Layout {
   readonly blockers: readonly { readonly name: string; readonly vertices: readonly Vec3[]; readonly triangles: readonly (readonly [number, number, number])[] }[];
 }
 type V3 = [number, number, number];
+/** the colours (sRGB) of the ground without a picture, pale sand, and of the walls that keep the light out: 0.42 and 0.36 of the light */
+export const SAND: V3 = [174, 172, 168], ROCK: V3 = [167, 159, 153];
 
 /** v turned by the quaternion q (x, y, z, w) */
 export function turned(q: readonly number[], v: readonly number[]): V3 {
@@ -94,12 +97,12 @@ export function terrainOf(s: Layout['sand'], h: Uint16Array): { n: number; size:
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [layoutPath, store, out] = process.argv.slice(2).filter((x) => !x.startsWith('--')).map((x) => x.replace(/\\/g, '/').replace(/\/$/, ''));
   if (!layoutPath || !store || !out) { console.log('usage: bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--mark]'); process.exit(1); }
-  const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_'), slots = Number(process.argv.find((x) => x.startsWith('--slots='))?.slice(8) || 1536);
+  const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_'), slots = Number(process.argv.find((x) => x.startsWith('--slots='))?.slice(8) || 1536), tiles = process.argv.map((x) => /^--tiles=([^,]+)(?:,(\d+))?$/.exec(x)).find((x) => x);
   const J = JSON.parse(readFileSync(layoutPath, 'utf8')) as Layout, L: Layout = { ...J, instances: J.instances.map((x) => ({ ...x, piece: J.pieces?.[x.piece]?.light_version_of ?? x.piece })) }, up = relative(out, store).replace(/\\/g, '/') || '.', name = out.split('/').at(-1)!;
   const cat = JSON.parse(readFileSync(store + '/assets/catalog.json', 'utf8')) as Catalog, geo = new Map(geoAssetList(JSON.parse(readFileSync(store + '/geo.json', 'utf8')) as GeoIndexDoc).map((a) => [a.id, a]));
   mkdirSync(out + '/places', { recursive: true });
   const pieces = [...new Set(L.instances.map((x) => x.piece))].sort(), missing = pieces.filter((p) => !geo.has(p)); if (missing.length) throw new Error(`the store has no piece ${missing.join(', ')}`);
-  const moved = (A: AssetRec): AssetRec => ({ ...A, files: A.files.map((f) => ({ ...f, p: `${up}/assets/${f.p}` })) }), files = new Map<string, Uint8Array>(), assets: Record<string, GeoAssetRec> = {}, used: Record<string, AssetRec> = { plain_ground: moved(cat.assets['plain_ground']!) };
+  const moved = (A: AssetRec): AssetRec => ({ ...A, files: A.files.map((f) => ({ ...f, p: `${up}/assets/${f.p}` })) }), files = new Map<string, Uint8Array>(), assets: Record<string, GeoAssetRec> = {}, sand = plain((mkdirSync(out + '/plain', { recursive: true }), out), 'sand', SAND), used: Record<string, AssetRec> = { plain_ground: { ...cat.assets['plain_ground']!, files: sand.files, materials: [sand.material('plain_ground_0')] } };
   const put = (p: string, b: Uint8Array): string => { files.set(p, b); writeFileSync(`${out}/${p}`, b); return p; }, read = (p: string): Uint8Array => { let b = files.get(p); if (!b) files.set(p, b = new Uint8Array(readFileSync(`${out}/${p}`))); return b; };
 
   // the terrain, and the place where the assemblies stand: the middle of the map as a placement word rounds it
@@ -124,7 +127,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // the plain walls that keep the light out
   const walls = L.blockers.flatMap((b) => b.triangles.map((t) => t.map((i) => b.vertices[i]!) as unknown as [Vec3, Vec3, Vec3]));
   if (walls.length) {
-    const p = plainPage(walls), paint = plain(out, 'walls', process.argv.includes('--mark') ? [255, 0, 0] : [140, 140, 140]), uvo = [0, 0, 1, 1], glo = [p.lo[0] - mid, p.lo[1], p.lo[2] - mid], page = p.bytes.slice(), dv = new DataView(page.buffer);
+    const p = plainPage(walls), paint = plain(out, 'walls', process.argv.includes('--mark') ? [255, 0, 0] : ROCK), uvo = [0, 0, 1, 1], glo = [p.lo[0] - mid, p.lo[1], p.lo[2] - mid], page = p.bytes.slice(), dv = new DataView(page.buffer);
     for (let c = 0; c < p.clusters; c++) for (const k of [0, 2, 5, 7]) dv.setFloat32(16 + c * 64 + k * 4, dv.getFloat32(16 + c * 64 + k * 4, true) - mid, true);
     assets['walls'] = { id: 'walls', step: p.step, lo: glo, parts: [{ model: 'walls', part: 0, mat: 0, alpha: false, uvo }], pages: [{ p: put('walls.bin', page), n: page.length, clusters: p.clusters, levels: [0, 0], deps: [] }] };
     used['walls'] = { kind: 'plant', files: paint.files, materials: [paint.material('walls_0')], models: [modelOf('walls', glo, [p.hi[0] - mid, p.hi[1], p.hi[2] - mid], [{ mat: 0, uvo }])] };
@@ -139,7 +142,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const doc: SceneDoc = {
     format: 'engine-scene/1', name, store: './', terrain: { size: T.size, height, grounds: ['plain_ground'] }, meshes: meshes.map((m) => ({ id: `${m}/${m}`, params: { ...params, smin: 1 / (units.get(m) ?? 1), smax: 1 / (units.get(m) ?? 1) } })),
     instances: [{ kind: 'list', items: meshes.map((_, i) => [i, 0, 0, 0, 1, 0.5] as const) }],
-    sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json', slots },
+    sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json', slots }, ...(tiles ? { textures: { index: tiles[1]!, slots: Number(tiles[2] || 384) } } : {}),
   } as SceneDoc;
   // the assemblies hang at height 0 of the layout: the engine stands an instance on the ground, so it sinks by the ground there
   const ground = groundAt(T.h, toInternal(doc).scene, mid, mid), final: SceneDoc = { ...doc, meshes: doc.meshes.map((m) => ({ ...m, params: { ...m.params, sink: ground / m.params.smin } })) }, bad = checkScene(final);

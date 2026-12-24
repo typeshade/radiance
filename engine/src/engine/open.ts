@@ -392,7 +392,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: giTex.views }, clustered: new Set(clustered.keys()) });
-  const tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  const tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
@@ -550,7 +550,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- terrain and sky
   // B3 item 0c: the first frames do not wait for the plant pipelines (they draw the terrain and the sky until then)
-  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau ?? 1, VTAU = voxelBound(tier, o.geometry?.vtau); void mesh.ready.then(() => stamp('meshPipes'));
+  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau || (doc.geometry?.tau ?? 1), VTAU = voxelBound(tier, o.geometry?.vtau); void mesh.ready.then(() => stamp('meshPipes'));
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls

@@ -28,8 +28,8 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |
 | `sky.fog` | fog density, >= 0 |
 | `exposure` | optional: how bright the picture is shown. `{ fixed }` is one exposure (1 shows the light as it is). Without `fixed` the engine measures the light of the picture. `min` and `max` are the least and the most exposure, and `stops` makes the picture brighter or darker. `local: { contrast, shade, light, detail }` says how the shade and the bright parts of one picture come together. Defaults: 0.65, 16, 0 and `{ 0.4, 0.85, 0.6, 1.15 }` (`docs/picture.md`) |
-| `geometry` | optional: `{ index, slots }`, the models from cluster pages ("Cluster geometry") |
-| `textures` | optional: `{ index, slots }`, the texture tiles of scanned rocks ("Texture tiles") |
+| `geometry` | optional: `{ index, slots, tau }`, the models from cluster pages ("Cluster geometry") |
+| `textures` | optional: `{ index, slots, tint }`, the texture tiles of scanned rocks ("Texture tiles") |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch }` (metres and radians, see "Axes and camera") |
 | `firstView` | the view the engine fetches for first |
 
@@ -128,6 +128,9 @@ Stage B3 adds one optional field: `geometry: { "index": "<path>" }`. The path is
 names a cluster index, format `engine-geo/1`, that `tools/b3/build.ts` writes (`out/store_b3/geo.json`). The
 `geoindex=<path>` switch gives an index without a scene field.
 
+A scene may name `tau` (0.25 to 4): the error in pixels that the cut allows, 1 by default. A scene whose texture tiles carry the relief may
+take more, because the normals of the tiles do not depend on the cut. The `tau=<pixels>` switch comes before it.
+
 A scene may also name `slots`: the 64 KiB slots of the page pool that it needs on a desktop (1 to 4,096). A laptop takes half of
 them and a phone takes a quarter. Without the field, the tiers hold 512, 256 and 128 slots. The `geoslots=<n>` switch comes
 before the scene's number. A pool that is too small leaves pages out, and `stats().clusters.leftOut` counts them.
@@ -198,6 +201,10 @@ What the engine does with it:
 `engine-tiles/1`, `docs/convert.md` "The textures of the rocks"). The path is relative to the scene file. A model from
 cluster pages whose asset is in the index takes its colour, normal and occlusion from the tiles. The images of its material are
 then not read. An asset that is not in the index keeps its material.
+
+`tint` gives an asset another colour: `{ "<asset>": [red, green, blue, saturation] }`. The saturation works first and 1 leaves it as it is.
+Then each channel `v` (linear light) becomes `v k / (1 + v (k - 1))` with its gain `k`. This keeps black and white. The gains are 0.05 to 20
+and the saturation 0 to 2. The indirect light takes the mean colour of the index with the same tint. `rock_tiles.py tint` makes the numbers.
 
 `slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.73 MB. A laptop takes half of
 them and a phone a quarter. Without block compression a tile takes 2.9 MB and the pool holds half as many. `stats().tiles.bias` counts the

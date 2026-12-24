@@ -2,7 +2,8 @@
 textures of the rocks").
 
 usage: python tools/rock_tiles.py tiles <atlas dir> <store dir> [piece ...] [--procs 5]    the tiles; a run that was stopped goes on
-       python tools/rock_tiles.py index <atlas dir> <store dir> [--family r,g,b] [--rough x]    <store dir>/tex.json
+       python tools/rock_tiles.py index <atlas dir> <store dir> [--rough x]    <store dir>/tex.json
+       python tools/rock_tiles.py tint <atlas dir> <scene file> <family.json>    `textures.tint` of the scene (docs/scene.md)
 
 A tile shows 512 x 512 texels of one level and 8 more on each side. Its file holds two AV1 pictures without their AVIF
 container, which the index holds once for each kind: 16 bytes (the magic, the xxh32 of all that follows, the kind << 28 |
@@ -145,28 +146,46 @@ def tiles(atlas, out, pieces, procs):
             t = time.time(); J = jobs(atlas, out, p); n = sum(pool.imap_unordered(tile, J, 4)); print(f'{p}: {n} of {len(J)} tiles made in {time.time() - t:.0f} s', flush=True)
 
 # ---- the index
-def index(atlas, out, pieces, family, rough):
-    lum = np.array([.2126, .7152, .0722]); heads = []
+def index(atlas, out, pieces, rough):
+    heads = []
     for n, sub in KINDS: h, at, _ = split(avif(np.random.default_rng(0).integers(0, 255, (n, n, 3), dtype=np.uint8), 40, sub, 8)); heads.append({'b': __import__('base64').b64encode(h).decode(), 'at': at})
     A, total = {}, 0
     for p in pieces:
         fig = json.load(open(f'{atlas}/{p}/atlas.json')); S = fig['colour']; f = f'{out}/{p}/t/'; mean = np.array(fig['mean'])
         size = [[os.path.getsize(f + (f'{l}/{y}_{x}.bin' if s > TILE else 'root.bin')) for y in range(s // TILE) for x in range(s // TILE)] for l, s in enumerate(sides(S))]; total += sum(map(sum, size))
-        tint, sat = np.ones(3), 1.
-        if family is not None:
-            # the piece's mean goes most of the way to the family's colour, its brightness half of the way; what varies in the scan stays
-            m, g = mean / (mean @ lum), family / (family @ lum); tint = (g / m) ** .8 * ((family @ lum) / (mean @ lum)) ** .5; chroma = np.abs(m - 1).max(); sat = float(np.clip(1 - .5 * max(chroma - .25, 0), .7, 1))
-        shown = mean * tint; y = shown @ lum; shown = y + (shown - y) * sat
         r = fig.get('second', 0) if not p.startswith('khs_') else 0    # (an occlusion picture alone names no roughness)
-        A[p] = {'size': S, 'metres': round(fig['side'], 4), 'rough': round(r if r > .2 else rough, 3), 'mean': [round(float(v), 4) for v in shown], 'tint': [round(float(v), 4) for v in tint], 'sat': round(sat, 3), 'bytes': size}
+        A[p] = {'size': S, 'metres': round(fig['side'], 4), 'rough': round(r if r > .2 else rough, 3), 'mean': [round(float(v), 4) for v in mean], 'bytes': size}
     d = {'format': 'engine-tiles/1', 'tile': TILE, 'edge': EDGE, 'heads': heads, 'assets': A}
     with open(f'{out}/tex.json', 'w', newline='\n') as f: json.dump(d, f, separators=(',', ':'))
     print(f'{len(A)} pieces, {sum(len(l) for a in A.values() for l in a["bytes"])} tiles, {total} B')
 
+# ---- the tint of a scene
+def tint(atlas, scene, family):
+    """The family names the mean colour of the pieces by the start of their names (linear light, the longest start counts). A piece takes the
+    saturation that its mean needs, not under 0.6, then a gain a channel that brings the mean of its picture there and keeps black
+    and white: v k / (1 + v (k - 1)). What varies in the scan stays."""
+    F, doc, lum, T = json.load(open(family)), json.load(open(scene)), np.array([.2126, .7152, .0722]), {}
+    for m in doc['meshes']:
+        p = m['id'].split('/')[0]; at = max((k for k in F if p.startswith(k)), key=len, default=None)
+        if at is None or not os.path.exists(f'{atlas}/{p}/c.4.npy'): continue
+        c = (np.load(f'{atlas}/{p}/c.4.npy').reshape(-1, 3)[::7] / 255.) ** 2.2; want, mean = np.array(F[at]), np.array(json.load(open(f'{atlas}/{p}/atlas.json'))['mean'])
+        far = lambda v: np.abs(v / (v @ lum) - 1).max()
+        sat = float(np.clip(far(want) / far(mean), .6, 1)); y = (c @ lum)[:, None]; c = np.maximum(y + (c - y) * sat, 0); k = []
+        for i in range(3):
+            lo, hi = .05, 20.
+            for _ in range(30):
+                g = (lo * hi) ** .5; v = c[:, i]; lo, hi = (g, hi) if (v * g / (1 + v * (g - 1))).mean() < want[i] else (lo, g)
+            k.append(round(g, 3))
+        T[p] = [*k, round(sat, 3)]
+    doc['textures'] = {**doc['textures'], 'tint': T}
+    with open(scene, 'w', newline='\n') as f: json.dump(doc, f, separators=(',', ':'))
+    print(f'{len(T)} pieces, {len(json.dumps(T, separators=(",", ":")))} B in {scene}')
+
 if __name__ == '__main__':
     a = sys.argv[1:]; opt = {}
     while any(x.startswith('--') for x in a): i = next(i for i, x in enumerate(a) if x.startswith('--')); opt[a[i][2:]] = a[i + 1]; del a[i:i + 2]
-    if len(a) < 3 or a[0] not in ('tiles', 'index'): sys.exit(__doc__)
+    if len(a) < 3 or a[0] not in ('tiles', 'index', 'tint'): sys.exit(__doc__)
+    if a[0] == 'tint': tint(*a[1:4]); sys.exit()
     atlas, out = a[1], a[2]; pieces = a[3:] or sorted(d for d in os.listdir(atlas) if os.path.exists(f'{atlas}/{d}/atlas.json'))
     if a[0] == 'tiles': tiles(atlas, out, pieces, int(opt.get('procs', 5)))
-    else: index(atlas, out, [p for p in pieces if os.path.exists(f'{out}/{p}/t/root.bin')], np.array([float(v) for v in opt['family'].split(',')]) if 'family' in opt else None, float(opt.get('rough', .85)))
+    else: index(atlas, out, [p for p in pieces if os.path.exists(f'{out}/{p}/t/root.bin')], float(opt.get('rough', .85)))

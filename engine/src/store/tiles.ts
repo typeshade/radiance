@@ -18,11 +18,8 @@ export interface TileAsset {
   /** metres that the whole picture spans on the rock */
   readonly metres: number;
   readonly rough: number;
-  /** the mean colour in linear light, with `tint` and `sat` on it */
+  /** the mean colour of the pictures in linear light */
   readonly mean: readonly number[];
-  /** the factor on the picture's colour (linear light), then the saturation (1: as it is) */
-  readonly tint: readonly number[];
-  readonly sat: number;
   /** by level, row by row: the bytes of each tile's file */
   readonly bytes: readonly (readonly number[])[];
 }
@@ -49,10 +46,18 @@ export function readTileIndex(b: Uint8Array, name: string): TileIndex {
     const N = a.size / d.tile, L = Math.log2(N);
     if (!Number.isInteger(L) || L < 0 || L >= LEVELS) { bad.push(`assets.${id}.size: ${a.size}; ${d.tile} times a power of two, at most ${LEVELS} levels`); continue; }
     if (!Array.isArray(a.bytes) || a.bytes.length !== L + 1 || a.bytes.some((l, k) => !Array.isArray(l) || l.length !== (N >> k) ** 2 || !l.every((n) => num(n) && n > 16))) bad.push(`assets.${id}.bytes: the bytes of every tile of ${L + 1} levels`);
-    if (!num(a.rough) || !num(a.sat) || [a.mean, a.tint].some((v) => !Array.isArray(v) || v.length !== 3 || !v.every(num))) bad.push(`assets.${id}: rough, sat, mean and tint`);
+    if (!num(a.rough) || !Array.isArray(a.mean) || a.mean.length !== 3 || !a.mean.every(num)) bad.push(`assets.${id}: rough and mean`);
   }
   if (bad.length) throw new Error(`tile index ${name}: ${bad.slice(0, 8).join('; ')}`);
   return d;
+}
+
+/** what a scene does to the colour of a piece: a saturation (1: as it is), then a gain for red, green and blue that keeps black and white (linear light; 1: as it is) */
+export type Tint = readonly [r: number, g: number, b: number, sat: number];
+/** a colour with its tint, as fsRock has it */
+export function tinted(c: readonly number[], [r, g, b, sat]: Tint): number[] {
+  const grey = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  return [r, g, b].map((k, i) => { const v = Math.max(grey + (c[i]! - grey) * sat, 0); return v * k / (1 + v * (k - 1)); });
 }
 
 /** the levels of a piece less one: the level of its root */

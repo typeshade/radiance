@@ -3,11 +3,11 @@
 import { expect, test } from 'bun:test';
 import { xxh32 } from '../store/checksum.ts';
 import { DamagedFile } from '../store/contract.ts';
-import { fillTable, levelAt, NO_TILE, openTile, planTiles, readTileIndex, TILE_MAGIC, tileWord, type TileAsset, type TileIndex } from '../store/tiles.ts';
+import { fillTable, levelAt, NO_TILE, openTile, planTiles, readTileIndex, TILE_MAGIC, tileWord, type TileAsset, type TileIndex, tinted } from '../store/tiles.ts';
 import { tileId, tileList, tileSlotBytes, tileSlots } from './tiles.ts';
 
 const levels = (N: number): number[][] => { const o: number[][] = []; for (let W = N; W >= 1; W >>= 1) o.push(new Array<number>(W * W).fill(1000 + W)); return o; };
-const piece = (N: number): TileAsset => ({ size: N * 512, metres: 10, rough: 0.8, mean: [0.2, 0.15, 0.1], tint: [1, 1, 1], sat: 1, bytes: levels(N) });
+const piece = (N: number): TileAsset => ({ size: N * 512, metres: 10, rough: 0.8, mean: [0.2, 0.15, 0.1], bytes: levels(N) });
 const head = { b: btoa(String.fromCharCode(...new Uint8Array(20).fill(7))), at: [4, 12] as const };
 const index = (assets: Record<string, TileAsset>): TileIndex => ({ format: 'engine-tiles/1', tile: 512, edge: 8, heads: [head, head, head], assets });
 const text = (d: unknown) => new TextEncoder().encode(JSON.stringify(d));
@@ -19,7 +19,7 @@ test('an index is read, and one that does not hold is refused with what is wrong
   expect(() => readTileIndex(new Uint8Array([1, 2]), 'x')).toThrow('tile index x: not JSON');
   expect(() => readTileIndex(text(index({ a: { ...piece(4), size: 1500 } })), 'x')).toThrow('assets.a.size: 1500; 512 times a power of two');
   expect(() => readTileIndex(text(index({ a: { ...piece(4), bytes: levels(2) } })), 'x')).toThrow('assets.a.bytes: the bytes of every tile of 3 levels');
-  expect(() => readTileIndex(text(index({ a: { ...piece(4), mean: [1] } })), 'x')).toThrow('assets.a: rough, sat, mean and tint');
+  expect(() => readTileIndex(text(index({ a: { ...piece(4), mean: [1] } })), 'x')).toThrow('assets.a: rough and mean');
 });
 
 const file = (c: number[], n: number[], kind: number): Uint8Array => {
@@ -59,6 +59,12 @@ test('the plan: a wish of too few pixels goes to the tile above with its neighbo
   const q = planTiles(all, P, 10, 100, null); expect([q.bias, q.count, q.want[16]]).toEqual([1, 4, 4000]);
   expect(planTiles(all, P, 17, 100, q).bias).toBe(1); expect(planTiles(all, P, 18, 100, q).bias).toBe(0);
   const r = planTiles(all, P, 3, 100, null); expect([r.bias, r.count]).toEqual([2, 0]);   // (the root is always there)
+});
+
+test('a tint: the saturation, then a gain that keeps black and white', () => {
+  expect(tinted([0.2, 0.15, 0.1], [1, 1, 1, 1]).map((v) => +v.toFixed(6))).toEqual([0.2, 0.15, 0.1]);
+  expect(tinted([1, 1, 1], [3, 0.2, 7, 0.5]).map((v) => +v.toFixed(6))).toEqual([1, 1, 1]); expect(tinted([0, 0, 0], [3, 0.2, 7, 0.5])).toEqual([0, 0, 0]);
+  expect(new Set(tinted([0.2, 0.15, 0.1], [2, 2, 2, 0]).map((v) => +v.toFixed(6))).size).toBe(1); expect(tinted([0.25, 0.25, 0.25], [3, 1, 1, 1]).map((v) => +v.toFixed(6))).toEqual([0.5, 0.25, 0.25]);
 });
 
 test('the units of the pieces of a scene, and the slots by tier', () => {
