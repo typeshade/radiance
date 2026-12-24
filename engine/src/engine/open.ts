@@ -392,7 +392,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
   const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, openedAt = doc.views[openingView]!.pos;
-  const opening = openingWants(await openingP, openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))[1]).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
+  const opening = openingWants(await openingP, openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
   if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); const stop = new AbortController().signal; ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal: stop })); }
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)

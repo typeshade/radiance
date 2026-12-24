@@ -5,25 +5,25 @@
 
 export interface OpeningDoc {
   readonly format: 'engine-opening/1';
-  /** the height of the picture the list was made with (pixels) */
-  readonly height: number;
-  /** by the name of a view: the units it held at rest, each with its score (1: an error at the bound, manager.ts) */
-  readonly views: Readonly<Record<string, readonly (readonly [unit: string, score: number])[]>>;
+  /** by the name of a view, and `<view>@tall` for a picture that is higher than wide: the height of the picture the list was made with
+   *  (pixels), and the units it held at rest, each with its score (1: an error at the bound, manager.ts) */
+  readonly views: Readonly<Record<string, { readonly height: number; readonly units: readonly (readonly [unit: string, score: number])[] }>>;
 }
 
 /** the list of a file, or null for one that is none (the scene opens without it) */
 export function readOpening(v: unknown): OpeningDoc | null {
   const o = v as OpeningDoc | null;
-  if (!o || o.format !== 'engine-opening/1' || !(o.height > 0) || !o.views || typeof o.views !== 'object') return null;
-  for (const l of Object.values(o.views)) if (!Array.isArray(l) || !l.every((x) => Array.isArray(x) && typeof x[0] === 'string' && Number.isFinite(x[1]))) return null;
+  if (!o || o.format !== 'engine-opening/1' || !o.views || typeof o.views !== 'object') return null;
+  for (const l of Object.values(o.views)) if (!l || !(l.height > 0) || !Array.isArray(l.units) || !l.units.every((x) => Array.isArray(x) && typeof x[0] === 'string' && Number.isFinite(x[1]))) return null;
   return o;
 }
 
-/** The units to ask for from the start, the most wanted first. height: this picture's (a smaller one shows a smaller error, so it
- *  takes fewer pages: a phone does not fetch a desktop's list). Only the scores of pages are errors in pixels; the rest is taken as it is. */
-export function openingWants(o: OpeningDoc | null, view: string, height: number): [string, number][] {
-  const k = o ? height / o.height : 1, out: [string, number][] = [];
-  for (const [id, s] of o?.views[view] ?? []) { const w = id.startsWith('page:') ? s * Math.min(k, 1) : s; if (!id.startsWith('page:') || w >= Math.min(s, 1)) out.push([id, w]); }
+/** The units to ask for from the start, the most wanted first. size: this picture's. One that is higher than wide sees less to the
+ *  sides, so it has a list of its own or none. A smaller picture shows a smaller error, so it takes fewer pages. Only the scores of
+ *  pages are errors in pixels; the rest is taken as it is. */
+export function openingWants(o: OpeningDoc | null, view: string, size: readonly [number, number]): [string, number][] {
+  const l = o?.views[size[1] > size[0] ? view + '@tall' : view], k = l ? size[1] / l.height : 1, out: [string, number][] = [];
+  for (const [id, s] of l?.units ?? []) { const w = id.startsWith('page:') ? s * Math.min(k, 1) : s; if (!id.startsWith('page:') || w >= Math.min(s, 1)) out.push([id, w]); }
   return out.sort((a, b) => b[1] - a[1]);
 }
 
