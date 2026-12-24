@@ -25,6 +25,7 @@ export function hooks(q: URLSearchParams): Hooks {
       app['setDebug'] = (view: number) => { e.setDebug(view); };
       app['setGi'] = (on: boolean, tune?: Parameters<Engine['setGi']>[1]) => { e.setGi(on, tune); };
       app['setAir'] = (on: boolean, p?: Parameters<Engine['setAir']>[1]) => e.setAir(on, p);
+      app['setSand'] = (on: boolean, p?: Parameters<Engine['setSand']>[1]) => { e.setSand(on, p); };
       app['setSun'] = (dir: readonly [number, number, number], color?: readonly [number, number, number, number]) => { e.setSun(dir, color); };
       app['setTrim'] = (on: boolean) => { e.setTrim(on); };
       app['setShadowTurns'] = (on: boolean) => { e.setShadowTurns(on); };

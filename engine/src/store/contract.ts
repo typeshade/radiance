@@ -104,6 +104,8 @@ export interface SceneDoc {
     readonly grounds: readonly string[];
     /** where each ground lies (absent: the first ground everywhere); see GroundMix */
     readonly mix?: GroundMix;
+    /** bare ground made by the shader in place of the ground's picture, which then gives its mean colour alone (units/sand.ts, docs/sand.md); a scene with it has one ground */
+    readonly sand?: SandDoc;
   };
   readonly meshes: readonly MeshUse[];
   readonly instances: readonly InstanceSet[];
@@ -159,6 +161,26 @@ export interface AirDoc {
   readonly motes?: number;
 }
 
+/** Bare ground: crust, gravel, wind ripples and grain (docs/sand.md). Every field is optional */
+export interface SandDoc {
+  /** how strong each part is: 0 none, 1 as it is, up to 2 */
+  readonly ripples?: number; readonly crust?: number; readonly gravel?: number; readonly grain?: number;
+  /** how far the colour goes from place to place, and how dark the damp places are, 0..1 */
+  readonly patches?: number; readonly damp?: number;
+  /** single grains that throw the sun back, near the eye, 0..1 */
+  readonly glints?: number;
+  /** the way the wind goes, x and z; the ripples lie across it */
+  readonly wind?: readonly [number, number];
+  /** from crest to crest of the ripples (m) */
+  readonly ripple?: number;
+  /** another number lays the patches of the ripples at other places */
+  readonly seed?: number;
+  /** how much of the relief is seen as depth, 0 (shading alone) to 1, and how far from the eye (m) */
+  readonly relief?: number; readonly reach?: number;
+  /** the colour of the gravel over the sand's, by colour, 0..2 */
+  readonly stone?: Vec3;
+}
+
 export class SceneError extends Error {}
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -180,6 +202,21 @@ function checkAir(a: AirDoc): string[] {
       if (!Array.isArray(v) || v.length > LIMITS.airBodies || v.some((b: { at?: unknown; size?: unknown; density?: unknown } | null) => !b || !isVec(b.at, 3) || !isVec(b.size, 3) || (b.size as number[]).some((x) => x < 0.1) || !isNum(b.density) || b.density < 0 || b.density > 1)) bad.push(`sky.air.bodies: at most ${LIMITS.airBodies} of { at: [x, y, z], size: [x, y, z] from 0.1 m, density: 0..1 }`);
     }
     else bad.push(`sky.air.${k}: not a field of the air (${[...Object.keys(AIR_LIMITS), 'color', 'drift', 'bodies'].join(', ')})`);
+  }
+  return bad;
+}
+
+/** the least and the most of the numbers of `terrain.sand` */
+const SAND_LIMITS: Readonly<Record<string, readonly [least: number, most: number]>> = { ripples: [0, 2], crust: [0, 2], gravel: [0, 2], grain: [0, 2], patches: [0, 1], damp: [0, 1], glints: [0, 1], ripple: [0.03, 1], relief: [0, 1], reach: [1, 100], seed: [0, 1000] };
+function checkSand(a: SandDoc): string[] {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return ['terrain.sand: an object'];
+  const bad: string[] = [];
+  for (const [k, v] of Object.entries(a) as [string, unknown][]) {
+    const l = SAND_LIMITS[k];
+    if (l) { if (!isNum(v) || v < l[0] || v > l[1]) bad.push(`terrain.sand.${k}: ${l[0]} to ${l[1]}, not ${JSON.stringify(v)}`); }
+    else if (k === 'wind') { if (!isVec(v, 2) || Math.hypot(...(v as [number, number])) < 1e-3) bad.push('terrain.sand.wind: [x, z], the way the wind goes, not [0, 0]'); }
+    else if (k === 'stone') { if (!isVec(v, 3) || (v as number[]).some((x) => x < 0 || x > 2)) bad.push('terrain.sand.stone: [r, g, b], each 0..2'); }
+    else bad.push(`terrain.sand.${k}: not a field of the sand (${[...Object.keys(SAND_LIMITS), 'wind', 'stone'].join(', ')})`);
   }
   return bad;
 }
@@ -214,6 +251,7 @@ export function checkScene(d: unknown): string[] {
     }
     if (x?.moss !== undefined && (!x.moss || !isVec(x.moss.noise, 4) || !Array.isArray(x.moss.on) || x.moss.on.length !== NG || !x.moss.on.every(isNum))) bad.push(`terrain.mix.moss: { noise: [scale, offset, lo, hi], on: one share per ground }`);
   }
+  if (t?.sand !== undefined) { bad.push(...checkSand(t.sand)); if (NG !== 1 || t.mix !== undefined) bad.push('terrain.sand: a scene with it has one ground and no terrain.mix'); }
   if (!Array.isArray(o.meshes) || !o.meshes.length) bad.push('meshes: at least one');
   else if (o.meshes.length > LIMITS.meshes) bad.push(`meshes: ${o.meshes.length}; at most ${LIMITS.meshes} (an instance names its mesh in 10 bits)`);
   else o.meshes.forEach((m, i) => {

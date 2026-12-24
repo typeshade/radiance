@@ -35,6 +35,7 @@ import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { GiLight, giTextures } from '../units/gi.ts';
 import { Contact } from '../units/contact.ts';
+import { lookOf, Sand, type SandLook } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
 import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
@@ -85,7 +86,9 @@ export interface OpenOptions {
     /** metres a voxel of its fine volume (128 x 64 x 128 round the eye), and how many times larger the coarse one's are */
     readonly giVoxel?: number; readonly giRatio?: number;
     /** the light in the air (units/air.ts, docs/air.md): 1 on, 0 off; default: on where the scene has a `sky.air`. On in a scene without one it lights the plain `sky.fog` */
-    readonly air?: number };
+    readonly air?: number;
+    /** the bare ground of a scene with `terrain.sand` (units/sand.ts, docs/sand.md): 0 draws the ground's picture in its place */
+    readonly sand?: number };
   /** images: block-compress on load when the adapter can (`bc`, default on), and measure each image's error (`check`, a test) */
   readonly textures?: { readonly bc?: boolean; readonly check?: boolean };
   /** device features not to ask for, by their names in gpu/ext.ts Caps (a test of a device that lacks them) */
@@ -178,6 +181,8 @@ export interface Engine {
   /** the light in the air on or off, in an engine opened with it, and its medium. The rest is for measurements: the shape of its volumes, `numbers` 1 (its light
    *  written as numbers), `steps` above 0 (the reference: so many steps a pixel; ready when the promise ends) */
   setAir(on: boolean, p?: { readonly medium?: Partial<Medium>; readonly grid?: Grid; readonly numbers?: number; readonly parts?: number; readonly steps?: number }): Promise<void> | undefined;
+  /** the bare ground on or off, in an engine whose scene has a `terrain.sand`, and its look */
+  setSand(on: boolean, look?: Partial<SandLook>): void;
   /** another debug view (render.debug), 0: the picture */
   setDebug(view: number): void;
   /** the test of single triangles (an A/B) */
@@ -369,7 +374,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air' | 'sand', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
   const prep = await prepPipelines(eg, { pack: raw.bcenc, on: bcOn, measure: !!o.textures?.check }); stamp('device');
   ledgerNow = () => eg.ledger.total;
@@ -527,9 +532,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   setupDone();
   const DEPTH = 'depth32float', drawFs = smooth === 'taa' ? 'fsMoved' : 'fs';
   // the terrain's and the sky's pipelines are compiled while the first units come
-  const pTerrainP = eg.programs.terrain.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } });
+  // (a scene with bare ground draws that: the other pipeline is made when it is asked for)
+  const sandOn = !!doc.terrain.sand && (o.render?.sand ?? -1) !== 0, terrainPipe = () => eg.programs.terrain.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } }), pTerrainP = sandOn ? null : terrainPipe();
   const pSkyP = eg.programs.sky.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } });
-  pTerrainP.catch(() => undefined); pSkyP.catch(() => undefined);
+  pTerrainP?.catch(() => undefined); pSkyP.catch(() => undefined);
   const terrainFirst = Promise.all([heightReady, mixReady, groundReady]); let terrainIn = false; void terrainFirst.then(() => { terrainIn = true; });
   await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (terrainIn) ok(); else setTimeout(wait, 10); }; wait(); });
   // the instances the document writes out or gives by a rule: resident from the start (placed on the height samples, here now)
@@ -568,14 +574,16 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- terrain and sky
   // B3 item 0c: the first frames do not wait for the plant pipelines (they draw the terrain and the sky until then)
-  const pTerrain = await pTerrainP, pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau || (doc.geometry?.tau ?? 1), VTAU = voxelBound(tier, o.geometry?.vtau); void mesh.ready.then(() => stamp('meshPipes'));
+  let pTerrain = await pTerrainP; const pSky = await pSkyP; stamp('pipes'); const TAU = o.geometry?.tau || (doc.geometry?.tau ?? 1), VTAU = voxelBound(tier, o.geometry?.vtau); void mesh.ready.then(() => stamp('meshPipes'));
   // the terrain grid: a vertex at each height sample and k - 1 more between two samples, k the least that gives the grid
   // 257 vertices a side, so the grid's flat triangles follow the bilinear ground of groundAt and the placement kernel
   // (a rough 64 x 64 map drawn one vertex a sample was 0.26 m off groundAt at the median, 2.6 m at p99; the error falls
   // as 1 / k^2). A map of 257 to 1025 samples gets one vertex a sample; a finer one 1025 vertices, sampled bilinearly.
   const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
-  const gridBuf = eg.array(gidx, 'terrain', 'grid', 'ground index list');
+  let gridBuf: ReturnType<typeof eg.array> | null = null; const gridOf = () => (gridBuf ??= eg.array(gidx, 'terrain', 'grid', 'ground index list')); if (!sandOn) gridOf();
+  const sand = sandOn ? new Sand(eg, raw.sand, { samples: S, formats, moved: smooth === 'taa', indices: new Uint32Array(gidx), metres: man.ground[0]!.metres, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
+  if (sand) await sand.ready;
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
   const four = <T>(f: (i: number) => T, none: T): T[] => [0, 1, 2, 3].map((i) => (i < gm.length ? f(i) : none));
   const D0 = gm.find((m) => m.det)?.det, rules = scene.mix?.layers ?? [];
@@ -604,7 +612,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' || giOn || airOn ? 'store' : 'discard' } }, (p) => {
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
-        p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridBuf });
+        if (sand?.on) sand.draw(p.raw, c.values, eg.raster.nativeTexture(ground.color.texture), heightView!);
+        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridOf() });
         mesh.drawMain(p.raw, 'cutout'); clusters?.draw(p.raw, 0, 'cutout');
         p.draw(pSky, { frame: c.values }, { count: 3 });
       });
@@ -758,6 +767,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setPost(p) { touched = frameNo; if (p.test !== undefined) post.test = p.test; Object.assign(post.tune, p.tune ?? {}); },
     setDebug(view) { touched = frameNo; R.debug = opts.debug = view; },
     setGi(on, tune) { touched = frameNo; if (gi) { gi.on = on; for (const [k, v] of Object.entries(tune ?? {})) Object.assign(k in gi.tune ? gi.tune : contact!.tune, { [k]: v }); } },
+    setSand(on, look) { touched = frameNo; if (!sand) return; if (look) sand.look = { ...sand.look, ...look }; if (on || pTerrain) sand.on = on; else void terrainPipe().then((p) => { pTerrain = p; sand.on = false; }); },
     setAir(on, p) {
       touched = frameNo; if (!air) return; air.on = on; if (p?.medium) air.medium = { ...air.medium, ...p.medium }; if (p?.grid) air.grid = p.grid;
       if (p?.numbers !== undefined) air.tune.numbers = p.numbers; if (p?.parts) air.tune.parts = p.parts; if (p?.steps !== undefined) { air.tune.steps = p.steps; if (p.steps > 0) return air.walkable(); }

@@ -23,6 +23,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `terrain.height` | `{ file: { p, n, z? }, n, min, max }`: n x n samples of 16 bits, the file's path relative to the document, its stored bytes `n` and its inflated bytes `z` |
 | `terrain.grounds` | one to four ground asset ids of the store (kind `ground`, images of one size), the layers of the terrain's mix |
 | `terrain.mix` | where each ground lies: one rule per ground (`noise`, `slope`, `map`), an optional weight map and moss (below). Absent: the first ground everywhere |
+| `terrain.sand` | optional: bare ground made by the shader, with a crust, gravel, wind ripples and grain. `{ ripples, crust, gravel, grain, patches, damp, glints, wind, ripple, seed, relief, reach, stone }`, each optional (`docs/sand.md`). The scene then has one ground and no `terrain.mix` |
 | `meshes[]` | `{ id: "asset/model", params }`; `params`: `smin`, `smax` (scale), `lean` (0..1 with the ground), `sink` (m), `far` (draw distance, m), `shadow` (shadow distance, m), `thin` (share of `far` where thinning starts), `sway`, `flutter` (wind, m), `through` (light through leaves, 0..1), `cls` (a free label; shade cover counts `canopy` and `mid`) |
 | `instances[]` | sets, each of one kind (below); an instance names a mesh by its index in `meshes` |
 | `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |

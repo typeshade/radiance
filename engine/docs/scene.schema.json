@@ -19,6 +19,17 @@
           "properties": { "file": { "$ref": "#/$defs/file" }, "n": { "type": "integer", "minimum": 2, "maximum": 8192 }, "min": { "type": "number" }, "max": { "type": "number" } }
         },
         "grounds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 4 },
+        "sand": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "ripples": { "type": "number", "minimum": 0, "maximum": 2 }, "crust": { "type": "number", "minimum": 0, "maximum": 2 },
+            "gravel": { "type": "number", "minimum": 0, "maximum": 2 }, "grain": { "type": "number", "minimum": 0, "maximum": 2 },
+            "patches": { "type": "number", "minimum": 0, "maximum": 1 }, "damp": { "type": "number", "minimum": 0, "maximum": 1 }, "glints": { "type": "number", "minimum": 0, "maximum": 1 },
+            "wind": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+            "ripple": { "type": "number", "minimum": 0.03, "maximum": 1 }, "seed": { "type": "number", "minimum": 0, "maximum": 1000 }, "relief": { "type": "number", "minimum": 0, "maximum": 1 }, "reach": { "type": "number", "minimum": 1, "maximum": 100 },
+            "stone": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 2 }, "minItems": 3, "maxItems": 3 }
+          }
+        },
         "mix": {
           "type": "object", "required": ["layers"], "additionalProperties": false,
           "properties": {
