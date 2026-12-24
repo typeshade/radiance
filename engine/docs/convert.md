@@ -64,9 +64,41 @@ An 8K set takes about 12 s. The files of level `l` in `<out dir>` are these (`sr
 | `n.<l>.npy` | the normal of the source surface in the space of the model |
 | `t.<l>.npy` | the scan's own normal map, x and y, the two finest levels |
 | `o.<l>.npy` | the occlusion |
+| `atlas.json` | `side`: the metres that the whole picture spans on the rock. `colour`: its texels a side. `mean`: the mean colour of the charts in linear light. `open`, `second`: the means of the first and the second channel of the occlusion picture |
 
 The tool draws the triangles into the texture atlas. A texel under no triangle takes the colour round it, and it has no
 weight in the coarser levels. In the scans of the cave 22 to 32 % of the atlas is such empty space.
+
+## The textures of the rocks
+
+`tools/rock_tiles.py` makes the texture tiles of a store from the levels that `atlas` writes. It needs Python with numpy and with a
+Pillow that writes AVIF.
+
+1. Run `convert atlas` for each piece into `<atlas dir>/<piece>`.
+2. Run `python tools/rock_tiles.py tiles <atlas dir> <store dir>`. A run that was stopped goes on where it was.
+3. Run `python tools/rock_tiles.py index <atlas dir> <store dir>`. It writes `<store dir>/tex.json`.
+4. Name the index in the scene document (`docs/scene.md`, "Texture tiles").
+
+An 8K piece has 341 tiles and takes about 150 s with 5 processes on a Ryzen 7 2700X, and a set of 4K about 40 s. Each process
+holds one tile, so the memory stays under 200 MB a process.
+
+The format:
+
+- A tile shows 512 x 512 texels of one level and 8 more on each side. The finest level is 0. The level of one tile is the root of the piece.
+- A tile is one file, `<piece>/t/<level>/<y>_<x>.bin`, and the root is `<piece>/t/root.bin`. The first 16 bytes hold a magic word, an xxh32 of what follows, and the lengths of the two pictures.
+- The two pictures are AV1 data without their AVIF container of 275 bytes. The index holds the container once for each kind.
+- The colour is 4:2:0. The normal is 4:4:4, and it has half the size where the scan's normal map has half the size of its colour.
+- Level 0 holds the scan's normal map in red and green and the occlusion in blue. The other levels hold the normal `n` of the source surface in the model's space as `128 + 127.5 n (0.5 + 0.5 occlusion)`.
+- The quality is 48 for level 2 and coarser, and for every level whose texel is over 1 mm on the rock. Level 1 has 40. Level 0 has 40 down to a texel of 0.5 mm, and 32 below.
+- Each picture carries the numbers of a film grain (AV1 6.8.20) that stands for 0.8 of the fine detail that the coder left out. The decoder makes the grain again. The seed comes from the name of the tile.
+
+`index` has these options:
+
+- `--family r,g,b`: one colour in linear light that the pieces share. A piece's mean goes 80 % of the way to its hue and half of the way to its brightness, and a strong colour loses up to 30 % of its saturation. This changes `tint` and `sat` in the index and no tile.
+- `--rough x`: the roughness of a piece whose picture names none (0.85).
+
+The index gives for each piece: `size` (texels a side), `metres` (what the whole picture spans on the rock), `rough`, `mean`, `tint`, `sat` and the bytes of
+each tile. `mean` is the mean colour in linear light with the tint and the saturation on it.
 
 ## Make a store of rocks
 

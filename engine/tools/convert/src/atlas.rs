@@ -254,6 +254,15 @@ fn bumped(t: &Tri, w: [f64; 3], b: [u8; 2]) -> V3 {
     unit([0, 1, 2].map(|k| (tt[k] * x - tb[k] * y) * inv + n[k] * z))
 }
 
+/// the mean of `of` a texel's value over the texels of the charts, by channel
+fn tally<const C: usize>(i: &Img<C>, of: impl Fn(u8) -> f64) -> [f64; C] {
+    let mut o = [[0u64; 256]; C];
+    for (p, _) in i.px.iter().zip(&i.cover).filter(|(_, &c)| c > 0) {
+        (0..C).for_each(|k| o[k][p[k] as usize] += 1);
+    }
+    o.map(|l| (0..256).map(|v| of(v as u8) * l[v] as f64).sum::<f64>() / l.iter().sum::<u64>().max(1) as f64)
+}
+
 pub struct AtlasJob {
     pub mesh: PathBuf,
     pub out: PathBuf,
@@ -294,6 +303,13 @@ pub fn build(job: &AtlasJob) -> Res<()> {
     std::fs::create_dir_all(&job.out)?;
     let say = |what: &str, n: usize| eprintln!("{what} {n} at {:.1} s", t0.elapsed().as_secs_f64());
     say("triangles", tri.len());
+    // the figures of the piece for the index of its pictures
+    let (area, wide) = tri.iter().fold((0.0, 0.0), |(a, w), t| {
+        let d = |k: usize| [t.uv[k][0] - t.uv[0][0], t.uv[k][1] - t.uv[0][1]];
+        let (p, q) = (d(1), d(2));
+        (a + len(cross(t.e[0], t.e[1])), w + (p[0] * q[1] - p[1] * q[0]).abs())
+    });
+    let mut fig = format!("\"side\":{}", (area / wide.max(1e-30)).sqrt());
     {
         let (n, map) = png::<2>(&job.normal)?;
         let i = draw(&tri, n, |t, w, k| bumped(t, w, map[k]).map(byte));
@@ -305,14 +321,21 @@ pub fn build(job: &AtlasJob) -> Res<()> {
     }
     {
         let (n, map) = png::<3>(&job.colour)?;
-        draw(&tri, n, |_, _, k| map[k]).levels(&job.out.join("c"), Mean::Light, usize::MAX)?;
+        let i = draw(&tri, n, |_, _, k| map[k]);
+        let m = tally(&i, |v| (v as f64 / 255.0).powf(2.2));
+        fig += &format!(",\"colour\":{n},\"mean\":[{:.5},{:.5},{:.5}]", m[0], m[1], m[2]);
+        i.levels(&job.out.join("c"), Mean::Light, usize::MAX)?;
         say("colour", n);
     }
     if let Some(p) = &job.open {
-        let (n, map) = png::<1>(p)?;
-        draw(&tri, n, |_, _, k| map[k]).levels(&job.out.join("o"), Mean::Plain, usize::MAX)?;
+        let (n, map) = png::<2>(p)?;
+        let i = draw(&tri, n, |_, _, k| map[k]);
+        let m = tally(&i, |v| v as f64 / 255.0);
+        fig += &format!(",\"open\":{:.4},\"second\":{:.4}", m[0], m[1]);
+        Img { n, px: i.px.into_par_iter().map(|p| [p[0]]).collect(), cover: i.cover }.levels(&job.out.join("o"), Mean::Plain, usize::MAX)?;
         say("occlusion", n);
     }
+    std::fs::write(job.out.join("atlas.json"), format!("{{{fig}}}\n"))?;
     Ok(())
 }
 
