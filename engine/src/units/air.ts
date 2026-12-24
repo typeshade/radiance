@@ -25,7 +25,7 @@ export const depthOfSlice = (k: number, reach: number, slices: number): number =
 /** the slice at the depth z, with its fraction: lib-air.shade.ts sliceOf */
 export const sliceAt = (z: number, reach: number, slices: number): number => Math.min(Math.max(Math.log(1 + z * (Math.exp(BEND) - 1) / reach) / BEND * slices, 0), slices);
 /** the motes of dust: the most of them, the side of their box round the eye (m), the radius of one (m), how bright they are */
-const MOTE = { most: 3000, side: 16, radius: 0.0012, light: 6 } as const;
+const MOTE = { most: 6000, side: 14, radius: 0.0028, light: 3 } as const;
 /** the squares of the picture that a ray looks up its end in */
 const TILE = 16;
 /** GPU bytes of the volumes */
