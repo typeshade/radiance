@@ -927,3 +927,60 @@ Configuration: RTX 2080, Chrome headless, 1920x1080, 2026-12-24. Pictures and to
 - Cost: 0.08 to 0.09 ms of the GPU's time, on against off in turn in one page (passage, 200 beeches; 58 to 85 C). In floor the voxels' own spread (0.4 ms) hides it. Two textures of 74 KB.
 - No halo: beside the opening the dark wall is shown at -5.0 stops at 17 to 33 pixels from the edge and at -5.4 stops at 65 to 513 pixels, and its own light falls the same way.
 - In motion (exposure held, 60 frames of a walk of 1.4 m/s and of a turn of 30 degrees a second): the mean gain changes by at most 0.011 stops a frame, that of a place that stays as bright by 0.03 (walk) and 0.07 (turn) at the 99th percentile.
+
+## Stage gi, the end (2026-12-24): measured, and why it stays a switch
+
+Configuration: branch `engine` at 3e5a4e3 unless a line says otherwise, RTX 2080, Chrome headless, 2026-12-24. The reference is the path tracer of the stage above. The tools and pictures lie in `out/gi_engine`. An "a / b" gives bias and mean absolute error of the indirect light.
+
+**Decision.** `gi` stays 0. The light is closer to the reference than `gi=0` in each of the ten views. In the cave it costs 0.6 to 0.7 ms of a frame. In the forest it costs 5 to 7 ms, and the budget is 3 ms.
+
+| view | `gi=1` | `gi=0` | dark class, error as a share of the view's mean light | picture, dE00 mean and p95: `gi=1` | `gi=0` |
+| --- | --- | --- | --- | --- | --- |
+| cave_v3 main, rock colours | -1 % / 29 % | - | 20.9 % | 2.6, 5.8 | 24.4, 42.7 |
+| cave_v3 passage, rock colours | -7 % / 37 % | - | 9.9 % | 2.7, 6.7 | 58.4, 84.1 |
+| cave_v2 main, grey | -2 % / 29 % | +455 % | 22.8 % | 2.7, 5.5 | 27.6, 44.5 |
+| cave_v2 passage, grey | -8 % / 38 % | +1528 % | 8.3 % | 2.6, 6.4 | 67.3, 89.8 |
+| in200 | +11 % / 22 % | +77 % / 75 % | 33 % | 0.6, 1.8 | 2.0, 4.9 |
+| d25 | +15 % / 18 % | +50 % / 48 % | 49 % | 0.6, 1.8 | 1.5, 3.4 |
+| deep | +134 % / 143 % | +3439 % | 193 % | 0.4, 1.2 | 10.5, 23.2 |
+| glade | +23 % / 33 % | +61 % / 63 % | 56 % | 0.7, 1.7 | 2.1, 4.5 |
+| floor | +2 % / 14 % | +39 % / 48 % | 21 % | 0.5, 1.3 | 2.1, 4.8 |
+| trunk | +113 % / 129 % | +4109 % | 100 % | 0.4, 1.0 | 12.4, 28.9 |
+
+- The mean indirect light of `deep` and `trunk` is 0.006 of a unit, against 0.14 to 0.19 in the other forest views. The large relative errors there are small in the picture.
+- The rows of the forest and the beeches are from the state before aa4e69e, the pictures' dE00 from aa4e69e. The dE00 leaves out the local exposure.
+
+GPU ms at 1920x1080 with 4 samples, median / p95 / most, 49 to 82 C:
+
+| work | cave_v3 | in200 | deep | glade |
+| --- | --- | --- | --- | --- |
+| at rest: contact alone | 0.19 / 0.19 / 0.40 | 0.29 / 0.30 / 0.61 | 0.24 / 0.36 / 0.38 | 0.33 / 0.34 / 0.35 |
+| the sun moves: light, without contact | 0.10 / 0.14 / 0.32 | 0.12 / 0.25 / 0.36 | 0.14 / 0.54 / 0.57 | 0.14 / 0.28 / 0.30 |
+| walk at 1.4 m/s, without contact | 0.13 / 0.65 / 0.85 | 0.63 / 1.79 / 2.07 | 0.54 / 1.75 / 1.94 | 0.35 / 1.41 / 1.93 |
+| the volumes fill, without contact | 0.28 / 0.79 / 1.02 | 0.13 / 1.04 / 1.95 | 0.60 / 1.82 / 2.37 | 0.72 / 1.94 / 2.22 |
+| first fill, with the loading of the scene | 8 s | 5 s | 36 s | 50 s |
+| whole frame at rest, `gi=1` less `gi=0` | +0.60 to +0.63 | +0.9 | +5.5 | +6.9 |
+
+- The passes of the light and the contact shade stay under 3 ms in every frame, also while the volumes fill. Before the change of `Pace` the most was 4.1 ms.
+- The rest of the forest's cost is the read of the light in the draws, for each fragment of each leaf. With the texture reads taken out 1 to 3 ms of it go, with all of the read taken out 5 ms.
+- The memory of the light and of the contact shade is 60 MB. Nothing is stored or downloaded for it. In the forest `gi=1` brings in the leaf cards: 926 requests and 73.9 MB, against 423 and 56.3 MB.
+- After a jump of the sun of 12 degrees at most 5 % of the change is left after 8 frames. The work ends after 32 frames.
+- Flicker, the second difference of the means of 16 x 16 pixels, median and p95: still 0. The sun at 1 degree a second: cave 0.04 and 0.34 %, passage 0.13 and 0.88 %, glade 0.21 and 1.8 %. A walk: cave 0.43 and 2.6 % (`gi=0` 0.23 and 1.4 %), passage 0.85 and 7.9 % (0.23 and 1.65 %), glade 1.7 and 8.4 % (1.6 and 6.4 %).
+- The jump of the sun, the flicker and the leaks were measured at 59a386f. The work of a frame is spread in another way since.
+- Unreal 5.8 on the same beeches, its light on less its light off (`out/ue_ref/RECORD.md`): in200 7.9 ms with software and 6.1 ms with hardware rays, d25 8.5 and 6.6 ms. Its ground in the shade is 1.52 (software) and 1.08 to 1.22 (hardware) times its own path tracer. Here the ground is 1.00 and 1.11 times the reference.
+- With `gi=0` the picture did not change up to 59a386f. In `deep` two runs differ in 593 to 80,369 pixels, and the new build lies inside that range.
+
+Faults found and closed:
+
+- The border of the picture was dark, because the contact shade read the border again for a place outside it.
+- The openings of the coarse volume were a voxel too small. The open sand in front read 0.71 of the reference.
+- The light depended on the order in which the pages came. Blocks where a coarse piece had stood were not filled again, a model without a page counted as whole, and the light did not go round again when the casters of the shadow map became finer. In 6 loads of the first cave after the last change the result was the same.
+
+**The far shadow map over a small scene.** Behind the arch of cave_v3 the edge of the sun lay in long teeth. The floor there is 33 to 43 m from the camera, so it takes its shadow from the far map, with texels of 18.6 cm. The map now stands still over a scene that is smaller than 237 m. Its texel is 5.6 cm on the cave's 72 m, and the edge is that of the path tracer. The cost is 0 to 0.09 ms. The dark strip at the foot of the far wall is a true shadow: the path tracer has it too, at the same place.
+
+Open:
+
+- The read in the draws of a forest is over the budget. Proposal: the light of a leaf at its vertices, or a read once for each pixel after the visibility buffer.
+- The dark class in the cave: gaps between stones as large as a cell (0.5 m).
+- `deep` and `trunk` are twice as bright as the reference in the indirect part.
+- During a walk the light differs from the light at rest in the same pose: by 1 to 3 % in the mean of the passage, and by 7 to 23 % at its 95th percentile.

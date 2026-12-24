@@ -13,6 +13,10 @@ The code is `shaders/gi.shade.ts` (the kernels), `shaders/lib-gi.shade.ts` (the 
 | `givox` | 0.25 | metres a voxel of the fine volume |
 | `giratio` | 4 | how many times larger the voxels of the coarse volume are |
 | `debug=30` | | the indirect light alone, as 16 stops from 2^-14 to 2^2 |
+| `debug=31` | | the light of the picture before the lens and the tone curve, coded the same way |
+| `debug=32` | | what one unit of indirect light adds to a pixel, coded the same way |
+
+`gi=1` also brings in the leaf cards (`geocards=1`). A forest without its cards lets too much light through.
 
 `open()` takes the same values as `render.gi`, `render.giVoxel` and `render.giRatio`. `engine.setGi(on)` switches the light in an engine that was opened with it.
 
@@ -26,20 +30,36 @@ A voxel is one word: a colour (5, 6 and 5 bits, square root), a normal (5 and 5 
 - A rough wall gives less light than a flat one: its colour is made darker by the share of its area that shows.
 - Rock and leaves under the terrain are left out. The terrain is not in the shadow map, so the sun would light them.
 
+- In the coarse volume a wall that ends in a voxel counts when it covers half of the voxel. Without this rule each opening is a voxel too small.
+- The pieces of an assembly stand in the volumes one by one.
+- A leaf also lets light through. Its share is kept for each cell.
+
+The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
+
 ## The order of the work
 
 1. `mean` finds the mean colour of each material when its images come.
-2. `splat`, `ground` and `resolve` fill blocks of 16 x 16 x 16 voxels, 8 in a frame at most.
-3. `trace` finds what the 32 ways of each cell meet, 6 blocks in a frame at most.
+2. `splat`, `ground` and `resolve` fill blocks of 16 x 16 x 16 voxels, 6 in a frame at most.
+3. `trace` finds what the 32 ways of each cell meet, 8 blocks in a frame at most.
 4. `relight` gives each voxel its light, one volume in a frame.
-5. `gather` and `spread` give each cell its light, and the cells go into the textures.
+5. `gather` and `spread` give each cell its light and one direction for each colour. The cells go into the textures.
 
-Steps 4 and 5 are a round of 4 frames. 8 rounds follow each change of the sun or of the volumes. Then nothing runs.
+Steps 4 and 5 are a round of 4 frames. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
+
+A frame fills or traces, never both. How much it does follows the measured time of the last frames (`Pace`). While blocks wait, every third frame at the latest belongs to the light alone.
+
+## The shade of what stands close by
+
+`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
 
 ## Limits
 
 - A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
-- The sun on the voxels comes from the far shadow map (0.19 m a texel). It is not there past its edge.
+- The sun on the voxels comes from the far shadow map (0.19 m a texel). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
+- The fine volume reaches 16 m from the camera and the coarse one 64 m. Farther off the constant light of the sky counts.
+- A cell keeps one direction for each colour. So a wall in a strong light from one side is 15 to 40 % too dark, and a gap between two stones is up to four times too bright.
+- A wall of 0.3 m lets 2.3 % of the light outside through, a wall of 0.5 m 0.9 %, and a wall of 1 m 0.01 %.
+- The reads in the draws cost the most where leaves lie over leaves many times (see `PROGRESS.md`).
 - A model that is not drawn from cluster pages is not in the volumes.
 - There are no reflections.
 - A cell with nothing within about four voxels holds no light. A later pass that lights the air has to turn such cells on.
