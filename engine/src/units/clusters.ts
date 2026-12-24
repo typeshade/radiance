@@ -23,6 +23,7 @@ import { DepthPyramid } from './pyramid.ts';
 import { clusterBoxes } from '../store/cluster-box.ts';
 import { pushBlocks, type TablePage } from './blocks.ts';
 import { SlotPlan } from '../resources/slots.ts';
+import type { AskSet, TileSet } from './tiles.ts';
 import { GEO_FORMATS, geoAssetList, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
 
 /** engine-geo/2: one model's decoded part instances and cells (contract.ts decodeInstances) */
@@ -117,14 +118,14 @@ export class ClusterRaster {
   readonly pagesVersion: number[];
   readonly models: ModelOf[] = [];
   /** the cluster draws: model, its asset part index, catalog material */
-  readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean; look: boolean }[] = [];
+  readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean; look: boolean; /** its asset has texture tiles (units/tiles.ts) */ tiles: boolean }[] = [];
   /** stats: `inst` (the camera's cut, engine-geo/2): (plant, part instance) pairs, instances tested, instances past the
    *  cell test (their part's clusters go through the cut), aggregate clusters drawn */
   readonly stats = { pages: 0, clusters: [0, 0, 0], frames: 0, plants0: 0, voxelClusters: 0, bound: 0, debug: [] as number[], /** the camera's list entries asked for, and how many it holds */ listed: [0, 0], /** the camera's cluster triangles and voxel bricks */ drawn: [0, 0], inst: [0, 0, 0, 0], /** occlusion: the camera's clusters that waited for phase 2, those of them that were drawn, and the triangle clusters of which `trim` left no triangle in phase 1 because the rest waited */ occluded: [0, 0, 0], /** per view (the camera, the cascades) when the cut asks for more clusters than its lists hold: the factor of the error bound that fits (1: all fits), the cuts done again for it since the start, the clusters asked for at the last of them, and the clusters (or list entries, when more) that the lists did not hold and the picture lacks */ rise: [1, 1, 1], /** the frame (stats.frames) whose read-back last changed a factor */ riseFrame: 0, redone: [0, 0, 0], overAsked: [0, 0, 0], dropped: [0, 0, 0] };
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
-  #pipes!: { leafDepth: GPURenderPipeline; trimArgs: GPUComputePipeline; trim: GPUComputePipeline; trimList: GPUComputePipeline; sums: GPUComputePipeline; openRuns: GPUComputePipeline; runArgs: GPUComputePipeline; prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; look: GPURenderPipeline; lookDouble: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline };
+  #pipes!: { leafDepth: GPURenderPipeline; trimArgs: GPUComputePipeline; trim: GPUComputePipeline; trimList: GPUComputePipeline; sums: GPUComputePipeline; openRuns: GPUComputePipeline; runArgs: GPUComputePipeline; prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; look: GPURenderPipeline; lookDouble: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline; rock: GPURenderPipeline | null; rockDouble: GPURenderPipeline | null };
   #live = false;
   readonly ready: Promise<void>;
   #sel: StructData;
@@ -178,7 +179,7 @@ export class ClusterRaster {
   readonly #cap: readonly number[]; readonly #lcap: readonly number[];
 
   constructor(readonly eg: EngineGpu<'texprep'>, packs: { clusters: RasterPack; mesh: RasterPack; vis?: RasterPack; hzb?: RasterPack }, index: GeoIndex, readonly man: Tables, readonly mesh: MeshRaster, clustered: ReadonlyMap<number, number>,
-    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; /** the texels of a shadow cascade, a side */ sun: number; /** make the visibility buffer large enough for a cascade's voxels, whatever the picture's size */ room?: boolean; /** whether the camera's triangles are tested one by one (4.7 MB) */ trim?: boolean; assemblies?: ReadonlyMap<string, AssemblyData> }) {
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; /** the texels of a shadow cascade, a side */ sun: number; /** make the visibility buffer large enough for a cascade's voxels, whatever the picture's size */ room?: boolean; /** whether the camera's triangles are tested one by one (4.7 MB) */ trim?: boolean; assemblies?: ReadonlyMap<string, AssemblyData>; /** the texture tiles of the scanned rocks */ tiles?: TileSet | null }) {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
@@ -196,7 +197,7 @@ export class ClusterRaster {
       if (asm && data) { const d = byCell(data); packed.push(packInstances(d)); runs.push(packRuns(d, nInst)); nInst += d.inst.length; }
       // a part index is the draw's offset: every asset part of the asset gets a draw slot (parts of other models stay empty)
       // the material is the scene model's (the index's `mat` counts the store catalog's materials, not the scene's)
-      A.parts.forEach((p, k) => { const lib = !!p.lib && !!asm, sp = mp[materialPart(p, asm, mp.length)]!, mat = p.model === name || lib ? sp.mat : -1, m = man.materials[Math.max(mat, 0)]!; this.draws.push({ mi, ap: k, mat, alpha: !!m.alpha, double: !!m.double || !!p.sheets, look: !!m.look && !m.alpha }); });
+      A.parts.forEach((p, k) => { const lib = !!p.lib && !!asm, sp = mp[materialPart(p, asm, mp.length)]!, mat = p.model === name || lib ? sp.mat : -1, m = man.materials[Math.max(mat, 0)]!; this.draws.push({ mi, ap: k, mat, alpha: !!m.alpha, double: !!m.double || !!p.sheets, look: !!m.look && !m.alpha, tiles: !m.alpha && !!o.tiles?.valuesOf(A.id) }); });
       this.models.push({ mi, asset: ai, parts, drawBase, asm });
     }
     this.instances = nInst; this.#has = new Uint8Array(Math.max(this.draws.length, 1));
@@ -218,6 +219,7 @@ export class ClusterRaster {
       this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
       if (P.cut) new Float32Array(this.#pv.bytes, i * this.#stride + out.partLayout.fields.find((f) => f.name === 'dt')!.offset, 4)[3] = P.cut;
       this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(look?.mean ?? [0.7, 0.8]), ...(look?.leaf ?? [look ? 0.04 : 0, 1])], i); this.#pv.put('clo', [...(look?.wood ?? [0, 0]), look?.wood && !look.leaf ? 1 : 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
+      const rock = d.tiles ? o.tiles!.valuesOf(A.id)! : null; if (rock) { this.#pv.put('csz', rock.csz, i); this.#pv.put('look', rock.look, i); this.#pv.put('axis', [0, 0, 0, rock.sat], i); this.#pv.put('mix0', rock.mean, i); } else this.#pv.put('csz', [0, 0, 0, 0], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)
@@ -271,14 +273,16 @@ export class ClusterRaster {
     // a cut-out part gives its opacity as a sample mask of the triangle's own (its depth first, then its colour), an opaque one draws with fs
     const main = (cull: GPUCullMode, fs: 'fsCut' | 'fsCluster' | 'fsClusterLook' | 'fsCutDepth' | 'fsCutLit') => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: fs, targets: o.formats.map((format) => ({ format, ...(fs === 'fsCutDepth' ? { writeMask: 0 } : {}) })) },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: fs !== 'fsCutLit', depthCompare: fs === 'fsCutLit' ? 'equal' : 'less' }, multisample: { count: S } });
+    const rockOf = (cull: GPUCullMode) => o.tiles ? ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsRock', buffers: [] }, fragment: { module: M, entryPoint: 'fsRock', targets: o.formats.map((format) => ({ format })) },
+      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } }) : null;
     const shadowOf = (vs: string, fs: string | null = null) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, ...(fs ? { fragment: { module: M, entryPoint: fs, targets: [] } } : {}),
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
     // B3b part 2: the voxel draws (vsVoxel, one instance a brick; fsVoxel keeps the fragments whose ray meets the voxel's
     // cube; its coverage and random number give the sample mask)
     const voxelOf = (vs: string) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, fragment: { module: M, entryPoint: 'fsVoxel', targets: o.formats.map((format) => ({ format })) },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
-    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', 'fsCluster'), main('none', 'fsCluster'), main('none', S > 1 ? 'fsCutLit' : 'fsCut'), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick'), cc('openRuns'), cc('runArgs'), cc('sums'), main('back', 'fsClusterLook'), main('none', 'fsClusterLook'), cc('trimArgs'), cc('trim'), cc('trimList'), main('none', 'fsCutDepth')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick, openRuns, runArgs, sums, look, lookDouble, trimArgs, trim, trimList, leafDepth]) => {
-      this.#pipes = { leafDepth, trimArgs, trim, trimList, sums, openRuns, runArgs, prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, look, lookDouble, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh }; this.#live = true;
+    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', 'fsCluster'), main('none', 'fsCluster'), main('none', S > 1 ? 'fsCutLit' : 'fsCut'), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick'), cc('openRuns'), cc('runArgs'), cc('sums'), main('back', 'fsClusterLook'), main('none', 'fsClusterLook'), cc('trimArgs'), cc('trim'), cc('trimList'), main('none', 'fsCutDepth'), rockOf('back'), rockOf('none')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick, openRuns, runArgs, sums, look, lookDouble, trimArgs, trim, trimList, leafDepth, rock, rockDouble]) => {
+      this.#pipes = { leafDepth, trimArgs, trim, trimList, sums, openRuns, runArgs, prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, look, lookDouble, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh, rock, rockDouble }; this.#live = true;
     }).then(() => this.vis?.ready).then(() => this.pyramid?.ready).then(() => { this.#stale = true; });
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
@@ -365,6 +369,8 @@ export class ClusterRaster {
         const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
+        const rocks = this.o.tiles;
+        if (!s && d.tiles && rocks) return out.program.group(this.#pipeOf(d), ['vsRock', 'fsRock'], { ...common, ctris, smp: sh.smp, rockA: rocks.a.createView({ dimension: '2d-array' }), rockB: rocks.b.createView({ dimension: '2d-array' }), rockTable: { buffer: rocks.table }, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'rock draw ' + i);
         if (s) return out.program.group(P.shadow, ['vsCluster', 'fsClusterShadow'], { ...common, ctris, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
         return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover, ...sh.gi }, 'cluster draw ' + i);
       });
@@ -411,7 +417,7 @@ export class ClusterRaster {
   #saw: number[][] = [[], [], []]; #tables = 0;
   #moved(s: number, now: number[]): boolean { now.push(this.#tables); const was = this.#saw[s]!, same = was.length === now.length && was.every((x, i) => x === now[i]); this.#saw[s] = now; return !same; }
   #warned = false;
-  #pipeOf(d: { alpha: boolean; double: boolean; look: boolean }): GPURenderPipeline { return d.alpha ? this.#pipes.leaf : d.look ? (d.double ? this.#pipes.lookDouble : this.#pipes.look) : d.double ? this.#pipes.double : this.#pipes.opaque; }
+  #pipeOf(d: { alpha: boolean; double: boolean; look: boolean; tiles: boolean }): GPURenderPipeline { return d.tiles ? (d.double ? this.#pipes.rockDouble : this.#pipes.rock)! : d.alpha ? this.#pipes.leaf : d.look ? (d.double ? this.#pipes.lookDouble : this.#pipes.look) : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
   select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; /** by view set: the distance at which the casters' least detail is a pixel at 1080 lines (frameValues().floor), as the mesh LOD path takes it */ floor: readonly number[]; /** the camera's voxels: their error bound over tau */ vtau: number; size: readonly [number, number]; vp: ArrayLike<number>; /** the wind: the frame's time (s) and its strength */ wind: readonly [number, number]; /** the shadows: by cascade the planes of the camera's picture (a little wider, as far as its receivers), the way of the sunlight, the lowest ground */ cam: readonly (readonly (readonly number[])[])[]; sweep: readonly number[] }, redraw: readonly boolean[]): void {
@@ -532,6 +538,14 @@ export class ClusterRaster {
     this.vis?.record(enc, this.#k, 1, { vp, size: this.pyramid!.size });
     if (this.#wantPending >= 0) enc.copyBufferToBuffer(st.nfound, 16, this.#wantBack[this.#wantPending]!, Math.max(this.G, 1) * 4 + 128, 16);
   }
+  /** the clusters of this frame's cut, for the kernel that asks for texture tiles (units/tiles.ts): null when there was none. With
+   *  `trim` once after `late`; without it `found` is the last phase's alone, so after each */
+  askSet(): AskSet | null {
+    const pages = this.pool.chunks[0]?.buf, st = this.#sets[0]!; if (!this.#live || this.#stale || !pages) return null;
+    if (this.#askSet?.pages !== pages || this.#askSet.trim !== this.#trim || this.#askSet.insts !== this.mesh.cullOut.insts) this.#askSet = { insts: this.mesh.cullOut.insts, parts: this.partValues, pages, pinst: this.#pinst, found: st.found, tris: this.#tris, work: st.work, disp: st.disp, trim: this.#trim };
+    return this.#askSet;
+  }
+  #askSet: AskSet | null = null;
   /** the whole picture's depth for the next frame's first phase. `late` made the pyramid before the second phase drew, so it has a hole
    *  at every place that phase filled. A picture that stands still has them where the next one has them; with the temporal
    *  filter's shift the next picture sees through others, and what hides was drawn */

@@ -180,6 +180,16 @@ four kinds of draw: triangles, large voxels, bricks of at most two pixels, and s
 - Tools: `tools/vis/views.cjs` (pictures, frame time, GPU temperature), `mad.py` (two folders of pictures), `occlusion.cjs`
   (camera cuts and walks, culled against not culled).
 
+## Texture tiles of the scanned rocks (src/units/tiles.ts, src/store/tiles.ts, shaders/tiles.shade.ts)
+
+- A tile is one manager unit and one layer of two texture arrays (BC3: the colour and the normal's z, BC5: the normal's x and y), 2 B a texel, with two coarser levels.
+- `fsRock` (`shaders/mesh.shade.ts`) takes the level from the screen derivatives, reads one word of the tile table and then the two arrays, each with 8-fold anisotropy. The word names the finest resident tile over the place, so there is no hole.
+- `ask` looks at three drawn triangles of each cluster and adds their pixels to the tile they need, by the same rule. The CPU reads the sums every 6 frames.
+- `planTiles` holds the tiles that at least 0.04 % of the picture asks for. The wish for a smaller one goes to the tile above. When the pool is too small, every wish goes up a level.
+- A wish is sent after two read-backs in a row. The root of a piece comes first and never leaves. The levels between are not fetched on the way.
+- A new tile starts as soft as what it takes over from and gets sharp in 400 ms.
+- Debug view 33: the level that shows (red) and the level asked for (green), in sixteenths. Blue has no tile at all.
+
 ## Picture chain (src/units/post.ts, shaders/post.shade.ts)
 
 The draws write light. Then come the exposure, the filter that puts the samples together (four samples a pixel, or one with the

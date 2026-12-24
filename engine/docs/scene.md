@@ -28,6 +28,8 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |
 | `sky.fog` | fog density, >= 0 |
 | `exposure` | optional: how bright the picture is shown. `{ fixed }` is one exposure (1 shows the light as it is). Without `fixed` the engine measures the light of the picture. `min` and `max` are the least and the most exposure, and `stops` makes the picture brighter or darker. `local: { contrast, shade, light, detail }` says how the shade and the bright parts of one picture come together. Defaults: 0.65, 16, 0 and `{ 0.4, 0.85, 0.6, 1.15 }` (`docs/picture.md`) |
+| `geometry` | optional: `{ index, slots }`, the models from cluster pages ("Cluster geometry") |
+| `textures` | optional: `{ index, slots }`, the texture tiles of scanned rocks ("Texture tiles") |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch }` (metres and radians, see "Axes and camera") |
 | `firstView` | the view the engine fetches for first |
 
@@ -189,6 +191,17 @@ What the engine does with it:
   stays for 2 s when there is room.
 - Stage B3's mesh path draws no voxel cluster. A triangle cluster whose parent group became voxels is a root in this
   path.
+
+## Texture tiles
+
+`textures: { "index": "<path>", "slots": <n> }` names the index of a store of texture tiles (`tex.json`, format
+`engine-tiles/1`, `docs/convert.md` "The textures of the rocks"). The path is relative to the scene file. A model from
+cluster pages whose asset is in the index takes its colour, normal and occlusion from the tiles. The images of its material are
+then not read. An asset that is not in the index keeps its material.
+
+`slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.73 MB. A laptop takes half of
+them and a phone a quarter. Without block compression a tile takes 2.9 MB and the pool holds half as many. `stats().tiles.bias` counts the
+levels that the picture gives up when the pool is too small. The switches are `tiles=0|1`, `tileindex=<path>` and `tileslots=<n>`.
 
 ## Assemblies (`engine-geo/2`, hero step)
 

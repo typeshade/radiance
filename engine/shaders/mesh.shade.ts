@@ -165,22 +165,16 @@ function unpacked(c: CVar): VOut {
   return { clip: c.clip, world: c.world, nrm: c.nrm, tile: vec4(c.tile.xy, 0., c.tile.z), rect: vec4(0., 0., 1., 1.), misc: c.misc, card: vec4(0., 0., 0., 1.), uvc: c.uvc };
 }
 
-@vertex
-export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): CVar {
-  // a list entry is 32 triangles (or 16 cards): the k-th of its cluster, or (bit 7: clusters.shade.ts trim) of the triangles
-  // that the cluster's mask names
-  const l = clist[cstart[part.info.w] + ii];
+// a list entry is 32 triangles (or 16 cards): the k-th of its cluster, or (bit 7: clusters.shade.ts trim) of the triangles
+// that the cluster's mask names
+function entryOf(l: u32): vec4u {
   const some = (l & 128) != 0;
   const f = cfound[select(l >> 8, ctris[select(u32(0), l >> 8, some)], some)];
-  const e = vec4u(f.x, f.y, f.w >> 8, 0);
-  const base = (e.y >> 8) * 16384;
-  const r = base + 4 + (e.y & 255) * 16;
-  const at = vi + (l & 3) * 96;
-  if (((pages[r + 13] >> 24) & 8) != 0) {
-    return packed(clusterCard(insts[e.x & 0xFFFFFF], e, base, r, at));
-  }
-  let t = at / 3;
-  if (some) {
+  return vec4u(f.x, f.y, f.w >> 8, 0);
+}
+function triangleOf(l: u32, vi: u32): u32 {
+  let t = (vi + (l & 3) * 96) / 3;
+  if ((l & 128) != 0) {
     const m = ctris.length / 9 + (l >> 8) * 8 + (l & 4);
     let n = t;
     let w: u32 = 0;
@@ -192,7 +186,19 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
     }
     t = select(u32(255), w * 32 + nthBit(bits, n), n < countOneBits(bits));
   }
-  return packed(clusterVertex(e, t, vi % 3));
+  return t;
+}
+
+@vertex
+export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): CVar {
+  const l = clist[cstart[part.info.w] + ii];
+  const e = entryOf(l);
+  const base = (e.y >> 8) * 16384;
+  const r = base + 4 + (e.y & 255) * 16;
+  if (((pages[r + 13] >> 24) & 8) != 0) {
+    return packed(clusterCard(insts[e.x & 0xFFFFFF], e, base, r, vi + (l & 3) * 96));
+  }
+  return packed(clusterVertex(e, triangleOf(l, vi), vi % 3));
 }
 
 // corner k3 of triangle t0 of a cluster (a triangle past the cluster's count: one point)
@@ -996,6 +1002,100 @@ export function fsCluster(c: CVar, front: builtin<"front_facing">): Lit {
 @fragment
 export function fsClusterLook(c: CVar, front: builtin<"front_facing">): Lit {
   return { color: surface(unpacked(c), front, false, true, false), moved: vec2(c.world.w, c.nrm.w) };
+}
+
+// The clusters of a scanned rock with texture tiles (units/tiles.ts, docs/convert.md "The textures of the rocks"). Its picture is
+// cut into tiles of 512 texels at every level; those that the camera asks for lie in the layers of a pool, one a layer with 8 more
+// texels on each side and two coarser levels of its own. One word of the table says where a tile is, or the finest one above it.
+declare const rockA: texture_2d_array<f32>;   // rgb gamma-encoded colour, a: the normal's z (finest level: the occlusion)
+declare const rockB: texture_2d_array<f32>;   // the normal's x and y
+declare const rockTable: storage<array<u32>>; // per tile: slot | level << 16 | how far it has faded in << 20 | levels finer than what it took over from << 28; all bits: none
+
+interface RockVar {
+  clip: builtin<"position">;
+  world: vec3;
+  nrm: vec3;
+  uv: vec2;
+  misc: vec4;   // as VOut
+  turn: location<4, vec4, { interpolate: "flat" }>;   // the model's space to the world
+}
+function quatMul(a: vec4, b: vec4): vec4 {
+  return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+@vertex
+export function vsRock(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): RockVar {
+  const l = clist[cstart[part.info.w] + ii];
+  const e = entryOf(l);
+  const o = clusterVertex(e, triangleOf(l, vi), vi % 3);
+  return { clip: o.clip, world: o.world.xyz, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: quatMul(insts[e.x & 0xFFFFFF].q, instQ(e)) };
+}
+
+@fragment
+export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
+  const dp1 = dpdx(c.world);
+  const dp2 = dpdy(c.world);
+  const du1 = dpdx(c.uv);
+  const du2 = dpdy(c.uv);
+  let ng = normalize(c.nrm);
+  if (!front) {
+    ng = -ng;
+  }
+  // the level by the short side of the pixel's footprint: the sampler takes up to eight places along the long one
+  const lx = length(du1);
+  const ly = length(du2);
+  const lod = log2(max(max(min(lx, ly), max(lx, ly) * 0.125) * part.csz.y * frame.jit.w, 0.000001));
+  const l = u32(clamp(floor(lod), 0., part.csz.z));
+  const N = u32(part.csz.y) / 512;
+  const T = N >> l;
+  const uv = fract(c.uv);
+  const xy = min(vec2u(uv * f32(T)), vec2u(T - 1, T - 1));
+  const word = rockTable[u32(part.csz.x) + (N * N - T * T) * 4 / 3 + xy.y * T + xy.x];
+  const have = (word >> 16) & 15;
+  let albedo = part.mix0.xyz;
+  let n = ng;
+  let occ = 1.;
+  if (word != 0xFFFFFFFF) {
+    const side = f32(N >> have);
+    const at = uv * side;
+    const p = (at - min(floor(at), vec2(side - 1.))) * (512. / 528.) + 8. / 528.;
+    // a tile that has just come starts as soft as what it takes over from
+    const k = side * (512. / 528.) * frame.jit.w * exp2(f32((word >> 28) & 3) * (1. - f32((word >> 20) & 255) / 255.));
+    const slot = i32(word & 65535);
+    const a = textureSampleGrad(rockA, smp, p, slot, du1 * k, du2 * k);
+    const b = textureSampleGrad(rockB, smp, p, slot, du1 * k, du2 * k);
+    albedo = a.rgb ** vec3(2.2) * part.look.rgb;
+    const grey = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    albedo = max(vec3(grey) + (albedo - grey) * part.axis.w, vec3(0.));
+    const v = (vec3(b.xy, a.a) * 255. - 128.) / 127.5;
+    if (have == 0) {
+      n = bumped(ng, dp1, dp2, du1, du2, v.xy);
+      occ = a.a;
+    } else {
+      // the source's normal in the model's space, whatever level the mesh is at. Where the uvs of a coarse mesh have drifted to
+      // another side of the rock it would light the wrong way: there the mesh's own normal stands
+      const len = max(length(v), 0.0001);
+      const way = quatRotate(c.turn, v / len) * select(-1., 1., front);
+      occ = clamp(len * 2. - 1., 0., 1.);
+      n = normalize(mix(ng, way, smoothstep(0.2, 0.6, dot(way, ng))));
+    }
+  }
+  albedo = albedo * mix(0.82, 1.12, c.misc.z);
+  const r = lightOf(albedo, n, ng, c.world, occ, max(part.csz.w, 0.08), vec3(0.), c.misc.w, 1., 1., 0., 0., c.misc.x, false, 0.);
+  let outc = lightOut(r.rgb, frame.opts.y);
+  if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
+  if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5); }
+  if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(r.a); }
+  if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = albedo ** vec3(1. / 2.2); }
+  if (frame.opts.y > 5.5 && frame.opts.y < 6.5) { outc = vec3(occ * c.misc.x, occ, c.misc.x); }
+  if ((frame.opts.y > 6.5 && frame.opts.y < 9.5) || (frame.opts.y > 26.5 && frame.opts.y < 27.5)) {
+    const hue = select(c.misc.y, c.misc.z, frame.opts.y > 8.5 && frame.opts.y < 9.5);
+    const h = clamp(abs(fract(vec3(hue) + vec3(0., 0.333, 0.667)) * 6. - 3.) - 1., vec3(0.), vec3(1.));
+    outc = select(vec3(0.3), mix(vec3(0.2), h, 0.9), c.misc.x < -0.5) * (0.35 + 0.65 * max(dot(ng, normalize(vec3(0.4, 0.8, 0.3))), 0.));
+  }
+  if (frame.opts.y > 27.5) { outc = select(vec3(1., 0., 1.), r.rgb, frame.opts.y > 29.5); }
+  // 33: the level that shows and the level asked for, in sixteenths of red and green; blue: neither the tile nor one above it is there
+  if (frame.opts.y > 32.5 && frame.opts.y < 33.5) { outc = select(vec3(f32(have) / 16., f32(l) / 16., 0.), vec3(0., 0., 1.), word == 0xFFFFFFFF); }
+  return { color: vec4(outc, 1.), moved: vec2(0.) };
 }
 
 // The cut-out triangle clusters: the opacity as samples of the triangle's own (voxelSamples; tile.w is its random number),
