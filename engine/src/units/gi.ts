@@ -208,18 +208,20 @@ export class GiLight {
     });
     const cut: Cut = { ver, ids, ref: Uint32Array.from(ref), draw: Uint32Array.from(draw), box: Float32Array.from(box), lack }; this.#cuts.set(key, cut); return cut;
   }
-  /** finer pages have come: the blocks that the new clusters stand in are filled again */
+  /** finer pages have come: the blocks that the new clusters stand in, or the ones they replace stood in, are filled again */
   #better(): void {
     const C = this.clusters; if (!C) return;
     let by: Map<number, Plant[]> | null = null;
     this.#shapes.forEach((sh, j) => {
       const M = C.models[sh.j]!;
       for (const v of [0, 1] as const) {
-        const key = j * 2 + v, was = this.#filled.get(key); if (was && (was.ver === C.pagesVersion[M.asset] || was.lack === 0)) continue;
-        const cut = this.#cut(j, v); if (was && cut.lack >= was.lack * 0.98) continue;
-        this.#filled.set(key, cut); const old = new Set(was?.ids ?? []), V = this.#vols[v];
+        const key = j * 2 + v, was = this.#filled.get(key); if (was && (was.ver === C.pagesVersion[M.asset] || (was.lack === 0 && was.ref.length > 0))) continue;   // (nothing here yet: it is not whole)
+        const cut = this.#cut(j, v); if (was && (was.ref.length ? cut.lack >= was.lack * (cut.lack > 0 ? 0.98 : 1) : !cut.ref.length)) continue;
+        this.#filled.set(key, cut); const old = new Set(was?.ids ?? []), now = new Set(cut.ids), V = this.#vols[v];
         if (!by) { by = new Map(); for (const p of this.#plants) { let l = by.get(p.of); if (!l) by.set(p.of, l = []); l.push(p); } }
         for (const p of by.get(j) ?? []) if (this.#inside(V, p)) for (let i = 0; i < cut.ref.length; i++) if (!old.has(cut.ids[i]!)) this.#mark(V, p, cut.box, i * 6);
+        // (what the finer ones took the place of may have reached into other blocks)
+        if (was) for (const p of by.get(j) ?? []) if (this.#inside(V, p)) for (let i = 0; i < was.ref.length; i++) if (!now.has(was.ids[i]!)) this.#mark(V, p, was.box, i * 6);
       }
     });
   }
@@ -303,7 +305,8 @@ export class GiLight {
       if (!some) { if (V.open[at]) clear.push(v * BLOCKS + at); V.open[at] = 0; continue; }
       V.open[at] = 1; W.set([V.at[at * 3]! * SIDE, V.at[at * 3 + 1]! * SIDE, V.at[at * 3 + 2]! * SIDE, v << 8 | at], (FILL + trace) * 4); trace++; work += COST.trace;
     }
-    const light = [...f.sun, ...f.sunCol, ...f.sky, ...Object.values(this.tune)].join(); if (light !== this.#light || fill || trace || clear.length) { this.#todo = ROUNDS; this.#light = light; }
+    // (the pages: the sun's map shows its casters finer as they come)
+    const light = [C ? [...C.pagesVersion].reduce((a, b) => a + b, 0) : 0, this.mesh.version, ...f.sun, ...f.sunCol, ...f.sky, ...Object.values(this.tune)].join(); if (light !== this.#light || fill || trace || clear.length) { this.#todo = ROUNDS; this.#light = light; }
     if (work) this.#last = trace ? 1 : 0;
     let step = -1; const lit = this.#todo > 0 && (rest || work <= (trace ? pace : room) / 2); this.#wait = lit || !this.#todo ? 0 : this.#wait + 1;
     if (lit) { step = this.#step; this.#step = (step + 1) % STEPS; if (step === STEPS - 1) { this.#todo--; this.stats.rounds++; this.#shown = true; for (const V of this.#vols) V.shown = axes.map((a) => (V.org![a] + NB[a] / 2) * V.vs * SIDE) as [number, number, number]; } }
