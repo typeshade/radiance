@@ -4,7 +4,7 @@
 // level of one tile is the root. A tile's file holds its colour and its normal as AV1 pictures without their AVIF container, which
 // is the same for every picture of a kind and stands in the index.
 import { xxh32 } from './checksum.ts';
-import { DamagedFile } from './contract.ts';
+import { DamagedFile, type DetailOf } from './contract.ts';
 
 export const TILE_FORMAT = 'engine-tiles/1';
 /** the first word of a tile's file */
@@ -65,6 +65,12 @@ export const greyOf = (c: readonly number[]): number => 0.2126 * c[0]! + 0.7152 
 export function tinted(c: readonly number[], [r, g, b, sat]: Tint): number[] {
   const grey = greyOf(c);
   return [r, g, b].map((k, i) => { const v = Math.max(grey + (c[i]! - grey) * sat, 0); return v * k / (1 + v * (k - 1)); });
+}
+
+/** how strongly an asset takes the scene's repeating detail, and the metres that a repeat spans on it (0, 0: not at all) */
+export function detailOf(d: { readonly metres: number; readonly assets: Readonly<Record<string, DetailOf>> } | null, asset: string): readonly [strength: number, metres: number] {
+  const v = d?.assets[asset];
+  return v === undefined ? [0, d?.metres ?? 0] : typeof v === 'number' ? [v, d!.metres] : v;
 }
 
 /** the levels of a piece less one: the level of its root */

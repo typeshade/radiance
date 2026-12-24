@@ -52,6 +52,21 @@ A frame fills or traces, never both. How much it does follows the measured time 
 
 `shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
 
+## Fine relief in the shade
+
+A cell knows one direction, and its light changes softly with the normal. So the bumps of a texture had almost no light and dark sides in the shade. `giRelief` (`shaders/lib-gi.shade.ts`) lights rocks and bare ground in four steps:
+
+1. It takes the light on the plain surface, without the bumps.
+2. It takes how much more or less light the cell gives to the normal of the bump, as a ratio, and raises the ratio to the power 1.8 (`TURN`).
+3. It reads the occlusion of the texture as a hollow. The hollow counts twice, and a fifth of the light is the least that stays.
+4. A bump that leans away from its surface sees more of that surface. That share of the light comes back in the colour of the surface.
+
+The power comes from a comparison with a path tracer on a grey copy of a cave. There the tops of low stones get 2.06 times the light of their sides, and the cells give 1.64 times. That is a power of 1.46. The rest makes up for the slopes that the coding of the texture tiles loses (`PROGRESS.md`, stage shade).
+
+`giShine` adds the light that a rough surface throws back toward the eye. It is 3 % of the light from the mirrored side, and more at a low angle.
+
+Leaves keep their own light, `giLeaf`.
+
 ## Limits
 
 - A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
@@ -61,5 +76,5 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - A wall of 0.3 m lets 2.3 % of the light outside through, a wall of 0.5 m 0.9 %, and a wall of 1 m 0.01 %.
 - The reads in the draws cost the most where leaves lie over leaves many times (see `PROGRESS.md`).
 - A model that is not drawn from cluster pages is not in the volumes.
-- There are no reflections.
+- There are no mirror reflections. `giShine` knows the light of a cell and shows no picture of the room.
 - A cell with nothing within about four voxels holds no light. The air (`docs/air.md`) takes the light by rule there.

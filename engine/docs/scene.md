@@ -211,14 +211,14 @@ and the saturation 0 to 2. The indirect light takes the mean colour of the index
 `even` may be absent. It is 0 to 1 and says how far the dark and the bright places come to the mean of the piece, before the rest of the tint.
 
 `detail` lays one repeating tile of fine rock over scans that hold less than a near view shows:
-`{ "piece": "<id>", "metres": <m>, "assets": { "<asset>": <strength> } }`. The piece is one of the index with a single tile. It spans `metres` in
+`{ "piece": "<id>", "metres": <m>, "assets": { "<asset>": <strength> } }`. An asset may also give `[<strength>, <metres>]`, with a width of its own. The piece is one of the index with a single tile. It spans `metres` in
 the world (0.05 to 50), from the three sides of the world. Its brightness is a factor on the colour, and its slopes turn the normal. The
 strength is 0 to 2. The detail is gone where a pixel spans 5 of its texels, and it is read over 1.75 pixels, so it adds no grain of one pixel.
 Take the strength from what the scan lacks. Measure the fine contrast of the piece in a picture without the detail, and of a sharp scan beside
 it. Raise the strength until the two are equal. More of it reads as salt and pepper.
 
 The occlusion counts from the mean occlusion of the piece (`open` in the index), because the indirect light holds the shape of the whole piece.
-Half of the light around is the least that stays. Where a pixel spans more than the coarsest level of a piece, the piece shows its mean colour.
+A fifth of the light around is the least that stays (`docs/gi.md`, "Fine relief in the shade"). Where a pixel spans more than the coarsest level of a piece, the piece shows its mean colour.
 
 `slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.74 MB. A laptop and a
 phone take half of them. The blocks are BC on a desktop and ETC2 with EAC on a phone, and both take the same bytes. Without block compression (`bc=0`) a tile takes 2.9 MB and the pool holds half as many. A pool that is too small gives up the

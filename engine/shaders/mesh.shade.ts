@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion, vnoise } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { giRead, giFacing, giLeaf, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
+import { giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 import { Weather } from "./lib-weather.shade.ts";
 
@@ -790,16 +790,19 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   const nl = max(ndl, 0.);
   // the light from around: that of the volumes where they know the place (on both sides of a leaf, on the front of anything else), else that of the sky
   let g = vec4(0.);
+  let shone = vec3(0.);
   if (frame.gi.x > 0.5) {
     if (thr.x + thr.y + thr.z > 0.) {
-      g = giLeaf(world, n, thr, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giG, giSmp);
+      g = giLeaf(world, n, thr, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giG, giSmp) * vec4(vec3(occ), 1.);
     } else {
       const l = giRead(world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
-      g = vec4(giFacing(l, n) * nearShare(nearRead(world, frame.nearProj, frame.near, nearTex), l.thin, albedo), l.w);
+      const near = nearRead(world, frame.nearProj, frame.near, nearTex);
+      g = vec4(giRelief(l, n, ng, near, occ, albedo), l.w);
+      shone = giShine(l, n, V, rough, near * occ * occ * l.w);
     }
   }
   let spec = 0.;
-  let amb = g.rgb * occ;
+  let amb = g.rgb;
   if (thin) {
     // the microfacet lobe in the unit of dif (pi times), with Schlick's rise at the edge. Its height term is the one of
     // Smith with the square root taken as linear between the two ends (Hammon 2017), good to a few percent. The half vector
@@ -814,20 +817,20 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
     const nv = abs(ndv);
     spec = 0.5 * a2 * nl * (shine + (1. - shine) * e2 * e2 * e) / max(dd * dd * mix(2. * nl * nv, nl + nv, rough * rough), 0.000001);
     if (g.w < 1.) {
-      amb = mix(shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open), g.rgb, g.w) * occ;
+      amb = mix(shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ, g.rgb, g.w);
     }
   } else {
     const ndh = max(dot(n, normalize(L + V)), 0.);
     const dd = ndh * ndh * (a2 - 1.) + 1.;
     spec = 0.04 * a2 / (3.14159 * dd * dd) * nl * min(occ * open * 2., 1.);
     if (g.w < 1.) {
-      amb = mix(shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open), g.rgb, g.w) * occ;
+      amb = mix(shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ, g.rgb, g.w);
     }
   }
   if (frame.opts.y > 29.5 && frame.opts.y < 30.5) {
     return vec4(logCoded(mix(amb, g.rgb, g.w)), lit);
   }
-  const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
+  const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit) + shone;
   if (frame.opts.y > 30.5) {
     // 31: the light that the draws write; 32: what each unit of the indirect light adds to it
     const f = frame.expo.z * (0.5 + 0.5 * cover);
@@ -1090,15 +1093,15 @@ function skinOf(c: RockVar, front: bool): Skin {
     const v = (vec3(b.xy, a.a) * 255. - 128.) / 127.5;
     if (have == 0) {
       n = bumped(ng, dp1, dp2, du1, du2, v.xy);
-      occ = max(min(a.a * part.axis.z, 1.), 0.5);
+      occ = max(min(a.a * part.axis.z, 1.), 0.2);
     } else {
       // the source's normal in the model's space, whatever level the mesh is at. Where the uvs of a coarse mesh have drifted to
       // another side of the rock it would light the wrong way: there the mesh's own normal stands
       const len = max(length(v), 0.0001);
       const way = quatRotate(c.turn, v / len) * select(-1., 1., front);
       // (the shape of the whole piece is in the indirect light: what counts is what lies under the mean. And where a pixel spans normals
-      // that disagree, over the edge of a chart or on a small stone, their mean is short without any occlusion: a half is the least)
-      occ = max(min((len * 2. - 1.) * part.axis.z, 1.), 0.5);
+      // that disagree, over the edge of a chart or on a small stone, their mean is short without any occlusion: a fifth is the least)
+      occ = max(min((len * 2. - 1.) * part.axis.z, 1.), 0.2);
       n = normalize(mix(ng, way, smoothstep(0.2, 0.6, dot(way, ng))));
     }
     // beyond the coarsest level of the root the picture would only sparkle: there the piece has its mean colour and the mesh's normal
@@ -1261,6 +1264,8 @@ function weathered(c: AgedVar, s: Skin): Skin {
   let albedo = s.albedo;
   let n = s.n;
   let occ = s.occ;
+  // (what counts as a hollow for dust, stains and paint: of the deepest ones it asks no more than of one that is half closed)
+  let hollow = max(occ, 0.5);
   let rough = s.rough;
   // the relief that a smooth scan of a dripstone lacks: flutes that run down it, rings round it, which stand at uneven heights and break off,
   // and the grain of its drops
@@ -1270,14 +1275,15 @@ function weathered(c: AgedVar, s: Skin): Skin {
     n = tilted(n, slopeOf(down) * vec3(1.3, 0., 1.3) * part.mix1.y + slopeOf(ring) * vec3(0.1, 1., 0.1) * whole + slopeOf(grit) * part.mix1.w);
     const deep = streak * 0.6 * part.mix1.y + (ring.a - 0.5) * whole + g * part.mix1.w;
     albedo = albedo * clamp(1. + deep * 0.9, 0.4, 1.5);
-    occ = clamp(occ + min(deep, 0.) * 0.7, 0.3, 1.);
+    occ = clamp(occ + min(deep, 0.) * 0.7, 0.2, 1.);
+    hollow = clamp(hollow + min(deep, 0.) * 0.7, 0.3, 1.);
   }
   // how dark or bright the rock's own pattern is here: what comes over the rock keeps some of it
   const pattern = clamp(dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / mean, 0.25, 2.5);
   const shown = mix(sqrt(pattern), pattern, 0.5);
   const steep = smoothstep(0.8, 0.35, abs(s.ng.y));
   // the stains of the places: a soft body with a ragged edge that runs down in streaks. They lie thicker where the rock is dark or hollow
-  const holds = clamp(0.62 + fine * 1.5 + g * 0.8 + (1. - pattern) * 0.45 + (1. - occ) * 0.5, 0.12, 1.);
+  const holds = clamp(0.62 + fine * 1.5 + g * 0.8 + (1. - pattern) * 0.45 + (1. - hollow) * 0.5, 0.12, 1.);
   let damp = 0.;
   if (c.near.x < 0.9) {
     const low = c.near.z;
@@ -1310,7 +1316,7 @@ function weathered(c: AgedVar, s: Skin): Skin {
       const g2 = vec2(dot(s.dp2, w.artX.xyz), -dot(s.dp2, w.artY.xyz));
       const a = textureSampleGrad(artTex, smp, vec2(u.x + 0.5, 0.5 - u.y), g1, g2);
       const face = smoothstep(0.05, 0.4, dot(s.ng, normalize(w.artZ.xyz)));
-      const gone = w.artZ.w * 1.5 - 0.75 + big * 0.7 + fine * 2.2 + g * 1.7 + (0.93 - occ) * 1.6 + (0.95 - pattern) * 0.6 - streak * 0.5;
+      const gone = w.artZ.w * 1.5 - 0.75 + big * 0.7 + fine * 2.2 + g * 1.7 + (0.93 - hollow) * 1.6 + (0.95 - pattern) * 0.6 - streak * 0.5;
       const m = a.a * w.artAt.w * face * smoothstep(0.14, -0.1, gone) * smoothstep(0.5, 0.42, max(abs(u.x), abs(u.y)));
       albedo = mix(albedo, a.rgb ** vec3(2.2) * mix(shown, 1., 0.25), m);
       rough = mix(rough, 0.85, m);
@@ -1318,7 +1324,7 @@ function weathered(c: AgedVar, s: Skin): Skin {
   }
   // the dust lies on what looks up, in the relief's own ledges and hollows and in its dark cracks, and more of it near the ground. It is
   // thin: the rock's relief and pattern show through it. On what is flat it lies thicker, with a grain of its own
-  const lies = s.ng.y * 0.9 + (n.y - s.ng.y) * 1.6 + (1. - occ) * 1.3 + (0.85 - min(pattern, 1.3)) * 0.8 + (big * 1.1 + fine * 0.5) * w.dust.y + 0.25 * exp(-max(h, 0.) * 0.9) - mix(1.5, -0.1, w.dust.x);
+  const lies = s.ng.y * 0.9 + (n.y - s.ng.y) * 1.6 + (1. - hollow) * 1.3 + (0.85 - min(pattern, 1.3)) * 0.8 + (big * 1.1 + fine * 0.5) * w.dust.y + 0.25 * exp(-max(h, 0.) * 0.9) - mix(1.5, -0.1, w.dust.x);
   const film = w.dust.z * smoothstep(-0.9, 0.3, lies) * 0.3;
   const dust = clamp(smoothstep(0., 0.3, lies) * 0.75 + film, 0., 0.9) * smoothstep(-0.1, 0.45, s.ng.y * 0.6 + n.y * 0.4) * step(0.001, w.dust.x + w.dust.z);
   if (dust > 0.004) {

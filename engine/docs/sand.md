@@ -60,7 +60,8 @@ The scan of the gravel is filled with sand up to a height. Where there is much g
 8. The ripples are one read, turned into the wind and bent by noise. The relief is a sum of short trains of waves, and the crests follow the phase of the sum. Where two trains meet out of step, a crest forks or ends.
 9. Within `reach`, the way of the eye goes on through the gravel and the ripples in six steps until it is under the surface.
 10. The sun's light at a place is the shadow map, times the relief's own shadow, times the turn of the slope to the sun. Where the ground itself is turned away from the sun, no crest is lit.
-11. The light from around is `gi=1` or the light by rule. The height against the mean height round it says how closed in the place is.
+11. The light from around is `gi=1` or the light by rule. The height against the mean height round it says how closed in the place is. With `gi=1` the slopes of the ground have light and dark sides in the shade too (`docs/gi.md`, "Fine relief in the shade"). Most of the finest layer's relief goes there where a pixel spans 1 to 4.5 mm, or it sparkles on a walk.
+12. Where the gravel is, the ground between its stones takes the colour `stone` too. Otherwise each gap is a dark speck.
 
 The mip levels are plain means. So a relief that is smaller than a pixel turns into its mean slope and its mean colour.
 

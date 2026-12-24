@@ -3,7 +3,7 @@
 import { expect, test } from 'bun:test';
 import { xxh32 } from '../store/checksum.ts';
 import { DamagedFile } from '../store/contract.ts';
-import { fillTable, levelAt, NO_TILE, openTile, planTiles, readTileIndex, TILE_MAGIC, tileWord, type TileAsset, type TileIndex, tinted } from '../store/tiles.ts';
+import { detailOf, fillTable, levelAt, NO_TILE, openTile, planTiles, readTileIndex, TILE_MAGIC, tileWord, type TileAsset, type TileIndex, tinted } from '../store/tiles.ts';
 import { checkScene } from '../store/contract.ts';
 import third from '../store/fixtures/third.scene.json';
 import { tileId, tileList, tileSlotBytes, tileSlots } from './tiles.ts';
@@ -86,10 +86,17 @@ test('the units of the pieces of a scene, and the slots by tier', () => {
   expect(tileSlots('desktop', true, undefined, 33, 6000, 2048)).toBe(256); expect(tileSlots('laptop', true, 400, 33, 6000, 2048)).toBe(200); expect(tileSlots('phone', true, 256, 33, 6000, 2048)).toBe(128); expect(tileSlots('phone', false, 256, 33, 6000, 2048)).toBe(64); expect(tileSlots('phone', true, 32, 33, 6000, 2048)).toBe(33); expect(tileSlots('desktop', true, 384, 1, 21, 2048)).toBe(21); expect(tileSlots('desktop', true, 384, 1, 999, 256)).toBe(256);
 });
 
+test('an asset takes the detail at the scale of the scene or at its own', () => {
+  const d = { metres: 1.3, assets: { a: 0.5, b: [1.2, 0.55] as const } };
+  expect(detailOf(d, 'a')).toEqual([0.5, 1.3]); expect(detailOf(d, 'b')).toEqual([1.2, 0.55]); expect(detailOf(d, 'c')[0]).toBe(0); expect(detailOf(null, 'a')).toEqual([0, 0]);
+});
+
 test('a scene names a tint and a detail that hold, or the fault', () => {
   const doc = (textures: object): string => checkScene({ ...third, textures } as never).join(' ');
   const detail = { piece: 'detail', metres: 1.3, assets: { a: 1 } };
   expect(doc({ index: 'tex.json', tint: { a: [2, 2, 2, 0.6], b: [2, 2, 2, 0.6, 0.5] }, detail })).not.toContain('textures');
   expect(doc({ index: 'tex.json', tint: { b: [2, 2, 2, 0.6, 1.5] } })).toContain('textures.tint.b');
+  expect(doc({ index: 'tex.json', detail: { ...detail, assets: { a: 1, b: [1.2, 0.55] } } })).not.toContain('textures');
+  for (const b of [[1.2, 0], [3, 0.55], [1.2], 'x']) expect(doc({ index: 'tex.json', detail: { ...detail, assets: { b } } })).toContain('textures.detail');
   expect(doc({ index: 'tex.json', detail: { ...detail, metres: 0 } })).toContain('textures.detail'); expect(doc({ index: 'tex.json', detail: { ...detail, assets: { a: 3 } } })).toContain('textures.detail');
 });

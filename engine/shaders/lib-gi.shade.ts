@@ -158,6 +158,32 @@ export function nearShare(open0: f32, thin: f32, albedo: vec3): vec3 {
   return vec3(open) / (1. - min(albedo, vec3(0.9)) * (1. - open));
 }
 
+/** how much more the light from around differs between the sides of a fine relief than the ways of a volume tell. A way is a mean over a cell and
+ *  a curve of the first order, so light from a gap in the rock comes out of it as light from half the room */
+const TURN: f32 = 1.8;
+/** the light from around on a surface with a fine relief (its irradiance over pi), with what hides a part of it. l: the light at the place,
+ *  n: the normal of the relief, ng: that of the surface it lies on, near: how open the point is to what stands close by (nearRead), hole: how open
+ *  the relief itself leaves it (a texture's occlusion). A side of the relief that leans by an angle sees its own surface in the share
+ *  (1 - cos) / 2 of what it faces, and gets back from there no more than the surface gives (nearShare) */
+export function giRelief(l: GiLight, n: vec3, ng: vec3, near: f32, hole: f32, albedo: vec3): vec3 {
+  const grey = vec3(0.2126, 0.7152, 0.0722);
+  const plain = giFacing(l, ng);
+  // (the bright sides come to three times at the most, and softly: more is a spark, and a dull stone has none)
+  const more = min(dot(giFacing(l, n), grey) / max(dot(plain, grey), 0.000001), 2.5);
+  const turn = max(select(more, 1. + (more - 1.) / (1. + 0.5 * (more - 1.)), more > 1.), 0.1) ** TURN;
+  return plain * turn * nearShare(near * hole * hole * (0.5 + 0.5 * clamp(dot(n, ng), 0., 1.)), l.thin, albedo);
+}
+
+/** the light from around that a rough, dull surface throws back toward the eye, for each unit of the light in the picture (it takes no colour of the
+ *  surface). V: toward the eye, open: how much of the light gets to the point. The rougher it is, the nearer to the normal lies the middle of what it
+ *  gathers, and the less it rises at a low angle */
+export function giShine(l: GiLight, n: vec3, V: vec3, rough: f32, open: f32): vec3 {
+  const nv = max(dot(n, V), 0.);
+  const e = 1. - nv;
+  const e2 = e * e;
+  return giFacing(l, normalize(mix(2. * nv * n - V, n, rough * rough))) * ((0.03 + 0.25 * (1. - rough) * e2 * e2 * e) * open);
+}
+
 // A light as a colour of the screen for a reading back in 8 bits: 16 stops, 2^-14 to 2^2 (debug view 30)
 export function logCoded(c: vec3): vec3 {
   return clamp((log2(max(c, vec3(0.00001))) + 14.) / 16., vec3(0.), vec3(1.));

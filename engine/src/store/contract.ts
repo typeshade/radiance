@@ -132,7 +132,7 @@ export interface SceneDoc {
   readonly textures?: { readonly index: string; /** the tiles that the pool holds on a desktop (512 x 512 texels, 0.74 MB each). A laptop and a phone take half of them. Absent: 256 */ readonly slots?: number;
     /** by asset: the saturation of its colour and then a gain a channel (store/tiles.ts Tint) */ readonly tint?: Readonly<Record<string, readonly [r: number, g: number, b: number, sat: number, even?: number]>>;
     /** fine rock that repeats, for scans that hold less than a near view shows: a piece of the index with one tile, the metres that it spans, and how
-     *  strongly each asset takes it (0..2) */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, number>> } };
+     *  strongly each asset takes it (0..2), or that and the metres that it spans on this asset */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, DetailOf>> } };
   /** what has come over the rocks that have texture tiles (optional): dust, the ground at their feet, streaks, stains and a painting (docs/weather.md) */
   readonly weather?: WeatherDoc;
 }
@@ -152,6 +152,9 @@ export interface WeatherDoc {
   /** one painting on the rock: its picture (alpha: how much paint), the middle (m), the yaw of a viewer who looks straight at it, its width and height (m), how deep into the relief it reaches (m), how strong (0..1, 1) and how worn (0..1, 0.5) */
   readonly painting?: { readonly file: FileRec; readonly at: Vec3; readonly yaw: number; readonly size: readonly [number, number]; readonly depth: number; readonly strength?: number; readonly worn?: number };
 }
+
+/** how strongly an asset takes the repeating detail of the scene, or that and the metres that a repeat spans on it */
+export type DetailOf = number | readonly [strength: number, metres: number];
 
 /** What fills the air of a scene (docs/air.md). Every field is optional */
 export interface AirDoc {
@@ -367,7 +370,7 @@ export function checkScene(d: unknown): string[] {
   if (o.geometry?.tau !== undefined && !(isNum(o.geometry.tau) && o.geometry.tau >= 0.25 && o.geometry.tau <= 4)) bad.push('geometry.tau: the error bound in pixels, 0.25..4');
   if (o.textures !== undefined && (typeof o.textures?.index !== 'string' || (o.textures.slots !== undefined && (!Number.isInteger(o.textures.slots) || o.textures.slots < 1 || o.textures.slots > LIMITS.tileSlots)))) bad.push(`textures: { index: the index of a store of tiles, slots: a whole number 1..${LIMITS.tileSlots} }`);
   if (o.textures?.tint !== undefined) for (const [id, t] of Object.entries(o.textures.tint ?? {})) if (!(isVec(t, 4) || isVec(t, 5)) || t.some((v, i) => v !== undefined && (i < 3 ? v < 0.05 || v > 20 : v < 0 || v > (i < 4 ? 2 : 1)))) bad.push(`textures.tint.${id}: [red, green, blue, saturation, even], the gains 0.05..20, the saturation 0..2 and even 0..1 (or absent)`);
-  if (o.textures?.detail !== undefined) { const d = o.textures.detail; if (typeof d?.piece !== 'string' || !isNum(d.metres) || d.metres < 0.05 || d.metres > 50 || !d.assets || typeof d.assets !== 'object' || Object.values(d.assets).some((v) => !isNum(v) || v < 0 || v > 2)) bad.push('textures.detail: { piece: a piece of the index with one tile, metres: 0.05..50, assets: { "<asset>": 0..2 } }'); }
+  if (o.textures?.detail !== undefined) { const d = o.textures.detail; if (typeof d?.piece !== 'string' || !isNum(d.metres) || d.metres < 0.05 || d.metres > 50 || !d.assets || typeof d.assets !== 'object' || Object.values(d.assets).some((v) => { const [k, m] = Array.isArray(v) && v.length === 2 ? v as unknown[] : [v, 1]; return !isNum(k) || k < 0 || k > 2 || !isNum(m) || m < 0.05 || m > 50; })) bad.push('textures.detail: { piece: a piece of the index with one tile, metres: 0.05..50, assets: { "<asset>": 0..2 or [0..2, metres] } }'); }
   if (!o.views || typeof o.views !== 'object' || !Object.keys(o.views).length) bad.push('views: at least one');
   else for (const [k, v] of Object.entries(o.views)) if (!v || !isVec(v.pos, 3) || !isNum(v.yaw) || !isNum(v.pitch) || (v.fov !== undefined && !(isNum(v.fov) && v.fov > 0.05 && v.fov < 3))) bad.push(`views.${k}: { pos, yaw, pitch, fov? }`);
   if (typeof o.firstView !== 'string' || !o.views || typeof o.views !== 'object' || !(o.firstView in o.views)) bad.push(`firstView: ${JSON.stringify(o.firstView)} is not the name of a view${o.views && typeof o.views === 'object' ? ` (${Object.keys(o.views).slice(0, 8).join(', ')})` : ''}`);

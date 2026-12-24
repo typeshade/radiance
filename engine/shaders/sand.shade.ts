@@ -10,7 +10,7 @@
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, hash21, lightOut, shadeLight, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
 import { fmix32, triGrid } from "./lib-detail.shade.ts";
-import { giFacing, giRead, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
+import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 
 class Sand {
   share: vec4;   // how strong: ripples, crust, gravel, grain
@@ -501,6 +501,7 @@ function groundAt(f: VOut): vec4 {
   // ---- what lies there. h: its height (m)
   let h = 0.;
   let slope = vec2(0.);
+  let grit = vec2(0.);   // the part of it that is the finest layer's
   let pale = 0.5;
   let stone = 0.;
   let id = 0.;
@@ -528,7 +529,9 @@ function groundAt(f: VOut): vec4 {
       fine = d.color;
       low = d.sh.xy * 1.3 * sand.share.w;
     }
-    slope = slope * (1. - 0.35 * stone) + mix(low, g.sh.xy * 0.75, stone);
+    slope = slope * (1. - 0.35 * stone);
+    grit = mix(low, g.sh.xy * 0.75, stone);
+    slope = slope + grit;
     rough0 = mix(0.95, g.sh.z, stone);
   }
   if (grav > 0.01 && !scans) {
@@ -561,7 +564,14 @@ function groundAt(f: VOut): vec4 {
   if (!scans) { wideCol = textureSampleGrad(colorTex, smp, p / sand.stone.w, 0, dx / sand.stone.w, dy / sand.stone.w).rgb ** vec3(2.2); }
   const damp = f.lies.w * (1. - 0.5 * stone);
   const patch = 1. + sand.look.x * (0.9 * (n1 - 0.5) + 0.7 * (n2 - 0.5) + 0.5 * (n3 - 0.5));
-  let albedo = wideCol * 0.64 * patch * clamp(1. + 1.7 * (pale - 0.5), 0.3, 1.6) * (1. + 1.6 * sand.look.x * (swell.a - 0.5)) * (0.93 + 0.14 * speck);
+  // (the ground between the stones is made of what they are made of: where they cover it, it has their colour, or each gap is a dark speck)
+  // (a pale spot of the scan stays as it is, or it stands out as a white speck, and a dark leaf in it is brought nearer to the rest)
+  let gap = 0.;
+  if (scans) {
+    gap = min(grav, 1.) * (1. - smoothstep(0.25, 0.45, wideCol.y));
+    wideCol = wideCol * max(1., min(grav, 1.) * 0.22 / max(wideCol.y, 0.02));
+  }
+  let albedo = wideCol * mix(vec3(1.), sand.stone.rgb, gap) * 0.64 * patch * clamp(1. + 1.7 * (pale - 0.5), 0.3, 1.6) * (1. + 1.6 * sand.look.x * (swell.a - 0.5)) * (0.93 + 0.14 * speck);
   albedo = albedo * mix(vec3(1.), vec3(1.06, 1., 0.9), clamp(2. * (n2 - 0.5) + 0.5, 0., 1.) * sand.look.x);
   albedo = mix(albedo, select(wideCol * (0.55 + 0.9 * id), pebble, scans) * 0.64 * sand.stone.rgb, stone);
   albedo = albedo * mix(vec3(1.), vec3(0.56, 0.53, 0.5), damp);
@@ -594,12 +604,21 @@ function groundAt(f: VOut): vec4 {
   const shut = vec3(open) / (1. - min(albedo, vec3(0.9)) * (1. - open));
   // the sides of small lumps light each other: the light from around tells them apart less than the sun does
   const soft = normalize(n + 0.6 * ng);
+  // (their finest layer lies on them, and it answers as it is. Where a stone of it comes down to two or three pixels its bright and its dark side
+  // would only sparkle on a walk: there most of its relief goes, and the hollows that it makes close less)
+  const far = smoothstep(0.001, 0.0045, foot);
+  const bend = (slope - grit) * mix(0.5, 0.4, far) + grit * mix(0.8, 0.15, far);
+  const fold = normalize(vec3(ng.x / ng.y - bend.x, 1., ng.z / ng.y - bend.y));
+  const deepIn = mix(open, 1., 0.75 * far);
   let amb = shadeLight(soft, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * shut;
+  let shone = vec3(0.);
   if (frame.gi.x > 0.5) {
     const g = giRead(f.world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
-    amb = mix(amb, giFacing(g, soft) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * shut, g.w);
+    const near = nearRead(f.world, frame.nearProj, frame.near, nearTex);
+    amb = mix(amb, giRelief(g, fold, ng, near, deepIn, albedo), g.w);
+    shone = giShine(g, fold, V, rough, near * deepIn * deepIn * g.w);
   }
-  let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
+  let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit) + shone;
   // a grain that throws the sun back: each turns its own way, so few of them shine at a time
   if (sand.look.w > 0. && lit > 0.01 && foot < 0.003) {
     const c = floor(q / 0.003);
