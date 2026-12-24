@@ -3,12 +3,13 @@
 // assembly of the scene (docs/scene.md "Assemblies"): its parts are library parts, its places are the part instances, and one
 // instance of the assembly stands in the scene. The sand map becomes the terrain. The layout's plain walls that keep the
 // light out become one more piece.
-// usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--slots=<n>] [--tiles=<index>,<n>] [--mark]
+// usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--slots=<n>] [--tiles=<index>,<n>] [--like=<scene.json>] [--mark]
+//   --like: the scene document whose look the new one keeps (default: the one that it replaces). See `kept`. A field that an option names is new
 //   --scans: the pieces that take an error of two pixels in place of one (a pattern of ids, default ^khs_)     --slots: the 64 KiB page slots the scene asks for (default 1536)
-//   --tiles: the index of the pieces' texture tiles, relative to the scene (docs/scene.md "Texture tiles"), and the slots of their pool (default 384). `rock_tiles.py tint` adds the tint
+//   --tiles: the index of the pieces' texture tiles, relative to the scene (docs/scene.md "Texture tiles"), and the slots of their pool (default 384). `rock_tiles.py tint` makes the tint of pieces that have none
 //   <store dir>: from tools/rock_store.ts     --mark: the plain walls are red, so a picture shows where they can be seen
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { indexText } from '../src/store/checksum.ts';
@@ -94,10 +95,24 @@ export function terrainOf(s: Layout['sand'], h: Uint16Array): { n: number; size:
   return { n, size: (n - 1) * s.step, h: o };
 }
 
+type Open = { [K in keyof SceneDoc]?: unknown } & Readonly<Record<string, unknown>>;
+/** A new scene document with the look of an old one. The layout gives the terrain, the pieces, their places, the direction of the sun and the
+ *  views. Whatever else the old document holds stays: the page slots and the error (`geometry`), the texture tiles with their tint and
+ *  detail, the sky, the sun's colour, the exposure and each field that this tool does not know. `asked`: what an option names, which wins.
+ *  `bare`: the pieces of the scene that the old tint does not name. */
+export function kept(fresh: SceneDoc, old: SceneDoc | null, asked: { readonly slots?: number; readonly textures?: { readonly index: string; readonly slots: number }; /** from the new document's folder to the old one's */ readonly up?: string } = {}): { doc: SceneDoc; bare: string[] } {
+  const ids = new Set(fresh.meshes.map((m) => m.id.split('/')[0]!)), only = <T>(l: Readonly<Record<string, T>>) => Object.fromEntries(Object.entries(l).filter(([k]) => ids.has(k)));
+  const was = old?.textures, now = was && asked.up ? { ...was, index: join(asked.up, was.index).replace(/\\/g, '/') } : was, t = now || asked.textures ? { ...now, ...asked.textures } as NonNullable<SceneDoc['textures']> : undefined;
+  const textures = t && { ...t, ...(t.tint ? { tint: only(t.tint) } : {}), ...(t.detail ? { detail: { ...t.detail, assets: only(t.detail.assets) } } : {}) };
+  const doc = { ...(old as Open | null), ...fresh, terrain: { ...old?.terrain, ...fresh.terrain }, sky: { ...fresh.sky, ...old?.sky }, sun: { ...fresh.sun, ...old?.sun, dir: fresh.sun.dir }, geometry: { ...fresh.geometry, ...old?.geometry, index: fresh.geometry!.index, ...(asked.slots ? { slots: asked.slots } : {}) }, ...(textures ? { textures } : {}) } as SceneDoc;
+  if (old && old.firstView in doc.views) (doc as { firstView: string }).firstView = old.firstView;
+  return { doc, bare: textures?.tint ? [...ids].filter((k) => !(k in textures.tint!) && k !== 'walls') : [] };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [layoutPath, store, out] = process.argv.slice(2).filter((x) => !x.startsWith('--')).map((x) => x.replace(/\\/g, '/').replace(/\/$/, ''));
   if (!layoutPath || !store || !out) { console.log('usage: bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--mark]'); process.exit(1); }
-  const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_'), slots = Number(process.argv.find((x) => x.startsWith('--slots='))?.slice(8) || 1536), tiles = process.argv.map((x) => /^--tiles=([^,]+)(?:,(\d+))?$/.exec(x)).find((x) => x);
+  const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_'), slots = Number(process.argv.find((x) => x.startsWith('--slots='))?.slice(8) || 0), tiles = process.argv.map((x) => /^--tiles=([^,]+)(?:,(\d+))?$/.exec(x)).find((x) => x);
   const J = JSON.parse(readFileSync(layoutPath, 'utf8')) as Layout, L: Layout = { ...J, instances: J.instances.map((x) => ({ ...x, piece: J.pieces?.[x.piece]?.light_version_of ?? x.piece })) }, up = relative(out, store).replace(/\\/g, '/') || '.', name = out.split('/').at(-1)!;
   const cat = JSON.parse(readFileSync(store + '/assets/catalog.json', 'utf8')) as Catalog, geo = new Map(geoAssetList(JSON.parse(readFileSync(store + '/geo.json', 'utf8')) as GeoIndexDoc).map((a) => [a.id, a]));
   mkdirSync(out, { recursive: true });
@@ -142,14 +157,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
   const meshes = Object.keys(assets), params = { cls: 'rock', smin: 1, smax: 1, lean: 0, sink: 0, far: 3000, shadow: 3000, thin: 1, sway: 0, flutter: 0, through: 0, cover: 0 };
   const views = Object.fromEntries(Object.entries(L.cameras).map(([k, c]) => { const n = Math.hypot(...c.direction), [x, y, z] = c.direction.map((v) => v / n) as V3; return [k, { pos: c.position, yaw: Math.atan2(x, -z), pitch: Math.asin(y) }]; }));
-  const doc: SceneDoc = {
+  const at = process.argv.find((x) => x.startsWith('--like='))?.slice(7).replace(/\\/g, '/') ?? `${out}/${name}.scene.json`, old = existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) as SceneDoc : null;
+  if (!old && process.argv.some((x) => x.startsWith('--like='))) throw new Error(`no scene document ${at}`);
+  const fresh: SceneDoc = {
     format: 'engine-scene/1', name, store: './', terrain: { size: T.size, height, grounds: ['plain_ground'] }, meshes: meshes.map((m) => ({ id: `${m}/${m}`, params: { ...params, smin: 1 / (units.get(m) ?? 1), smax: 1 / (units.get(m) ?? 1) } })),
     instances: [{ kind: 'list', items: meshes.map((_, i) => [i, 0, 0, 0, 1, 0.5] as const) }],
-    sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json', slots }, ...(tiles ? { textures: { index: tiles[1]!, slots: Number(tiles[2] || 384) } } : {}),
+    sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json', slots: 1536 },
   } as SceneDoc;
+  const { doc, bare } = kept(fresh, old, { ...(slots ? { slots } : {}), ...(tiles ? { textures: { index: tiles[1]!, slots: Number(tiles[2] || old?.textures?.slots || 384) } } : {}), up: relative(out, dirname(at)).replace(/\\/g, '/') });
   // the assemblies hang at height 0 of the layout: the engine stands an instance on the ground, so it sinks by the ground there
   const ground = groundAt(T.h, toInternal(doc).scene, mid, mid), final: SceneDoc = { ...doc, meshes: doc.meshes.map((m) => ({ ...m, params: { ...m.params, sink: ground / m.params.smin } })) }, bad = checkScene(final);
   if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
   writeFileSync(`${out}/${name}.scene.json`, JSON.stringify(final));
   console.log(`${name}.scene.json: ${pieces.length} pieces at ${L.instances.length} places, ${walls.length} plain triangles, terrain ${T.n} x ${T.n}. A corner of a piece moves by at most ${(far * 1000).toFixed(1)} mm (rounded rotations).`);
+  if (old) console.log(`the look is that of ${at}${bare.length ? `. No tint: ${bare.join(', ')}. Run tools/rock_tiles.py tint` : ''}`);
 }

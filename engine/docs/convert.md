@@ -141,7 +141,8 @@ How the scene holds the places:
 - A scene instance has x, z and a turn alone. So each piece becomes an assembly (`docs/scene.md`). Its places are part instances, and one instance of the assembly stands in the scene.
 - A part instance holds a rounded rotation. The middle of the piece stays within a millimetre, and the tool prints the largest move of a corner.
 - A part instance holds a scale over 1/16. The tool builds an assembly of smaller stones 2, 4 or more times larger, and the scene draws it smaller again.
-- The scene asks for the page slots of its rocks (`geometry.slots`). `--slots=<n>` sets the number, and 1536 is the default.
+- The new document keeps the look of the one that it replaces. `--like=<scene.json>` names another one, for a scene in a new folder. The layout gives the terrain, the pieces, the places, the direction of the sun and the views. All other fields stay, for example `geometry.tau`, `textures.tint`, `textures.detail`, `sky` and fields that the tool does not know. The tool prints the pieces that have no tint.
+- The scene asks for the page slots of its rocks (`geometry.slots`). `--slots=<n>` sets the number, and 1536 is the default of a first scene.
 - A layout may name copies of a piece with fewer triangles (`light_version_of`). The scene takes the piece itself, because the engine chooses the level.
 - The sand becomes the terrain, with the same step. Past the map's edge the height of the edge goes on.
 - The plain triangles become one more piece, `walls`. With `--mark` they are red, so a picture shows where they can be seen.

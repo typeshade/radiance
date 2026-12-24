@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { decodeInstances, pageFaults } from './contract.ts';
+import { decodeInstances, pageFaults, type SceneDoc } from './contract.ts';
 import { groundAt } from './plants.ts';
 import type { Scene } from './types.ts';
-import { placeTable, plainPage, terrainOf, turned, unitOf } from '../../tools/cave_scene.ts';
+import { kept, placeTable, plainPage, terrainOf, turned, unitOf } from '../../tools/cave_scene.ts';
 import { png } from '../../tools/rock_store.ts';
 
 const unit = (q: number[]): number[] => { const n = Math.hypot(...q); return q.map((v) => v / n); };
@@ -40,6 +40,18 @@ describe('a scene from a layout (tools/cave_scene.ts)', () => {
     expect(t.n).toBe(13); expect(t.size).toBe(6);
     for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) if (i > 0 && j > 0) expect(groundAt(t.h, scene, -1 + i * 0.5, -3 + j * 0.5)).toBeCloseTo(h[j * w + i]! / 1000, 2);
     expect(t.h[0]).toBe(h[0]!); expect(t.h.at(-1)).toBe(h.at(-1)!);
+  });
+  test('a new layout keeps the look of the scene: slots, error, tiles, tint, detail, sky, sun colour and fields it does not know', () => {
+    const rec = (n: string, x: object) => ({ format: 'engine-scene/1', name: n, store: './', terrain: { size: 9, grounds: ['plain_ground'] }, instances: [], sun: { dir: [0, 1, 0], color: [2, 2, 2, 1] }, sky: { fog: 1 }, views: { [n]: {} }, firstView: n, ...x }) as unknown as SceneDoc;
+    const look = { tint: { a: [1, 2, 3, 1], gone: [1, 1, 1, 1] }, detail: { piece: 'detail', metres: 1.3, assets: { a: 1, gone: 1 } } };
+    const old = rec('one', { meshes: [{ id: 'a/a' }, { id: 'gone/gone' }], geometry: { index: 'old.json', slots: 700, tau: 2 }, textures: { index: '../tiles/tex.json', slots: 256, ...look }, sun: { dir: [1, 0, 0], color: [9, 9, 9, 9] }, sky: { fog: 7 }, air: { fields: [1] }, views: { two: {} }, firstView: 'two' });
+    const fresh = rec('two', { meshes: [{ id: 'a/a' }, { id: 'b/b' }, { id: 'walls/walls' }], geometry: { index: 'geo.json', slots: 1536 } }), { doc, bare } = kept(fresh, old, { up: '../one' }), d = doc as unknown as Record<string, unknown>;
+    expect(doc.geometry).toEqual({ index: 'geo.json', slots: 700, tau: 2 }); expect(doc.name).toBe('two'); expect(doc.meshes).toEqual(fresh.meshes); expect(bare).toEqual(['b']);
+    expect(doc.textures as unknown).toEqual({ index: '../tiles/tex.json', slots: 256, tint: { a: [1, 2, 3, 1] }, detail: { piece: 'detail', metres: 1.3, assets: { a: 1 } } });
+    expect(doc.sun).toEqual({ dir: [0, 1, 0], color: [9, 9, 9, 9] }); expect(doc.sky).toEqual({ fog: 7 }); expect(d['air']).toEqual({ fields: [1] }); expect(doc.firstView).toBe('two');
+    // an option wins, and a first scene has the tool's own values
+    const b = kept(fresh, old, { slots: 1024, textures: { index: 'x.json', slots: 384 } }).doc; expect(b.geometry).toEqual({ index: 'geo.json', slots: 1024, tau: 2 }); expect(b.textures!.index).toBe('x.json'); expect(b.textures!.slots).toBe(384); expect(b.textures!.tint).toBeDefined();
+    expect(kept(fresh, null)).toEqual({ doc: fresh, bare: [] });
   });
   test('a plain image is a PNG file', () => { const b = png(2, 1, () => [1, 2, 3]); expect([...b.subarray(0, 4)]).toEqual([137, 80, 78, 71]); expect(new DataView(b.buffer).getUint32(16)).toBe(2); });
 });

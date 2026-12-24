@@ -1030,6 +1030,8 @@ export function vsRock(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   return { clip: o.clip, world: o.world.xyz, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: quatMul(insts[e.x & 0xFFFFFF].q, instQ(e)) };
 }
 
+/** the detail is read over this many pixels: at one, its smallest grains are pixels, and they read as salt and pepper */
+const DETAIL_SOFT = 1.75;
 @fragment
 export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
   const dp1 = dpdx(c.world);
@@ -1112,8 +1114,8 @@ export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
         continue;
       }
       const q = select(select(c.world.xy, c.world.xz, k == 1), c.world.zy, k == 0) * part.axis.y;
-      const q1 = select(select(dp1.xy, dp1.xz, k == 1), dp1.zy, k == 0) * part.axis.y * (512. / 528.);
-      const q2 = select(select(dp2.xy, dp2.xz, k == 1), dp2.zy, k == 0) * part.axis.y * (512. / 528.);
+      const q1 = select(select(dp1.xy, dp1.xz, k == 1), dp1.zy, k == 0) * part.axis.y * DETAIL_SOFT;
+      const q2 = select(select(dp2.xy, dp2.xz, k == 1), dp2.zy, k == 0) * part.axis.y * DETAIL_SOFT;
       const at = fract(q) * (512. / 528.) + 8. / 528.;
       const g = textureSampleGrad(rockA, smp, at, slot, q1, q2).g;
       const s = (textureSampleGrad(rockB, smp, at, slot, q1, q2).xy * 255. - 128.) / 127.5 * w;

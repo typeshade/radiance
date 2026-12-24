@@ -210,7 +210,9 @@ and the saturation 0 to 2. The indirect light takes the mean colour of the index
 `detail` lays one repeating tile of fine rock over scans that hold less than a near view shows:
 `{ "piece": "<id>", "metres": <m>, "assets": { "<asset>": <strength> } }`. The piece is one of the index with a single tile. It spans `metres` in
 the world (0.05 to 50), from the three sides of the world. Its brightness is a factor on the colour, and its slopes turn the normal. The
-strength is 0 to 2. The detail is gone where a pixel spans 5 of its texels.
+strength is 0 to 2. The detail is gone where a pixel spans 5 of its texels, and it is read over 1.75 pixels, so it adds no grain of one pixel.
+Take the strength from what the scan lacks. Measure the fine contrast of the piece in a picture without the detail, and of a sharp scan beside
+it. Raise the strength until the two are equal. More of it reads as salt and pepper.
 
 The occlusion counts from the mean occlusion of the piece (`open` in the index), because the indirect light holds the shape of the whole piece.
 Half of the light around is the least that stays. Where a pixel spans more than the coarsest level of a piece, the piece shows its mean colour.
