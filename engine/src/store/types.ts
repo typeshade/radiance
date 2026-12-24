@@ -168,6 +168,8 @@ export interface PlantFileRec extends FileRec {
 }
 
 export interface ViewRec {
+  /** the height of the view, radians (absent: the host's) */
+  readonly fov?: number;
   readonly pos: readonly [number, number, number];
   readonly yaw: number;
   readonly pitch: number;

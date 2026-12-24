@@ -118,7 +118,7 @@
       "type": "object", "minProperties": 1,
       "additionalProperties": {
         "type": "object", "required": ["pos", "yaw", "pitch"],
-        "properties": { "pos": { "$ref": "#/$defs/vec3" }, "yaw": { "type": "number" }, "pitch": { "type": "number" } }
+        "properties": { "pos": { "$ref": "#/$defs/vec3" }, "yaw": { "type": "number" }, "pitch": { "type": "number" }, "fov": { "type": "number", "exclusiveMinimum": 0.05, "exclusiveMaximum": 3 } }
       }
     },
     "firstView": { "type": "string" },

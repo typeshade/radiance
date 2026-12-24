@@ -1,5 +1,6 @@
 // The forest page as a thin host of the engine (src/engine/open.ts): it owns the camera (free flight: drag to
-// look, WASD to move, Shift faster, F to fly, E/Q up and down, keys 1-8 the scene's views), the HUD and the URL
+// look, WASD to move, Shift faster, F to fly, E/Q up and down, keys 1-8 the scene's views; on a touch screen one finger
+// looks, two fingers walk, and buttons show the views), the HUD and the URL
 // switches, and hands the engine a scene document. Everything about what is drawn and fetched is the engine's.
 import { open, type Engine } from '../engine/open.ts';
 import type { Smooth } from '../units/post.ts';
@@ -42,15 +43,35 @@ async function main(): Promise<void> {
       render: { detail: sw.detail, adapt: sw.adapt, debug: hk?.debug || sw.debug, ...(sw.aa ? { smooth: sw.aa as Smooth } : {}), scale: sw.scale, ...(sw.expo > 0 ? { exposure: { fixed: sw.expo } } : {}), ...(sw.bloom >= 0 ? { bloom: sw.bloom } : {}), gi: sw.gi, giVoxel: sw.givox, giRatio: sw.giratio, air: sw.air }, geometry: { ...(sw.geoindex ? { index: sw.geoindex } : {}), mode: sw.geo === 'lod' || sw.geo === 'mesh' || sw.geo === 'voxel' ? sw.geo : 'auto', tau: sw.tau, ...(sw.vtau ? { vtau: sw.vtau } : {}), cards: sw.geocards === 1, slots: sw.geoslots, tiles: sw.tiles !== 0, ...(sw.tileindex ? { tileIndex: sw.tileindex } : {}), tileSlots: sw.tileslots, raster: sw.raster === 'hw' ? 'hw' : 'compute', trim: sw.trim !== 0, occlusion: sw.occ === 'auto' ? 'auto' : sw.occ === '1' } });
   } catch (err) { hk?.fail(err); throw err; }
   const view = e.views[sw.view] ? sw.view : e.firstView, v = e.views[view]!;
-  const cam = { pos: [...v.pos] as [number, number, number], yaw: v.yaw, pitch: v.pitch, eye: v.pos[1] - e.groundAt(v.pos[0], v.pos[2]), fly: 0 };
+  const cam = { pos: [...v.pos] as [number, number, number], yaw: v.yaw, pitch: v.pitch, eye: v.pos[1] - e.groundAt(v.pos[0], v.pos[2]), fly: 0, fov: 0 };
+  // a tall screen sees 45 degrees across where it can, and never more than 85 degrees from bottom to top
+  const fovOf = (w: typeof v) => { const up = w.fov ?? Math.PI / 3, wide = 2 * Math.atan(Math.tan(Math.PI / 8) * innerHeight / Math.max(1, innerWidth)); return Math.max(up, Math.min(wide, 1.48)); };
+  cam.fov = fovOf(v);
   e.setCamera(cam);
+  let shown = v;
+  addEventListener('resize', () => { cam.fov = fovOf(shown); });
   const keys = new Set<string>(), names = Object.keys(e.views);
-  const setView = (n: string) => { const w = e.views[n]; if (!w) return; cam.pos = [...w.pos]; cam.yaw = w.yaw; cam.pitch = w.pitch; cam.eye = w.pos[1] - e.groundAt(w.pos[0], w.pos[2]); };
+  const setView = (n: string) => { const w = e.views[n]; if (!w) return; cam.pos = [...w.pos]; cam.yaw = w.yaw; cam.pitch = w.pitch; shown = w; cam.fov = fovOf(w); cam.eye = w.pos[1] - e.groundAt(w.pos[0], w.pos[2]); };
   if (hk) { e.setTime(hk.time); hk.attach(e, view, cam, setView); }
   addEventListener('keydown', (ev) => { keys.add(ev.code); const n = '12345678'.indexOf(ev.key); if (n >= 0 && names[n]) setView(names[n]!); if (ev.code === 'KeyF') cam.fly = 1 - cam.fly; });
   addEventListener('keyup', (ev) => keys.delete(ev.code));
-  canvas.addEventListener('pointerdown', (ev) => canvas.setPointerCapture(ev.pointerId));
-  canvas.addEventListener('pointermove', (ev) => { if (ev.buttons & 1) { cam.yaw += ev.movementX * 0.004; cam.pitch = Math.min(1.5, Math.max(-1.5, cam.pitch - ev.movementY * 0.004)); } });
+  // one pointer looks round; two walk: the middle of the two fingers up is forward, sideways is sideways
+  const fingers = new Map<number, readonly [number, number]>();
+  const walk = (ahead: number, side: number) => {
+    const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
+    cam.pos[0] += s * ahead + c * side; cam.pos[2] += s * side - c * ahead;
+    cam.pos[1] = e.groundAt(cam.pos[0], cam.pos[2]) + cam.eye;
+  };
+  canvas.addEventListener('pointerdown', (ev) => { canvas.setPointerCapture(ev.pointerId); fingers.set(ev.pointerId, [ev.clientX, ev.clientY]); });
+  for (const up of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(up, (ev) => fingers.delete(ev.pointerId));
+  canvas.addEventListener('pointermove', (ev) => {
+    const at = fingers.get(ev.pointerId); if (!at) return;
+    const dx = ev.clientX - at[0], dy = ev.clientY - at[1]; fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    if (fingers.size > 1) walk(-dy * 0.02 / fingers.size, dx * 0.02 / fingers.size);
+    else { cam.yaw += dx * 0.004; cam.pitch = Math.min(1.5, Math.max(-1.5, cam.pitch - dy * 0.004)); }
+  });
+  const touch = matchMedia('(pointer: coarse)').matches, bar = document.getElementById('views');
+  if (touch && bar) for (const name of names.slice(0, 8)) { const b = document.createElement('button'); b.textContent = name; b.onclick = () => setView(name); bar.append(b); }
   let last = performance.now(), n = 0;
   const tick = () => {
     const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now;
@@ -65,7 +86,7 @@ async function main(): Promise<void> {
     e.setCamera(cam);
     if (n++ % 15 === 0) {
       const s = e.stats(), mb = (b: number) => (b / 1e6).toFixed(1);
-      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}\nviews 1-8  WASD + drag  F fly`;
+      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}\n${touch ? 'one finger looks, two fingers walk' : 'views 1-8  WASD + drag  F fly'}`;
     }
     requestAnimationFrame(tick);
   };

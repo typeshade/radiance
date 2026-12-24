@@ -283,7 +283,7 @@ export function checkScene(d: unknown): string[] {
   if (o.textures?.tint !== undefined) for (const [id, t] of Object.entries(o.textures.tint ?? {})) if (!(isVec(t, 4) || isVec(t, 5)) || t.some((v, i) => v !== undefined && (i < 3 ? v < 0.05 || v > 20 : v < 0 || v > (i < 4 ? 2 : 1)))) bad.push(`textures.tint.${id}: [red, green, blue, saturation, even], the gains 0.05..20, the saturation 0..2 and even 0..1 (or absent)`);
   if (o.textures?.detail !== undefined) { const d = o.textures.detail; if (typeof d?.piece !== 'string' || !isNum(d.metres) || d.metres < 0.05 || d.metres > 50 || !d.assets || typeof d.assets !== 'object' || Object.values(d.assets).some((v) => !isNum(v) || v < 0 || v > 2)) bad.push('textures.detail: { piece: a piece of the index with one tile, metres: 0.05..50, assets: { "<asset>": 0..2 } }'); }
   if (!o.views || typeof o.views !== 'object' || !Object.keys(o.views).length) bad.push('views: at least one');
-  else for (const [k, v] of Object.entries(o.views)) if (!v || !isVec(v.pos, 3) || !isNum(v.yaw) || !isNum(v.pitch)) bad.push(`views.${k}: { pos, yaw, pitch }`);
+  else for (const [k, v] of Object.entries(o.views)) if (!v || !isVec(v.pos, 3) || !isNum(v.yaw) || !isNum(v.pitch) || (v.fov !== undefined && !(isNum(v.fov) && v.fov > 0.05 && v.fov < 3))) bad.push(`views.${k}: { pos, yaw, pitch, fov? }`);
   if (typeof o.firstView !== 'string' || !o.views || typeof o.views !== 'object' || !(o.firstView in o.views)) bad.push(`firstView: ${JSON.stringify(o.firstView)} is not the name of a view${o.views && typeof o.views === 'object' ? ` (${Object.keys(o.views).slice(0, 8).join(', ')})` : ''}`);
   return bad;
 }
