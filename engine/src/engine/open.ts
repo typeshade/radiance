@@ -280,7 +280,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(o.geometry?.slots || slotsOf(tier.name, doc.geometry?.slots), pageList.filter((p) => !p.deps.length).length, pageList.length);
   // the texture tiles: one unit each, the coarsest of a piece a first unit and the parent of the rest. The levels between are not
   // asked for on the way: what the picture wants comes at once, over the coarsest
-  const rocks = tex ? tileList(tex, [...new Set(clustered.values())].map((ai) => geoList[ai]!.id).filter((id) => tex.assets[id])) : null, tileUnits = new Map<string, TileRef>();
+  // (the scene's repeating detail is the first piece: the shader finds its tile in the first word of the table)
+  const rockIds = tex ? [...new Set(clustered.values())].map((ai) => geoList[ai]!.id).filter((id) => tex.assets[id]) : [], grain = rockIds.length ? doc.textures?.detail : undefined;
+  if (grain && tex!.assets[grain.piece]?.size !== tex!.tile) throw new Error(`textures.detail: ${grain.piece} is no piece of one tile in ${doc.textures!.index}`);
+  const rocks = tex ? tileList(tex, [...(grain ? [grain.piece] : []), ...rockIds]) : null, tileUnits = new Map<string, TileRef>();
   const nTiles = rocks?.pieces.length ? tileSlots(tier.name, bcOn, o.geometry?.tileSlots || doc.textures?.slots, rocks.pieces.length, rocks.total, gpu.limits.maxTextureArrayLayers) : 0;
   if (rocks && nTiles) {
     const base = new URL('./', texAt!).href, bytes = tileSlotBytes(tex!.tile + 2 * tex!.edge, bcOn), root = new Map<string, string>();
@@ -392,7 +395,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: giTex.views }, clustered: new Set(clustered.keys()) });
-  const tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  const tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';

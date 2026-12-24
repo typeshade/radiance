@@ -20,6 +20,8 @@ export interface TileAsset {
   readonly rough: number;
   /** the mean colour of the pictures in linear light */
   readonly mean: readonly number[];
+  /** the mean occlusion of the charts: what is under it counts as occlusion, for the shape of the whole piece is in the indirect light (absent: 1) */
+  readonly open?: number;
   /** by level, row by row: the bytes of each tile's file */
   readonly bytes: readonly (readonly number[])[];
 }
@@ -52,11 +54,13 @@ export function readTileIndex(b: Uint8Array, name: string): TileIndex {
   return d;
 }
 
-/** what a scene does to the colour of a piece: a saturation (1: as it is), then a gain for red, green and blue that keeps black and white (linear light; 1: as it is) */
-export type Tint = readonly [r: number, g: number, b: number, sat: number];
-/** a colour with its tint, as fsRock has it */
+/** what a scene does to the colour of a piece: a saturation (1: as it is), then a gain for red, green and blue that keeps black and white (linear light; 1: as it is).
+ *  `even` (0..1, absent: 0) comes before both: how far the dark and the bright places come to the mean of the piece */
+export type Tint = readonly [r: number, g: number, b: number, sat: number, even?: number];
+export const greyOf = (c: readonly number[]): number => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+/** the mean colour of a piece with its tint, as fsRock has it (`even` leaves the mean) */
 export function tinted(c: readonly number[], [r, g, b, sat]: Tint): number[] {
-  const grey = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  const grey = greyOf(c);
   return [r, g, b].map((k, i) => { const v = Math.max(grey + (c[i]! - grey) * sat, 0); return v * k / (1 + v * (k - 1)); });
 }
 

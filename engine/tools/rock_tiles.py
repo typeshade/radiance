@@ -4,6 +4,7 @@ textures of the rocks").
 usage: python tools/rock_tiles.py tiles <atlas dir> <store dir> [piece ...] [--procs 5]    the tiles; a run that was stopped goes on
        python tools/rock_tiles.py index <atlas dir> <store dir> [--rough x]    <store dir>/tex.json
        python tools/rock_tiles.py tint <atlas dir> <scene file> <family.json>    `textures.tint` of the scene (docs/scene.md)
+       python tools/rock_tiles.py detail <atlas dir> <piece> <level> <y> <x>    the repeating detail of a scene, as the piece `detail`: 512 texels from there
 
 A tile shows 512 x 512 texels of one level and 8 more on each side. Its file holds two AV1 pictures without their AVIF
 container, which the index holds once for each kind: 16 bytes (the magic, the xxh32 of all that follows, the kind << 28 |
@@ -15,7 +16,7 @@ import sys, os, io, json, struct, zlib
 import numpy as np
 from PIL import Image
 
-VERSION, TILE, EDGE, MAGIC = 3, 512, 8, 0x31544B52
+VERSION, TILE, EDGE, MAGIC = 4, 512, 8, 0x31544B52
 # the kinds of picture: colour, normal, and a normal at half the size
 KINDS = [(TILE + 2 * EDGE, '4:2:0'), (TILE + 2 * EDGE, '4:4:4'), (TILE // 2 + EDGE, '4:4:4')]
 GRAIN = 0.8                 # the share of the lost fine detail that the film grain gives back
@@ -102,27 +103,29 @@ def grain_table(path, src, dec, seed, bins=6):
     with open(path, 'w', newline='\n') as f:
         f.write(f'filmgrn1\nE 0 9223372036854775807 1 {seed} 1\n\tp 3 {sh} 0 {ss} 0 1 128 192 256 128 192 256\n' + line('sY', Y) + line('sCb', [(0, u(amp[1])), (255, u(amp[1]))]) + line('sCr', [(0, u(amp[2])), (255, u(amp[2]))])
                 + '\tcY ' + ' '.join(map(str, co[0])) + '\n\tcCb ' + ' '.join(map(str, co[1])) + ' 0\n\tcCr ' + ' '.join(map(str, co[2])) + ' 0\n')
-def picture(a, q, kind, seed, tmp):
+def picture(a, q, kind, seed, tmp, grain=True):
     sub, speed = KINDS[kind][1], 4 if kind == 0 else 6   # (of a normal, speed 6 is as good for its bytes)
+    if not grain: return split(avif(a, q, sub, speed))
     dec = np.asarray(Image.open(io.BytesIO(avif(a, q, sub, 6))).convert('RGB')); grain_table(tmp, a, dec, seed)
     return split(avif(a, q, sub, speed, tmp))
 
 # ---- the tiles
-def window(a, y, x, n, edge):
+def window(a, y, x, n, edge, wrap=False):
+    if wrap: return np.pad(np.asarray(a), ((edge, edge), (edge, edge), (0, 0)), 'wrap')    # (a picture of one tile that repeats)
     i = np.arange(-edge, n + edge); m = a.shape[0] - 1; ys, xs = np.clip(y * n + i, 0, m), np.clip(x * n + i, 0, m)
     return np.asarray(a[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1])[ys - ys[0]][:, xs - xs[0]]
 def level(atlas, piece, what, l): return np.load(f'{atlas}/{piece}/{what}.{l}.npy', mmap_mode='r')
 def tile(job):
-    atlas, out, piece, l, y, x, q, half, seed = job; path = f'{out}/{piece}/t/' + ('root.bin' if y < 0 else f'{l}/{y}_{x}.bin')
+    atlas, out, piece, l, y, x, q, half, wrap, seed = job; path = f'{out}/{piece}/t/' + ('root.bin' if y < 0 else f'{l}/{y}_{x}.bin')
     if os.path.exists(path): return 0
     y, x = max(y, 0), max(x, 0); tmp = f'{out}/{os.getpid()}.grain'
-    c = window(level(atlas, piece, 'c', l), y, x, TILE, EDGE)
-    k = l - half; n, e, kind = (TILE, EDGE, 1) if k >= 0 else (TILE // 2, EDGE // 2, 2); k = max(k, 0); occ = window(level(atlas, piece, 'o', k), y, x, n, e)
-    if l == 0: nrm = np.concatenate([window(level(atlas, piece, 't', 0), y, x, n, e), occ], 2)
+    c = window(level(atlas, piece, 'c', l), y, x, TILE, EDGE, wrap)
+    k = l - half; n, e, kind = (TILE, EDGE, 1) if k >= 0 else (TILE // 2, EDGE // 2, 2); k = max(k, 0); occ = window(level(atlas, piece, 'o', k), y, x, n, e, wrap)
+    if l == 0: nrm = np.concatenate([window(level(atlas, piece, 't', 0), y, x, n, e, wrap), occ], 2)
     else:
         v = (window(level(atlas, piece, 'n', k), y, x, n, e).astype(np.float32) - 128) / 127.5
         nrm = np.clip(np.round(128 + 127.5 * v / np.maximum(np.linalg.norm(v, axis=2, keepdims=True), 1e-6) * (.5 + occ / 510.)), 0, 255).astype(np.uint8)
-    a, b = picture(c, q, 0, 1 + seed % 65000, tmp), picture(nrm, q, kind, 1 + (seed * 7 + 13) % 65000, tmp)
+    a, b = picture(c, q, 0, 1 + seed % 65000, tmp), picture(nrm, q, kind, 1 + (seed * 7 + 13) % 65000, tmp, l == 0)    # (in a normal whose length is the occlusion, grain is dark speckle)
     rest = struct.pack('<II', len(a[2]), kind << 28 | len(b[2])) + a[2] + b[2]; os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.part', 'wb') as f: f.write(struct.pack('<II', MAGIC, xxh32(rest)) + rest)
     os.replace(path + '.part', path); os.remove(tmp); return 1
@@ -135,7 +138,7 @@ def jobs(atlas, out, piece):
     os.makedirs(f'{out}/{piece}/t', exist_ok=True); open(at, 'w').write(key); o = []
     for l, s in enumerate(sides(S)):
         q = quality(l, fig['side'] / s * 1000)
-        o += [(atlas, out, piece, l, y if s > TILE else -1, x, q, 1 if N < S else 0, zlib.crc32(f'{piece} {l} {y} {x}'.encode())) for y in range(s // TILE) for x in range(s // TILE)]
+        o += [(atlas, out, piece, l, y if s > TILE else -1, x, q, 1 if N < S else 0, bool(fig.get('wrap')), zlib.crc32(f'{piece} {l} {y} {x}'.encode())) for y in range(s // TILE) for x in range(s // TILE)]
     return o[::-1]      # (the root first)
 def tiles(atlas, out, pieces, procs):
     import multiprocessing as mp, time
@@ -144,6 +147,26 @@ def tiles(atlas, out, pieces, procs):
     with mp.Pool(procs, maxtasksperchild=400) as pool:
         for p in pieces:
             t = time.time(); J = jobs(atlas, out, p); n = sum(pool.imap_unordered(tile, J, 4)); print(f'{p}: {n} of {len(J)} tiles made in {time.time() - t:.0f} s', flush=True)
+
+# ---- the repeating detail
+def blur(a, s):
+    """of a picture that repeats"""
+    f = np.fft.fftfreq(a.shape[0]); g = np.exp(-2 * (np.pi * s) ** 2 * (f[:, None] ** 2 + f[None] ** 2)); return np.fft.ifft2(np.fft.fft2(a) * g).real
+def detail(atlas, piece, l, y, x, cut=28, over=96):
+    """A place of a scan as a picture that repeats: its edges go over into each other, and what is wider than `cut` texels leaves, so that the
+    repeat does not show. A place with strong marks loses a part of them. The colour is grey round 128 (sRGB): the shader takes it as a factor. Red and green of the normal are the slopes"""
+    n = TILE + over; at = (slice(y, y + n), slice(x, x + n)); c = ((level(atlas, piece, 'c', l)[at] / 255.) ** 2.2) @ np.array([.2126, .7152, .0722]); t = (level(atlas, piece, 't', l)[at].astype(np.float64) - 128) / 127.5
+    w = (np.arange(over) + .5) / over; w = w * w * (3 - 2 * w)
+    def loop(a):
+        for _ in range(2):    # (the two sides are alike in nothing but their statistics: the weights keep the variance)
+            m = a.mean(); a = a - m; head, tail = a[:over], a[TILE:]; W = w[:, None]; a = np.concatenate([(head * W + tail * (1 - W)) / np.sqrt(W ** 2 + (1 - W) ** 2), a[over:TILE]]).T + m
+        return a
+    L = loop(np.log(np.maximum(c, 1e-4))); L = L - blur(L, cut); L = L * (L.std() / np.sqrt(blur(L * L, cut))) ** .7; L = np.clip(L, -1.2, 1.2); L -= np.log(np.exp(L).mean()); T = np.stack([loop(t[..., k]) for k in (0, 1)], 2); T = np.stack([T[..., k] - blur(T[..., k], cut) for k in (0, 1)], 2)
+    os.makedirs(f'{atlas}/detail', exist_ok=True); put = lambda k, a: np.save(f'{atlas}/detail/{k}.0.npy', np.clip(np.round(a), 0, 255).astype(np.uint8))
+    side = json.load(open(f'{atlas}/{piece}/atlas.json')); side = side['side'] * TILE * 2 ** l / side['colour']
+    put('c', np.repeat((((128 / 255.) ** 2.2 * np.exp(L)) ** (1 / 2.2) * 255)[..., None], 3, 2)); put('t', 128 + 127.5 * T); put('o', np.full((TILE, TILE, 1), 255)); put('n', np.full((TILE, TILE, 3), 128))
+    with open(f'{atlas}/detail/atlas.json', 'w') as f: json.dump({'side': side, 'colour': TILE, 'mean': [(128 / 255.) ** 2.2] * 3, 'wrap': True, 'from': [piece, l, y, x]}, f)
+    print(f'{side:.3f} m; brightness {np.exp(L).std():.3f}, slopes {T.std():.3f}')
 
 # ---- the index
 def index(atlas, out, pieces, rough):
@@ -154,7 +177,7 @@ def index(atlas, out, pieces, rough):
         fig = json.load(open(f'{atlas}/{p}/atlas.json')); S = fig['colour']; f = f'{out}/{p}/t/'; mean = np.array(fig['mean'])
         size = [[os.path.getsize(f + (f'{l}/{y}_{x}.bin' if s > TILE else 'root.bin')) for y in range(s // TILE) for x in range(s // TILE)] for l, s in enumerate(sides(S))]; total += sum(map(sum, size))
         r = fig.get('second', 0) if not p.startswith('khs_') else 0    # (an occlusion picture alone names no roughness)
-        A[p] = {'size': S, 'metres': round(fig['side'], 4), 'rough': round(r if r > .2 else rough, 3), 'mean': [round(float(v), 4) for v in mean], 'bytes': size}
+        A[p] = {'size': S, 'metres': round(fig['side'], 4), 'rough': round(r if r > .2 else rough, 3), 'mean': [round(float(v), 4) for v in mean], 'open': round(fig.get('open', 1), 3), 'bytes': size}
     d = {'format': 'engine-tiles/1', 'tile': TILE, 'edge': EDGE, 'heads': heads, 'assets': A}
     with open(f'{out}/tex.json', 'w', newline='\n') as f: json.dump(d, f, separators=(',', ':'))
     print(f'{len(A)} pieces, {sum(len(l) for a in A.values() for l in a["bytes"])} tiles, {total} B')
@@ -163,12 +186,12 @@ def index(atlas, out, pieces, rough):
 def tint(atlas, scene, family):
     """The family names the mean colour of the pieces by the start of their names (linear light, the longest start counts). A piece takes the
     saturation that its mean needs, not under 0.6, then a gain a channel that brings the mean of its picture there and keeps black
-    and white: v k / (1 + v (k - 1)). What varies in the scan stays."""
+    and white: v k / (1 + v (k - 1)). What varies in the scan stays. A fourth number is `even`: how far dark and bright places come to the mean"""
     F, doc, lum, T = json.load(open(family)), json.load(open(scene)), np.array([.2126, .7152, .0722]), {}
     for m in doc['meshes']:
         p = m['id'].split('/')[0]; at = max((k for k in F if p.startswith(k)), key=len, default=None)
         if at is None or not os.path.exists(f'{atlas}/{p}/c.4.npy'): continue
-        c = (np.load(f'{atlas}/{p}/c.4.npy').reshape(-1, 3)[::7] / 255.) ** 2.2; want, mean = np.array(F[at]), np.array(json.load(open(f'{atlas}/{p}/atlas.json'))['mean'])
+        c = (np.load(f'{atlas}/{p}/c.4.npy').reshape(-1, 3)[::7] / 255.) ** 2.2; want, mean = np.array(F[at][:3]), np.array(json.load(open(f'{atlas}/{p}/atlas.json'))['mean'])
         far = lambda v: np.abs(v / (v @ lum) - 1).max()
         sat = float(np.clip(far(want) / far(mean), .6, 1)); y = (c @ lum)[:, None]; c = np.maximum(y + (c - y) * sat, 0); k = []
         for i in range(3):
@@ -176,7 +199,7 @@ def tint(atlas, scene, family):
             for _ in range(30):
                 g = (lo * hi) ** .5; v = c[:, i]; lo, hi = (g, hi) if (v * g / (1 + v * (g - 1))).mean() < want[i] else (lo, g)
             k.append(round(g, 3))
-        T[p] = [*k, round(sat, 3)]
+        T[p] = [*k, round(sat, 3), *F[at][3:4]]
     doc['textures'] = {**doc['textures'], 'tint': T}
     with open(scene, 'w', newline='\n') as f: json.dump(doc, f, separators=(',', ':'))
     print(f'{len(T)} pieces, {len(json.dumps(T, separators=(",", ":")))} B in {scene}')
@@ -184,8 +207,9 @@ def tint(atlas, scene, family):
 if __name__ == '__main__':
     a = sys.argv[1:]; opt = {}
     while any(x.startswith('--') for x in a): i = next(i for i, x in enumerate(a) if x.startswith('--')); opt[a[i][2:]] = a[i + 1]; del a[i:i + 2]
-    if len(a) < 3 or a[0] not in ('tiles', 'index', 'tint'): sys.exit(__doc__)
+    if len(a) < 3 or a[0] not in ('tiles', 'index', 'tint', 'detail'): sys.exit(__doc__)
     if a[0] == 'tint': tint(*a[1:4]); sys.exit()
+    if a[0] == 'detail': detail(a[1], a[2], *map(int, a[3:6])); sys.exit()
     atlas, out = a[1], a[2]; pieces = a[3:] or sorted(d for d in os.listdir(atlas) if os.path.exists(f'{atlas}/{d}/atlas.json'))
     if a[0] == 'tiles': tiles(atlas, out, pieces, int(opt.get('procs', 5)))
     else: index(atlas, out, [p for p in pieces if os.path.exists(f'{out}/{p}/t/root.bin')], float(opt.get('rough', .85)))

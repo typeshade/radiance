@@ -29,7 +29,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `sky.fog` | fog density, >= 0 |
 | `exposure` | optional: how bright the picture is shown. `{ fixed }` is one exposure (1 shows the light as it is). Without `fixed` the engine measures the light of the picture. `min` and `max` are the least and the most exposure, and `stops` makes the picture brighter or darker. `local: { contrast, shade, light, detail }` says how the shade and the bright parts of one picture come together. Defaults: 0.65, 16, 0 and `{ 0.4, 0.85, 0.6, 1.15 }` (`docs/picture.md`) |
 | `geometry` | optional: `{ index, slots, tau }`, the models from cluster pages ("Cluster geometry") |
-| `textures` | optional: `{ index, slots, tint }`, the texture tiles of scanned rocks ("Texture tiles") |
+| `textures` | optional: `{ index, slots, tint, detail }`, the texture tiles of scanned rocks ("Texture tiles") |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch }` (metres and radians, see "Axes and camera") |
 | `firstView` | the view the engine fetches for first |
 
@@ -202,11 +202,20 @@ What the engine does with it:
 cluster pages whose asset is in the index takes its colour, normal and occlusion from the tiles. The images of its material are
 then not read. An asset that is not in the index keeps its material.
 
-`tint` gives an asset another colour: `{ "<asset>": [red, green, blue, saturation] }`. The saturation works first and 1 leaves it as it is.
+`tint` gives an asset another colour: `{ "<asset>": [red, green, blue, saturation, even] }`. The saturation works first and 1 leaves it as it is.
 Then each channel `v` (linear light) becomes `v k / (1 + v (k - 1))` with its gain `k`. This keeps black and white. The gains are 0.05 to 20
 and the saturation 0 to 2. The indirect light takes the mean colour of the index with the same tint. `rock_tiles.py tint` makes the numbers.
+`even` may be absent. It is 0 to 1 and says how far the dark and the bright places come to the mean of the piece, before the rest of the tint.
 
-`slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.73 MB. A laptop takes half of
+`detail` lays one repeating tile of fine rock over scans that hold less than a near view shows:
+`{ "piece": "<id>", "metres": <m>, "assets": { "<asset>": <strength> } }`. The piece is one of the index with a single tile. It spans `metres` in
+the world (0.05 to 50), from the three sides of the world. Its brightness is a factor on the colour, and its slopes turn the normal. The
+strength is 0 to 2. The detail is gone where a pixel spans 5 of its texels.
+
+The occlusion counts from the mean occlusion of the piece (`open` in the index), because the indirect light holds the shape of the whole piece.
+Half of the light around is the least that stays. Where a pixel spans more than the coarsest level of a piece, the piece shows its mean colour.
+
+`slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.74 MB. A laptop takes half of
 them and a phone a quarter. Without block compression a tile takes 2.9 MB and the pool holds half as many. `stats().tiles.bias` counts the
 levels that the picture gives up when the pool is too small. The switches are `tiles=0|1`, `tileindex=<path>` and `tileslots=<n>`.
 

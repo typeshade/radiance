@@ -4,6 +4,8 @@ import { expect, test } from 'bun:test';
 import { xxh32 } from '../store/checksum.ts';
 import { DamagedFile } from '../store/contract.ts';
 import { fillTable, levelAt, NO_TILE, openTile, planTiles, readTileIndex, TILE_MAGIC, tileWord, type TileAsset, type TileIndex, tinted } from '../store/tiles.ts';
+import { checkScene } from '../store/contract.ts';
+import third from '../store/fixtures/third.scene.json';
 import { tileId, tileList, tileSlotBytes, tileSlots } from './tiles.ts';
 
 const levels = (N: number): number[][] => { const o: number[][] = []; for (let W = N; W >= 1; W >>= 1) o.push(new Array<number>(W * W).fill(1000 + W)); return o; };
@@ -62,6 +64,8 @@ test('the plan: a wish of too few pixels goes to the tile above with its neighbo
 });
 
 test('a tint: the saturation, then a gain that keeps black and white', () => {
+  // (`even` moves what is off the mean, so the mean itself stays)
+  expect(tinted([0.2, 0.15, 0.1], [2, 1, 1, 0.6, 0.5])).toEqual(tinted([0.2, 0.15, 0.1], [2, 1, 1, 0.6]));
   expect(tinted([0.2, 0.15, 0.1], [1, 1, 1, 1]).map((v) => +v.toFixed(6))).toEqual([0.2, 0.15, 0.1]);
   expect(tinted([1, 1, 1], [3, 0.2, 7, 0.5]).map((v) => +v.toFixed(6))).toEqual([1, 1, 1]); expect(tinted([0, 0, 0], [3, 0.2, 7, 0.5])).toEqual([0, 0, 0]);
   expect(new Set(tinted([0.2, 0.15, 0.1], [2, 2, 2, 0]).map((v) => +v.toFixed(6))).size).toBe(1); expect(tinted([0.25, 0.25, 0.25], [3, 1, 1, 1]).map((v) => +v.toFixed(6))).toEqual([0.5, 0.25, 0.25]);
@@ -72,6 +76,14 @@ test('the units of the pieces of a scene, and the slots by tier', () => {
   expect(l.total).toBe(26); expect(l.pieces).toEqual([{ id: 'b', N: 4, base: 0 }, { id: 'a', N: 2, base: 21 }]);
   const t = l.tiles.find((x) => x.at === 6)!; expect([t.asset, t.l, t.y, t.x, t.path, t.n]).toEqual(['b', 0, 1, 2, 'b/t/0/1_2.bin', 1004]); expect(tileId(t.asset, t.l, t.y, t.x)).toBe('tile:b:0/1_2');
   expect(l.tiles.find((x) => x.at === 25)!.path).toBe('a/t/root.bin');
-  expect(tileSlotBytes(528, true)).toBe(2 * 16 * (132 * 132 + 66 * 66 + 33 * 33)); expect(tileSlotBytes(528, false)).toBe(8 * (528 * 528 + 264 * 264 + 132 * 132));
+  expect(tileSlotBytes(528, true)).toBe(2 * 16 * (132 * 132 + 66 * 66 + 33 * 33 + 17 * 17 + 9 * 9)); expect(tileSlotBytes(528, false)).toBe(8 * (528 * 528 + 264 * 264 + 132 * 132 + 66 * 66 + 33 * 33));
   expect(tileSlots('desktop', true, undefined, 33, 6000, 2048)).toBe(256); expect(tileSlots('laptop', true, 400, 33, 6000, 2048)).toBe(200); expect(tileSlots('phone', false, 256, 33, 6000, 2048)).toBe(33); expect(tileSlots('desktop', true, 384, 1, 21, 2048)).toBe(21); expect(tileSlots('desktop', true, 384, 1, 999, 256)).toBe(256);
+});
+
+test('a scene names a tint and a detail that hold, or the fault', () => {
+  const doc = (textures: object): string => checkScene({ ...third, textures } as never).join(' ');
+  const detail = { piece: 'detail', metres: 1.3, assets: { a: 1 } };
+  expect(doc({ index: 'tex.json', tint: { a: [2, 2, 2, 0.6], b: [2, 2, 2, 0.6, 0.5] }, detail })).not.toContain('textures');
+  expect(doc({ index: 'tex.json', tint: { b: [2, 2, 2, 0.6, 1.5] } })).toContain('textures.tint.b');
+  expect(doc({ index: 'tex.json', detail: { ...detail, metres: 0 } })).toContain('textures.detail'); expect(doc({ index: 'tex.json', detail: { ...detail, assets: { a: 3 } } })).toContain('textures.detail');
 });

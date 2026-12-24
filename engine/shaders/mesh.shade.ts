@@ -1064,25 +1064,72 @@ export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
     const a = textureSampleGrad(rockA, smp, p, slot, du1 * k, du2 * k);
     const b = textureSampleGrad(rockB, smp, p, slot, du1 * k, du2 * k);
     // the scene's tint: the saturation, then a gain that keeps black and white (store/tiles.ts tinted)
-    const c0 = a.rgb ** vec3(2.2);
-    const grey = dot(c0, vec3(0.2126, 0.7152, 0.0722));
+    let c0 = a.rgb ** vec3(2.2);
+    let grey = dot(c0, vec3(0.2126, 0.7152, 0.0722));
+    if (part.mix0.w > 0.) {
+      // (its dark and bright places come nearer to its mean)
+      const even = part.mix1.x * max(grey, 0.004) ** -part.mix0.w;
+      c0 = c0 * even;
+      grey = grey * even;
+    }
     const c1 = max(vec3(grey) + (c0 - grey) * part.axis.w, vec3(0.));
     albedo = c1 * part.look.rgb / (1. + c1 * (part.look.rgb - 1.));
     const v = (vec3(b.xy, a.a) * 255. - 128.) / 127.5;
     if (have == 0) {
       n = bumped(ng, dp1, dp2, du1, du2, v.xy);
-      occ = a.a;
+      occ = max(min(a.a * part.axis.z, 1.), 0.5);
     } else {
       // the source's normal in the model's space, whatever level the mesh is at. Where the uvs of a coarse mesh have drifted to
       // another side of the rock it would light the wrong way: there the mesh's own normal stands
       const len = max(length(v), 0.0001);
       const way = quatRotate(c.turn, v / len) * select(-1., 1., front);
-      occ = clamp(len * 2. - 1., 0., 1.);
+      // (the shape of the whole piece is in the indirect light: what counts is what lies under the mean. And where a pixel spans normals
+      // that disagree, over the edge of a chart or on a small stone, their mean is short without any occlusion: a half is the least)
+      occ = max(min((len * 2. - 1.) * part.axis.z, 1.), 0.5);
       n = normalize(mix(ng, way, smoothstep(0.2, 0.6, dot(way, ng))));
     }
+    // beyond the coarsest level of the root the picture would only sparkle: there the piece has its mean colour and the mesh's normal
+    const far = smoothstep(part.csz.z + 4., part.csz.z + 5.5, lod);
+    if (far > 0.) {
+      albedo = mix(albedo, part.mix0.xyz, far);
+      n = normalize(mix(n, ng, far));
+      occ = mix(occ, 1., far);
+    }
+  }
+  // the scene's repeating detail (textures.detail), for scans that hold less than a near view shows: a tile laid on the rock from the three sides of
+  // the world, its brightness as a factor and its slopes on the normal. It goes before its coarsest level does
+  const px = max(length(dp1), length(dp2)) * part.axis.y * 512.;
+  const strength = part.axis.x * (1. - smoothstep(1.5, 5., px));
+  if (strength > 0.01) {
+    const slot = i32(rockTable[0] & 65535);
+    let side = max(abs(ng) - 0.25, vec3(0.)) ** vec3(2.);
+    side = side / (side.x + side.y + side.z);
+    let gain = 0.;
+    let slope = vec3(0.);
+    for (let k: i32 = 0; k < 3; k++) {
+      const w = side[k];
+      if (w < 0.02) {
+        continue;
+      }
+      const q = select(select(c.world.xy, c.world.xz, k == 1), c.world.zy, k == 0) * part.axis.y;
+      const q1 = select(select(dp1.xy, dp1.xz, k == 1), dp1.zy, k == 0) * part.axis.y * (512. / 528.);
+      const q2 = select(select(dp2.xy, dp2.xz, k == 1), dp2.zy, k == 0) * part.axis.y * (512. / 528.);
+      const at = fract(q) * (512. / 528.) + 8. / 528.;
+      const g = textureSampleGrad(rockA, smp, at, slot, q1, q2).g;
+      const s = (textureSampleGrad(rockB, smp, at, slot, q1, q2).xy * 255. - 128.) / 127.5 * w;
+      gain = gain + (g / 0.502) ** 2.2 * w;
+      slope = slope + select(select(vec3(s, 0.), vec3(s.x, 0., s.y), k == 1), vec3(0., s.y, s.x), k == 0);
+    }
+    albedo = albedo * mix(1., gain, strength);
+    n = normalize(n + (slope - n * dot(slope, n)) * strength);
   }
   albedo = albedo * mix(0.82, 1.12, c.misc.z);
-  const r = lightOf(albedo, n, ng, c.world, occ, max(part.csz.w, 0.08), vec3(0.), c.misc.w, 1., 1., 0., 0., c.misc.x, false, 0.);
+  // The relief is in the normal alone and casts no shadow: at a low sun the slopes that face it would burn white beside black ones. The
+  // share of the sun that the relief itself would let through (Estevez, Lecocq and Stein 2019, the bump terminator)
+  const slant = max(dot(ng, frame.sun.xyz), 0.0001);
+  const bend = clamp(dot(n, ng), 0.05, 1.);
+  const own = 2. / (1. + sqrt(1. + clamp(0.125 * (1. - bend * bend) / (bend * bend), 0., 1.) * (1. - slant * slant) / (slant * slant)));
+  const r = lightOf(albedo, n, ng, c.world, occ, max(part.csz.w, 0.08), vec3(0.), c.misc.w, 1., own, 0., 0., c.misc.x, false, 0.);
   let outc = lightOut(r.rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5); }

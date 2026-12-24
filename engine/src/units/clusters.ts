@@ -219,7 +219,7 @@ export class ClusterRaster {
       this.#pv.put('qstep', [A.step, A.step, A.step, qs[3]!], i);
       if (P.cut) new Float32Array(this.#pv.bytes, i * this.#stride + out.partLayout.fields.find((f) => f.name === 'dt')!.offset, 4)[3] = P.cut;
       this.#pv.put('uvo', P.uvo, i); this.#pv.put('lod', [...(look?.mean ?? [0.7, 0.8]), ...(look?.leaf ?? [look ? 0.04 : 0, 1])], i); this.#pv.put('clo', [...(look?.wood ?? [0, 0]), look?.wood && !look.leaf ? 1 : 0, 0], i); this.#pv.put('info', [3 * ND + i, 2 * ND + i, ND + i, i], i);
-      const rock = d.tiles ? o.tiles!.valuesOf(A.id)! : null; if (rock) { this.#pv.put('csz', rock.csz, i); this.#pv.put('look', rock.look, i); this.#pv.put('axis', [0, 0, 0, rock.sat], i); this.#pv.put('mix0', rock.mean, i); } else this.#pv.put('csz', [0, 0, 0, 0], i);
+      const rock = d.tiles ? o.tiles!.valuesOf(A.id)! : null; if (rock) { this.#pv.put('csz', rock.csz, i); this.#pv.put('look', rock.look, i); this.#pv.put('axis', rock.axis, i); this.#pv.put('mix0', rock.mean, i); this.#pv.put('mix1', rock.even, i); } else this.#pv.put('csz', [0, 0, 0, 0], i);
     });
     this.#partBuf = eg.buffer(this.#stride * ND, B.UNIFORM | B.COPY_DST, 'culling', 'clusters', 'cluster parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)

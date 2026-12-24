@@ -1,7 +1,7 @@
 // The texture tiles of the scanned rocks (docs/convert.md "The textures of the rocks"): a pool of tiles of 512 texels, one layer
 // of two texture arrays each, and the table that says where a tile is (shaders/mesh.shade.ts fsRock).
 // - A tile is the unit of fetch, of GPU residency and of eviction: one manager unit, one slot of the pool. The browser decodes its
-//   two pictures, two short kernels put them together with two coarser levels of their own (shaders/tiles.shade.ts), and the
+//   two pictures, two short kernels put them together with four coarser levels of their own (shaders/tiles.shade.ts), and the
 //   block encoder of the images (ground.ts) makes BC3 and BC5 of them, 2 B a texel. Without the encoder: rgba8, 8 B.
 // - The root of a piece, its level of one tile, is a first unit and never leaves. A tile that is not there shows the finest one
 //   above it, so there is no hole, and one that comes fades in from that.
@@ -14,11 +14,11 @@ import { layerView } from '../gpu/ext.ts';
 import { PoolFull } from '../gpu/pool.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
 import { bitmapOf, type Encoder } from './ground.ts';
-import { fillTable, levelAt, NO_TILE, openTile, planTiles, rootOf, tilePath, tilesOf, tileWord, tinted, type Tint, type TileAsset, type TileIndex, type TilePlan } from '../store/tiles.ts';
+import { fillTable, levelAt, NO_TILE, openTile, planTiles, rootOf, tilePath, tilesOf, tileWord, greyOf, tinted, type Tint, type TileAsset, type TileIndex, type TilePlan } from '../store/tiles.ts';
 
 const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const, T = { COPY_SRC: 1, COPY_DST: 2, TEXTURE: 4, STORAGE: 8, RENDER: 16 } as const;
-/** the levels of a slot: the tile and two coarser ones */
-const MIPS = 3;
+/** the levels of a slot: the tile and four coarser ones. (The two smallest, 2 % of the bytes, are for the roots: a small stone far off shows its whole picture on a few pixels) */
+const MIPS = 5;
 /** how long a tile fades in (ms), the frames that ask between two read-backs, the share of the picture under which a tile is not worth its bytes, and what is left of an old wish at each read-back */
 const FADE = 400, EVERY = 6, LEAST = 0.0004, KEEP = 0.8;
 /** a wish is sent once it was there at so many read-backs in a row (a coarse mesh that is about to go asks for others), and kept so long (ms) after the last one. A tile on its way is kept longer: the read-backs look at a few
@@ -76,7 +76,7 @@ export class TileSet {
   readonly #side: number; readonly #scratch: { color: GPUTexture; normal: GPUTexture; half: GPUTexture; a: GPUTexture; b: GPUTexture; blocks: GPUBuffer | null; jobs: GPUBuffer; levels: GPUBuffer };
 
   /** list: tileList of the pieces the scene draws; enc: the block encoder (null: rgba8); tints: the scene's, by asset */
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly index: TileIndex, readonly list: ReturnType<typeof tileList>, readonly slots: number, readonly enc: Encoder | null, readonly tints: Readonly<Record<string, Tint>> = {}) {
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly index: TileIndex, readonly list: ReturnType<typeof tileList>, readonly slots: number, readonly enc: Encoder | null, readonly tints: Readonly<Record<string, Tint>> = {}, /** the scene's repeating detail: its piece is the first of the list */ readonly detail: { readonly metres: number; readonly assets: Readonly<Record<string, number>> } | null = null) {
     const ops = eg.raster, S = this.#side = index.tile + 2 * index.edge, own = 'tiles', bc = !!enc;
     this.#pieces = list.pieces.map((p) => ({ ...p, a: index.assets[p.id]!, own: new Uint32Array(tilesOf(index.assets[p.id]!)).fill(NO_TILE), dirty: true })); this.#by = new Map(this.#pieces.map((p) => [p.id, p]));
     for (const t of list.tiles) this.#refs[t.at] = t;
@@ -103,9 +103,9 @@ export class TileSet {
     this.#write();
   }
   readonly #levels: Uint32Array<ArrayBuffer>;
-  /** what the draws of a piece take of it (lib-plant.shade.ts Part csz, look, axis, mix0), or null: the piece has no tiles. `mean`: its colour with the scene's tint, for the indirect light and until a tile is there */
-  valuesOf(asset: string): { readonly csz: readonly number[]; readonly look: readonly number[]; readonly sat: number; readonly mean: readonly number[] } | null {
-    const p = this.#by.get(asset), t = this.tints[asset] ?? [1, 1, 1, 1]; return p ? { csz: [p.base, p.a.size, rootOf(p.a), p.a.rough], look: [t[0], t[1], t[2], 0], sat: t[3], mean: [...tinted(p.a.mean, t), 0] } : null;
+  /** what the draws of a piece take of it (lib-plant.shade.ts Part csz, look, axis, mix0), or null: the piece has no tiles. axis: how strongly it takes the detail, how often that repeats in a metre, 1 / the mean occlusion, the saturation. mean[3], even[0]: how far dark and bright places come to the mean, and that power of the mean. `mean`: its colour with the scene's tint, for the indirect light and until a tile is there */
+  valuesOf(asset: string): { readonly csz: readonly number[]; readonly look: readonly number[]; readonly axis: readonly number[]; readonly mean: readonly number[]; readonly even: readonly number[] } | null {
+    const p = this.#by.get(asset), t = this.tints[asset] ?? [1, 1, 1, 1], even = t[4] ?? 0; return p ? { csz: [p.base, p.a.size, rootOf(p.a), p.a.rough], look: [t[0], t[1], t[2], 0], axis: [this.detail?.assets[asset] ?? 0, this.detail ? 1 / this.detail.metres : 0, 1 / (p.a.open ?? 1), t[3]], mean: [...tinted(p.a.mean, t), even], even: [greyOf(p.a.mean) ** even, 0, 0, 0] } : null;
   }
 
   /** the pictures of a tile into a slot of the pool; the picture shows it from the next frame on */
@@ -146,7 +146,7 @@ export class TileSet {
     p.end();
     for (let k = 0; k < 2 * MIPS; k++) {
       const l = k % MIPS, w = S >> l, dst = { texture: k < MIPS ? this.a : this.b, mipLevel: l, origin: [0, 0, slot] }, L = this.#levels;
-      if (X.blocks) e.copyBufferToTexture({ buffer: X.blocks, offset: L[k * 64 + 3]! * 4, bytesPerRow: L[k * 64 + 2]! * 4, rowsPerImage: L[k * 64 + 1]! }, dst, [w, w, 1]);
+      if (X.blocks) e.copyBufferToTexture({ buffer: X.blocks, offset: L[k * 64 + 3]! * 4, bytesPerRow: L[k * 64 + 2]! * 4, rowsPerImage: L[k * 64 + 1]! }, dst, [Math.ceil(w / 4) * 4, Math.ceil(w / 4) * 4, 1]);
       else e.copyTextureToTexture({ texture: k < MIPS ? X.a : X.b, mipLevel: l }, dst, [w, w, 1]);
     }
     q.submit([e.finish()]);

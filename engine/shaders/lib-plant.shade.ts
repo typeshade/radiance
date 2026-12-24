@@ -28,7 +28,9 @@ export class Part {
                  // z: 1 where the part itself is wood
   csz: vec4;     // cards: xyz metres per step of a centre, w: area of a drawn card over the area of its source card, at the start of this LOD.
                  // clusters with texture tiles (mesh.shade.ts fsRock): x: the piece's first word in the tile table, y: texels of its picture a side
-                 // (0: no tiles), z: the level of its root, w: roughness. look.rgb, axis.w: tint and saturation, mix0: the mean colour (linear light)
+                 // (0: no tiles), z: the level of its root, w: roughness. look.rgb, axis.w: tint and saturation, mix0: the mean colour (linear light).
+                 // axis.x: how strongly it takes the scene's repeating detail (0: not), axis.y: how often that repeats in a metre,
+                 // axis.z: 1 / the mean occlusion, mix0.w: how far dark and bright places come to the mean, mix1.x: that power of the mean
   lod: vec4;     // cards: x: distance at which this LOD starts, y: 1 / length of its range, z: cards the next LOD keeps, w: the area factor of the next LOD.
                  // clusters: x, y: the mean roughness and occlusion of the material's images (clusters.shade.ts mean); z: the reflectance
                  // straight on of a material with a look (mesh.shade.ts lightOf; 0: no look), w: the share of the light around that comes through

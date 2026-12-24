@@ -91,11 +91,12 @@ The format:
 - Level 0 holds the scan's normal map in red and green and the occlusion in blue. The other levels hold the normal `n` of the source surface in the model's space as `128 + 127.5 n (0.5 + 0.5 occlusion)`.
 - The quality is 48 for level 2 and coarser, and for every level whose texel is over 1 mm on the rock. Level 1 has 40. Level 0 has 40 down to a texel of 0.5 mm, and 32 below.
 - Each picture carries the numbers of a film grain (AV1 6.8.20) that stands for 0.8 of the fine detail that the coder left out. The decoder makes the grain again. The seed comes from the name of the tile.
+- The normals of level 1 and coarser carry no grain. Their length is the occlusion, and the grain would be dark speckle.
 
 `index` has one option. `--rough x` is the roughness of a piece whose picture names none (0.85).
 
 The index gives for each piece: `size` (texels a side), `metres` (what the whole picture spans on the rock), `rough`, `mean` (the mean colour in
-linear light) and the bytes of each tile.
+linear light), `open` (the mean occlusion) and the bytes of each tile.
 
 The colours of the scans do not fit together, and a scene gives each piece a tint (`docs/scene.md`, "Texture tiles"). To make the tints:
 
@@ -103,7 +104,14 @@ The colours of the scans do not fit together, and a scene gives each piece a tin
 2. Run `python tools/rock_tiles.py tint <atlas dir> <scene file> <family file>`. It writes `textures.tint` of the scene and no tile.
 
 A piece takes the saturation that its family needs, and at least 0.6. Then a gain for each channel brings the mean of the picture to the family's.
-The longest start of a name counts.
+The longest start of a name counts. A fourth number of a family is `even` of the tint.
+
+Some scans hold less than a near view shows. The projection of their photographs left smears. A scene can lay one repeating tile of fine rock
+over them (`docs/scene.md`, "Texture tiles"). To make it:
+
+1. Run `python tools/rock_tiles.py detail <atlas dir> <piece> <level> <y> <x>`. It takes 512 texels of a scan from that place and writes the piece `detail` into `<atlas dir>`. Its edges run into each other. Whatever is wider than 28 texels leaves, so that the repeat does not show.
+2. Run `tiles` for `detail`, and then `index`.
+3. Name it in the scene document.
 
 ## Make a store of rocks
 

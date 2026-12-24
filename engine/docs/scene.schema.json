@@ -108,7 +108,19 @@
     "geometry": {
       "description": "B3 and the hero step: cluster geometry. index: the cluster store's index (engine-geo/1 or engine-geo/2 with assemblies), relative to the document; checkGeoIndex in src/store/contract.ts validates it and its pages. slots: the 64 KiB slots of the page pool on a desktop (a laptop takes half, a phone a quarter); absent: the tier's.",
       "type": "object", "required": ["index"], "additionalProperties": false,
-      "properties": { "index": { "type": "string", "minLength": 1 }, "slots": { "type": "integer", "minimum": 1, "maximum": 4096 } }
+      "properties": { "index": { "type": "string", "minLength": 1 }, "slots": { "type": "integer", "minimum": 1, "maximum": 4096 }, "tau": { "type": "number", "minimum": 0.25, "maximum": 4 } }
+    },
+    "textures": {
+      "description": "The texture tiles of scanned rocks (docs/scene.md, Texture tiles). index: the index of a store of tiles (engine-tiles/1), relative to the document. slots: the tiles the pool holds on a desktop. tint, by asset: gains of red, green and blue, the saturation and, optional, how far dark and bright places come to the mean. detail: a repeating tile of fine rock, the metres it spans and how strongly each asset takes it.",
+      "type": "object", "required": ["index"], "additionalProperties": false,
+      "properties": {
+        "index": { "type": "string", "minLength": 1 }, "slots": { "type": "integer", "minimum": 1, "maximum": 1024 },
+        "tint": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 5 } },
+        "detail": {
+          "type": "object", "required": ["piece", "metres", "assets"], "additionalProperties": false,
+          "properties": { "piece": { "type": "string", "minLength": 1 }, "metres": { "type": "number", "minimum": 0.05, "maximum": 50 }, "assets": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0, "maximum": 2 } } }
+        }
+      }
     }
   },
   "$defs": {
