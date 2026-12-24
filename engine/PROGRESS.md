@@ -1315,3 +1315,79 @@ The slabs, the wall with the painting and the bench move by up to 0.4 points mor
 - The stones that lie about stay darker than the ground in the shade. Their colour is not the cause. Less indirect light reaches them.
 - The painting is a flat picture through the wall. On a face that turns away from it the lines grow long.
 - The limits of the method stand in `docs/weather.md`.
+
+# Stage shade (2026-12-24): detail in the shade
+
+Configuration: the commit that adds this stage, without 6480d61, against f9ae6c3. RTX 2080, Chrome headless, 1920x1080, `gi=1`. The scene is the cave with broken stones, bare ground and weather. "After" also has the scene's new fields: `exposure.max` 32, and other strengths of `textures.detail` for the loose stones and the ledges. Tools, logs and pictures: `out/shade` beside the repositories. `docs/gi.md`, "Fine relief in the shade", describes the method.
+
+**The cause.** In the shade a rock had little to show for its texture:
+
+- The light of a cell changes softly with the normal. In a path tracer's picture of the grey cave the tops of low stones get 2.06 times the light of their sides, and in the engine 1.64 times.
+- The occlusion of a texture stopped at a half.
+- The exposure stopped at its default limit of 16. The passage wants more.
+- The coding of the tiles keeps 64 % of the contrast of the normals under two texels, 82 % from 2 to 4 and 94 % from 4 to 8. This stage does not change that.
+
+The sides of the stones that face the eye are not at fault. The tracer and the engine give them the same small share of light.
+
+**Local contrast.** The spread of the logarithm (base 2) of the luminance in each band of size, in pixels, near view:
+
+| region | under 2 | 2 to 4 | 4 to 8 | 8 to 16 | 16 to 32 | mean light |
+| --- | --- | --- | --- | --- | --- | --- |
+| stones on the right, before | 0.173 | 0.199 | 0.233 | 0.273 | 0.283 | 0.039 |
+| after | 0.235 | 0.258 | 0.284 | 0.320 | 0.332 | 0.071 |
+| stones on the left, before | 0.157 | 0.185 | 0.210 | 0.249 | 0.322 | 0.037 |
+| after | 0.245 | 0.275 | 0.289 | 0.308 | 0.383 | 0.062 |
+| gravel, before | 0.156 | 0.187 | 0.217 | 0.241 | 0.255 | 0.047 |
+| after | 0.225 | 0.261 | 0.285 | 0.294 | 0.300 | 0.087 |
+
+- From 4 to 32 pixels this is 1.07 to 1.27 times the contrast. In the older scene, with smoother stones and no weather, the build before the fade (see "Movement") gives 1.47 to 2.02 times. The goal was 1.5 to 2.
+- In the passage the contrast of the light rises 1.01 to 1.11 times, and that of the screen's codes 1.22 to 1.28 times.
+- The shaded places are 1.45 to 1.67 times brighter in the passage. No measured place got darker.
+- The pictures of the near view were taken 15 s after the view opened, and two loads then differ by less than 0.3 of 255 in the mean. With `max` 32 the eye needs longer in a dark view that opens first: a picture 1.2 to 4 s after the view was at rest came out 12 to 17 of 255 darker.
+
+**Time.** GPU ms of the whole frame, medians of two rounds that take turns, quiet lane. The limit was 0.4 ms:
+
+| view | `msaa` before | after | added | `taa` before | after | added |
+| --- | --- | --- | --- | --- | --- | --- |
+| main | 8.12, 8.14 | 8.39, 8.41 | 0.27 | 7.21, 7.25 | 7.43, 7.45 | 0.21 |
+| passage | 8.56, 8.58 | 8.76, 8.87 | 0.24 | 7.64, 7.66 | 7.88, 7.89 | 0.24 |
+
+The card stood at 68 to 80 C, but at 83 C at the end of the second round of the passage in `msaa` (8.87). Without that value it is 0.19 ms.
+
+**Bytes.** No new file. `programs.json` is 829,968 B in place of 826,804 (gzip 137,526 in place of 136,654).
+
+**Movement.** Ten pictures each on a walk of 2.5 cm a picture, with a running clock. The share of pixels that are brighter or darker than in the picture before and the picture after by more than 24 of 255, in `taa`:
+
+| region | before | after, relief to the end | after |
+| --- | --- | --- | --- |
+| main, ground in the shade | 0.59 % | 3.03 % | 0.95 % |
+| main, ground in the sun | 0.31 % | 0.33 % | 0.28 % |
+| main, rock | 0.48 % | 1.17 % | 1.15 % |
+| passage, ground with stones | 1.13 % | 3.27 % | 2.59 % |
+
+- The ground's finest layer now loses most of its relief where a pixel spans 1 to 4.5 mm. That costs relief: the spread of the ground in main's shade is 10.6 codes in place of 13.6, and it was 9.8 before this stage. At the feet nothing is lost.
+- The passage does not reach the 1.5 % that was asked for the ground. Most of its region is stones, and their relief does not fade.
+- On the older scene, before the fade, no region changed at rest by more than 8 of 255 in 0.01 % of its pixels. That was not measured again.
+
+**Bright pixels.** One channel at 250 or more: main 2.84 % before and 3.30 % after, passage 0.70 % and 1.08 %. No channel reached 255 in the older scene or in this one.
+
+**The dark specks on the ground.** The gaps between the scanned stones showed the second scan, and that did not take the colour `stone`. Now it does. A pale spot of it stays as it is, and a dark leaf in it is brought nearer to the rest.
+
+**The weather.** Dust, stains and the painting read the occlusion too. They still get no less than a half of it, so they lie as before.
+
+**The forest** with `gi=1`: the mean light of three views is 0.999 to 1.002 times the one before, and that of the darkest 40 % of the pixels 1.01 to 1.02 times.
+
+**What better tiles would cost.** Measured on 57 tiles of 8 pieces. The first view of main fetches about 190 tiles of 6.5 MB, and the store has 147 MB. Decision: not now.
+
+| quality of the normals | contrast kept under 2 texels | bytes of a tile | first view | store |
+| --- | --- | --- | --- | --- |
+| now | 64 % | 35 kB | | 147 MB |
+| 60 | 76 % | 50 kB | +2.9 MB | 212 MB |
+| 70 | 83 % | 62 kB | +5.2 MB | 264 MB |
+| 80 | 87 % | 79 kB | +8.3 MB | 333 MB |
+
+**Open points.**
+
+- The ground scans are at half size, 2 mm a texel. Nearer than about 2.5 m that is too coarse.
+- There is no pass for contact shade under 0.5 m. It did not fit into the time.
+- No phone ran. The pictures in a phone's shape were made on the desktop.
