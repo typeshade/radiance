@@ -5,12 +5,13 @@
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TypeShade engine</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#view{width:100%;height:100%;display:block;touch-action:none}#hud{position:fixed;left:8px;top:6px;color:#dfe;font:12px/1.3 system-ui,sans-serif;right:8px;pointer-events:none;white-space:pre-wrap;text-shadow:0 1px 2px #000}#views{position:fixed;left:8px;right:8px;bottom:10px;display:flex;gap:6px;overflow-x:auto}#views button{flex:none;padding:9px 13px;border:0;border-radius:8px;background:#000a;color:#dfe;font:14px system-ui,sans-serif}</style>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#view{width:100%;height:100%;display:block;touch-action:none}#hud{position:fixed;left:8px;top:6px;color:#dfe;font:12px/1.3 system-ui,sans-serif;right:8px;pointer-events:none;white-space:pre-wrap;text-shadow:0 1px 2px #000}#foot{position:fixed;left:8px;right:8px;bottom:10px;pointer-events:none;color:#dfe;font:14px system-ui,sans-serif}#hint{margin:0 2px 8px;text-shadow:0 1px 3px #000,0 0 2px #000}#bar{display:flex;gap:8px;align-items:center;justify-content:space-between}#views,#modes{display:flex;gap:6px;pointer-events:auto}#views{overflow-x:auto;min-width:0}#modes{flex:none;gap:0;border-radius:8px;overflow:hidden}button{flex:none;padding:10px 13px;border:0;border-radius:8px;background:#000a;color:#dfe;font:inherit;cursor:pointer}#modes button{border-radius:0}#modes button[aria-pressed=true]{background:#dfe;color:#111}button:focus-visible{outline:2px solid #fff;outline-offset:-2px}[data-move=map] #view{cursor:grab}[data-move=map] #view.held{cursor:grabbing}#stick{--at:0px,0px;display:none;position:fixed;left:86px;top:calc(100% - 200px);width:112px;height:112px;margin:-56px;border-radius:50%;border:2px solid #fff6;background:#0002;pointer-events:none}#stick i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:#fff8;transform:translate(var(--at))}#stick.on{border-color:#fffb}@media(pointer:coarse){[data-move=walk] #stick{display:block}}</style>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="hud">loading…</div>
-<div id="views"></div>
+<div id="stick"><i></i></div>
+<div id="foot"><div id="hint"></div><div id="bar"><div id="views"></div><div id="modes" role="group" aria-label="Move"></div></div></div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

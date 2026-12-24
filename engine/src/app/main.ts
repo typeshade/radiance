@@ -1,14 +1,23 @@
-// The forest page as a thin host of the engine (src/engine/open.ts): it owns the camera (free flight: drag to
-// look, WASD to move, Shift faster, F to fly, E/Q up and down, keys 1-8 the scene's views; on a touch screen one finger
-// looks, two fingers walk, and buttons show the views), the HUD and the URL
+// The forest page as a thin host of the engine (src/engine/open.ts): it owns the camera (two ways to move it, as in a
+// first-person game and as on a web map: src/app/input.ts; buttons and the keys 1-8 show the scene's views), the HUD and the URL
 // switches, and hands the engine a scene document. Everything about what is drawn and fetched is the engine's.
 import { open, type Engine } from '../engine/open.ts';
 import type { Smooth } from '../units/post.ts';
+import { input, type Input, type Mode } from './input.ts';
 import { readSwitches } from './switches.ts';
 import type { Hooks } from './hooks.ts';
 
 const hud = document.getElementById('hud')!, canvas = document.getElementById('view') as HTMLCanvasElement;
 const q = new URLSearchParams(location.search);
+
+const touch = matchMedia('(pointer: coarse)').matches, ko = navigator.language.startsWith('ko');
+const words = ko ? { walk: '걷기', map: '지도' } : { walk: 'Walk', map: 'Map' };
+const help = (mode: Mode, held: boolean, maps: boolean): string => mode === 'walk'
+  ? touch ? (ko ? '왼쪽을 밀어서 걷고, 오른쪽을 끌어서 둘러봐요' : 'push the left side to walk, drag the right side to look')
+    : held ? (ko ? `WASD 걷기 · Shift 달리기 · Space 점프${maps ? ' · M 지도' : ''} · Esc 마우스 풀기` : `WASD walk · Shift run · Space jump${maps ? ' · M map' : ''} · Esc frees the mouse`)
+      : ko ? `화면을 누르면 마우스로 둘러봐요 · WASD 걷기${maps ? ' · M 지도' : ''}` : `click to look round with the mouse · WASD walk${maps ? ' · M map' : ''}`
+  : touch ? (ko ? '한 손가락 이동 · 두 손가락 확대, 회전, 기울이기' : 'one finger moves · two zoom, turn and tilt')
+    : ko ? '끌어서 이동 · 휠 확대 · 오른쪽 버튼으로 끌어서 회전, 기울이기 · M 걷기' : 'drag to move · wheel to zoom · right button to turn and tilt · M walk';
 
 async function main(): Promise<void> {
   const sw = readSwitches(location.search);
@@ -43,50 +52,34 @@ async function main(): Promise<void> {
       render: { detail: sw.detail, adapt: sw.adapt, debug: hk?.debug || sw.debug, ...(sw.aa ? { smooth: sw.aa as Smooth } : {}), scale: sw.scale, ...(sw.expo > 0 ? { exposure: { fixed: sw.expo } } : {}), ...(sw.bloom >= 0 ? { bloom: sw.bloom } : {}), weather: sw.weather, gi: sw.gi, giVoxel: sw.givox, giRatio: sw.giratio, air: sw.air, sand: sw.sand }, geometry: { ...(sw.geoindex ? { index: sw.geoindex } : {}), mode: sw.geo === 'lod' || sw.geo === 'mesh' || sw.geo === 'voxel' ? sw.geo : 'auto', tau: sw.tau, ...(sw.vtau ? { vtau: sw.vtau } : {}), cards: sw.geocards === 1, slots: sw.geoslots, tiles: sw.tiles !== 0, ...(sw.tileindex ? { tileIndex: sw.tileindex } : {}), tileSlots: sw.tileslots, raster: sw.raster === 'hw' ? 'hw' : 'compute', trim: sw.trim !== 0, occlusion: sw.occ === 'auto' ? 'auto' : sw.occ === '1' } });
   } catch (err) { hk?.fail(err); throw err; }
   const view = e.views[sw.view] ? sw.view : e.firstView, v = e.views[view]!;
-  const cam = { pos: [...v.pos] as [number, number, number], yaw: v.yaw, pitch: v.pitch, eye: v.pos[1] - e.groundAt(v.pos[0], v.pos[2]), fly: 0, fov: 0 };
+  const cam = { pos: [...v.pos] as [number, number, number], yaw: v.yaw, pitch: v.pitch, eye: v.pos[1] - e.groundAt(v.pos[0], v.pos[2]), fov: 0 };
   // a tall screen sees 45 degrees across where it can, and never more than 85 degrees from bottom to top
   const fovOf = (w: typeof v) => { const up = w.fov ?? Math.PI / 3, wide = 2 * Math.atan(Math.tan(Math.PI / 8) * innerHeight / Math.max(1, innerWidth)); return Math.max(up, Math.min(wide, 1.48)); };
   cam.fov = fovOf(v);
   e.setCamera(cam);
   let shown = v;
   addEventListener('resize', () => { cam.fov = fovOf(shown); });
-  const keys = new Set<string>(), names = Object.keys(e.views);
-  const setView = (n: string) => { const w = e.views[n]; if (!w) return; cam.pos = [...w.pos]; cam.yaw = w.yaw; cam.pitch = w.pitch; shown = w; cam.fov = fovOf(w); cam.eye = w.pos[1] - e.groundAt(w.pos[0], w.pos[2]); };
+  const names = Object.keys(e.views), modes: Partial<Record<Mode, HTMLElement>> = {}, hint = document.getElementById('hint');
+  const move: Input = input(canvas, document.getElementById('stick'), cam, e, (m) => {
+    document.body.dataset['move'] = m; for (const k of ['walk', 'map'] as const) modes[k]?.setAttribute('aria-pressed', String(k === m));
+    if (hint) hint.textContent = help(m, document.pointerLockElement === canvas, sw.map !== 0);
+  }, sw.map !== 0);
+  const setView = (n: string) => { const w = e.views[n]; if (!w) return; cam.pos = [...w.pos]; cam.yaw = w.yaw; cam.pitch = w.pitch; shown = w; cam.fov = fovOf(w); cam.eye = w.pos[1] - e.groundAt(w.pos[0], w.pos[2]); move.placed(); };
   if (hk) { e.setTime(hk.time); hk.attach(e, view, cam, setView); }
-  addEventListener('keydown', (ev) => { keys.add(ev.code); const n = '12345678'.indexOf(ev.key); if (n >= 0 && names[n]) setView(names[n]!); if (ev.code === 'KeyF') cam.fly = 1 - cam.fly; });
-  addEventListener('keyup', (ev) => keys.delete(ev.code));
-  // one pointer looks round; two walk: the middle of the two fingers up is forward, sideways is sideways
-  const fingers = new Map<number, readonly [number, number]>();
-  const walk = (ahead: number, side: number) => {
-    const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
-    cam.pos[0] += s * ahead + c * side; cam.pos[2] += s * side - c * ahead;
-    cam.pos[1] = e.groundAt(cam.pos[0], cam.pos[2]) + cam.eye;
-  };
-  canvas.addEventListener('pointerdown', (ev) => { canvas.setPointerCapture(ev.pointerId); fingers.set(ev.pointerId, [ev.clientX, ev.clientY]); });
-  for (const up of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(up, (ev) => fingers.delete(ev.pointerId));
-  canvas.addEventListener('pointermove', (ev) => {
-    const at = fingers.get(ev.pointerId); if (!at) return;
-    const dx = ev.clientX - at[0], dy = ev.clientY - at[1]; fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
-    if (fingers.size > 1) walk(-dy * 0.02 / fingers.size, dx * 0.02 / fingers.size);
-    else { cam.yaw += dx * 0.004; cam.pitch = Math.min(1.5, Math.max(-1.5, cam.pitch - dy * 0.004)); }
-  });
-  const touch = matchMedia('(pointer: coarse)').matches, bar = document.getElementById('views');
-  if (touch && bar) for (const name of names.slice(0, 8)) { const b = document.createElement('button'); b.textContent = name; b.onclick = () => setView(name); bar.append(b); }
+  addEventListener('keydown', (ev) => { const n = '12345678'.indexOf(ev.key); if (n >= 0 && names[n] && !ev.ctrlKey && !ev.metaKey && !ev.altKey) setView(names[n]!); });
+  // (a button that keeps the focus would take the next Space)
+  const button = (into: HTMLElement | null, label: string, does: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { does(); b.blur(); }; into?.append(b); return b; };
+  for (const name of names.slice(0, 8)) button(document.getElementById('views'), name, () => setView(name));
+  if (sw.map !== 0) for (const m of ['walk', 'map'] as const) modes[m] = button(document.getElementById('modes'), words[m], () => move.set(m));
+  move.placed(sw.move === 'walk' || sw.move === 'map' ? sw.move : undefined);
   let last = performance.now(), n = 0;
   const tick = () => {
     const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now;
-    const moving = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ'].some((k) => keys.has(k));
-    if (moving) {
-      const sp = (keys.has('ShiftLeft') ? 16 : 3.2) * dt, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw); let dx = 0, dz = 0;
-      if (keys.has('KeyW')) { dx += s; dz -= c; } if (keys.has('KeyS')) { dx -= s; dz += c; } if (keys.has('KeyD')) { dx += c; dz += s; } if (keys.has('KeyA')) { dx -= c; dz -= s; }
-      cam.pos[0] += dx * sp; cam.pos[2] += dz * sp;
-      if (cam.fly) { if (keys.has('KeyE')) cam.eye += sp; if (keys.has('KeyQ')) cam.eye = Math.max(0.3, cam.eye - sp); }
-      cam.pos[1] = e.groundAt(cam.pos[0], cam.pos[2]) + cam.eye;
-    }
+    move.tick(dt);
     e.setCamera(cam);
     if (n++ % 15 === 0) {
       const s = e.stats(), mb = (b: number) => (b / 1e6).toFixed(1);
-      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}\n${touch ? 'one finger looks, two fingers walk' : 'views 1-8  WASD + drag  F fly'}`;
+      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}`;
     }
     requestAnimationFrame(tick);
   };

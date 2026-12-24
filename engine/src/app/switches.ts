@@ -9,6 +9,8 @@ export const DEBUG_NAMES: Record<string, number> = { clusters: 7, pages: 8, leve
 
 export const SWITCHES = {
   view: { name: 'view', def: 'deep', test: false, what: 'the named view of the scene to start in' },
+  move: { name: 'move', def: '', test: false, what: 'how one moves at first (src/app/input.ts): walk, map (\'\': the one that suits the view\'s height)' },
+  map: { name: 'map', def: 1, test: false, what: 'the map beside the walk: 1, or 0 (a scene with nothing to see from above: a cave)' },
   store: { name: 'store', def: '', test: false, what: 'the store folder, in place of the scene document\'s (may be on another site)' },
   scene: { name: 'scene', def: 'scenes/forest.scene.json', test: false, what: 'the scene document (docs/scene.md)' },
   par: { name: 'par', def: 32, test: false, what: 'files in flight after the first picture' },
