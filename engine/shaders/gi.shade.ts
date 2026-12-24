@@ -24,7 +24,8 @@ class Gi {
   sunCol: vec4;         // rgb the sun, w how strong the sky is
   sky: vec4;            // rgb the light of the sky (times its strength)
   shadow: mat4;         // world -> clip of the far shadow map
-  map: vec4;            // x: metres a texel of it, y: the depth bias, z: 1 there is a map
+  map: vec4;            // x: metres a texel of it, y: the depth bias, z: 1 there is a map. w: 1 some block is not filled yet
+  known: array<vec4u, 4>;   // a bit for each block of both volumes that was filled
   land: vec4;           // x: metres across the terrain, y: number of grounds, z: the share of the last round's light that the voxels take, w: how much less a cell takes of the cells round it (spread)
 }
 class Run {
@@ -37,7 +38,7 @@ declare const parts: storage<array<Part>>;
 declare const pages: storage<array<u32>>;
 declare const jobs: storage<array<vec4u>>;      // the clusters to splat: page slot << 8 | cluster, instance, draw, place of the block in `blocks` | (1 + the part instance, or 0) << 8
 declare const pinst: storage<array<vec4>>;      // the part instances of the assemblies (clusters.shade.ts)
-declare const blocks: storage<array<vec4<i32>>>;   // the blocks at work: their lowest voxel, and volume << 8 | the block's place in the volume
+declare const blocks: storage<array<vec4<i32>>>;   // the blocks at work: their lowest voxel, and volume << 8 | the block's place in the volume.
 declare const acc: storage<array<atomic<i32>>, "read_write">;   // per voxel of the blocks at work: area of walls, of leaves, colour (3), normal (3) and place (3) of the walls
 declare const mats: storage<array<vec4>, "read_write">;         // per draw: the mean colour of its material and its opacity; then per ground
 declare const matsR: storage<array<vec4>>;
@@ -51,7 +52,7 @@ declare const raysW: storage<array<u32>, "read_write">;   // per cell: its ways,
 declare const rays: storage<array<u32>>;
 declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 open, bits 27..30 the share of leaves among what its ways meet, bits 0..26 the neighbours it sees
 declare const cells: storage<array<u32>>;
-declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: 1 an open cell, of the last: the share of leaves)
+declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: the share of its ways that is known, of the last: the share of leaves)
 declare const raw: storage<array<vec4u>>;
 declare const texels: storage<array<u32>, "read_write">;  // the texels, row by row, of one texture after the other: copied into the textures
 declare const giA: texture_3d<f32>;
@@ -75,6 +76,7 @@ const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
+const DIM: u32 = 12582912;   // HIT and SKY: it came to a block that is not filled yet, so nobody knows what it meets
 
 // ---- the volumes' storage: block by block, in a block 4 x 4 x 4 bricks, in a brick 4 x 4 x 4 voxels
 function wrapped(v: vec3<i32>): vec3u {
@@ -425,7 +427,8 @@ function hash(x: u32): u32 {
   h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737;
   return (h >> 22) ^ h;
 }
-// the way from p (metres) toward d, through volume lv and the coarser one after it, until something stops it
+// the way from p (metres) toward d, through volume lv and the coarser one after it, until something stops it. Where the fine volume is not filled
+// yet the coarse one goes on
 function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
   const dd = select(d, vec3(0.00001), abs(d) < vec3(0.00001));
   let t = 0.;       // metres
@@ -447,6 +450,9 @@ function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
       const m0 = full[(at >> 6) * 2];
       const m1 = full[(at >> 6) * 2 + 1];
       const empty = (m0 | m1) == 0;
+      if (empty && u.map.w > 0. && !known(at)) {
+        return DIM;
+      }
       const size: i32 = select(1, 4, empty);
       const lowest = v & vec3<i32>(-size, -size, -size);
       const edge = vec3f(lowest) + select(vec3(0.), vec3(f32(size)), dd > vec3(0.));
@@ -479,6 +485,11 @@ function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
     t = s * vs;
   }
   return select(u32(0), SKY, d.y > 0.);
+}
+// whether the block of the voxel at `at` (voxelAt) was filled
+function known(at: u32): bool {
+  const b = at >> 12;
+  return ((u.known[b >> 7][(b >> 5) & 3] >> (b & 31)) & 1) != 0;
 }
 function solidAt(lv: u32, v: vec3<i32>): bool {
   const q = v - vec3i(u.lo[lv].xyz);
@@ -574,7 +585,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     const h0 = cast(lv, p * vs, wayOf(c, k), at * RAYS + k + 77);
     if (h0 == BACK) { backs = backs + 1; }
     const h = select(h0, u32(0), h0 == BACK);
-    if ((h & HIT) != 0) {
+    if ((h & DIM) == HIT) {
       met = met + 1.;
       leaves = leaves + select(1., 0., isWall(vol[h & (HIT - 1)]));
     }
@@ -689,11 +700,16 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   let dr = vec3(0.);
   let dg = vec3(0.);
   let db = vec3(0.);
+  let n = f32(RAYS);
   for (let k: u32 = 0; k < RAYS; k++) {
     const i = at * WORDS + (k >> 2) * 3 + (k & 3);
     const s = (k & 3) * 8;
     const h = select((rays[i - min(k & 3, u32(1))] >> (32 - max(s, u32(1)))) | (rays[i] << s), rays[i], s == 0) & 16777215;
     if (h == 0) {
+      continue;
+    }
+    if ((h & DIM) == DIM) {
+      n = n - 1.;
       continue;
     }
     let l = u.sky.rgb;
@@ -706,8 +722,13 @@ export function gather(gid: builtin<"global_invocation_id">): void {
     dg = dg + way * l.g;
     db = db + way * l.b;
   }
+  // the ways that nobody knows count as the mean of the others, never as the sky; with most of them unknown the cell says nothing
+  if (n < f32(RAYS) * select(0.9, 0.25, run.a.x == 1)) {
+    rawW[at] = vec4u(0, 0, 0, 0);
+    return;
+  }
   const m = max(j, vec3(0.0000001));
-  rawW[at] = vec4u(pack9e5(j / f32(RAYS)), pack4x8snorm(vec4(dr / m.r, 1.)), pack4x8snorm(vec4(dg / m.g, 0.)), pack4x8snorm(vec4(db / m.b, f32((st >> 27) & 15) / 15.)));
+  rawW[at] = vec4u(pack9e5(j / n), pack4x8snorm(vec4(dr / m.r, n / f32(RAYS))), pack4x8snorm(vec4(dg / m.g, 0.)), pack4x8snorm(vec4(db / m.b, f32((st >> 27) & 15) / 15.)));
 }
 @compute([64, 1, 1])
 export function spread(gid: builtin<"global_invocation_id">): void {
@@ -733,7 +754,7 @@ export function spread(gid: builtin<"global_invocation_id">): void {
       continue;
     }
     // (a cell farther off says less of this place: its ways fill the gaps between the cell's own)
-    const f = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z));
+    const f = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z)) * unpack4x8snorm(r.y).w;
     const l = unpack9e5(r.x) * f;
     j = j + l;
     dr = dr + unpack4x8snorm(r.y).xyz * l.r;
