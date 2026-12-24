@@ -5,7 +5,9 @@ const KEEP = 600;
 export class PassClock {
   /** ms of the frames that did each kind of work, and of all kinds together (`frame`), the last 600 of each */
   readonly ms: Record<string, number[]> = { frame: [] };
-  #set: GPUQuerySet | null; #buf: GPUBuffer | null = null; #back: GPUBuffer[] = []; #busy = [false, false]; #at = 0; #kinds: string[] = []; #pend: { k: number; kinds: string[] } | null = null;
+  #set: GPUQuerySet | null; #buf: GPUBuffer | null = null; #back: GPUBuffer[] = []; #busy = [false, false]; #at = 0; #kinds: string[] = []; #pend: { k: number; kinds: string[]; work: number } | null = null;
+  /** the ms of a frame, and the work that `end` was told of */
+  seen: ((ms: number, work: number) => void) | null = null;
   /** passes: the most of them in a frame */
   constructor(eg: EngineGpu<'texprep'>, readonly passes: number, label: string) {
     this.#set = eg.raster.querySet(passes * 2); if (!this.#set) return;
@@ -17,10 +19,10 @@ export class PassClock {
   pass(kind: string): Pick<GPUComputePassDescriptor, 'timestampWrites'> {
     const k = this.#kinds.length * 2; this.#kinds.push(kind); return this.#set ? { timestampWrites: { querySet: this.#set, beginningOfPassWriteIndex: k, endOfPassWriteIndex: k + 1 } } : {};
   }
-  /** after the frame's last pass */
-  end(enc: GPUCommandEncoder): void {
+  /** after the frame's last pass. work: what the unit reckons it has done, for `seen` */
+  end(enc: GPUCommandEncoder, work = 0): void {
     const k = this.#at, kinds = this.#kinds, n = kinds.length * 16; if (!this.#set || this.#busy[k] || !n) return;
-    enc.resolveQuerySet(this.#set, 0, kinds.length * 2, this.#buf!, 0); enc.copyBufferToBuffer(this.#buf!, 0, this.#back[k]!, 0, n); this.#pend = { k, kinds }; this.#at ^= 1;
+    enc.resolveQuerySet(this.#set, 0, kinds.length * 2, this.#buf!, 0); enc.copyBufferToBuffer(this.#buf!, 0, this.#back[k]!, 0, n); this.#pend = { k, kinds, work }; this.#at ^= 1;
   }
   /** the frame is submitted */
   read(): void {
@@ -28,7 +30,7 @@ export class PassClock {
     b.mapAsync(1 /* READ */).then(() => {
       const t = new BigUint64Array(b.getMappedRange()), by: Record<string, number> = { frame: 0 };
       p.kinds.forEach((kind, i) => { const ms = Number(t[2 * i + 1]! - t[2 * i]!) / 1e6; by[kind] = (by[kind] ?? 0) + ms; by['frame']! += ms; });
-      b.unmap(); this.#busy[p.k] = false; for (const [kind, x] of Object.entries(by)) { const l = (this.ms[kind] ??= []); l.push(x); if (l.length > KEEP) l.shift(); }
+      b.unmap(); this.#busy[p.k] = false; this.seen?.(by['frame']!, p.work); for (const [kind, x] of Object.entries(by)) { const l = (this.ms[kind] ??= []); l.push(x); if (l.length > KEEP) l.shift(); }
     }, () => { this.#busy[p.k] = false; });
   }
 }

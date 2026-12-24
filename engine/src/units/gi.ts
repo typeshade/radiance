@@ -18,11 +18,10 @@ import { NEAR } from './contact.ts';
 const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128 } as const;
 /** blocks of a volume a side, voxels of a block a side, blocks of a volume */
 const NB = [8, 4, 8] as const, SIDE = 16, BLOCKS = 256;
-/** blocks filled and traced in a frame at most (the buffers' size), the clusters splatted in a frame at most */
+/** blocks filled, or traced, in a frame at most (the buffers' size), the clusters splatted in a frame at most */
 const FILL = 6, TRACE = 8, JOBS = 32768;
-/** A frame's work is at most 1: a filled block, a cluster, a traced block take this much of it, and LEAST blocks are traced whatever was
- *  filled. Measured on an RTX 2080: 1 is about 1.7 ms (docs/gi.md), so a frame stays under 3 ms while the volumes fill. */
-const COST = { fill: 1 / 6, cluster: 1 / 5000, trace: 1 / 8 } as const, LEAST = 2;
+/** The work of a frame: a filled block, a cluster, a traced block take this much. */
+const COST = { fill: 1 / 6, cluster: 1 / 5000, trace: 1 / 8 } as const;
 const STEPS = 4, ROUNDS = 8, RUN = 256, REC = 16, ACC = 44 /* bytes a voxel of the blocks at work (gi.shade.ts acc) */;
 /** the cells of a volume a side */
 const CELLS = [64, 32, 64] as const;
@@ -62,7 +61,7 @@ interface Shape { readonly j: number; readonly parts: ReadonlySet<number> }
 /** a plant, or a part instance of one that no aggregate stands for: its slot among the instances, its place, size, turn (a matrix) and the ball round it */
 interface Plant { readonly slot: number; /** the part instance (units/clusters.ts partInst) + 1, or 0: the plant's own parts */ readonly tag: number; /** its place among `shapes` */ readonly of: number; readonly p: readonly [number, number, number]; readonly s: number; readonly m: Float64Array; readonly c: readonly [number, number, number]; readonly r: number }
 interface Volume { readonly vs: number; org: [number, number, number] | null; /** by place: 1 to fill; to trace: 2 soon, 1 when all else is done; something is in it; its cells hold light; its block */ readonly fill: Uint8Array; readonly trace: Uint8Array; readonly has: Uint8Array; readonly open: Uint8Array; readonly at: Int32Array; /** the middle of what the textures show */ shown: [number, number, number] }
-interface Plan { readonly clear: readonly number[]; readonly fills: number; readonly jobs: number; readonly traces: number; readonly step: number; readonly f: GiFrame }
+interface Plan { readonly clear: readonly number[]; readonly fills: number; readonly jobs: number; readonly traces: number; readonly step: number; /** COST; below 0: of tracing */ readonly work: number; readonly f: GiFrame }
 
 export interface GiFrame { readonly eye: readonly number[]; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[] }
 /** the far shadow map: world -> clip, whether there is one, and its depth bias */
@@ -81,11 +80,24 @@ export interface GiOptions {
 type Pipes = Record<'mean' | 'splat' | 'ground' | 'resolve' | 'trace' | 'relight' | 'gather' | 'spread', GPUComputePipeline>;
 const BIN = 16, axes = [0, 1, 2] as const;
 
+/** How much work a frame may do: as much as takes MS on this GPU in this scene, by the times of the last frames, at most 1. A slow frame counts at
+ *  once and is forgotten slowly. Before the first time is known, and on a GPU that gives none, it is half. */
+const MS = 1.7;
+export class Pace {
+  room = 0.5; #each = 0;
+  seen(ms: number, work: number): void {
+    if (work < 0.2) return;   // (such a frame says little: the light's own passes are most of it)
+    const each = ms / work; this.#each = Math.max(each, this.#each + (each - this.#each) * 0.05); this.room = Math.min(Math.max(MS / this.#each, 0.25), 1);
+  }
+}
+
 export class GiLight {
   on = true;
   readonly ready: Promise<void>;
   readonly stats = { fills: 0, traces: 0, rounds: 0, /** blocks to fill and to trace */ left: [0, 0], /** clusters splatted in the last frame that filled, and those that found no room */ jobs: 0, over: 0, bytes: 0 };
   readonly clock: PassClock;
+  /** a frame fills or traces, never both: each has its own pace. last: 1 when the last of them traced; wait: the frames the light's round has waited */
+  readonly #pace = [new Pace(), new Pace()] as const; #last = 1; #wait = 0;
   /** off: how far off a surface the light is read (cells). back: the share of the last round's light that the voxels take (1; 0: one bounce, a test). tight: how much less a cell takes of the cells round it */
   readonly tune = { off: 0.6, back: 0.92, tight: 0.8 };
   #prog: RasterProgram; #live = false;
@@ -132,7 +144,7 @@ export class GiLight {
     });
     const names = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread'] as const;
     this.ready = Promise.all(names.map((e) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } }))).then((p) => { this.#pipes = Object.fromEntries(names.map((n, i) => [n, p[i]!])) as Pipes; this.#live = true; });
-    this.clock = new PassClock(eg, 4, 'gi');
+    this.clock = new PassClock(eg, 4, 'gi'); this.clock.seen = (ms, work) => this.#pace[work < 0 ? 1 : 0].seen(ms, Math.abs(work));
   }
   /** the records of `parts` (the grounds' colours lie after as many) */
   get #draws(): number { return Math.max(this.clusters?.draws.length ?? 0, 1); }
@@ -273,27 +285,30 @@ export class GiLight {
     });
     this.#index(); if (this.#tick++ % 12 === 0) this.#better();
     const fills = this.#order(f.eye, (V, at) => V.fill[at]!); let fill = 0, jobs = 0, done = 0, work = 0;
-    for (const { v, at } of fills) {
-      if (fill === FILL || work + COST.fill > 1.001) break;
+    // one kind of heavy work a frame, in turn while both wait; every third frame at the latest belongs to the light alone
+    const rest = this.#todo > 0 && this.#wait >= 2, tracing = this.#last === 0 && this.#vols.some((V) => V.trace.some((w) => w > 0)), room = this.#pace[tracing ? 1 : 0].room;
+    if (!rest && !tracing) for (const { v, at } of fills) {
+      if (fill === FILL || (fill && work + COST.fill > room + 0.001)) break;
       const V = this.#vols[v], [x, y, z] = [V.at[at * 3]!, V.at[at * 3 + 1]!, V.at[at * 3 + 2]!], n = C ? this.#jobsOf(V, v, x, y, z, jobs, fill) : 0;
-      if (fill && jobs + n >= JOBS) break;
+      if (fill && (jobs + n >= JOBS || work + COST.fill + n * COST.cluster > room + 0.001)) break;
       const some = n > 0 || this.#landIn(V, x, y, z), had = V.has[at]!; V.fill[at] = 0; V.has[at] = some ? 1 : 0; done++;
       if (some) { W.set([x * SIDE, y * SIDE, z * SIDE, v << 8 | at], fill * 4); fill++; jobs += n; work += COST.fill + n * COST.cluster; } else if (had) clear.push(v * BLOCKS + at);
       if (some || had) this.#round(V, at, (k) => { V.trace[k] = 2; });
     }
     // what a way meets may lie far off: once all are filled, every block's ways are traced again
     if (done && done === fills.length) for (const V of this.#vols) for (let at = 0; at < BLOCKS; at++) if (V.open[at] && !V.trace[at]) V.trace[at] = 1;
-    const traces = this.#order(f.eye, (V, at) => V.trace[at]!); let trace = 0, through = 0;
-    for (const { v, at } of traces) {
-      if (trace === TRACE || (trace >= LEAST && work + COST.trace > 1.001)) break; const V = this.#vols[v]; let some = false; this.#round(V, at, (k) => { if (V.has[k]) some = true; }); V.trace[at] = 0; through++;
+    const traces = this.#order(f.eye, (V, at) => V.trace[at]!); let trace = 0, through = 0; const pace = this.#pace[1].room;
+    if (!rest && !fill) for (const { v, at } of traces) {
+      if (trace === TRACE || (trace && work + COST.trace > pace + 0.001)) break; const V = this.#vols[v]; let some = false; this.#round(V, at, (k) => { if (V.has[k]) some = true; }); V.trace[at] = 0; through++;
       if (!some) { if (V.open[at]) clear.push(v * BLOCKS + at); V.open[at] = 0; continue; }
       V.open[at] = 1; W.set([V.at[at * 3]! * SIDE, V.at[at * 3 + 1]! * SIDE, V.at[at * 3 + 2]! * SIDE, v << 8 | at], (FILL + trace) * 4); trace++; work += COST.trace;
     }
     const light = [...f.sun, ...f.sunCol, ...f.sky, ...Object.values(this.tune)].join(); if (light !== this.#light || fill || trace || clear.length) { this.#todo = ROUNDS; this.#light = light; }
-    let step = -1;
-    if (this.#todo > 0) { step = this.#step; this.#step = (step + 1) % STEPS; if (step === STEPS - 1) { this.#todo--; this.stats.rounds++; this.#shown = true; for (const V of this.#vols) V.shown = axes.map((a) => (V.org![a] + NB[a] / 2) * V.vs * SIDE) as [number, number, number]; } }
+    if (work) this.#last = trace ? 1 : 0;
+    let step = -1; const lit = this.#todo > 0 && (rest || work <= (trace ? pace : room) / 2); this.#wait = lit || !this.#todo ? 0 : this.#wait + 1;
+    if (lit) { step = this.#step; this.#step = (step + 1) % STEPS; if (step === STEPS - 1) { this.#todo--; this.stats.rounds++; this.#shown = true; for (const V of this.#vols) V.shown = axes.map((a) => (V.org![a] + NB[a] / 2) * V.vs * SIDE) as [number, number, number]; } }
     this.stats.fills += fill; this.stats.traces += trace; if (fill) this.stats.jobs = jobs; this.stats.left = [fills.length - done, traces.length - through];
-    this.#plan = { clear, fills: fill, jobs, traces: trace, step, f };
+    this.#plan = { clear, fills: fill, jobs, traces: trace, step, work: trace ? -work : work, f };
   }
 
   #bind(): void {
@@ -343,6 +358,6 @@ export class GiLight {
       const layer = CELLS[0] * CELLS[1] * 4, copy = (i: number, from: number, to: number, n: number): void => enc.copyBufferToTexture({ buffer: this.#texels, offset: (i * CELLS[2] + from) * layer, bytesPerRow: CELLS[0] * 4, rowsPerImage: CELLS[1] }, { texture: this.tex.tex[i]!, origin: [0, 0, k * LAYERS + to] }, [CELLS[0], CELLS[1], n]);
       for (let i = 0; i < 4; i++) { copy(i, 0, 1, CELLS[2]); copy(i, CELLS[2] - 1, 0, 1); copy(i, 0, LAYERS - 1, 1); }
     }
-    this.clock.end(enc);
+    this.clock.end(enc, p.work);
   }
 }

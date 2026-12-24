@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { follow, placeOf, stood, turn } from './gi.ts';
+import { follow, Pace, placeOf, stood, turn } from './gi.ts';
 
 test('a volume follows the eye in whole blocks, and a small step back does not move it back', () => {
   expect(follow(null, 0.1, 8)).toBe(-4);
@@ -24,4 +24,14 @@ test('a part instance stands where its own move and then the move of its plant b
   const q = unit(0.3, -0.5, 0.2, 0.8), k = unit(-0.7, 0.1, 0.4, 0.2), at = [1, -2, 3, 0.5, ...k], plant = { p: [10, 1, -4], s: 1.5, m: turn(...q) }, part = { p: at, s: 0.5, m: turn(...k) };
   const both = stood([10, 1, -4], 1.5, q, at); expect(both.s).toBe(0.75);
   for (const v of [[0, 0, 0], [1, 2, 3], [-2, 0.5, 1]]) { const a = move(both, v), b = move(plant, move(part, v)); for (const r of [0, 1, 2]) expect(a[r]!).toBeCloseTo(b[r]!, 9); }
+});
+
+test('the work of a frame shrinks at once after a slow frame and comes back slowly', () => {
+  const p = new Pace(); expect(p.room).toBe(0.5);
+  p.seen(1, 0.5); expect(p.room).toBeCloseTo(0.85, 5);        // 2 ms a unit
+  p.seen(2, 0.5); expect(p.room).toBeCloseTo(0.425, 5);       // 4 ms a unit: half as much
+  p.seen(1, 0.5); expect(p.room).toBeGreaterThan(0.425); expect(p.room).toBeLessThan(0.47);
+  p.seen(9, 0.1); expect(p.room).toBeLessThan(0.52);          // (hardly any work: it says nothing)
+  for (let i = 0; i < 200; i++) p.seen(0.5, 0.5); expect(p.room).toBe(1);
+  p.seen(50, 1); expect(p.room).toBe(0.25);                   // (some work goes on whatever it takes)
 });
