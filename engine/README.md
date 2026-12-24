@@ -197,6 +197,8 @@ temporal filter), the bloom and the tone curve. `docs/picture.md` describes the 
 
 Indirect light that follows the sun is the switch `gi` (default 0): `docs/gi.md`.
 
+Dust in the air, with the sun's beams in it, is the field `sky.air` of a scene and the switch `air`: `docs/air.md`.
+
 ## Resource model (src/resources)
 
 One manager for every unit kind. A unit has files, an expected GPU byte count, and optionally:

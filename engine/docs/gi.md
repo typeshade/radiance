@@ -62,4 +62,4 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - The reads in the draws cost the most where leaves lie over leaves many times (see `PROGRESS.md`).
 - A model that is not drawn from cluster pages is not in the volumes.
 - There are no reflections.
-- A cell with nothing within about four voxels holds no light. A later pass that lights the air has to turn such cells on.
+- A cell with nothing within about four voxels holds no light. The air (`docs/air.md`) takes the light by rule there.

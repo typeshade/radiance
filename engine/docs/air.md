@@ -54,6 +54,8 @@ The light from around comes from the volumes of `gi=1` (`docs/gi.md`). Where the
 
 Past `reach` the haze goes on in closed form, in the mean light of the last three slices. Bodies, clouds and beams end there.
 
+The motes are soft specks of 3 mm radius within 7 m of the camera, at most 6,000. They ask the same shadow map, so only motes in the sun shine.
+
 No pass reads an earlier frame. So a moved camera or sun leaves no trail, and a picture at rest with a held clock does not change by a bit.
 
 ## Why this way

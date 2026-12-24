@@ -991,3 +991,70 @@ Open:
 - The dark class in the cave: gaps between stones as large as a cell (0.5 m).
 - `deep` and `trunk` are twice as bright as the reference in the indirect part.
 - During a walk the light differs from the light at rest in the same pose: by 1 to 3 % in the mean of the passage, and by 7 to 23 % at its 95th percentile.
+
+# Stage air (2026-12-24): dust in the air, and the sun's beams in it
+
+Configuration: 21433d2 with the motes of the commit after it, RTX 2080, Chrome headless, 1920x1080. Tools, logs and pictures: `out/shafts` beside the repositories. `docs/air.md` describes the passes and the fields.
+
+**The method.** 80 x 45 columns and 320 x 180 rays, 63 slices, and no earlier frame is read. The reference walks 512 steps on each pixel. Error of the air's light as a share of its mean in the view, mean / 95th percentile, one sample a pixel, in %:
+
+| volume (rays x slices) | cave main | cave passage | glade | trunk | beeches in200 |
+| --- | --- | --- | --- | --- | --- |
+| 320 x 180 x 63 (chosen, 12.0 MB) | 1.25 / 6.8 | 2.5 / 18.9 | 0.69 / 2.9 | 1.42 / 4.3 | 2.22 / 5.6 |
+| 160 x 90 x 63 | 2.41 / 13.2 | 4.8 / 37.5 | 0.78 / 3.3 | 1.70 / 4.9 | 2.34 / 6.8 |
+| 480 x 270 x 36 (14.5 MB) | 1.82 / 9.5 | - | - | - | - |
+| 640 x 360 x 18 | 10.3 / 54.5 | - | - | - | - |
+| 320 x 180 x 63, 160 x 90 columns (17.4 MB) | 1.19 / 6.6 | - | - | - | - |
+| march at a quarter of the size, along the edges | 0.34 / 1.8 | 0.60 / 3.7 | 1.54 / 4.1 | 6.33 / 25.0 | 2.29 / 3.6 |
+
+- The march is an upper bound: it was made from exact values. It is better in the cave and four times worse at leaves (12.8 / 65.6 at the edges of `trunk`). The same method has to serve both scenes, so the volume was chosen.
+- More slices help more than more rays. The reference itself is 0.27 / 1.6 % off a walk of 1,024 steps.
+- in200 has 39 % at its 99th percentile. That is the horizon past `reach`, where neither side knows the shadows.
+
+**GPU ms of the passes of the air**, median / p95 / most of 120 frames, quiet lane. "Frame" is the median of the whole frame, on and off:
+
+| view | `aa=taa` | frame | `aa=msaa` | frame |
+| --- | --- | --- | --- | --- |
+| cave main, rest | 0.361 / 0.365 / 0.367 | 5.89, 5.53 | 0.543 / 0.551 / 0.559 | 6.36, 5.85 |
+| cave main, walk of 1.5 m/s with a turn | 0.364 / 0.368 / 0.606 | 6.40, 6.09 | 0.547 / 0.556 / 0.564 | 6.25, 5.74 |
+| cave main, the sun moves | 0.363 / 0.366 / 0.370 | 5.67, 5.33 | 0.545 / 0.555 / 0.787 | 6.41, 5.90 |
+| cave passage, rest | 0.367 / 0.370 / 0.374 | 6.17, 5.84 | 0.540 / 0.549 / 0.556 | 6.60, 6.10 |
+| cave passage, walk | 0.373 / 0.377 / 0.378 | 6.65, 6.49 | 0.543 / 0.553 / 0.559 (83 C) | 6.66, 6.31 |
+| cave passage, the sun moves (over 80 C) | 0.373 / 0.375 / 0.379 | 6.01, 5.67 | 0.539 / 0.548 / 0.552 | 6.62, 6.11 |
+| beeches in200, rest | 0.391 / 0.395 / 0.397 | 7.2, 6.9 | 0.646 / 0.653 / 0.659 (82 C) | - |
+| forest glade, rest (81 to 82 C) | 0.369 / 0.373 / 0.651 | - | 0.746 / 1.008 / 1.011 | - |
+| forest trunk, rest (78 C) | - | - | 0.713 / 0.721 / 0.727 | 20.3, 19.5 |
+
+- The temperature was 69 to 80 C where the table names none. Second runs of each row gave the same medians to 0.006 ms, and a most of up to 0.79 ms.
+- Above 84 C the card slows down and every pass takes up to twice as long: 0.65 ms (`taa`) and 0.97 to 1.02 ms (`msaa`) in the forest and the beeches.
+- In the forest the frame times of on and off spread more than the air costs, so only the passes count there.
+- Parts, `taa`, main: `deepen` 0.035, `fill` 0.155, `march` 0.035, `gather` 0.062, `air picture` 0.075. With four samples `deepen` takes 0.085 and `air picture` 0.207.
+- The volumes take 11,984,640 bytes. Nothing is downloaded. A scene without `sky.air` has no pass `air` and no volume.
+
+**A scene without `sky.air`.** No shader that was there before has changed. The pictures of this build and of e6e22b4 differ by 0.03 to 0.18 of 255 in the mean (cave main and passage, in200, two pairs of loads each). Two loads of one build differ by 0.03 to 0.21. No two loads are equal to the bit, so a proof to the bit was not possible.
+
+**Movement.** The second difference of the means of 16 x 16 pixels in the beam, in levels of 255, air on and off, median: passage 0.169 and 0.124 (`taa`), 0.342 and 0.264 (`msaa`), main 0.144 and 0.145, 0.327 and 0.265. The part of the air comes from the 16 places of a slice.
+
+**At rest** with a held clock the light of the air does not differ in one pixel between two pictures. With a running clock the clouds and the motes drift.
+
+**The look, in the cave** (own copy of the scene, `aa=taa`, luminance / its spread over its mean):
+
+| region | off | on | target picture |
+| --- | --- | --- | --- |
+| main, in the beam | 0.127 / 0.52 | 0.279 / 0.24 | 0.249 / 0.58 |
+| main, beside it | 0.091 / 0.45 | 0.084 / 0.46 | 0.042 / 0.63 |
+| main, shade | 0.016 / 0.56 | 0.016 / 0.55 | 0.034 / 0.78 |
+| passage, in the beam | 0.328 / 0.39 | 0.479 / 0.28 | - |
+| passage, beside it | 0.229 / 0.56 | 0.205 / 0.55 | - |
+
+- Light that is added to stone lowers the stone's contrast in the beam by the share it adds. At the brightness 0.22 the most that can be left in `main` is 0.3. The target picture has stone in the beam that is lit by the sun itself.
+- Stronger forward scattering makes the beam in `main` darker, because the sun stands high and behind the camera there. `forward` 0 is best.
+- `streaks` and an `around` below 1 are choices of look, not of physics.
+
+Open:
+
+- The edge of a beam in `passage` is soft (24 pixels). An edge half as soft needs four times the rays (inference).
+- The motes hardly show in the two cave views. Their default is 0.
+- The terrain throws no shadow into the air.
+- The tone curve makes a faint ridge in the sky of in200, where the largest channel changes from red to blue. It belongs to `show()` in `shaders/post.shade.ts`.
+- The shipped scenes have no `sky.air` yet. The fields for the cave are a proposal to the owner of that scene.
