@@ -1187,3 +1187,75 @@ A light and a dark line ran along the edge of the sunlit ground in the cave. The
 - Local contrast (9 and 41 pixels, thirds of the picture by brightness, places without an edge), before to after. The cave with `stops` 1.2, `contrast` 0, `shade` and `light` 0.95, `detail` 1.4: main -0.5 to -0.8 %, passage -0.7 to -1.9 %. The forest with its own numbers, views deep, glade, trunk and aerial: -0.5 to +0.2 %.
 - Frame time on an RTX 2080 at 1920x1080, `aa=taa&gi=1`, two runs each, a quiet machine, 73 to 79 C: main 5.55 to 5.57 ms, passage 5.76 to 5.77 and 5.82 ms.
 - Not run: a walk, for flicker.
+
+# Stage sand (2026-12-24): bare ground
+
+Configuration: 1e8b5de, RTX 2080, Chrome headless, 1920x1080, `gi=1`, the cave scene with `terrain.sand` `{ seed: 11, damp: 0.3 }` and two scans. The exposure is `stops` 1.2, `contrast` 0, `shade` and `light` 0.95, `detail` 1.4. "Before" is the same scene with one plain ground and no `terrain.sand`. Tools, logs and pictures: `out/sand` beside the repositories. `docs/sand.md` describes the method and the fields.
+
+**Time.** GPU ms of the whole frame, median of the medians of 3 rounds of 60 frames (after) and 4 (before), quiet lane, 66 to 75 C. The limit was 0.5 ms:
+
+| view | `aa=msaa` before, after | added | `aa=taa` before, after | added |
+| --- | --- | --- | --- | --- |
+| main | 6.402, 6.758 | 0.36 | 5.896, 6.177 | 0.28 |
+| passage | 6.544, 6.898 | 0.35 | 6.152, 6.371 | 0.22 |
+
+- The first version with scans and geometry took 0.78 and 0.65 ms more in `msaa`. The cuts: 32 quads a tile side in place of 40, one height read a vertex in place of two, two places of the relief's own shadow in place of three, one coarser level for the hollows in place of two, a march to 9 m in place of 14, and no read of a patch with a weight under 0.06.
+
+**Bytes.**
+
+| what | bytes |
+| --- | --- |
+| both scans on the server, all steps | 1,714,740 |
+| fetched on a desktop over four views, 6 requests | 378,868 |
+| first images and the full size alone. A desktop that also passes the steps between reaches the number above | 1,263,540 |
+| the shader in `programs.json`, plain and gzip | 72,526 and 13,680 |
+| GPU memory: reliefs and lists of the tiles, over the old ground | 16.9 MB |
+
+- The manager chose the scans at half size (2 mm a texel) in this scene. Without a scan nothing is downloaded, and the shader makes the gravel.
+
+**Local contrast by size.** The spread of the logarithm (base 2) of the luminance in each band of size, in pixels of a picture 1920 wide. "Target" is the reference picture:
+
+| region | under 2 | 2 to 4 | 4 to 8 | 8 to 16 | 16 to 32 | 32 to 64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| target, sun | 0.055 | 0.076 | 0.104 | 0.114 | 0.121 | 0.149 |
+| main, sun, before | 0.058 | 0.047 | 0.059 | 0.067 | 0.072 | 0.112 |
+| main, sun, after | 0.095 | 0.085 | 0.093 | 0.091 | 0.091 | 0.115 |
+| target, gravel in the shade | 0.085 | 0.107 | 0.121 | 0.107 | 0.091 | 0.102 |
+| main, shade, before | 0.010 | 0.008 | 0.010 | 0.016 | 0.034 | 0.102 |
+| main, shade, after | 0.102 | 0.113 | 0.147 | 0.136 | 0.103 | 0.130 |
+| passage, near, before | 0.108 | 0.094 | 0.122 | 0.157 | 0.212 | 0.260 |
+| passage, near, after | 0.161 | 0.155 | 0.190 | 0.213 | 0.231 | 0.231 |
+
+- The two rows of the passage hold rocks as well as ground.
+- In the sun the ground reaches 75 to 80 % of the target from 8 to 64 pixels. That is the size of the lumps.
+
+**Movement.** Ten pictures each at rest and on a walk of 2.5 cm a picture, with a running clock. "Single pixels" is the share of pixels that are brighter or darker than in the picture before and the picture after by more than 24 of 255. "Blocks" is the second difference of the means of 16 x 16 pixels, in levels of 255:
+
+| region | `msaa` single pixels, before, after | blocks | `taa` single pixels, before, after | blocks |
+| --- | --- | --- | --- | --- |
+| main, sun | 0.27 %, 0.74 % | 0.31, 0.60 | 0.03 %, 0.15 % | 0.20, 0.36 |
+| main, shade | 1.12 %, 1.02 % | 0.79, 1.08 | 0.29 %, 0.69 % | 0.74, 1.04 |
+| passage, ground | 0.85 %, 0.79 % | 0.84, 0.92 | 0.50 %, 0.46 % | 0.68, 0.72 |
+| a rock of main, for comparison | 1.08 % | 0.73 | 0.43 % | 0.61 |
+
+- At rest no more than 0.03 % of the pixels change by more than 8 of 255 between two pictures. With a held clock that was 0.04 % at the most, measured on the version before the last one.
+- The pictures of the ground were first read at the size of a pixel. The single pixels were then 2.80 % (sun) and 2.90 % (shade) in `msaa`. Reading them 1.6 times coarser brought them down to the rock's.
+
+**Light.** Display-linear luminance: sun 0.677, main's shade 0.071, passage 0.034 near and 0.077 farther. Shade to sun is 1 to 9.5, and 1 to 10.9 before. The target has 1 to 5 up to 1 to 6.6. The rest is light and exposure, not the ground.
+
+**Shaded sand is blue with `gi=0`.** Blue over red of the shaded ground is 1.5 with `gi=0` and 0.8 (main) or 1.06 (passage) with `gi=1`. The old ground has the same numbers, and the rocks are blue as well. The light by rule gives each surface the light of an open sky and knows no roof. In the open that is right. In a cave it is wrong, and it is not a fault of the ground.
+
+**The sun's side.** Sweep of six sun positions over a copy without rocks, sun height -3 to 40 degrees. Where the ground is turned away from the sun or lies in the shadow of a slope, no ripple is lit. In one of the six (the sun 3 degrees under the horizon) a bank of the height map that faces the sun is lit.
+
+**A phone's shape.** 1071x2288, `tier=phone&budget=460&pixels=1.5`: no error, with BC and with ETC2 decoded in compute (`tools/blocks/phone_shim.js`). The two pictures differ by 1.03 of 255 in the mean. No real phone ran, and no time was taken for it.
+
+**A scene without `terrain.sand`.** At 2e8155b every other program was equal to the byte to the one of 7fea1d5. The forest's pictures of two loads of one old build differ in 22.9 % of the pixels, old and new in 17.2 %. No two loads are equal, so a proof to the bit was not possible. The frame times of the two builds lie inside each other's spread (20.5 to 21.2 ms before, 20.5 to 21.3 ms after, first round under 82 C).
+
+**Where the target picture still looks better.**
+
+- Its ripples have longer and sharper crests, and each crest has a lit side in the shade.
+- Its gravel is paler than the sand and lies as single stones with a shadow. Ours is a mat of scanned gravel, darker and flatter.
+- Its sunlit ground has large broken plates and plants. Ours has even lumps and thin cracks, and seen close the cracks look drawn.
+- Dust and sand lie at the foot of its rocks. Our shader does not know where the rocks stand.
+
+**Open points.** The light of `gi=1` bounces off the ground's plain picture, and the ground draws that colour 0.64 times as bright. The reliefs take 22.4 MB on a phone too, where 512 x 512 may be enough. Both are not started.
