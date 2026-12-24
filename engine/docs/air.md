@@ -45,7 +45,7 @@ A beam that is seen from the side is brightest against its surroundings with `fo
 The passes run after the scene is drawn and before the picture chain. They add the light before the exposure, in linear light.
 
 1. `deepen` finds the farthest depth in each square of 16 x 16 pixels. A ray ends there.
-2. `fill` makes a coarse volume of 80 x 45 columns with 63 slices along the view. A slice far off is thicker than a near one. Each cell holds what the air lets through up to there, and the light from around that it adds.
+2. `fill` makes a coarse volume of 80 x 45 columns with 63 slices along the view. A slice far off is thicker than a near one. Each cell holds what the air takes up to there (a half float is fine near 0 and coarse near 1), and the light from around that it adds.
 3. `march` sends 320 x 180 rays. Each ray asks the sun's shadow map once in each slice, and the answer is a bit.
 4. `gather` counts the lit bits of 4 x 4 rays. The 16 rays ask at 16 different places of a slice. The count times what the slice takes is the sun's part.
 5. `air picture` puts the result on each pixel at its own depth. With four samples a pixel, a sample of another surface gets its own value.
@@ -67,6 +67,7 @@ The measurements stand in `PROGRESS.md`, stage air.
 
 ## Limits
 
+- Past the reach the air is in closed form, in the mean light of the last three slices. Where those hold next to no air (a view up, an eye high over the ground), the mean of the whole way takes their place, and where the whole way holds none, the open sky and the sun. A way down past the edge of the map ends at the lowest ground.
 - Far edges of a beam are 24 pixels soft at 1920 x 1080, because 4 x 4 rays make one value.
 - A shadow in the air comes from the texel of the shadow map: 3 cm within 30 m, and 19 cm farther off (5.6 cm in a scene under 237 m).
 - The terrain is not in the shadow map, so a hill throws no shadow into the air.

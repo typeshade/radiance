@@ -24,7 +24,7 @@ declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
 declare const giSmp: sampler;
 declare const lin: sampler;                                             // bilinear, clamped
-declare const wideW: texture_storage_2d_array<"rgba16float", "write">;  // layer k: up to the end of slice k. rgb: the light from around, a: what is let through
+declare const wideW: texture_storage_2d_array<"rgba16float", "write">;  // layer k: up to the end of slice k. rgb: the light from around, a: what is lost (near 0 a half float is fine, near 1 it is coarse)
 declare const wideR: texture_2d_array<f32>;
 declare const litW: texture_storage_2d<"rg32uint", "write">;            // a bit a slice
 declare const litR: texture_2d<u32>;
@@ -105,7 +105,7 @@ export function fill(gid: builtin<"global_invocation_id">): void {
     }
     const t1 = t * exp(-od);
     a = a + aroundAt(p) * (t - t1);
-    textureStore(wideW, gid.xy, k, vec4(a, t1));
+    textureStore(wideW, gid.xy, k, vec4(a, 1. - t1));
     t = t1;
     z0 = z1;
   }
@@ -161,16 +161,16 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   const uv = vec2(gid.xy) / air.grid.xy;
   const n = u32(air.grid.w);
   let f = 0.;
-  let t = 1.;
+  let lost = 0.;
   let four = vec4(0.);
   for (let k: u32 = 0; k < n; k++) {
     let c: u32 = 0;
     for (let i = 0; i < 16; i++) {
       c = c + ((select(m[i].x, m[i].y, k > 31) >> (k & 31)) & 1);
     }
-    const t1 = textureSampleLevel(wideR, lin, uv, k, 0.).a;
-    f = f + f32(c) / 16. * (t - t1);
-    t = t1;
+    const lost1 = textureSampleLevel(wideR, lin, uv, k, 0.).a;
+    f = f + f32(c) / 16. * (lost1 - lost);
+    lost = lost1;
     const j = k % 3;
     if (j == 0) {
       four.y = f;
@@ -185,12 +185,12 @@ export function gather(gid: builtin<"global_invocation_id">): void {
 }
 
 // ---- the picture
-/** what the volume holds up to the slice s: rgb the light from around, a what is let through */
+/** what the volume holds up to the slice s: rgb the light from around, a what is lost */
 function wideAt(uv: vec2, s: f32): vec4 {
   const k = min(i32(s), i32(air.grid.w) - 1);
   const far = textureSampleLevel(wideR, lin, uv, k, 0.);
   if (k == 0) {
-    return mix(vec4(0., 0., 0., 1.), far, s);
+    return far * s;
   }
   return mix(textureSampleLevel(wideR, lin, uv, k - 1, 0.), far, s - f32(k));
 }
@@ -216,19 +216,29 @@ function airBefore(p: vec2, d: f32): vec4 {
   const w = wideAt(uv, s);
   const f = sunAt(uv, s);
   if (z <= air.grid.z) {
-    return airOf(way, w.rgb, f, w.a);
+    return airOf(way, w.rgb, f, 1. - w.a);
   }
-  // past the last slice: the rest of the air in closed form, in the light that the last three slices have in the mean
+  // past the last slice: the rest of the air in closed form, in the light that the last three slices have in the mean. Where they
+  // hold next to no air (a view up, an eye high over the ground) their share is a step or two of the half floats, and a mean over
+  // it is noise: the mean over the whole way takes its place. And where the whole way holds none (hundreds of metres up), the open sky and the
+  // sun light the air that comes after it
   const was = wideAt(uv, air.grid.w - 3.);
-  const lost = max(was.a - w.a, 0.000001);
+  const all = max(w.a, 0.000001);
+  const lost = max(w.a - was.a, 0.000001);
+  const own = smoothstep(0.01, 0.04, lost / all);
   const long = length(way);
   const p1 = frame.eye.xyz + way * air.grid.z;
   const k = air.dust.y * way.y;
   const kk = select(k, 0.00001, abs(k) < 0.00001);
-  const od = air.dust.x * exp(-air.dust.y * (p1.y - air.dust.z)) * (1. - exp(max(-kk * (z - air.grid.z), -60.))) / kk * long;
-  const t = w.a * exp(-max(od, 0.));
-  const more = (w.a - t) / lost;
-  return airOf(way, w.rgb + max(w.rgb - was.rgb, vec3(0.)) * more, f + max(f - sunAt(uv, air.grid.w - 3.), 0.) * more, t);
+  // (a way down where the map has ended goes on to the lowest ground and no deeper: under it the air would thicken without end)
+  const rest = select(z - air.grid.z, min(z - air.grid.z, max(p1.y - air.dust.z, 0.) / max(-way.y, 0.00001)), way.y < 0.);
+  const od = air.dust.x * exp(-air.dust.y * (p1.y - air.dust.z)) * (1. - exp(max(-kk * rest, -60.))) / kk * long;
+  const t = (1. - w.a) * exp(-max(od, 0.));
+  const more = 1. - w.a - t;
+  const some = smoothstep(0.00002, 0.0002, w.a);
+  const around = mix(mix(skyAir(frame, 0.), w.rgb / all, some), max(w.rgb - was.rgb, vec3(0.)) / lost, own * some);
+  const sun = mix(mix(1., f / all, some), max(f - sunAt(uv, air.grid.w - 3.), 0.) / lost, own * some);
+  return airOf(way, w.rgb + around * more, f + min(sun, 1.) * more, t);
 }
 /** the same by walking the way of the pixel in many short steps: what the volumes are measured against */
 function airWalked(p: vec2, d: f32): vec4 {
