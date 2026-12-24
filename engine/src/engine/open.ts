@@ -28,6 +28,8 @@ import { readTileIndex } from '../store/tiles.ts';
 import { assemblyKey, ClusterRaster, geoAssets, pageId, type AssemblyData, type GeoAsset, type GeoIndex, type PageRun } from '../units/clusters.ts';
 
 /** megabytes of packed files (several cluster pages each) kept in the CPU's memory by tier (resources/packs.ts) */
+/** a texture tile that does not come: three fetches of at most 8 s, then a rest of 2 minutes (a file that is not there: for good). After 2 s the others go on without it (a tile has 35 KB) */
+const SPARE = { tries: 3, slowMs: 2000, timeoutMs: 8000, restMs: 120000 } as const;
 const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16, phone: 8 };
 import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
@@ -297,9 +299,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const base = new URL('./', texAt!).href, bytes = tileSlotBytes(tex!.tile + 2 * tex!.edge, bcOn), root = new Map<string, string>();
     for (const t of [...rocks.tiles].sort((a, b) => b.l - a.l)) {
       const id = tileId(t.asset, t.l, t.y, t.x), up = root.get(t.asset); if (up === undefined) root.set(t.asset, id);
-      tileUnits.set(id, t); (units.specs as UnitSpec[]).push({ id, kind: 'tile', files: [{ url: base + t.path, n: t.file ?? t.n }], gpuBytes: bytes, pool: 'tiles', ...(up === undefined ? { first: true } : { parent: up }) });
+      tileUnits.set(id, t); (units.specs as UnitSpec[]).push({ id, kind: 'tile', files: [{ url: base + t.path, n: t.file ?? t.n }], gpuBytes: bytes, pool: 'tiles', ...(up === undefined ? { first: true } : { parent: up, spare: SPARE }) });
     }
   }
+  let tiles: TileSet | null = null;
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
   // picture's files come (and their images decode) meanwhile; a load waits for that setup (`setup`)
   let setupDone: () => void = () => {}; const setup = new Promise<void>((ok) => { setupDone = ok; });
@@ -361,7 +364,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let lost = false;
   void gpu.lost.then((why) => { if (closed) return; lost = true; error = `the GPU device is lost (${why})`; gpu.errors.push(error); rm.close(); });
   const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 6, par0: o.par0 ?? 48, uploads: 4, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
@@ -403,7 +406,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: giTex.views }, clustered: new Set(clustered.keys()) });
-  const tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
@@ -707,7 +710,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
     const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; streamFrame = frameNo; }
     if (clusters && clusters.stats.riseFrame !== lastRise) { lastRise = clusters.stats.riseFrame; changeFrame = frameNo; }   // the cut's error bound still moves
-    const was = settled; settled = settle.frame({ owed: rm.owed() + rm.toCome() + (tiles && !tiles.atRest ? 1 : 0), pending: st.inFlight, rankedFrame, changeFrame });
+    const was = settled; settled = settle.frame({ owed: rm.owed() + rm.toCome() + (tiles && !tiles.atRest ? 1 : 0), pending: st.inFlight - st.slow, rankedFrame, changeFrame });
     if (settled && !was) settledAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
     caughtUp = catchUp.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, streamFrame });
     if (caughtUp && !caughtUpAt) caughtUpAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };

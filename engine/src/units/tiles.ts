@@ -19,15 +19,16 @@ import { fillTable, levelAt, NO_TILE, openTile, planTiles, rootOf, tilePath, til
 const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const, T = { COPY_SRC: 1, COPY_DST: 2, TEXTURE: 4, STORAGE: 8, RENDER: 16 } as const;
 /** the levels of a slot: the tile and four coarser ones. (The two smallest, 2 % of the bytes, are for the roots: a small stone far off shows its whole picture on a few pixels) */
 const MIPS = 5;
-/** how long a tile fades in (ms), the frames that ask between two read-backs, the share of the picture under which a tile is not worth its bytes, and what is left of an old wish at each read-back */
-const FADE = 400, EVERY = 6, LEAST = 0.0004, KEEP = 0.8;
+/** how long a tile fades in (ms), the frames that ask between two read-backs, the share of the picture under which a tile is not worth its bytes, what is left of an old wish at each read-back, and how
+ *  much of a larger one counts at once (a read-back looks at a few places by chance: with the largest of them a tile near the least would come and go for ever) */
+const FADE = 400, EVERY = 6, LEAST = 0.0004, KEEP = 0.8, RISE = 0.5;
 /** a wish is sent once it was there at so many read-backs in a row (a coarse mesh that is about to go asks for others), and kept so long (ms) after the last one. A tile on its way is kept longer: the read-backs look at a few
- *  triangles, so a wish of few pixels goes and comes back, and a tile that is called back is fetched twice */
-const STEADY = 2, HOLD = 1000, COMING = 4000;
+ *  triangles, so a wish of few pixels goes and comes back, and a tile that is called back is fetched twice. WEAK: the read-backs for a wish near the least area */
+const STEADY = 2, WEAK = 8, HOLD = 1000, COMING = 4000;
 /** the same while cluster pages are coming, and how long (ms) after the last one that counts: what a coarse mesh shows, and what it does not hide yet, asks for tiles that the picture needs for a moment only */
-const MOVING = 6, REST = 250;
+const MOVING = 14, REST = 250;
 /** the read-backs without a tile to come after which the picture has all it asks for (each looks at other triangles) */
-const SURE = 4;
+const SURE = 10;
 
 /** the bytes of a slot */
 export function tileSlotBytes(side: number, bc: boolean): number {
@@ -63,7 +64,7 @@ export class TileSet {
   readonly ready: Promise<void>;
   readonly table: GPUBuffer;
   readonly a: GPUTexture; readonly b: GPUTexture;
-  readonly stats = { resident: 0, /** tiles the view asks for (after the bias) */ wanted: 0, /** those of them that are not there */ missing: 0, /** levels that every wish moved up, because the pool does not hold them all */ bias: 0, loaded: 0, dropped: 0, readbacks: 0, /** ms from a frame's submit to its wishes */ backMs: 0 };
+  readonly stats = { resident: 0, /** tiles the view asks for (after the bias) */ wanted: 0, /** those of them that are not there */ missing: 0, /** steps of half an octave that the least area of a tile rose, because the pool does not hold them all */ bias: 0, loaded: 0, dropped: 0, readbacks: 0, /** ms from a frame's submit to its wishes */ backMs: 0 };
   /** a wish came that is not there: the host pumps its needs at once */
   fresh = false;
   readonly #pieces: Piece[]; readonly #by: Map<string, Piece>;
@@ -73,6 +74,7 @@ export class TileSet {
   readonly #area: Float32Array; #plan: TilePlan | null = null; #pixels = 0; readonly #times: Uint8Array; readonly #until: Float64Array;
   readonly #asks: GPUBuffer; readonly #back: GPUBuffer[]; readonly #busy = [false, false]; #asked = 0; #pending = -1;
   readonly #view: StructData; readonly #viewBuf: GPUBuffer; #bound: { set: AskSet; bg: GPUBindGroup } | null = null;
+  readonly #late: Uint8Array; readonly #gone: Uint8Array; readonly #rests = new Map<number, number>();
   readonly #fading = new Map<number, { p: Piece; slot: number; level: number; d: number; t0: number }>();
   #calm = 0; #frame = 0; #pages = -1; #came = -1e9;
   readonly #side: number; readonly #scratch: { color: GPUTexture; normal: GPUTexture; half: GPUTexture; a: GPUTexture; b: GPUTexture; blocks: GPUBuffer | null; jobs: GPUBuffer; levels: GPUBuffer };
@@ -83,7 +85,7 @@ export class TileSet {
     this.#pieces = list.pieces.map((p) => ({ ...p, a: index.assets[p.id]!, own: new Uint32Array(tilesOf(index.assets[p.id]!)).fill(NO_TILE), dirty: true })); this.#by = new Map(this.#pieces.map((p) => [p.id, p]));
     for (const t of list.tiles) this.#refs[t.at] = t;
     this.#free = Array.from({ length: slots }, (_, i) => slots - 1 - i);
-    this.#area = new Float32Array(list.total); this.#times = new Uint8Array(list.total); this.#until = new Float64Array(list.total);
+    this.#area = new Float32Array(list.total); this.#times = new Uint8Array(list.total); this.#until = new Float64Array(list.total); this.#late = new Uint8Array(list.total); this.#gone = new Uint8Array(list.total);
     const pool = (format: GPUTextureFormat, label: string): GPUTexture => eg.rawTexture({ size: [S, S, slots], format, mipLevelCount: MIPS, usage: T.TEXTURE | T.COPY_DST, label }, slots * tileSlotBytes(S, bc) / 2, 'images', own);
     this.a = pool(bc ? 'bc3-rgba-unorm' : 'rgba8unorm', 'tiles, colour'); this.b = pool(bc ? 'bc5-rg-unorm' : 'rgba8unorm', 'tiles, normal');
     this.table = eg.buffer(Math.max(list.total, 1) * 4, B.STORAGE | B.COPY_DST, 'images', own, 'tile table');
@@ -131,7 +133,7 @@ export class TileSet {
   #show(t: TileRef, slot: number): void {
     const p = this.#by.get(t.asset)!, over = this.#over(p, t), d = over < 0 ? 0 : over - t.l;
     if (d) this.#fading.set(t.at, { p, slot, level: t.l, d, t0: performance.now() });
-    p.own[t.at - p.base] = tileWord(slot, t.l, d ? 0 : 1, d); p.dirty = true;
+    p.own[t.at - p.base] = tileWord(slot, t.l, d ? 0 : 1, d); p.dirty = true; this.#late[t.at] = 0;
   }
   #put(slot: number, c: ImageBitmap, n: ImageBitmap, half: boolean, slope: boolean): void {
     const S = this.#side, X = this.#scratch, P = this.#pipes!, ops = this.eg.raster, q = ops.queue, to = half ? X.half : X.normal;
@@ -184,27 +186,30 @@ export class TileSet {
     const k = this.#pending; this.#pending = -1; if (k < 0) return;
     const b = this.#back[k]!, n = this.#asked, t0 = performance.now(); this.#asked = 0; this.#busy[k] = true;
     b.mapAsync(B.MAP_READ).then(() => {
-      const w = new Uint32Array(b.getMappedRange()), A = this.#area; for (let i = 0; i < A.length; i++) A[i] = Math.max(w[i]! / 16 / n, A[i]! * KEEP); b.unmap(); this.#busy[k] = false;
+      const w = new Uint32Array(b.getMappedRange()), A = this.#area; for (let i = 0; i < A.length; i++) { const d = w[i]! / 16 / n - A[i]!; A[i]! += d * (d > 0 ? RISE : 1 - KEEP); } b.unmap(); this.#busy[k] = false;
       this.stats.backMs = performance.now() - t0; this.stats.readbacks++; this.#replan();
     }, () => { this.#busy[k] = false; });
   }
   #replan(): void {
-    const p = this.#plan = planTiles(this.#area, this.#pieces, this.slots - this.#pieces.length, LEAST * this.#pixels, this.#plan), s = this.stats;
+    const now = performance.now(); this.#gone.fill(0); for (const [at, end] of this.#rests) if (end > now) this.#gone[at] = 1; else this.#rests.delete(at);
+    const p = this.#plan = planTiles(this.#area, this.#pieces, this.slots - this.#pieces.length, LEAST * this.#pixels, this.#plan, this.#gone), s = this.stats;
     s.bias = p.bias; s.wanted = p.count; s.missing = 0;
-    for (const q of this.#pieces) for (let i = 0; i < q.own.length; i++) { const k = q.base + i, w = p.want[k]! > 0; this.#times[k] = w ? Math.min(this.#times[k]! + 1, 9) : 0; if (w && q.own[i] === NO_TILE) s.missing++; }
+    for (const q of this.#pieces) for (let i = 0; i < q.own.length; i++) { const k = q.base + i, w = p.want[k]!; this.#times[k] = w > 0 ? Math.min(this.#times[k]! + 1, MOVING) : 0; if (q.own[i] === NO_TILE && !this.#late[k] && (w >= 2 * p.low || (w > 0 && this.#times[k]! >= WEAK))) s.missing++; }
     if (s.missing) { this.#calm = 0; this.fresh = true; } else this.#calm++;
   }
+  /** a tile that is slow or failed does not hold up the rest of the view, and one that is not asked for again for `rest` ms leaves its place to the tile above */
+  without(t: TileRef, rest: number): void { this.#late[t.at] = 1; if (rest) this.#rests.set(t.at, performance.now() + rest); }
   /** nothing that the picture asks for is to come, and nothing fades */
   get atRest(): boolean { return this.#calm >= SURE && !this.#fading.size; }
   /** the tiles to hold and to fetch, by how many pixels they sharpen and by how much. The unit is the pages': an error of so many pixels.
    *  `pages`: a number that changes when a cluster page has come */
   needs(out: Map<string, number>, pages = 0, now = performance.now()): void {
     if (pages !== this.#pages) { this.#pages = pages; this.#came = now; } const steady = now - this.#came < REST ? MOVING : STEADY;
-    this.fresh = false; if (!this.#plan) return;
+    this.fresh = false; if (!this.#plan) return; const low = this.#plan.low;
     for (const p of this.#pieces) for (let i = 0; i < p.own.length; i++) {
       const k = p.base + i, w = this.#plan.want[k]!, sent = this.#until[k]! > now;
       if (!(w > 0) && !sent) continue;
-      if (w > 0 && this.#times[k]! < steady && !sent && p.own[i] === NO_TILE) continue;
+      if (w > 0 && this.#times[k]! < (w < 2 * low ? Math.max(steady, WEAK) : steady) && !sent && p.own[i] === NO_TILE) continue;
       if (w > 0) this.#until[k] = now + (p.own[i] === NO_TILE ? COMING : HOLD);
       const t = this.#refs[k]!, gain = p.own[i] === NO_TILE ? this.#over(p, t) - t.l : 1;
       out.set(tileId(t.asset, t.l, t.y, t.x), 2 ** Math.round(Math.log2(Math.max(Math.sqrt(w) / 64 * gain, 0.05))));   // (whole powers of two: a score that wavers is no news to the manager)

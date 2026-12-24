@@ -230,3 +230,36 @@ describe('budget', () => {
     expect(m.trim(0)).toBe(1); expect(m.state('b')).toBe('evicted'); expect(m.state('a')).toBe('resident');
   });
 });
+
+describe('a unit that the picture can do without (spare)', () => {
+  const spare = { tries: 3, slowMs: 2000, timeoutMs: 8000, restMs: 120000 }, tile = (id: string) => unit(id, { kind: 'tile', pool: 'p', spare });
+  test('a file that is not there: owed until its first failure, three tries, then given up and never asked for again', async () => {
+    const said: string[] = [], { m, net, clock } = setup({ pools: { p: { slots: 4 } }, without: (u, why, rest) => { said.push(`${u.id} ${why} ${rest}`); } });
+    for (const id of ['a', 'b']) m.register(tile(id));
+    m.firstPictureDone(); net.auto = true; net.failWith = (url) => (url.includes('/a') ? 404 : 0);
+    m.setNeeds(needs({ a: 9, b: 1 })); expect(m.owed()).toBe(2); m.pump(); await settle();
+    expect(m.owed()).toBe(0); expect(m.state('b')).toBe('resident'); expect(said).toEqual(['a failed 0']);
+    await clock.advance(600000); m.setNeeds(needs({})); m.setNeeds(needs({ a: 9, b: 1 })); m.pump(); await settle();
+    expect(net.log.filter((r) => r.url === 'u/a.bin').length).toBe(3); expect(said).toEqual(['a failed 0', 'a failed 0', 'a failed Infinity']); expect(m.owed()).toBe(0);
+    expect(m.stats().failed.map((f) => [f.unit, f.tries, f.againInS])).toEqual([['a', 3, -1]]);
+  });
+  test('a server that does not answer for a while: three tries, a rest, and the file comes when it is back', async () => {
+    const { m, net, clock } = setup({ pools: { p: { slots: 4 } } }); m.register(tile('a')); m.firstPictureDone(); net.auto = true; net.failWith = () => 503;
+    m.setNeeds(needs({ a: 1 })); m.pump(); await settle(); await clock.advance(100000); expect(net.log.length).toBe(3); expect(m.owed()).toBe(0); expect(m.stats().failed[0]!.againInS).toBe(120);
+    net.failWith = () => 0; await clock.advance(30000); expect(net.log.length).toBe(4); expect(m.state('a')).toBe('resident'); expect(m.stats().failed).toEqual([]);
+  });
+  test('files that never answer do not hold up the others, and end after their time', async () => {
+    const said: string[] = [], { m, net, clock } = setup({ par: 2, pools: { p: { slots: 40 } }, without: (u, why) => { said.push(`${u.id} ${why}`); } });
+    const dead = ['d0', 'd1', 'd2', 'd3', 'd4', 'd5'], good = ['g0', 'g1', 'g2'];
+    for (const id of [...dead, ...good]) m.register(tile(id));
+    m.firstPictureDone(); m.setNeeds(needs(Object.fromEntries([...dead.map((d) => [d, 9]), ...good.map((g) => [g, 1])]))); m.pump(); await settle();
+    const answer = async () => { for (const r of [...net.open]) if (r.url.includes('/g')) r.ok(); else expect(r.timeoutMs).toBe(8000); await settle(); };
+    expect(net.open.length).toBe(2); await answer(); expect(good.some((g) => m.state(g) === 'resident')).toBe(false);
+    // 2 s later the two are slow, and two more go out in their place; after three rounds the good ones come
+    for (let t = 0; t < 7; t++) { await clock.advance(1000); m.pump(); await settle(); await answer(); }
+    expect(good.map((g) => m.state(g))).toEqual(['resident', 'resident', 'resident']); expect(m.owed()).toBe(0);
+    const st = m.stats(); expect(st.inFlight).toBe(6); expect(st.slow).toBe(6); expect(said).toEqual(dead.map((d) => `${d} slow`));
+    // a unit without `spare` waits as before
+    m.register(unit('n')); m.setNeeds(needs({ n: 1 })); m.pump(); await settle(); await clock.advance(5000); expect(m.stats().inFlight - m.stats().slow).toBe(1);
+  });
+});

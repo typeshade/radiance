@@ -111,26 +111,28 @@ export function fillTable(own: Uint32Array, N: number, out: Uint32Array): void {
 /** The tiles to hold. `area`: the pixels that ask for each tile; `pieces`: the side N (tiles) and the first tile of each.
  *  - A tile that fewer than `least` pixels ask for is not worth its bytes: its wish goes to the tile above, with those of its
  *    neighbours, and to the root in the end, which is always there. One that was wanted last time (`last.want`) stays down to half of that.
- *  - When more are asked for than `slots`, every wish moves up a level, and once more until they fit. It comes back down only when a
- *    tenth of the slots stays free. */
-export interface TilePlan { readonly want: Float32Array; readonly bias: number; readonly count: number }
-export function planTiles(area: Float32Array, pieces: readonly { readonly N: number; readonly base: number }[], slots: number, least: number, last: TilePlan | null): TilePlan {
+ *  - A tile that does not come (`gone`) gives its wish to the tile above in the same way.
+ *  - When more are asked for than nine tenths of `slots`, `least` rises by steps of half an octave (`bias`) until they fit: the tiles that
+ *    the fewest pixels see go first. It falls again only when a fifth of the slots stays free. The slots between keep what a view at rest
+ *    asks for now and then, or it would come and go for ever. */
+export interface TilePlan { readonly want: Float32Array; readonly bias: number; readonly count: number; /** the least area (pixels) at this `bias` */ readonly low: number }
+export function planTiles(area: Float32Array, pieces: readonly { readonly N: number; readonly base: number }[], slots: number, least: number, last: TilePlan | null, gone?: Uint8Array): TilePlan {
   const at = (bias: number): TilePlan => {
-    const want = new Float32Array(area.length); let count = 0;
+    const want = new Float32Array(area.length), low = least * 2 ** (bias / 2); let count = 0;
     for (const { N, base } of pieces) {
       const L = Math.log2(N);
       for (let l = 0; l < L; l++) {
-        const T = N >> l, from = base + levelAt(N, l), up = Math.max(l + 1, bias), over = base + levelAt(N, up), W = N >> up, k = up - l;
+        const T = N >> l, from = base + levelAt(N, l), up = l + 1, over = base + levelAt(N, up), W = N >> up;
         for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
           const i = from + y * T + x, a = area[i]! + want[i]!; if (!a) continue;
-          if (l >= bias && a >= (last && last.want[i]! > 0 ? least * 0.5 : least)) { want[i] = a; count++; continue; }
-          want[i] = 0; if (up < L) want[over + (y >> k) * W + (x >> k)]! += a;
+          if (!gone?.[i] && a >= (last && last.want[i]! > 0 ? low * 0.5 : low)) { want[i] = a; count++; continue; }
+          want[i] = 0; if (up < L) want[over + (y >> 1) * W + (x >> 1)]! += a;
         }
       }
     }
-    return { want, bias, count };
+    return { want, bias, count, low };
   };
-  let b = 0, p = at(0);
-  while (p.count > (b < (last?.bias ?? 0) ? slots * 0.9 : slots)) p = at(++b);
+  let b = Math.max((last?.bias ?? 0) - 1, 0), p = at(b);
+  while (p.count > slots * (b < (last?.bias ?? 0) ? 0.8 : 0.9)) p = at(++b);
   return p;
 }

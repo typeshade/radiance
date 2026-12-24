@@ -37,6 +37,10 @@ export interface UnitSpec {
   /** B2: the bytes its load holds only while it works (an image's encode scratch), above gpuBytes: reserved with
    *  it while it loads, so the ledger stays inside the ceiling during the load; given back when it lands */
   readonly transient?: number;
+  /** a unit that the picture can do without, because something coarser stands in its place (a texture tile). After `tries`
+   *  fetches a file that is not there (404) is given up for good, and one that did not answer rests for `restMs`. A fetch ends after `timeoutMs`. After `slowMs` it holds no place among the files in flight, so
+   *  that a file that never answers holds up no other. From then on, or from its first failure, it counts as answered: `owed` leaves it out */
+  readonly spare?: { readonly tries: number; readonly slowMs: number; readonly timeoutMs: number; readonly restMs: number };
 }
 
 /** `spent`: a finer step of its group is resident; `evicted`: let go of by the budget (absent again) */
@@ -80,6 +84,8 @@ export interface ManagerOptions<H = unknown> {
   readonly pools?: Readonly<Record<string, { readonly slots: number }>>;
   /** a unit was given up: its file was damaged twice, the second time fetched past the caches */
   readonly damaged?: (unit: UnitSpec, error: string) => void;
+  /** a unit with `spare` counts as answered from now on, though it has not come: its fetch is slow, or it failed. `rest`: it is not asked for again for so many ms (Infinity: never) */
+  readonly without?: (unit: UnitSpec, why: 'slow' | 'failed', rest: number) => void;
   /** the ledger's total bytes now (every category); omitted: the manager's own bytes are all there is */
   readonly ledgerTotal?: () => number;
   /** a unit evicts another only when its score exceeds the other's by this factor (default 1.25) */
@@ -123,7 +129,7 @@ export interface ManagerOptions<H = unknown> {
   readonly stale?: () => void;
 }
 
-export interface FailureRec { readonly url: string; readonly unit: string; readonly error: string; readonly status: number | null; readonly tries: number; readonly againInS: number }
+export interface FailureRec { readonly url: string; readonly unit: string; readonly error: string; readonly status: number | null; readonly tries: number; /** the seconds to the next try, -1: none, it was given up */ readonly againInS: number }
 
 /** a unit given up because its file is damaged */
 export interface DamageRec { readonly unit: string; readonly url: string; readonly error: string }
@@ -133,6 +139,8 @@ export interface ManagerStats {
   readonly wireBytes: number;
   readonly byKind: Readonly<Record<string, number>>;
   readonly inFlight: number;
+  /** those of them that the picture does not wait for (UnitSpec.spare) */
+  readonly slow: number;
   readonly mostInFlight: number;
   /** GPU bytes of resident units (the allocator's account), first units included */
   readonly gpuBytes: number;

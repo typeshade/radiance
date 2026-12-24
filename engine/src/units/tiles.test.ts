@@ -58,9 +58,15 @@ test('the plan: a wish of too few pixels goes to the tile above with its neighbo
   expect(p.count).toBe(2);
   area[15] = 60; expect(planTiles(area, P, 100, 100, p).want[15]).toBe(60); expect(planTiles(area, P, 100, 100, null).want[15]).toBe(0);
   const all = new Float32Array(21).fill(0); all.fill(1000, 0, 16);
-  const q = planTiles(all, P, 10, 100, null); expect([q.bias, q.count, q.want[16]]).toEqual([1, 4, 4000]);
-  expect(planTiles(all, P, 17, 100, q).bias).toBe(1); expect(planTiles(all, P, 18, 100, q).bias).toBe(0);
-  const r = planTiles(all, P, 3, 100, null); expect([r.bias, r.count]).toEqual([2, 0]);   // (the root is always there)
+  // too many for the pool: those that the fewest pixels see go up first, the others stay sharp
+  for (const i of [0, 1, 4, 5]) all[i] = 110;
+  const q = planTiles(all, P, 15, 100, null); expect([q.bias, q.count, q.want[0], q.want[16], q.want[2]]).toEqual([1, 13, 0, 440, 1000]);
+  expect(planTiles(all, P, 18, 100, q).bias).toBe(1); expect(planTiles(all, P, 20, 100, q).bias).toBe(0);
+  const r = planTiles(all, P, 3, 100, null); expect(r.count).toBe(0);   // (the root is always there)
+  // a tile that was given up: its pixels ask for the tile above
+  const gone = new Uint8Array(21); gone[2] = 1; const g = planTiles(all, P, 100, 100, null, gone); expect([g.want[2], g.want[17], g.want[3]]).toEqual([0, 1000, 1000]);
+  // a view at rest whose wishes waver does not change its step
+  let p1 = planTiles(all, P, 15, 100, null); for (let i = 0; i < 20; i++) { all[3] = i & 1 ? 100 : 1000; const n = planTiles(all, P, 15, 100, p1); expect(n.bias).toBe(1); p1 = n; }
 });
 
 test('a tint: the saturation, then a gain that keeps black and white', () => {

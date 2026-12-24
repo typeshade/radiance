@@ -74,6 +74,9 @@
 // Damaged files: a load that throws an error with `damaged: true` (the bytes are not the ones the store wrote) is
 //   fetched once more, past the caches, at once. The second time the unit is given up: it is never asked for again,
 //   `stats().damaged` names it, the `damaged` callback tells the caller, and a first unit is fatal.
+// Units that the picture can do without (`spare`: a texture tile, over which a coarser one lies): so many tries, then a long
+//   rest, or never again when the file is not there. A fetch that is slow gives its place among the files in flight back (three times `par` at most), and from then on, or from the first
+//   failure, the unit is not owed: a file that never answers holds up neither the other files nor the rest of the picture.
 // Cost (rule G): see README; an admission that evicts is O(log n) per victim looked at.
 import { FetchError, type ManagerOptions, type ManagerStats, type DamageRec, type FailureRec, type UnitSpec, type UnitState } from './types.ts';
 
@@ -127,7 +130,7 @@ interface Unit {
 
 const NO_CHILDREN: Unit[] = [];
 
-interface FileJob { readonly p: Promise<Uint8Array>; readonly ctl: AbortController; readonly waiting: Set<Unit> }
+interface FileJob { readonly p: Promise<Uint8Array>; readonly ctl: AbortController; readonly waiting: Set<Unit>; /** when it counts as slow (UnitSpec.spare) */ readonly slowAt: number }
 
 /** a binary heap of unit indices with their places (removal and re-keying in O(log n)) */
 class IxHeap {
@@ -224,6 +227,11 @@ export class ResourceManager<H = unknown> {
   #owedCount = 0;
   readonly #sleep = new Set<Unit>();
   readonly #loading = new Set<Unit>();
+  /** the units with `spare` that failed and have not come since */
+  readonly #failedSpare = new Set<Unit>();
+  /** their files in flight: those that may become slow, and those that are */
+  readonly #timed = new Set<FileJob>();
+  readonly #slow = new Set<FileJob>();
   readonly #ladders = new Set<Group>();
   #dirty = true;
   readonly #inflight = new Map<string, FileJob>();
@@ -503,7 +511,8 @@ export class ResourceManager<H = unknown> {
   score(id: string): number { return this.#score[this.#unit(id).ix]!; }
 
   /** Wanted units still to come: owed, less what the budget held back at the last pump and what never fits. */
-  owed(): number { return Math.max(0, this.#owedCount - this.#deferred - this.#tooLarge.size); }
+  owed(): number { let k = 0; for (const u of this.#failedSpare) if (u.owed) k++; return Math.max(0, this.#owedCount - k - this.#deferred - this.#tooLarge.size); }
+  #gone(url: string, j: FileJob): void { this.#inflight.delete(url); this.#timed.delete(j); this.#slow.delete(j); }
   /** Units the budget held back that fit the free bytes: rule E starts them when they are patient, so a view with any of
    *  them is not at rest yet. */
   toCome(): number {
@@ -522,7 +531,7 @@ export class ResourceManager<H = unknown> {
   inFlightSteps(group: string): number { let n = 0; for (const s of this.#groups.get(group)?.steps ?? []) if (s.state === 'loading' && !s.spec.first) n++; return n; }
 
   stats(): ManagerStats {
-    return { requests: this.#requests, wireBytes: this.#wire, byKind: { ...this.#byKind }, inFlight: this.#inflight.size, mostInFlight: this.#most,
+    return { requests: this.#requests, wireBytes: this.#wire, byKind: { ...this.#byKind }, inFlight: this.#inflight.size, slow: this.#slow.size, mostInFlight: this.#most,
       gpuBytes: this.#gpu, gpuFirstBytes: this.#gpuFirst, budgetBytes: this.#used, evictions: this.#evictions, refetches: this.#refetches,
       deferred: this.#deferred, tooLarge: this.#tooLarge.size, cancelled: this.#cancelled, aborted: this.#aborted, late: this.#late, heldBytes: this.#heldBytes,
       leaks: this.#leaks, refusals: this.#refusals, poolFull: this.#poolFull, failed: [...this.#failures.values()], stale: this.#stale,
@@ -608,7 +617,7 @@ export class ResourceManager<H = unknown> {
     this.#stale = true;
     if (this.#timer !== null) this.#o.clock.cancel(this.#timer); this.#timer = null;
     for (const j of this.#inflight.values()) j.ctl.abort();
-    this.#inflight.clear();
+    this.#inflight.clear(); this.#timed.clear(); this.#slow.clear();
   }
 
   /** Start what the view wants, as far as the limits allow. Call after a change of needs; it calls itself when a unit is done. */
@@ -618,6 +627,10 @@ export class ResourceManager<H = unknown> {
     const recovering = this.#ceiling(now);
     let next = Infinity;
     for (const u of this.#sleep) { if (u.at <= now) this.#refresh(u); else next = Math.min(next, u.at); }
+    for (const j of this.#timed) {
+      if (j.slowAt > now) { next = Math.min(next, j.slowAt); continue; }
+      this.#timed.delete(j); this.#slow.add(j); this.#dirty = true; for (const u of j.waiting) this.#o.without?.(u.spec, 'slow', 0);
+    }
     if (!this.#dirty && now < this.#timerAt) return;
     this.#dirty = false;
     for (const p of this.#pools.values()) if (p.dirty) { p.dirty = false; const w = [...p.waits]; p.waits.clear(); for (const u of w) this.#refresh(u); }
@@ -696,7 +709,8 @@ export class ResourceManager<H = unknown> {
 
   #fits(u: Unit, par: number): boolean {
     let fresh = 0; for (const f of u.spec.files) if (!this.#inflight.has(f.url) && !this.#held.has(f.url)) fresh++;
-    return !(this.#inflight.size + fresh > par && this.#inflight.size > 0);
+    const size = this.#inflight.size - Math.min(this.#slow.size, 3 * par);   // (a slow file of a unit with `spare` gives its place back)
+    return !(size + fresh > par && size > 0);
   }
 
   #prefetch(par: number): void {
@@ -927,7 +941,7 @@ export class ResourceManager<H = unknown> {
     if (u.pool) this.#poolChanged(u.pool);
     if (!u.spec.first && u.pool) this.#ratio.set(u.spec.kind, this.#ratio.get(u.spec.kind) ?? 1);
     else if (!u.spec.first && u.spec.gpuBytes > 0) { const r = real / u.spec.gpuBytes, k = u.spec.kind; this.#ratio.set(k, Math.max(this.#ratio.get(k) ?? 1, r)); this.#maxNeed = Math.max(this.#maxNeed, real + (u.spec.transient ?? 0)); }
-    u.bytes = real; u.est = real; this.#gpu += real; u.state = 'resident'; u.tries = 0; u.full = 0; u.hurt = false; this.#dirty = true;
+    u.bytes = real; u.est = real; this.#gpu += real; u.state = 'resident'; u.tries = 0; this.#failedSpare.delete(u); u.full = 0; u.hurt = false; this.#dirty = true;
     this.#vplace(u);
     for (const f of u.spec.files) { this.#failures.delete(f.url); this.#inflight.get(f.url)?.waiting.delete(u); if (this.#held.has(f.url)) this.#recheckHeld(f.url); }
     const g = u.group;
@@ -970,7 +984,7 @@ export class ResourceManager<H = unknown> {
     for (const f of u.spec.files) {
       const j = this.#inflight.get(f.url); if (!j) continue;
       j.waiting.delete(u);
-      if (!j.waiting.size) { j.ctl.abort(); this.#inflight.delete(f.url); this.#aborted++; }
+      if (!j.waiting.size) { j.ctl.abort(); this.#gone(f.url, j); this.#aborted++; }
     }
     this.#release(u, u.evictedOnce ? 'evicted' : 'absent');
   }
@@ -979,14 +993,14 @@ export class ResourceManager<H = unknown> {
     const have = this.#inflight.get(url); if (have) { have.waiting.add(u); return have.p; }
     const kept = this.#held.get(url); if (kept) { this.#dropHeld(url); this.#keepFor(url, kept, u); return Promise.resolve(kept); }
     const reload = this.#burned.has(url), ctl = new AbortController(), kind = u.spec.kind;
-    const p = this.#o.fetch(url, { timeoutMs: timeoutOf(n, this.par), reload, signal: ctl.signal }).then((b) => {
+    const p = this.#o.fetch(url, { timeoutMs: Math.min(timeoutOf(n, this.par), u.spec.spare?.timeoutMs ?? Infinity), reload, signal: ctl.signal }).then((b) => {
       if (ctl.signal.aborted) throw new FetchError(`${url} aborted`, url, 0);
       this.#requests++; this.#wire += b.length; this.#byKind[kind] = (this.#byKind[kind] ?? 0) + b.length;
       this.#burned.delete(url); this.#keepFor(url, b, u); return b;
     }, (e: unknown) => { if (!ctl.signal.aborted) { this.#requests++; this.#burned.add(url); } throw e; });
-    const job: FileJob = { p, ctl, waiting: new Set([u]) };
+    const s = u.spec.spare, job: FileJob = { p, ctl, waiting: new Set([u]), slowAt: s ? this.#o.clock.now() + s.slowMs : Infinity }; if (s) (u.tries ? this.#slow : this.#timed).add(job);
     this.#inflight.set(url, job);
-    const drop = () => { if (this.#inflight.get(url) === job) this.#inflight.delete(url); };
+    const drop = () => { if (this.#inflight.get(url) === job) this.#gone(url, job); };
     p.then(drop, drop);
     return p;
   }
@@ -1024,8 +1038,13 @@ export class ResourceManager<H = unknown> {
     if (u.spec.first) {
       if (u.tries >= 3) { u.at = Infinity; this.#release(u, 'waiting'); this.#o.fatal?.(u.spec, fe); return; }
       u.at = this.#o.clock.now() + 400 * 3 ** (u.tries - 1);
+    } else if (u.spec.spare && u.tries >= u.spec.spare.tries && fe.status === 404) {
+      for (const f of bad) this.#failures.set(f.url, { url: f.url, unit: u.spec.id, error: fe.message, status: fe.status, tries: u.tries, againInS: -1 });
+      u.lost = true; this.#failedSpare.delete(u); this.#release(u, 'absent'); this.#o.without?.(u.spec, 'failed', Infinity);
+      this.#checkNewer(fe.url); return;
     } else {
-      const wait = Math.min(2000 * 2 ** (u.tries - 1), 60000);
+      const s = u.spec.spare, rests = !!s && u.tries >= s.tries, wait = rests ? s.restMs : Math.min(2000 * 2 ** (u.tries - 1), 60000);
+      if (s) { this.#failedSpare.add(u); this.#o.without?.(u.spec, 'failed', rests ? wait : 0); }
       u.at = this.#o.clock.now() + wait;
       for (const f of bad) this.#failures.set(f.url, { url: f.url, unit: u.spec.id, error: fe.message, status: fe.status, tries: u.tries, againInS: wait / 1000 });
     }
@@ -1037,7 +1056,7 @@ export class ResourceManager<H = unknown> {
   #hurt(u: Unit, e: Error): void {
     for (const f of u.spec.files) this.#burned.add(f.url);
     if (!u.hurt) { u.hurt = true; u.at = 0; this.#release(u, 'waiting'); return; }
-    u.lost = true; this.#damaged.push({ unit: u.spec.id, url: u.spec.files[0]?.url ?? '', error: e.message });
+    u.lost = true; if (u.spec.spare) { this.#failedSpare.delete(u); this.#o.without?.(u.spec, 'failed', Infinity); } this.#damaged.push({ unit: u.spec.id, url: u.spec.files[0]?.url ?? '', error: e.message });
     this.#release(u, 'absent');
     this.#o.damaged?.(u.spec, e.message);
     if (u.spec.first) this.#o.fatal?.(u.spec, new FetchError(e.message, u.spec.files[0]?.url ?? '', 200));
