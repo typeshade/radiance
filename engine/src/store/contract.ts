@@ -107,8 +107,9 @@ export interface SceneDoc {
   readonly sun: { readonly dir: Vec3; readonly color: readonly [number, number, number, number] };
   readonly sky: { readonly fog: number };
   /** how bright the picture is shown (optional; units/post.ts Exposure). `fixed`: this exposure, 1 shows the light as it is. Else the engine
-   *  measures the light of the picture: `min` and `max` are the least and the most exposure, `stops` makes it brighter or darker. */
-  readonly exposure?: { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number };
+   *  measures the light of the picture: `min` and `max` are the least and the most exposure, `stops` makes it brighter or darker.
+   *  `local`: how far the shade and the bright parts of one picture are brought together (units/post.ts LOCAL). */
+  readonly exposure?: { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number; readonly local?: { readonly contrast?: number; readonly shade?: number; readonly light?: number; readonly detail?: number } };
   readonly views: Readonly<Record<string, ViewRec>>;
   /** the view of the first picture (a hint: the engine fetches for it first) */
   readonly firstView: string;
@@ -214,6 +215,8 @@ export function checkScene(d: unknown): string[] {
   if (o.exposure !== undefined) {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);
     if (!x || typeof x !== 'object' || !pos(x.fixed) || !pos(x.min) || !pos(x.max) || !(x.stops === undefined || isNum(x.stops)) || (x.min ?? 0) > (x.max ?? Infinity)) bad.push('exposure: { fixed, min, max } over 0, min <= max, stops a number');
+    const l = x?.local as Record<string, unknown> | undefined, most: Record<string, number> = { contrast: 1, shade: 0.95, light: 0.95, detail: 2 };
+    if (l !== undefined && (!l || typeof l !== 'object' || Object.entries(l).some(([k, v]) => !(k in most) || !isNum(v) || v < 0 || v > most[k]!))) bad.push('exposure.local: { contrast 0..1, shade 0..0.95, light 0..0.95, detail 0..2 }');
   }
   if (o.geometry?.slots !== undefined && (!Number.isInteger(o.geometry.slots) || o.geometry.slots < 1 || o.geometry.slots > LIMITS.pageSlots)) bad.push(`geometry.slots: a whole number 1..${LIMITS.pageSlots}`);
   if (!o.views || typeof o.views !== 'object' || !Object.keys(o.views).length) bad.push('views: at least one');

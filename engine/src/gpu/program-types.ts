@@ -109,7 +109,9 @@ export interface ProgramBindings {
     readonly shrinkFirst: { readonly post: StructValue; readonly picture: TextureValue; readonly lin: SamplerValue; };
     readonly shrink: { readonly lin: SamplerValue; readonly src: TextureValue; };
     readonly widen: { readonly lin: SamplerValue; readonly src: TextureValue; };
-    readonly fs: { readonly post: StructValue; readonly picture: TextureValue; readonly lin: SamplerValue; readonly glow: TextureValue; };
+    readonly cells: { readonly src: TextureValue; readonly cellsW: TextureValue; };
+    readonly soften: { readonly cellsW: TextureValue; readonly cellsR: TextureValue; };
+    readonly fs: { readonly post: StructValue; readonly picture: TextureValue; readonly lin: SamplerValue; readonly glow: TextureValue; readonly eyeR: ArrayValue; readonly cellsR: TextureValue; };
     readonly fsPlain: { readonly post: StructValue; readonly hdr: TextureValue; };
     readonly fsPlainMs: { readonly hdrMs: TextureValue; };
   };

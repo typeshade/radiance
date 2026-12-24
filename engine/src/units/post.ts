@@ -43,10 +43,15 @@ export const invert4 = (m: M4): number[] => {
 
 /** How bright the picture is shown. `fixed`: this exposure (1: the light as it is). Else the engine measures the light of the
  *  picture: `min`, `max`: the least and the most exposure, `stops`: brighter or darker than it would be. */
-export interface Exposure { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number }
+export interface Exposure { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number; readonly local?: Partial<typeof LOCAL> }
 /** the measured exposure, in stops: for a picture whose mean luminance is 1, the share of a change of the light it takes up, the
  *  difference it leaves alone, and the seconds it takes toward a brighter and a darker picture */
-export const EYE = { min: 0.65, max: 5, key: -1, share: 0.55, band: 0.12, up: 1.2, down: 0.5 };
+export const EYE = { min: 0.65, max: 16, key: -1, share: 0.55, band: 0.12, up: 1.2, down: 0.5 };
+/** the local exposure: the contrast of a picture of normal range, how much of its depth a deep shade and a light far over the middle lose (0..1), the
+ *  strength of the detail (1: as it is) */
+export const LOCAL = { contrast: 0.4, shade: 0.85, light: 0.6, detail: 1.15 };
+/** its coarse light: places across and down, and layers of a stop */
+export const CELLS = [32, 18, 16] as const;
 /** the levels of the bloom under a quarter of the picture's side */
 const GLOW = 5;
 export const glowSizes = (w: number, h: number): [number, number][] => Array.from({ length: GLOW }, (_, k) => [Math.max(w >> (k + 2), 1), Math.max(h >> (k + 2), 1)]);
@@ -66,11 +71,12 @@ export class PostChain {
   readonly ready: Promise<void>;
   readonly formats: readonly GPUTextureFormat[];
   /** the least weight of a frame in the filter's result, how far (sigmas) a colour of the history may lie from the mean round its pixel, how sharp the current frame is read */
-  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, ...EYE };
+  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, mid: -2.7, under: 2.4, over: 1.5, local: 1, ...LOCAL, ...EYE };
   /** a test: `alone` shows each frame's own samples (their mean over many frames is the picture to compare with), `still` leaves out the shift too */
   test: '' | 'alone' | 'still' = '';
   #prog: RasterProgram; #pipes: Record<'join' | 'fs' | 'plain' | 'first' | 'shrink' | 'widen', GPURenderPipeline> | null = null; #set: StructData; #buf: GPUBuffer; #lin: GPUSampler;
-  #meter: { count: GPUComputePipeline; adapt: GPUComputePipeline } | null = null; #bins: GPUBuffer; #eye: GPUBuffer; #count = new WeakMap<GPUTexture, GPUBindGroup>(); #adapt: GPUBindGroup | null = null; #at0 = 0;
+  #meter: { count: GPUComputePipeline; adapt: GPUComputePipeline; cells: GPUComputePipeline; soften: GPUComputePipeline } | null = null; #bins: GPUBuffer; #eye: GPUBuffer; #count = new WeakMap<GPUTexture, GPUBindGroup>(); #adapt: GPUBindGroup | null = null; #at0 = 0;
+  #cells: readonly GPUTextureView[]; #near: readonly GPUBindGroup[] = [];
   #glow: GPUTexture[] = []; #glowViews: GPUTextureView[] = []; #first: (GPUBindGroup | null)[] = [null, null]; #down: GPUBindGroup[] = []; #up: GPUBindGroup[] = [];
   #tex: GPUTexture[] = []; #views: GPUTextureView[] = []; #size: readonly [number, number] = [0, 0]; #src: readonly [number, number] = [0, 0];
   #n = 0; #at = 0; #still = 0; #last: Shot | null = null; #cut = true; #shot: Shot | null = null; #join = new WeakMap<GPUTexture, ({ group: GPUBindGroup; was: GPUTexture | null } | null)[]>(); #plain = new WeakMap<GPUTexture, GPUBindGroup>(); #show: (GPUBindGroup | null)[] = [null, null];
@@ -83,11 +89,12 @@ export class PostChain {
     this.#lin = eg.nativeSampler('screen');
     this.#bins = eg.buffer(256, 128 /* STORAGE */, 'targets', 'post', 'light histogram');
     this.#eye = eg.buffer(16, 128 /* STORAGE */ | 4 /* COPY_SRC */, 'targets', 'post', 'exposure');
-    const x = o.exposure ?? {}; Object.assign(this.tune, { expo: x.fixed ?? 0, min: x.min ?? EYE.min, max: x.max ?? EYE.max, key: EYE.key + (x.stops ?? 0), ...(o.bloom !== undefined ? { bloom: o.bloom } : {}) });
+    this.#cells = ['work', 'light'].map((n) => eg.rawTexture({ size: [CELLS[0], CELLS[1] * CELLS[2]], format: 'rgba16float', usage: 4 | 8 /* TEXTURE_BINDING, STORAGE_BINDING */, label: 'local exposure ' + n }, CELLS[0] * CELLS[1] * CELLS[2] * 8, 'targets', 'post').createView());
+    const x = o.exposure ?? {}; Object.assign(this.tune, { expo: x.fixed ?? 0, min: x.min ?? EYE.min, max: x.max ?? EYE.max, key: EYE.key + (x.stops ?? 0), ...(o.bloom !== undefined ? { bloom: o.bloom } : {}), ...x.local });
     const glow = lightFormat(eg.gpu.caps), mix: GPUBlendState = { color: { srcFactor: 'constant', dstFactor: 'one-minus-constant' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } };
     const cc = (entryPoint: string) => ops.computeAsync({ label: 'post ' + entryPoint, layout: 'auto', compute: { module: M, entryPoint } });
     const pipe = (entryPoint: string, format: GPUTextureFormat, blend?: GPUBlendState) => ops.renderAsync({ label: 'post ' + entryPoint, layout: 'auto', vertex: { module: M, entryPoint: 'vs', buffers: [] }, fragment: { module: M, entryPoint, targets: [{ format, ...(blend ? { blend } : {}) }] }, primitive: { topology: 'triangle-list' } });
-    this.ready = Promise.all([pipe(e, PICTURE), pipe('fs', o.canvas), pipe(this.#plainEntry, o.canvas), pipe('shrinkFirst', glow), pipe('shrink', glow), pipe('widen', glow, mix), cc(this.#meterEntry), cc('adapt')]).then(([join, fs, plain, first, shrink, widen, count, adapt]) => { this.#pipes = { join, fs, plain, first, shrink, widen }; this.#meter = { count, adapt }; });
+    this.ready = Promise.all([pipe(e, PICTURE), pipe('fs', o.canvas), pipe(this.#plainEntry, o.canvas), pipe('shrinkFirst', glow), pipe('shrink', glow), pipe('widen', glow, mix), cc(this.#meterEntry), cc('adapt'), cc('cells'), cc('soften')]).then(([join, fs, plain, first, shrink, widen, count, adapt, cells, soften]) => { this.#pipes = { join, fs, plain, first, shrink, widen }; this.#meter = { count, adapt, cells, soften }; });
   }
   /** this frame shows nothing of the one before (isCut) */
   get cut(): boolean { return this.#cut; }
@@ -103,7 +110,7 @@ export class PostChain {
     if (this.#size[0] !== size[0] || this.#size[1] !== size[1]) {
       for (const t of [...this.#tex, ...this.#glow]) this.eg.free(t);
       this.#tex = Array.from({ length: this.o.smooth === 'taa' ? 2 : 1 }, (_, k) => this.eg.rawTexture({ size: [...size], format: PICTURE, usage: 16 /* RENDER_ATTACHMENT */ | 4 /* TEXTURE_BINDING */, label: 'picture ' + k }, size[0] * size[1] * 4, 'targets', 'post'));
-      this.#views = this.#tex.map((t) => t.createView()); this.#size = [size[0], size[1]]; this.#last = null; this.#join = new WeakMap(); this.#show = [null, null]; this.#first = [null, null]; this.#down = []; this.#up = [];
+      this.#views = this.#tex.map((t) => t.createView()); this.#size = [size[0], size[1]]; this.#last = null; this.#join = new WeakMap(); this.#show = [null, null]; this.#first = [null, null]; this.#down = []; this.#up = []; this.#near = [];
       this.#glow = glowSizes(size[0], size[1]).map(([w, h], k) => this.eg.rawTexture({ size: [w, h], format: lightFormat(this.eg.gpu.caps), usage: 16 | 4, label: 'bloom ' + k }, w * h * (this.eg.gpu.caps.rg11b10 ? 4 : 8), 'targets', 'post'));
       this.#glowViews = this.#glow.map((t) => t.createView());
     }
@@ -132,6 +139,7 @@ export class PostChain {
     S.put('look', [T.bloom, T.old ? 0 : T.color, look.toe, T.coded]);
     S.put('eye', fixed > 0 ? [Math.log2(fixed), Math.log2(fixed), 1, 1] : [Math.log2(T.min), Math.log2(T.max), go(T.up), go(T.down)]);
     S.put('key', [T.key, T.share, fixed > 0 ? 0 : T.band, this.#shot && this.#last && !isCut(this.#last, this.#shot) ? 0 : 1]);
+    const near = T.local > 0 && !T.old && !T.coded; S.put('near', [T.contrast, T.shade, T.light, T.detail]); S.put('zone', [T.mid, T.under, T.over, near ? 1 : 0]);
     const small = this.#src[0] < this.#size[0];
     S.put('fine', [this.o.smooth === 'taa' && !this.test ? this.tune.sharp : 0, small ? 1 : 1e3, this.tune.cubic, this.tune.off]);
     this.eg.raster.queue.writeBuffer(this.#buf, 0, S.bytes);
@@ -146,17 +154,27 @@ export class PostChain {
     const key = t.depth ?? t.light; let j = this.#join.get(key); if (!j) this.#join.set(key, j = [null, null]);
     if (!j[k] || j[k]!.was !== t.depthWas) j[k] = { was: t.depthWas, group: g.group(P.join, ['vs', this.#entry], { ...res, eyeR: { buffer: this.#eye }, [this.o.smooth === 'msaa' ? 'hdrMs' : 'hdr']: t.light.createView(), ...(t.depth && t.moved && t.depthWas ? { depthOne: t.depth.createView(), depthWas: t.depthWas.createView(), moved: t.moved.createView(), history: this.#views[k ^ 1]! } : {}) }, 'post ' + this.#entry) };
     draw('filter', this.#views[k]!, P.join, j[k]!.group);
-    if (T.bloom > 0) {
-      const V = this.#glowViews, n = V.length;
+    const V = this.#glowViews;
+    if (T.bloom > 0 || near) {
       this.#first[k] ??= g.group(P.first, ['vs', 'shrinkFirst'], { ...res, picture: this.#views[k]! }, 'bloom first');
-      if (!this.#down.length) { this.#down = V.slice(1).map((_, i) => g.group(P.shrink, ['vs', 'shrink'], { ...res, src: V[i]! }, 'bloom down')); this.#up = V.slice(1).map((v) => g.group(P.widen, ['vs', 'widen'], { ...res, src: v }, 'bloom up')); }
       draw('bloom', V[0]!, P.first, this.#first[k]!);
+    }
+    if (near) this.#surround(enc, V[0]!, res);
+    if (T.bloom > 0) {
+      const n = V.length;
+      if (!this.#down.length) { this.#down = V.slice(1).map((_, i) => g.group(P.shrink, ['vs', 'shrink'], { ...res, src: V[i]! }, 'bloom down')); this.#up = V.slice(1).map((v) => g.group(P.widen, ['vs', 'widen'], { ...res, src: v }, 'bloom up')); }
       for (let i = 1; i < n; i++) draw('bloom', V[i]!, P.shrink, this.#down[i - 1]!);
       for (let i = n - 2; i >= 0; i--) over('bloom', V[i]!, P.widen, this.#up[i]!);
     }
-    this.#show[k] ??= g.group(P.fs, ['vs', 'fs'], { ...res, picture: this.#views[k]!, glow: this.#glowViews[0]! }, 'post show');
+    this.#show[k] ??= g.group(P.fs, ['vs', 'fs'], { ...res, picture: this.#views[k]!, glow: this.#glowViews[0]!, eyeR: { buffer: this.#eye }, cellsR: this.#cells[1]! }, 'post show');
     draw('resolve', canvas, P.fs, this.#show[k]!);
     this.#last = this.#shot;
+  }
+  /** the coarse light for the local exposure, from the picture at a quarter of its side */
+  #surround(enc: GPUCommandEncoder, quarter: GPUTextureView, res: Record<string, GPUBindingResource>): void {
+    const P = this.#meter!, [work, light] = this.#cells;
+    if (!this.#near.length) this.#near = [this.#prog.group(P.cells, ['cells'], { ...res, src: quarter, cellsW: work! }, 'local exposure cells'), this.#prog.group(P.soften, ['soften'], { ...res, cellsR: work!, cellsW: light! }, 'local exposure soften')];
+    const p = enc.beginComputePass({ label: 'local' }); p.setPipeline(P.cells); p.setBindGroup(0, this.#near[0]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] / 2); p.setPipeline(P.soften); p.setBindGroup(0, this.#near[1]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] * CELLS[2] / 8); p.end();
   }
   /** the exposure of this frame, from its own light, before it is gathered: the first frame of another place is exposed right */
   #measure(enc: GPUCommandEncoder, light: GPUTexture, res: Record<string, GPUBindingResource>): void {

@@ -39,7 +39,7 @@ The picture is softer, above all while the camera walks.
 
 The engine counts the light in quarter stops, with up to three times the weight in the middle of the picture. It takes the
 mean of the middle 80 % of the counts. The exposure takes up 55 % of a change of that light, so a dark wood stays darker than an
-open field. It stays between 0.65 and 5. A difference under 0.12 stops changes nothing. Toward a brighter picture it takes 1.2 seconds, toward a
+open field. It stays between 0.65 and 16. A difference under 0.12 stops changes nothing. Toward a brighter picture it takes 1.2 seconds, toward a
 darker one 0.5 seconds. A cut sets it at once.
 
 A scene document can set it: `"exposure": { "fixed": 1.5 }`, or `{ "min": 1, "max": 3, "stops": -0.5 }`. The order is the

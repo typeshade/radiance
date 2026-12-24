@@ -4,7 +4,8 @@
 //   blend      one sample a pixel, moved by a part of a pixel every frame, gathered over the frames: the last result is read where
 //              each point was (the camera's motion from the depth, the wind's from the draws) and held to the colours round it now;
 //   gather     in place of it, a picture of four samples a pixel: their mean; copy: a picture of one sample with no filter;
-//   fs         to the screen: a little sharper, then the tone curve.
+//   cells      the light of the places of the picture, coarse: what surrounds each pixel (local exposure);
+//   fs         to the screen: a little sharper, darker or brighter by what surrounds it, then the tone curve.
 // A gathered picture is kept coded (coded, light): exposed, pressed under 1 and its square root, ten bits a channel. The mean of
 // pressed values is near the mean of what the screen shows, so one bright sample does not win over its pixel.
 
@@ -23,6 +24,9 @@ class Post {
   eye: vec4;     // x, y: the least and the most exposure (stops), z, w: the share of the way to a brighter and to a darker picture in this frame
   key: vec4;     // x: the exposure (stops) for a picture of the mean luminance 1, y: the share of a change of the light that the
                  // exposure takes up, z: the exposure stays while it is less than this off (stops), w: 1 at once (a cut)
+  near: vec4;    // the local exposure (near). x: the contrast of a picture of normal range, y: how much of its depth a deep shade loses, z: the same of a
+                 // light far over the middle, w: the strength of the detail
+  zone: vec4;    // x: the middle (log2 of the exposed luminance), y, z: how many stops under and over it the deep shade and the bright light begin, w: 0 no local exposure
 }
 
 declare const post: uniform<Post>;
@@ -39,6 +43,8 @@ declare const src: texture_2d<f32>;                 // a level of the chain
 declare const bins: storage<array<atomic<u32>>, "read_write">;   // the metering's histogram, a quarter stop a bin
 declare const eyeW: storage<array<f32>, "read_write">;           // x: the exposure, y: over the last frame's, z: the mean log2 luminance, w: log2 of the exposure
 declare const eyeR: storage<array<f32>>;
+declare const cellsW: texture_storage_2d<"rgba16float", "write">;   // the coarse light: 32 x 18 places, 16 layers of a stop one under the other. x: the sum of the weights times the light, y: of the weights
+declare const cellsR: texture_2d<f32>;
 
 @vertex
 export function vs(vi: builtin<"vertex_index">): vec4 {
@@ -306,6 +312,83 @@ export function widen(p: builtin<"position">): vec4 {
   return vec4(s * 0.25, 1.);
 }
 
+// ---- local exposure: a picture whose shade and whose sun lie too far apart for one exposure. Each pixel is made brighter or
+// darker by the light of what surrounds it, and keeps its own detail. What surrounds it is the mean of the picture near it, of the pixels
+// about as bright as it is (the bilateral grid of Chen, Paris and Durand 2007): so a dark wall beside a bright opening does not take part of
+// its light, and there is no halo. A pixel counts for a place by its distance and for a layer by its light, both without a step, so
+// nothing jumps while the camera moves.
+@compute([8, 2, 1])
+export function cells(gid: builtin<"global_invocation_id">): void {
+  const ts: vec2u = textureDimensions(src);
+  const size = vec2(ts);
+  const per = size / vec2(32., 18.);
+  const mid = (vec2(gid.xy) + 0.5) * per;
+  const lo = vec2i(max(ceil(mid - per - 0.5), vec2(0.)));
+  const hi = vec2i(min(floor(mid + per - 0.5), size - 1.));
+  let sum: array<f32, 16> = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+  let n: array<f32, 16> = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+  let all: f32 = 0.;
+  for (let y = lo.y; y <= hi.y; y++) {
+    for (let x = lo.x; x <= hi.x; x++) {
+      const d = 1. - abs(vec2(vec2i(x, y)) + 0.5 - mid) / per;
+      const w = max(d.x, 0.) * max(d.y, 0.);
+      const l = layerOf(dot(textureLoad(src, vec2i(x, y), 0).rgb, vec3(0.2126, 0.7152, 0.0722)));
+      const k = i32(l);
+      const f = l - f32(k);
+      n[k] = n[k] + w * (1. - f);
+      sum[k] = sum[k] + w * (1. - f) * l;
+      n[k + 1] = n[k + 1] + w * f;
+      sum[k + 1] = sum[k + 1] + w * f * l;
+      all = all + w;
+    }
+  }
+  // the layers run into each other, so that the grain of a wall stays detail
+  for (let k = 0; k < 16; k++) {
+    let a = vec2(0.);
+    for (let j = max(k - 4, 0); j <= min(k + 4, 15); j++) {
+      const e = f32(j - k);
+      a = a + vec2(sum[j], n[j]) * exp(-0.35 * e * e);
+    }
+    textureStore(cellsW, vec2u(gid.x, gid.y + u32(k) * 18), vec4(a / max(all, 0.0001), 0., 1.));
+  }
+}
+@compute([8, 8, 1])
+export function soften(gid: builtin<"global_invocation_id">): void {
+  const top = i32(gid.y / 18) * 18;
+  let a = vec4(0.);
+  for (let j = -2; j <= 2; j++) {
+    for (let i = -2; i <= 2; i++) {
+      const q = vec2i(clamp(i32(gid.x) + i, 0, 31), clamp(i32(gid.y) + j, top, top + 17));
+      a = a + textureLoad(cellsR, q, 0) * exp(-0.5 * f32(i * i + j * j));
+    }
+  }
+  textureStore(cellsW, gid.xy, a / a.w);
+}
+function layerOf(y: f32): f32 {
+  return clamp(log2(max(y, 0.0002)) + 12., 0., 14.999);
+}
+function layerAt(uv: vec2, k: f32): vec2 {
+  return textureSampleLevel(cellsR, lin, vec2(clamp(uv.x * 32., 0.5, 31.5) / 32., (k * 18. + clamp(uv.y * 18., 0.5, 17.5)) / 288.), 0.).xy;
+}
+// over an edge without a corner, 0.7 stops to each side
+function past(v: f32): f32 {
+  const t = clamp(v + 0.7, 0., 1.4);
+  return select(max(v, 0.), t * t / 2.8, abs(v) < 0.7);
+}
+// The change of a pixel in stops. dim: 0 a picture of normal range, 1 one so dark that the eye is wide open. In normal range what lies under the
+// middle gets a little darker, as a camera shows it. The deep shade rises. Only a dark picture has its brightest parts held back.
+function local(uv: vec2, y: f32): f32 {
+  const l = layerOf(y);
+  const k = floor(l);
+  const c = mix(layerAt(uv, k), layerAt(uv, k + 1.), l - k) + vec2(l, 1.) * 0.0001;
+  const around = c.x / c.y;
+  const dim = smoothstep(2., 3.2, eyeR[3]);
+  const under = post.zone.x - (around - 12.);
+  const con = post.near.x * (1. - dim);
+  return min((post.near.y + con) * past(under - post.zone.y), 4.) - con * max(under, 0.) - post.near.z * dim * past(-under - post.zone.z)
+       + 0.25 * con * clamp(-under, 0., 1.) + (post.near.w - 1.) * clamp(l - around, -2., 2.);
+}
+
 // toe: 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a
 // picture in the sun. An eye in the shade sees into the dark parts: the host raises the toe as the eye adapts.
 function tonemap(c: vec3, toe: f32): vec3 {
@@ -353,6 +436,9 @@ export function fs(p: builtin<"position">): vec4 {
   let c = light(s);
   if (post.look.x > 0.) {
     c = mix(c, textureSampleLevel(glow, lin, p.xy * post.size.zw, 0.).rgb, post.look.x);
+  }
+  if (post.look.y >= 0.5 && post.zone.w > 0.5) {
+    c = c * exp2(local(p.xy * post.size.zw, dot(c, vec3(0.2126, 0.7152, 0.0722))));
   }
   if (post.look.y < 0.5) {
     return vec4(tonemap(c, post.look.z), 1.);
