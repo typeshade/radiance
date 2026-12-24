@@ -1391,3 +1391,50 @@ The card stood at 68 to 80 C, but at 83 C at the end of the second round of the 
 - The ground scans are at half size, 2 mm a texel. Nearer than about 2.5 m that is too coarse.
 - There is no pass for contact shade under 0.5 m. It did not fit into the time.
 - No phone ran. The pictures in a phone's shape were made on the desktop.
+
+# Stage fill (2026-12-24): no blue shade while the light volumes fill
+
+Configuration: this stage's two commits on b9e128e, against b9e128e. The colours and the forest's look were measured on those. The rows of main in the table of the floor come from f9ae6c3, with and without this change but for its larger blocks of work. RTX 2080, Chrome headless, 1920x1080, `gi=1`, `aa=taa`. Tools, logs and pictures: `out/gi_engine` beside the repositories. `docs/gi.md`, "Blocks that are not filled yet", describes the method.
+
+**The cause.** The read in the draws was not at fault. A way of a cell that crossed a block with nothing in it yet left the volume and was stored as the sky. All ways were traced again only after the last block was filled. Until then the floor under the roof had the light of an open sky: blue, and up to five times too bright. The work goes by frames, so a slow frame made it last longer.
+
+**The shaded floor.** Left region of the picture, by seconds after the page said "settled". Y is the luminance on the screen, the hue is that of CIELAB in degrees:
+
+| view | build | 0 s | 5 s | 15 s | 50 s |
+| --- | --- | --- | --- | --- | --- |
+| main | before | 0.060, 260 | 0.018, 70 | 0.018, 70 | 0.018, 70 |
+| main | after | 0.018, 70 | 0.018, 70 | 0.018, 69 | 0.018, 70 |
+| near, GPU shared with another job | before | 0.212, 259 | 0.222, 259 | 0.046, 9 | not taken |
+| near, GPU shared with another job | after | 0.039, 7 | 0.046, 6 | 0.046, 6 | not taken |
+
+- The floor of the near view is almost grey (b\* 0.1), so its hue says little.
+- In the first picture the near view is 15 % darker than at rest, because the light still lacks some bounces.
+
+**Seconds from the page's "ready" until the light is at rest**, quiet lane. The cave was looked at once a second:
+
+| view | before | after |
+| --- | --- | --- |
+| cave, passage (two rounds) | 5 and 5 | 3 and 3 |
+| forest, glade | 35.1 | 22.3 |
+| forest, deep | 30.7 | 7.4 |
+| beech wood | 3.8 | 1.8 |
+
+**Time.** GPU ms of the passes of `gi` in a frame that has work, median and 95 %, and of the whole frame:
+
+| view | passes before | after | whole frame at rest before | after | on a walk before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| cave, near | 0.41, 0.71 | 0.48, 0.89 | 7.75 | 7.68 | 7.29 | 7.04 |
+| cave, main | 0.23, 0.64 | 0.48, 0.79 | 7.71 | 7.64 | 6.68 | 6.49 |
+| beech wood | 0.13, 1.03 | 0.34, 1.11 | 17.0 | 14.4 | 19.4 | 19.9 |
+| forest, glade | 0.57, 1.92 | 0.72, 2.05 | 48.2 | 49.1 | 52.0 | 52.8 |
+
+The differences of the whole frame in the woods lie within what two runs differ by. At rest nothing runs. With the contact pass (0.16 to 0.36 ms) a frame that fills stays under 3 ms.
+
+**The forest keeps its look.** At rest, with the clock and the exposure held, the mean light is 1.000 (glade), 1.003 (deep) and 1.000 (beech) times the one before.
+
+**Checks.** `bun run check` passes. `bun test src`: 298 pass, 0 fail.
+
+**Open points.**
+
+- Until the coarse volume is there (about 2 s in the cave, more in the forest) the picture has the constant light of the sky. In the measured openings it was there before the page said "settled".
+- The metered exposure keeps a small part of its way: two openings of one view can differ by 5 % in the shade with the same light. Measure with `expo=1`.

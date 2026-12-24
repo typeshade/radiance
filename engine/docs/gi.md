@@ -39,14 +39,23 @@ The mean colour of a material is read in one place: the buffer `mats` of `src/un
 ## The order of the work
 
 1. `mean` finds the mean colour of each material when its images come.
-2. `splat`, `ground` and `resolve` fill blocks of 16 x 16 x 16 voxels, 6 in a frame at most.
-3. `trace` finds what the 32 ways of each cell meet, 8 blocks in a frame at most.
+2. `splat`, `ground` and `resolve` fill blocks of 16 x 16 x 16 voxels, 12 in a frame at most.
+3. `trace` finds what the 32 ways of each cell meet, 24 blocks in a frame at most.
 4. `relight` gives each voxel its light, one volume in a frame.
 5. `gather` and `spread` give each cell its light and one direction for each colour. The cells go into the textures.
 
-Steps 4 and 5 are a round of 4 frames. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
+Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. After a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
 
 A frame fills or traces, never both. How much it does follows the measured time of the last frames (`Pace`). While blocks wait, every third frame at the latest belongs to the light alone.
+
+**Blocks that are not filled yet.** The engine knows for each block whether it was filled with pages of every model in it.
+
+- The blocks of the coarse volume that nobody has filled go first. Nothing is traced before they are filled. Then their own ways go first.
+- The new light shows after that. Until then the picture has the constant light of the sky.
+- A way that comes to a block that is not filled is unknown. It does not count as the sky. A cell of the coarse volume takes the mean of its known ways.
+- A cell of the fine volume with more than a tenth of its ways unknown says nothing. The coarse volume stands in for it.
+- A new placement fills only the blocks round the plants that came, went or moved.
+- New colours alone fill a block again and trace nothing.
 
 ## The shade of what stands close by
 
@@ -69,6 +78,7 @@ Leaves keep their own light, `giLeaf`.
 
 ## Limits
 
+- When a scene opens, or when the camera jumps out of the coarse volume, the first seconds have the constant light of the sky.
 - A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
 - The sun on the voxels comes from the far shadow map (0.19 m a texel). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
 - The fine volume reaches 16 m from the camera and the coarse one 64 m. Farther off the constant light of the sky counts.

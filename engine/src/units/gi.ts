@@ -3,8 +3,9 @@
 // buffers while it is inside, and a block that comes in takes the place of the one that left.
 // - A block is filled from the resident cluster pages (a cut of each model at half a voxel of error) and the terrain. Nothing is fetched for it.
 //   It is filled again when finer pages of what stands in it have come.
-// - The cells of a block are traced when it or one next to it was filled, and once more when all else is done.
-// - The light goes round in rounds of STEPS frames, each a bounce more. ROUNDS of them follow every change (the sun, a fill, a trace), then
+// - The cells of a block are traced when it or one next to it was filled, and once more when all else is done. The coarse volume comes first:
+//   until it is there the picture has the old light. A way that comes to a block that is not filled yet counts as unknown, never as the sky.
+// - The light goes round in rounds of STEPS steps, each round a bounce more. ROUNDS of them follow every change (the sun, a fill, a trace), then
 //   nothing runs: a scene at rest costs the reads alone.
 import type { EngineGpu } from '../gpu/device.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
@@ -19,7 +20,7 @@ const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128 } as const;
 /** blocks of a volume a side, voxels of a block a side, blocks of a volume */
 const NB = [8, 4, 8] as const, SIDE = 16, BLOCKS = 256;
 /** blocks filled, or traced, in a frame at most (the buffers' size), the clusters splatted in a frame at most */
-const FILL = 6, TRACE = 8, JOBS = 32768;
+const FILL = 12, TRACE = 24, JOBS = 32768;
 /** The work of a frame: a filled block, a cluster, a traced block take this much. */
 const COST = { fill: 1 / 6, cluster: 1 / 5000, trace: 1 / 8 } as const;
 const STEPS = 4, ROUNDS = 8, RUN = 256, REC = 16, ACC = 44 /* bytes a voxel of the blocks at work (gi.shade.ts acc) */;
@@ -61,7 +62,7 @@ interface Shape { readonly j: number; readonly parts: ReadonlySet<number> }
 /** a plant, or a part instance of one that no aggregate stands for: its slot among the instances, its place, size, turn (a matrix) and the ball round it */
 interface Plant { readonly slot: number; /** the part instance (units/clusters.ts partInst) + 1, or 0: the plant's own parts */ readonly tag: number; /** its place among `shapes` */ readonly of: number; readonly p: readonly [number, number, number]; readonly s: number; readonly m: Float64Array; readonly c: readonly [number, number, number]; readonly r: number }
 interface Volume { readonly vs: number; org: [number, number, number] | null; /** by place: what stands in it is known (it was filled, with pages of every model in it); to fill: 2 what stands in it, 1 its colours alone; to trace: 2 soon, 1 when all else is done; something is in it; its cells hold light; its block */ readonly seen: Uint8Array; readonly fill: Uint8Array; readonly trace: Uint8Array; readonly has: Uint8Array; readonly open: Uint8Array; readonly at: Int32Array; /** the middle of what the textures show */ shown: [number, number, number] }
-interface Plan { readonly clear: readonly number[]; readonly fills: number; readonly jobs: number; readonly traces: number; readonly step: number; /** COST; below 0: of tracing */ readonly work: number; readonly f: GiFrame }
+interface Plan { readonly clear: readonly number[]; readonly fills: number; readonly jobs: number; readonly traces: number; /** the first of the light's steps, and how many (0: none) */ readonly step: number; readonly steps: number; /** COST; below 0: of tracing */ readonly work: number; readonly f: GiFrame }
 
 export interface GiFrame { readonly eye: readonly number[]; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[] }
 /** the far shadow map: world -> clip, whether there is one, and its depth bias */
@@ -80,14 +81,14 @@ export interface GiOptions {
 type Pipes = Record<'mean' | 'splat' | 'ground' | 'resolve' | 'trace' | 'relight' | 'gather' | 'spread', GPUComputePipeline>;
 const BIN = 16, axes = [0, 1, 2] as const;
 
-/** How much work a frame may do: as much as takes MS on this GPU in this scene, by the times of the last frames, at most 1. A slow frame counts at
- *  once and is forgotten slowly. Before the first time is known, and on a GPU that gives none, it is half. */
-const MS = 1.7;
+/** How much work a frame may do: as much as takes MS on this GPU in this scene, by the times of the last frames. A slow frame counts at
+ *  once and is forgotten slowly. Before the first time is known, and on a GPU that gives none, it is half of a unit (COST), and never more than MOST. */
+const MS = 1.7, MOST = 3;
 export class Pace {
   room = 0.5; #each = 0;
   seen(ms: number, work: number): void {
     if (work < 0.2) return;   // (such a frame says little: the light's own passes are most of it)
-    const each = ms / work; this.#each = Math.max(each, this.#each + (each - this.#each) * 0.05); this.room = Math.min(Math.max(MS / this.#each, 0.25), 1);
+    const each = ms / work; this.#each = Math.max(each, this.#each + (each - this.#each) * 0.05); this.room = Math.min(Math.max(MS / this.#each, 0.25), MOST);
   }
 }
 
@@ -114,7 +115,7 @@ export class GiLight {
   #lacks = false;
   /** the coarse volume has blocks that were never filled: nothing is traced then, for the ways would end there */
   #blind = true; /** what stands in the volume changed since every block was last traced */ readonly #stale: [boolean, boolean] = [true, true];
-  #todo = 0; #step = 0; #shown = false; #light = ''; #tick = 0;
+  #todo = 0; #step = 0; /** the light came from a change of what stands here, not of the sun alone */ #haste = false; #shown = false; #light = ''; #tick = 0;
   #plan: Plan | null = null;
   #cuts = new Map<number, Cut>(); #filled = new Map<number, Cut>(); #plants: Plant[] = []; #shapes: Shape[] = []; #bins = new Map<string, number[]>(); #placed = -1;
 
@@ -148,7 +149,7 @@ export class GiLight {
     });
     const names = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread'] as const;
     this.ready = Promise.all(names.map((e) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } }))).then((p) => { this.#pipes = Object.fromEntries(names.map((n, i) => [n, p[i]!])) as Pipes; this.#live = true; });
-    this.clock = new PassClock(eg, 4, 'gi'); this.clock.seen = (ms, work) => this.#pace[work < 0 ? 1 : 0].seen(ms, Math.abs(work));
+    this.clock = new PassClock(eg, 6, 'gi'); this.clock.seen = (ms, work) => this.#pace[work < 0 ? 1 : 0].seen(ms, Math.abs(work));
   }
   /** the records of `parts` (the grounds' colours lie after as many) */
   get #draws(): number { return Math.max(this.clusters?.draws.length ?? 0, 1); }
@@ -329,12 +330,13 @@ export class GiLight {
       V.open[at] = 1; W.set([V.at[at * 3]! * SIDE, V.at[at * 3 + 1]! * SIDE, V.at[at * 3 + 2]! * SIDE, v << 8 | at], (FILL + trace) * 4); trace++; work += COST.trace;
     }
     // (the pages: the sun's map shows its casters finer as they come)
-    const light = [C ? [...C.pagesVersion].reduce((a, b) => a + b, 0) : 0, this.mesh.version, ...f.sun, ...f.sunCol, ...f.sky, ...Object.values(this.tune)].join(); if (light !== this.#light || fill || trace || clear.length) { this.#todo = ROUNDS; this.#light = light; }
+    const light = [C ? [...C.pagesVersion].reduce((a, b) => a + b, 0) : 0, this.mesh.version, ...f.sun, ...f.sunCol, ...f.sky, ...Object.values(this.tune)].join(); if (light !== this.#light || fill || trace || clear.length) { this.#todo = ROUNDS; this.#light = light; if (fill || trace || clear.length) this.#haste = true; }
     if (work) this.#last = trace ? 1 : 0;
-    let step = -1; const lit = !early && this.#todo > 0 && (rest || work <= (trace ? pace : room) / 2); this.#wait = lit || !this.#todo ? 0 : this.#wait + 1;
-    if (lit) { step = this.#step; this.#step = (step + 1) % STEPS; if (step === STEPS - 1) { this.#todo--; this.stats.rounds++; if (!this.#shown) this.#shown = !blind && !this.#vols[1].trace.some((_, at) => first(this.#vols[1], at)); for (const V of this.#vols) V.shown = axes.map((a) => (V.org![a] + NB[a] / 2) * V.vs * SIDE) as [number, number, number]; } }
+    // a frame that fills and traces nothing takes the whole rest of the round then; under a sun that moves alone, one step a frame
+    let step = 0, steps = 0; const lit = !early && this.#todo > 0 && (rest || work <= (trace ? pace : room) / 2); this.#wait = lit || !this.#todo ? 0 : this.#wait + 1;
+    if (lit) { step = this.#step; steps = this.#haste && !work ? STEPS - step : 1; this.#step = (step + steps) % STEPS; if (!this.#step) { this.#todo--; if (!this.#todo) this.#haste = false; this.stats.rounds++; if (!this.#shown) this.#shown = !blind && !this.#vols[1].trace.some((_, at) => first(this.#vols[1], at)); for (const V of this.#vols) V.shown = axes.map((a) => (V.org![a] + NB[a] / 2) * V.vs * SIDE) as [number, number, number]; } }
     this.stats.fills += fill; this.stats.traces += trace; if (fill) this.stats.jobs = jobs; this.stats.left = [fills.length - done, traces.length - through]; this.stats.unseen = this.#vols.reduce((n, V) => n + V.seen.reduce((k, x) => k + (x ? 0 : 1), 0), 0);
-    this.#plan = { clear, fills: fill, jobs, traces: trace, step, work: trace ? -work : work, f };
+    this.#plan = { clear, fills: fill, jobs, traces: trace, step, steps, work: trace ? -work : work, f };
   }
 
   #bind(): void {
@@ -367,7 +369,7 @@ export class GiLight {
 
   /** the frame's work, after the shadow maps and before the draws that read the light */
   record(encoder: object, map: GiMap): void {
-    const p = this.#plan; this.clock.begin(); if (!p || (!p.clear.length && !p.fills && !p.traces && p.step < 0)) return;
+    const p = this.#plan; this.clock.begin(); if (!p || (!p.clear.length && !p.fills && !p.traces && !p.steps)) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder), U = this.#u, P = this.#pipes, f = p.f, v = this.values;
     this.#means(enc); this.#bind(); const bg = this.#bg!;
     this.#vols.forEach((V, i) => U.put('lo', [...V.org!.map((x) => x * SIDE), V.vs], 0, i));
@@ -382,9 +384,10 @@ export class GiLight {
     const go = (cp: GPUComputePassEncoder, e: keyof Pipes, group: string, x: number, y = 1, z = 1): void => { cp.setPipeline(P[e]); cp.setBindGroup(0, bg[group]!); cp.dispatchWorkgroups(x, y, z); };
     if (p.fills) { enc.clearBuffer(this.#acc, 0, p.fills * 4096 * ACC); const cp = timed('fill'); if (p.jobs) go(cp, 'splat', 'splat', p.jobs); go(cp, 'ground', 'ground', 2, 2, p.fills); go(cp, 'resolve', 'resolve', 64, p.fills); cp.end(); }
     if (p.traces) { const cp = timed('trace'); go(cp, 'trace', 'trace', 8, p.traces); cp.end(); }
-    if (p.step === 0 || p.step === 1) { const cp = timed('light'); go(cp, 'relight', 'relight' + p.step, 32, 16, 32); cp.end(); }
-    if (p.step === 2) { const cp = timed('light'); go(cp, 'gather', 'gather0', 2048); go(cp, 'gather', 'gather1', 2048); cp.end(); }
-    if (p.step === 3) for (const k of [0, 1]) {
+    const on = (step: number): boolean => step >= p.step && step < p.step + p.steps;
+    for (const k of [0, 1]) if (on(k)) { const cp = timed('light'); go(cp, 'relight', 'relight' + k, 32, 16, 32); cp.end(); }
+    if (on(2)) { const cp = timed('light'); go(cp, 'gather', 'gather0', 2048); go(cp, 'gather', 'gather1', 2048); cp.end(); }
+    if (on(3)) for (const k of [0, 1]) {
       const cp = timed('light'); go(cp, 'spread', 'spread' + k, 2048); cp.end();
       // each texture: the volume's cells, before them the last layer again and after them the first
       const layer = CELLS[0] * CELLS[1] * 4, copy = (i: number, from: number, to: number, n: number): void => enc.copyBufferToTexture({ buffer: this.#texels, offset: (i * CELLS[2] + from) * layer, bytesPerRow: CELLS[0] * 4, rowsPerImage: CELLS[1] }, { texture: this.tex.tex[i]!, origin: [0, 0, k * LAYERS + to] }, [CELLS[0], CELLS[1], n]);
