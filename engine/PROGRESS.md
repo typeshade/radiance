@@ -1176,3 +1176,14 @@ Error and time on 68 tiles of the cave (`tools/blocks/check.cjs`), RTX 2080, 528
 What ran and what did not: an RTX 2080 has no ETC2 textures. Chrome's software adapter has them. It read the blocks of the 68 tiles as an own decoder does: equal to the bit in ETC2, and within 1 of 255 in EAC. The whole engine opened on that adapter with real ETC2 textures and no GPU error, but its picture did not settle in 200 s. The pictures above come from the RTX 2080, where the page decoded the blocks in compute (`tools/blocks/phone_shim.js`). A real phone did not run, so its encode time is not known.
 
 **The status line** of the page names the block format, the resident tiles and the slots, for example `textures etc2 121/128 tiles`.
+
+## The line at the edge of the sun (2026-12-24)
+
+A light and a dark line ran along the edge of the sunlit ground in the cave. The cause was the local exposure. The light in the edge has the shade for its surroundings and then, within a stop, the sun. The lift of the shade ends there, so the picture fell by up to several stops while the light rose. `detail` over 1 made it stronger.
+
+`soften` now makes the change of each of the 16 layers of a place, and `level` holds them, so that the picture never falls while the light rises. The screen pass reads one number from each of the two layers in place of two.
+
+- `src/units/local.test.ts` runs the shader's own functions on numbers: 1 to 8 stops between shade and sun, `shade` and `light` 0 to 0.95, `detail` 0.8 to 1.5. The picture falls by less than 0.001 stops. Without the hold it falls by more than 2.
+- Local contrast (9 and 41 pixels, thirds of the picture by brightness, places without an edge), before to after. The cave with `stops` 1.2, `contrast` 0, `shade` and `light` 0.95, `detail` 1.4: main -0.5 to -0.8 %, passage -0.7 to -1.9 %. The forest with its own numbers, views deep, glade, trunk and aerial: -0.5 to +0.2 %.
+- Frame time on an RTX 2080 at 1920x1080, `aa=taa&gi=1`, two runs each, a quiet machine, 73 to 79 C: main 5.55 to 5.57 ms, passage 5.76 to 5.77 and 5.82 ms.
+- Not run: a walk, for flicker.

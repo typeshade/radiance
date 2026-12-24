@@ -169,11 +169,11 @@ export class PostChain {
     draw('resolve', canvas, P.fs, this.#show[k]!);
     this.#last = this.#shot;
   }
-  /** the coarse light for the local exposure, from the picture at an eighth of its side */
+  /** the coarse light for the local exposure and what it changes, from the picture at an eighth of its side */
   #surround(enc: GPUCommandEncoder, small: GPUTextureView, res: Record<string, GPUBindingResource>): void {
     const P = this.#meter!, [work, light] = this.#cells;
-    if (!this.#near.length) this.#near = [this.#prog.group(P.cells, ['cells'], { ...res, src: small, cellsW: work! }, 'local exposure cells'), this.#prog.group(P.soften, ['soften'], { ...res, cellsR: work!, cellsW: light! }, 'local exposure soften')];
-    const p = enc.beginComputePass({ label: 'local' }); p.setPipeline(P.cells); p.setBindGroup(0, this.#near[0]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] / 2); p.setPipeline(P.soften); p.setBindGroup(0, this.#near[1]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] * CELLS[2] / 8); p.end();
+    if (!this.#near.length) this.#near = [this.#prog.group(P.cells, ['cells'], { ...res, src: small, cellsW: work! }, 'local exposure cells'), this.#prog.group(P.soften, ['soften'], { ...res, eyeR: { buffer: this.#eye }, cellsR: work!, cellsW: light! }, 'local exposure soften')];
+    const p = enc.beginComputePass({ label: 'local' }); p.setPipeline(P.cells); p.setBindGroup(0, this.#near[0]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] / 2); p.setPipeline(P.soften); p.setBindGroup(0, this.#near[1]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] / 2); p.end();
   }
   /** the exposure of this frame, from its own light, before it is gathered: the first frame of another place is exposed right */
   #measure(enc: GPUCommandEncoder, light: GPUTexture, res: Record<string, GPUBindingResource>): void {

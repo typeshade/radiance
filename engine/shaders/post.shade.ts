@@ -8,6 +8,7 @@
 //   fs         to the screen: a little sharper, darker or brighter by what surrounds it, then the tone curve.
 // A gathered picture is kept coded (coded, light): exposed, pressed under 1, ten bits a channel. The mean of
 // pressed values is near the mean of what the screen shows, so one bright sample does not win over its pixel.
+import { change, level, nearby } from "./lib-local.shade.ts";
 
 class Post {
   back: mat4;    // clip space of this frame -> of the last one, both without their shift, for a point that stands still
@@ -45,7 +46,7 @@ declare const src: texture_2d<f32>;                 // a level of the chain
 declare const bins: storage<array<atomic<u32>>, "read_write">;   // the metering's histogram, a quarter stop a bin
 declare const eyeW: storage<array<f32>, "read_write">;           // x: the exposure, y: over the last frame's, z: the mean log2 luminance, w: log2 of the exposure
 declare const eyeR: storage<array<f32>>;
-declare const cellsW: texture_storage_2d<"rgba16float", "write">;   // the coarse light: 32 x 18 places, 16 layers of a stop one under the other. x: the sum of the weights times the light, y: of the weights
+declare const cellsW: texture_storage_2d<"rgba16float", "write">;   // the coarse light: 32 x 18 places, 16 layers of a stop one under the other. x: the sum of the weights times the light, y: of the weights. After `soften` x: the change of that layer (stops)
 declare const cellsR: texture_2d<f32>;
 
 @vertex
@@ -344,7 +345,7 @@ export function widen(p: builtin<"position">): vec4 {
 // darker by the light of what surrounds it, and keeps its own detail. What surrounds it is the mean of the picture near it, of the pixels
 // about as bright as it is (the bilateral grid of Chen, Paris and Durand 2007): so a dark wall beside a bright opening does not take part of
 // its light, and there is no halo. A pixel counts for a place by its distance and for a layer by its light, both without a step, so
-// nothing jumps while the camera moves.
+// nothing jumps while the camera moves. `cells` fills the grid, `soften` makes the change of each layer of it, `local` reads that.
 @compute([8, 2, 1])
 export function cells(gid: builtin<"global_invocation_id">): void {
   const ts: vec2u = textureDimensions(src);
@@ -370,51 +371,51 @@ export function cells(gid: builtin<"global_invocation_id">): void {
       all = all + w;
     }
   }
-  // the layers run into each other, so that the grain of a wall stays detail
   for (let k = 0; k < 16; k++) {
     let a = vec2(0.);
     for (let j = max(k - 4, 0); j <= min(k + 4, 15); j++) {
-      const e = f32(j - k);
-      a = a + vec2(sum[j], n[j]) * exp(-0.35 * e * e);
+      a = a + vec2(sum[j], n[j]) * nearby(f32(j - k));
     }
     textureStore(cellsW, vec2u(gid.x, gid.y + u32(k) * 18), vec4(a / max(all, 0.0001), 0., 1.));
   }
 }
-@compute([8, 8, 1])
+@compute([8, 2, 1])
 export function soften(gid: builtin<"global_invocation_id">): void {
-  const top = i32(gid.y / 18) * 18;
-  let a = vec4(0.);
-  for (let j = -2; j <= 2; j++) {
-    for (let i = -2; i <= 2; i++) {
-      const q = vec2i(clamp(i32(gid.x) + i, 0, 31), clamp(i32(gid.y) + j, top, top + 17));
-      a = a + textureLoad(cellsR, q, 0) * exp(-0.5 * f32(i * i + j * j));
+  const dim = smoothstep(2., 3.2, eyeR[3]);
+  let n: array<f32, 16> = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+  let v: array<f32, 16> = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+  for (let k = 0; k < 16; k++) {
+    let a = vec2(0.);
+    let all: f32 = 0.;
+    for (let j = -2; j <= 2; j++) {
+      for (let i = -2; i <= 2; i++) {
+        const w = exp(-0.5 * f32(i * i + j * j));
+        const q = vec2i(clamp(i32(gid.x) + i, 0, 31), clamp(i32(gid.y) + j, 0, 17) + k * 18);
+        a = a + textureLoad(cellsR, q, 0).xy * w;
+        all = all + w;
+      }
     }
+    // (a layer that nothing near holds has itself for its surroundings)
+    const l = f32(k);
+    n[k] = a.y / all;
+    v[k] = change(l, (a.x / all + l * 0.0001) / (n[k] + 0.0001), dim, post.zone.x, post.zone.y, post.zone.z, post.near.x, post.near.y, post.near.z, post.near.w);
   }
-  textureStore(cellsW, gid.xy, a / a.w);
+  const o = level(v, n);
+  for (let k = 0; k < 16; k++) {
+    textureStore(cellsW, vec2u(gid.x, gid.y + u32(k) * 18), vec4(o[k], 0., 0., 1.));
+  }
 }
 function layerOf(y: f32): f32 {
   return clamp(log2(max(y, 0.0002)) + 12., 0., 14.999);
 }
-function layerAt(uv: vec2, k: f32): vec2 {
-  return textureSampleLevel(cellsR, lin, vec2(clamp(uv.x * 32., 0.5, 31.5) / 32., (k * 18. + clamp(uv.y * 18., 0.5, 17.5)) / 288.), 0.).xy;
+function layerAt(uv: vec2, k: f32): f32 {
+  return textureSampleLevel(cellsR, lin, vec2(clamp(uv.x * 32., 0.5, 31.5) / 32., (k * 18. + clamp(uv.y * 18., 0.5, 17.5)) / 288.), 0.).x;
 }
-// over an edge without a corner, 0.7 stops to each side
-function past(v: f32): f32 {
-  const t = clamp(v + 0.7, 0., 1.4);
-  return select(max(v, 0.), t * t / 2.8, abs(v) < 0.7);
-}
-// The change of a pixel in stops. dim: 0 a picture of normal range, 1 one so dark that the eye is wide open. In normal range what lies under the
-// middle gets a little darker, as a camera shows it. The deep shade rises. Only a dark picture has its brightest parts held back.
+// the change of a pixel in stops, by its place and its light (lib-local.shade.ts)
 function local(uv: vec2, y: f32): f32 {
   const l = layerOf(y);
   const k = floor(l);
-  const c = mix(layerAt(uv, k), layerAt(uv, k + 1.), l - k) + vec2(l, 1.) * 0.0001;
-  const around = c.x / c.y;
-  const dim = smoothstep(2., 3.2, eyeR[3]);
-  const under = post.zone.x - (around - 12.);
-  const con = post.near.x * (1. - dim);
-  return min((post.near.y + con) * past(under - post.zone.y), 4.) - con * max(under, 0.) - post.near.z * dim * past(-under - post.zone.z)
-       + 0.25 * con * clamp(-under, 0., 1.) + (post.near.w - 1.) * clamp(l - around, -2., 2.);
+  return mix(layerAt(uv, k), layerAt(uv, k + 1.), l - k);
 }
 
 // toe: 0.03 is the curve as fitted: it presses the darkest few hundredths of the range down to a quarter or a third of themselves, which suits a

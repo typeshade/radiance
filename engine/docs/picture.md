@@ -63,6 +63,8 @@ A dark passage and the sunlit hall behind it do not fit into one exposure. So ea
   ends as the exposure goes from 4 to 9.
 - In a picture as dark as that, light more than 1.5 stops over the middle loses 60 % of its further height (`light`). In a forest it stays.
 - The detail of a pixel against its surroundings is 1.15 times as strong (`detail`).
+- Where shade and sun meet, brighter light never comes out darker than less light beside it. The change of each layer of the grid is
+  held to that (`shaders/lib-local.shade.ts`, `level`), so an edge has no line along it.
 
 A scene document can set the four numbers: `"exposure": { "local": { "shade": 0.5, "contrast": 0.2, "light": 0.6, "detail": 1 } }`. `{ "contrast": 0, "shade": 0, "light": 0, "detail": 1 }` turns it off.
 
