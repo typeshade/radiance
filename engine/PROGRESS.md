@@ -903,3 +903,10 @@ The scene is the grey cave (proxies of the pieces, one opening). The reference i
 - In the forest at least 5 % of the clusters wait in each of the seven views, so `auto` was on before and stays on.
 - With the full count in place of a quarter, `auto` turned the test on in three of the twelve beech views and lost 0.1 to 0.6 ms there. The quarter follows from these counts.
 - A scene may ask for its page slots (`geometry.slots`). The cave scenes ask for 1,536.
+
+# Stage picture-2 (the shade, a wide range of light, the filter at rest)
+Configuration: RTX 2080, Chrome headless, 1920x1080, 2026-12-24. Pictures and tools: `out/post_taa/r2`.
+- The tone curve takes nothing off the dark. The Khronos curve showed light of 0.01 as 2 of 255. Now it is 22. In the cave view `main` the share of the picture under L 4 goes from 24 % to 1 %, in `passage` from 81 % to 65 %.
+- The Khronos curve also made the colours stronger. Now the strength is a number of its own: 1.2. The key of the exposure goes from -0.7 to -1 stops, so that the forest stays as bright as it was.
+- Change of the midtones (L 25 to 75): floor +0.6, glade +0.1, aerial +0.5, beeches +0.8 and +0.7, canopy +2.4. Their colour strength falls by 0.4 to 0.9, in canopy by 1.8. The forest's darkest 5 % is 4 to 8 L brighter.
+- Compared, each with one extra scale of the exposure so that the forest's median stays, over seven views. Mean difference (dE) from the picture of before / light of 0.01 on the screen / hue error: no toe 5.1 / 22 / 0.0 degrees, no toe and colours 1.2 (chosen) 3.4 / 22, ACES 4.3 / 5 / 2.0, punchy AgX 4.3 / 13 / 1.7, Uchimura 3.7 / 9 / 3.5, Hable 7.9 / 23 / 1.9. The filmic curves also turn the blue sky of the beeches grey or cyan.

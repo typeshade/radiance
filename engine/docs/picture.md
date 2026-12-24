@@ -39,7 +39,7 @@ The picture is softer, above all while the camera walks.
 
 The engine counts the light in quarter stops, with up to three times the weight in the middle of the picture. It takes the
 mean of the middle 80 % of the counts. The exposure takes up 55 % of a change of that light, so a dark wood stays darker than an
-open field. It stays between 0.8 and 5. A difference under 0.12 stops changes nothing. Toward a brighter picture it takes 1.2 seconds, toward a
+open field. It stays between 0.65 and 5. A difference under 0.12 stops changes nothing. Toward a brighter picture it takes 1.2 seconds, toward a
 darker one 0.5 seconds. A cut sets it at once.
 
 A scene document can set it: `"exposure": { "fixed": 1.5 }`, or `{ "min": 1, "max": 3, "stops": -0.5 }`. The order is the
@@ -47,8 +47,11 @@ switch `expo`, then `open()`'s `render.exposure`, then the document. `engine.exp
 
 ## The tone curve
 
-It is the Khronos PBR neutral curve. Light under 0.76 is shown as it is, less a small part of its darkest channel. Over that it nears
-white slowly. So a green leaf keeps its green, and a blue sky stays blue.
+Light under 0.76 is shown as it is, down to the darkest shade. Over that it nears white slowly, as the Khronos PBR neutral curve does.
+So a green leaf keeps its green, and a blue sky stays blue.
+
+The Khronos curve also takes up to 0.04 off every colour, for the light that a glossy surface throws back. The engine left that out
+on 2026-12-24. Our shade holds no such light, so the curve showed 0.01 as 0.0006. The colours are 1.2 times as strong in its place.
 
 ## Switches
 

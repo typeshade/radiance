@@ -17,7 +17,7 @@ class Post {
                  // current frame is read (post.ts), w: 1 a test: this frame alone
   hide: vec4;    // x: a point was hidden in the last picture when what stood there moves this many pixels less or more in a frame than the point does, y: the weight of this frame beside such a surface,
                  // z: how sharp the current frame is read where there is no history
-  look: vec4;    // x: the share of the bloom in the picture, y: 1 the old tone curve, z: its toe, w: 1 the coded picture goes to the screen (a test)
+  look: vec4;    // x: the share of the bloom in the picture, y: the strength of the colours (1: as they are; 0: the first tone curve, a test), z: the toe of that one, w: 1 the coded picture goes to the screen (a test)
   fine: vec4;    // x: the strength of the sharpening, y: 1 a picture that is enlarged (else a large number), z: how sharp the history is read
                  // (0.5: Catmull-Rom), w: more weight of this frame where the history is read half a pixel off its grid
   eye: vec4;     // x, y: the least and the most exposure (stops), z, w: the share of the way to a brighter and to a darker picture in this frame
@@ -315,11 +315,13 @@ function tonemap(c: vec3, toe: f32): vec3 {
   return clamp(m, vec3(0.), vec3(1.)) ** vec3(1. / 2.2);
 }
 
-// The tone curve (Khronos PBR neutral): a colour under 0.76 is shown as it is, less a small part of its darkest channel (the
-// light that a glossy surface throws back). Over that its largest channel nears 1 and it goes slowly to white.
+// The tone curve: light under 0.76 is shown as it is, down to the darkest shade. Over that its largest channel nears 1 and it goes
+// slowly to white (the shoulder of the Khronos PBR neutral curve). That curve also takes up to 0.04 off every colour, for the light
+// that a glossy surface throws back. Here that light is not in the shade, and what was taken off was the shade. Its one good
+// effect was a stronger colour, and the strength (look.y) gives that without the loss.
 function show(c0: vec3): vec3 {
-  const x = min(min(c0.r, c0.g), c0.b);
-  let c = c0 - select(0.04, x - 6.25 * x * x, x < 0.08);
+  const y = dot(c0, vec3(0.2126, 0.7152, 0.0722));
+  let c = max(y + post.look.y * (c0 - y), vec3(0.));
   const top = max(max(c.r, c.g), c.b);
   if (top > 0.76) {
     const n = 1. - 0.0576 / (top + 0.24 - 0.76);
@@ -352,7 +354,7 @@ export function fs(p: builtin<"position">): vec4 {
   if (post.look.x > 0.) {
     c = mix(c, textureSampleLevel(glow, lin, p.xy * post.size.zw, 0.).rgb, post.look.x);
   }
-  if (post.look.y > 0.5) {
+  if (post.look.y < 0.5) {
     return vec4(tonemap(c, post.look.z), 1.);
   }
   return vec4(show(c), 1.);

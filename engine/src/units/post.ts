@@ -46,7 +46,7 @@ export const invert4 = (m: M4): number[] => {
 export interface Exposure { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number }
 /** the measured exposure, in stops: for a picture whose mean luminance is 1, the share of a change of the light it takes up, the
  *  difference it leaves alone, and the seconds it takes toward a brighter and a darker picture */
-export const EYE = { min: 0.8, max: 5, key: -0.7, share: 0.55, band: 0.12, up: 1.2, down: 0.5 };
+export const EYE = { min: 0.65, max: 5, key: -1, share: 0.55, band: 0.12, up: 1.2, down: 0.5 };
 /** the levels of the bloom under a quarter of the picture's side */
 const GLOW = 5;
 export const glowSizes = (w: number, h: number): [number, number][] => Array.from({ length: GLOW }, (_, k) => [Math.max(w >> (k + 2), 1), Math.max(h >> (k + 2), 1)]);
@@ -66,7 +66,7 @@ export class PostChain {
   readonly ready: Promise<void>;
   readonly formats: readonly GPUTextureFormat[];
   /** the least weight of a frame in the filter's result, how far (sigmas) a colour of the history may lie from the mean round its pixel, how sharp the current frame is read */
-  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, old: 0, expo: 0, coded: 0, ...EYE };
+  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, ...EYE };
   /** a test: `alone` shows each frame's own samples (their mean over many frames is the picture to compare with), `still` leaves out the shift too */
   test: '' | 'alone' | 'still' = '';
   #prog: RasterProgram; #pipes: Record<'join' | 'fs' | 'plain' | 'first' | 'shrink' | 'widen', GPURenderPipeline> | null = null; #set: StructData; #buf: GPUBuffer; #lin: GPUSampler;
@@ -129,7 +129,7 @@ export class PostChain {
     const S = this.#set, k = this.#at, g = this.#prog;
     // the exposure: the scene's or the host's own number, with the old tone curve the one of the old rule, or the metered one
     const T = this.tune, fixed = T.old ? look.exposure : T.expo, dt = Math.min(Math.max((look.now - this.#at0) / 1000, 0), 0.25), go = (s: number) => 1 - Math.exp(-dt / s); this.#at0 = look.now;
-    S.put('look', [T.bloom, T.old, look.toe, T.coded]);
+    S.put('look', [T.bloom, T.old ? 0 : T.color, look.toe, T.coded]);
     S.put('eye', fixed > 0 ? [Math.log2(fixed), Math.log2(fixed), 1, 1] : [Math.log2(T.min), Math.log2(T.max), go(T.up), go(T.down)]);
     S.put('key', [T.key, T.share, fixed > 0 ? 0 : T.band, this.#shot && this.#last && !isCut(this.#last, this.#shot) ? 0 : 1]);
     const small = this.#src[0] < this.#size[0];
