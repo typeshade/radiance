@@ -968,7 +968,7 @@ A walk of 26.7 s from passage to the chamber and back, 59 looks, 0 GPU errors, n
 | 256 | 658 to 718 | 24.8 to 27.0 | 474 to 485 | 82 to 83 | 80.5, 15.1, 3.0, 1.4 % |
 | 128 | 264 | 11.9 | not noted | not noted | 64.8, 23.9, 8.5, 2.7 % |
 
-- The walk with 256 slots has a median frame of 6.0 ms with tiles and without. Its 95th and 99th percentiles are 70 to 81 ms with tiles and 70 to 78 ms without (54 to 62 C). So the tiles do not cause them. The cause is open.
+- The walk with 256 slots has a median frame of 6.0 ms with tiles and without. Its 95th and 99th percentiles are 70 to 81 ms with tiles and 70 to 79 ms without (54 to 62 C). So the tiles do not cause them. The cause is open.
 
 The repeating detail (`textures.detail`, `docs/scene.md`), 52 KB for the scene:
 
