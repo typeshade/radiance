@@ -9,6 +9,7 @@ pass does, which switches there are, and what a scene document can fix. The meas
    `rgba16float` (8 bytes) on a device that cannot draw into it. Sky, fog and far trees go the same way. No material holds a tone curve.
 2. `exposure` (compute) reads the light at 160 x 96 places and sets the exposure of this frame.
 3. `filter` puts the samples of a pixel together and writes a picture of 4 bytes a pixel (`rgb10a2unorm`). It holds exposed light, pressed under 1.
+   The press leaves light up to 0.6 as it is, near to what the screen shows. So a pixel that is half sun and half shade comes out half as bright, and the edge has no steps.
 4. `bloom` makes five smaller pictures, the first with a quarter of the side, and gathers them back up.
 5. `local` (compute) makes the coarse light that the local exposure reads, from the second of those smaller pictures.
 6. `resolve` sharpens the picture a little (with the temporal filter only), adds the bloom, applies the local exposure and the tone
@@ -30,8 +31,12 @@ The temporal filter reads the last result where each point was.
   pixel). Past 60 m the draws write none.
 - A point that a nearer thing hid in the last frame starts anew. The test needs the last frame's depth.
 - The old colour is held to the colours round the pixel (3 standard deviations).
+- Where nothing near a pixel moves, the old colour may lie a quarter of the range further off (`calm`). A leaf thinner than a pixel is
+  in some frames and not in others, and without this it came and went. A walk of the camera and the wind's motion end it. A turn does not.
+- A pixel that has only one or two frames takes a part of its neighbours while the camera turns (`young`). A turn brings new places in at one side of the picture.
 - A jump of the camera, of the clock or of the sun, and a new size, drop the history (`isCut`).
-- A picture in which nothing moves gathers up to 40 frames and comes to rest.
+- A picture in which nothing moves gathers up to 40 frames and comes to rest. After 8 frames the old colour is no longer held to those of now (`rest`).
+  This begins again when a file comes in, the cut of the clusters changes or a switch is set.
 - The random cover of voxels and leaves takes another number in each frame. The filter gathers its mean.
 
 `scale=0.75` or `scale=0.67` with `aa=taa` draws a smaller picture, and the filter enlarges it. It is an option for a heavy view or a weak device.
@@ -79,4 +84,4 @@ on 2026-12-24. Our shade holds no such light, so the curve showed 0.01 as 0.0006
 | `bloom` | 0 to 1 | the share of the bloom (-1: the engine's 0.05) |
 
 `engine.setPost({ tune, test })` changes the filter's numbers in one page, for an A/B. `tune: { old: 1, bloom: 0 }` shows the tone curve and the
-exposure rule of before. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.
+exposure rule of before. `tune: { rest: 0, calm: 0, young: 0 }` is the temporal filter without its three rules for thin leaves. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.

@@ -609,7 +609,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
   const opts = { ...FRAME_DEFAULTS, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
-  let frameNo = 0, startedAt = 0, rankedFrame = -1, lastPump = 0, lastRise = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
+  let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
   const lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
   const track = (now: number) => {
     const f = basis(cam.yaw, cam.pitch).f, L = lead.last;
@@ -643,7 +643,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     fitCanvas();
     const W = Math.max(1, Math.round(canvas.width * drawnPart)), Hh = Math.max(1, Math.round(canvas.height * drawnPart)), now = performance.now(), time = heldTime ?? (now - t1) / 1000;
     const camera: Camera = { ...cam, aspect: canvas.width / canvas.height, height: Hh }, way = basis(cam.yaw, cam.pitch);
-    const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir });
+    const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir, still: settled && frameNo - touched > 1 });
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
@@ -735,12 +735,12 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
     setRaster(kind) { if (clusters?.vis) clusters.vis.on = kind !== 'hw'; },
-    setPost(p) { if (p.test !== undefined) post.test = p.test; Object.assign(post.tune, p.tune ?? {}); },
-    setDebug(view) { R.debug = opts.debug = view; },
-    setGi(on, tune) { if (gi) { gi.on = on; for (const [k, v] of Object.entries(tune ?? {})) Object.assign(k in gi.tune ? gi.tune : contact!.tune, { [k]: v }); } },
-    setTrim(on) { if (clusters) clusters.trim = on; },
+    setPost(p) { touched = frameNo; if (p.test !== undefined) post.test = p.test; Object.assign(post.tune, p.tune ?? {}); },
+    setDebug(view) { touched = frameNo; R.debug = opts.debug = view; },
+    setGi(on, tune) { touched = frameNo; if (gi) { gi.on = on; for (const [k, v] of Object.entries(tune ?? {})) Object.assign(k in gi.tune ? gi.tune : contact!.tune, { [k]: v }); } },
+    setTrim(on) { touched = frameNo; if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
-    setOcclusion(on) { if (clusters) clusters.occlusion = on; },
+    setOcclusion(on) { touched = frameNo; if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
       return { ready, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq - heldPacks.stats.hits, bytes: st.wireBytes + pageBytes - heldPacks.stats.hitBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },

@@ -6,7 +6,7 @@
 //   gather     in place of it, a picture of four samples a pixel: their mean; copy: a picture of one sample with no filter;
 //   cells      the light of the places of the picture, coarse: what surrounds each pixel (local exposure);
 //   fs         to the screen: a little sharper, darker or brighter by what surrounds it, then the tone curve.
-// A gathered picture is kept coded (coded, light): exposed, pressed under 1 and its square root, ten bits a channel. The mean of
+// A gathered picture is kept coded (coded, light): exposed, pressed under 1, ten bits a channel. The mean of
 // pressed values is near the mean of what the screen shows, so one bright sample does not win over its pixel.
 
 class Post {
@@ -17,7 +17,9 @@ class Post {
   taa: vec4;     // x: the least weight of a frame, y: how far a colour of the history may be from the mean round the pixel (sigmas), z: how sharp the
                  // current frame is read (post.ts), w: 1 a test: this frame alone
   hide: vec4;    // x: a point was hidden in the last picture when what stood there moves this many pixels less or more in a frame than the point does, y: the weight of this frame beside such a surface,
-                 // z: how sharp the current frame is read where there is no history
+                 // z: how sharp the current frame is read where there is no history, w: 1 nothing in the picture has moved for a while: the history is not held to the colours of now
+  calm: vec4;    // x: how far a colour of the history may be from the colours of now at least, where nothing near moves, y: the motion (pixels a frame) at which that ends (post.ts),
+                 // z: how much a pixel with little history takes from its neighbours on the screen
   look: vec4;    // x: the share of the bloom in the picture, y: the strength of the colours (1: as they are; 0: the first tone curve, a test), z: the toe of that one, w: 1 the coded picture goes to the screen (a test)
   fine: vec4;    // x: the strength of the sharpening, y: 1 a picture that is enlarged (else a large number), z: how sharp the history is read
                  // (0.5: Catmull-Rom), w: more weight of this frame where the history is read half a pixel off its grid
@@ -51,16 +53,32 @@ export function vs(vi: builtin<"vertex_index">): vec4 {
   return vec4(select(-1., 3., vi == 1), select(-1., 3., vi == 2), 0., 1.);
 }
 
+// Exposed light pressed under 1: as it is up to 0.6, then nearer and nearer to 1. This is close to what the screen shows of it (show), so
+// the mean of a pixel's samples is the mean of what is seen: half a pixel of sun beside half a pixel of shade comes out half as
+// bright, however far the sun is over white. (x / (1 + x) made that pixel nearly white, and the edges had steps.)
 function pressed(c: vec3): vec3 {
-  return c / (1. + max(max(c.r, c.g), c.b));
+  const m = max(max(c.r, c.g), c.b);
+  return c * (select(m, 1. - 0.16 / max(m - 0.2, 0.4), m > 0.6) / max(m, 0.000001));
+}
+// pressed light as it is kept: finer steps near black and near white (a sunlit floor seen from a dark passage is 20 times over white, and the
+// local exposure brings it back). Within a pass its square root does, at a tenth of the cost.
+function kept(t: vec3): vec3 {
+  return asin(sqrt(clamp(t, vec3(0.), vec3(1.)))) * 0.63661977;
+}
+function unkept(s: vec3): vec3 {
+  const x = sin(s * 1.57079633);
+  return x * x;
 }
 function coded(c: vec3): vec3 {
-  return sqrt(pressed(c));
+  return kept(pressed(c));
 }
 // the exposed light of a coded colour
 function light(s: vec3): vec3 {
-  const t = s * s;
-  return t / max(1. - max(max(t.r, t.g), t.b), 0.002);
+  return unpressed(unkept(s));
+}
+function unpressed(t: vec3): vec3 {
+  const m = max(max(t.r, t.g), t.b);
+  return t * (select(m, 0.2 + 0.16 / max(1. - m, 0.001), m > 0.6) / max(m, 0.000001));
 }
 function toYCoCg(c: vec3): vec3 {
   return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
@@ -125,22 +143,28 @@ export function blend(p: builtin<"position">): vec4 {
   let cw = vec3(0.);   // the same, wider: for a pixel with no history
   let ww = 0.;
   let dn = 1.;
+  let fast = 0.;       // the fastest of the wind's motions round the pixel, squared (clip space)
   let qn = near;
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
       const q = clamp(near + vec2i(i, j), vec2i(0, 0), hi);
-      const s = coded(textureLoad(hdr, q, 0).rgb * eyeR[0]);
+      const t = pressed(textureLoad(hdr, q, 0).rgb * eyeR[0]);
+      const s = sqrt(t);
       const c = toYCoCg(s);
       m1 = m1 + c;
       m2 = m2 + c * c;
-      mp = mp + s * s;
+      mp = mp + t;
       const d = (vec2(near + vec2i(i, j)) + 0.5 - post.jit.xy - at) * k;
       const w = exp(-post.taa.z * dot(d, d));
-      cs = cs + s * s * w;
+      cs = cs + t * w;
       ws = ws + w;
       const v = exp(-post.hide.z * dot(d, d));
-      cw = cw + s * s * v;
+      cw = cw + t * v;
       ww = ww + v;
+      if (i * j != 0 || i == j) {   // (five of the nine say enough)
+        const o = textureLoad(moved, q, 0).xy * post.size.xy * 0.5;
+        fast = max(fast, dot(o, o));
+      }
       const z = textureLoad(depthOne, q, 0).x;
       if (z < dn) {
         dn = z;
@@ -185,22 +209,26 @@ export function blend(p: builtin<"position">): vec4 {
     }
   }
   if (!inside || hidden) {
-    return stored(sqrt(cw / ww), p.xy, 0.);
+    return stored(kept(cw / ww), p.xy, 0.);
   }
   m1 = m1 / 9.;
-  const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * post.taa.y + 0.002;
+  // (a leaf thinner than a pixel is not in all of the frames: nine samples of one colour do not say that it is gone. Where nothing
+  // moves, the history may lie off them)
+  const go = step * post.size.xy;
+  const calm = post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go)))));
+  const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * post.taa.y + 0.002 + calm;
   // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
   // that is held to it grows darker where leaves are seen before the sky)
   m1 = toYCoCg(sqrt(mp / 9.));
-  let h = historyAt(from);
+  let h = sqrt(unkept(historyAt(from)));
   if (abs(eyeR[1] - 1.) > 0.0005) {
-    h = coded(light(h) * eyeR[1]);                 // the last frame's exposure was another one
+    h = sqrt(pressed(unpressed(h * h) * eyeR[1]));                 // the last frame's exposure was another one
   }
   // clipped along the line to the mean round the pixel: what was there and is gone, goes
   const v = toYCoCg(h) - m1;
   const u = abs(v / box);
   const far = max(max(u.x, u.y), u.z);
-  const hc = clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.));
+  const hc = mix(clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.)), h, post.hide.w);
   const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
   // a sample far from the pixel's middle says less of it (a picture that is enlarged)
   const say = clamp(ws * post.fine.y, 0., 1.);
@@ -217,7 +245,7 @@ export function blend(p: builtin<"position">): vec4 {
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
   const up = select(1., 0., noise(p.yx + 17.) * max(held, 1.) > 1.);
   const level = clamp(log2(held) + up, 0., 3.);
-  return stored(sqrt(mix(hc * hc, cur, w)), p.xy, level / 3.);
+  return stored(kept(mix(hc * hc, cur, w)), p.xy, level / 3.);
 }
 
 @fragment
@@ -226,7 +254,7 @@ export function gather(p: builtin<"position">): vec4 {
   const e = eyeR[0];
   const c = pressed(textureLoad(hdrMs, q, 0).rgb * e) + pressed(textureLoad(hdrMs, q, 1).rgb * e)
           + pressed(textureLoad(hdrMs, q, 2).rgb * e) + pressed(textureLoad(hdrMs, q, 3).rgb * e);
-  return stored(sqrt(c * 0.25), p.xy, 0.);
+  return stored(kept(c * 0.25), p.xy, 0.);
 }
 
 @fragment
@@ -417,7 +445,8 @@ function show(c0: vec3): vec3 {
 @fragment
 export function fs(p: builtin<"position">): vec4 {
   const q = vec2i(p.xy);
-  let s = textureLoad(picture, q, 0).rgb;
+  const got = textureLoad(picture, q, 0);
+  let s = got.rgb;
   if (post.fine.x > 0.) {
     // sharper where the neighbours leave room for it (after AMD's CAS)
     const hi = vec2i(post.size.xy) - vec2i(1, 1);
@@ -428,7 +457,9 @@ export function fs(p: builtin<"position">): vec4 {
     const lo = min(min(min(a, b), min(c, d)), s);
     const top = max(max(max(a, b), max(c, d)), s);
     const k = sqrt(clamp(min(lo, 1. - top) / max(top, vec3(0.0001)), vec3(0.), vec3(1.))) * (-0.2 * post.fine.x);
-    s = clamp((s + k * (a + b + c + d)) / (1. + 4. * k), vec3(0.), vec3(1.));
+    // (a pixel with one frame or two, beside the edge of a turning picture or where a stem uncovered it, is noise: it takes the mean of the five)
+    const young = post.calm.z * (1. - got.a) * (1. - got.a);
+    s = mix(clamp((s + k * (a + b + c + d)) / (1. + 4. * k), vec3(0.), vec3(1.)), (s + a + b + c + d) * 0.2, young);
   }
   if (post.look.w > 0.5) {
     return vec4(s, 1.);
