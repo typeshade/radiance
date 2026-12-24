@@ -1141,3 +1141,15 @@ Open:
 - The terrain throws no shadow into the air.
 - The tone curve makes a faint ridge in the sky of in200, where the largest channel changes from red to blue. It belongs to `show()` in `shaders/post.shade.ts`.
 - The shipped scenes have no `sky.air` yet. The fields for the cave are a proposal to the owner of that scene.
+
+## Rock tiles on a phone (2026-12-24)
+
+**The pool of the phone tier** has half of the slots that the scene names, as on a laptop. It had a quarter. Measured on the content of 7fea1d5: a copy of the scene `cave_v3`, Chrome headless, RTX 2080, `tier=phone&pixels=1.5` at 1071x2288, view `passage`. The share is of the rock pixels in the lower 40 % of the picture, by how many levels their tile is too coarse. The slots were set with `tileslots`.
+
+| slots | 0, 1, 2, 3 levels too coarse | requests, MB | pool MB | GPU MB |
+| --- | --- | --- | --- | --- |
+| 64 (before) | 32, 22, 36, 10 % | 152, 32.0 | 48 | 273 |
+| 128 (now) | 50, 41, 10, 0 % | 208, 34.2 | 95 | 321 |
+| 256 | 84, 15, 1, 0 % | 318, 37.8 | 190 | 416 |
+
+34 of the slots hold the roots of the pieces. Not run: a phone.

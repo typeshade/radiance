@@ -219,8 +219,8 @@ it. Raise the strength until the two are equal. More of it reads as salt and pep
 The occlusion counts from the mean occlusion of the piece (`open` in the index), because the indirect light holds the shape of the whole piece.
 Half of the light around is the least that stays. Where a pixel spans more than the coarsest level of a piece, the piece shows its mean colour.
 
-`slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.74 MB. A laptop takes half of
-them and a phone a quarter. Without block compression a tile takes 2.9 MB and the pool holds half as many. A pool that is too small gives up the
+`slots` is the number of tiles that the pool holds on a desktop, 1 to 1,024 and 256 by default. One tile takes 0.74 MB. A laptop and a
+phone take half of them. Without block compression a tile takes 2.9 MB and the pool holds half as many. A pool that is too small gives up the
 tiles that the fewest pixels see, and a coarser level shows there. `stats().tiles.bias` counts how far it went. The switches are `tiles=0|1`, `tileindex=<path>` and `tileslots=<n>`.
 
 ## Assemblies (`engine-geo/2`, hero step)

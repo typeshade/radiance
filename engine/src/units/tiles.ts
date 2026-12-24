@@ -35,9 +35,9 @@ export function tileSlotBytes(side: number, bc: boolean): number {
   let n = 0; for (let l = 0; l < MIPS; l++) n += bc ? 2 * levelLayout('bc5-rg-unorm', side, side, l).bytesPerRow * levelLayout('bc5-rg-unorm', side, side, l).rows : 2 * 4 * (side >> l) ** 2;
   return n;
 }
-/** the slots of the pool: `asked` of the scene (else 256) on a desktop, half on a laptop, a quarter on a phone, half of that again without block compression; at least the roots, at most the tiles there are and the layers the device takes */
+/** the slots of the pool: `asked` of the scene (else 256) on a desktop, half on a laptop and on a phone, half of that again without block compression; at least the roots, at most the tiles there are and the layers the device takes */
 export function tileSlots(tier: string, bc: boolean, asked: number | undefined, roots: number, all: number, layers: number): number {
-  const n = (asked ?? 256) * (tier === 'phone' ? 0.25 : tier === 'laptop' ? 0.5 : 1) * (bc ? 1 : 0.5);
+  const n = (asked ?? 256) * (tier === 'desktop' ? 1 : 0.5) * (bc ? 1 : 0.5);
   return Math.max(1, Math.min(Math.max(Math.round(n), roots), all, layers));
 }
 export const tileId = (asset: string, l: number, y: number, x: number): string => `tile:${asset}:${l}/${y}_${x}`;

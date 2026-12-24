@@ -83,7 +83,7 @@ test('the units of the pieces of a scene, and the slots by tier', () => {
   const t = l.tiles.find((x) => x.at === 6)!; expect([t.asset, t.l, t.y, t.x, t.path, t.n]).toEqual(['b', 0, 1, 2, 'b/t/0/1_2.bin', 1004]); expect(tileId(t.asset, t.l, t.y, t.x)).toBe('tile:b:0/1_2');
   expect(l.tiles.find((x) => x.at === 25)!.path).toBe('a/t/root.bin');
   expect(tileSlotBytes(528, true)).toBe(2 * 16 * (132 * 132 + 66 * 66 + 33 * 33 + 17 * 17 + 9 * 9)); expect(tileSlotBytes(528, false)).toBe(8 * (528 * 528 + 264 * 264 + 132 * 132 + 66 * 66 + 33 * 33));
-  expect(tileSlots('desktop', true, undefined, 33, 6000, 2048)).toBe(256); expect(tileSlots('laptop', true, 400, 33, 6000, 2048)).toBe(200); expect(tileSlots('phone', false, 256, 33, 6000, 2048)).toBe(33); expect(tileSlots('desktop', true, 384, 1, 21, 2048)).toBe(21); expect(tileSlots('desktop', true, 384, 1, 999, 256)).toBe(256);
+  expect(tileSlots('desktop', true, undefined, 33, 6000, 2048)).toBe(256); expect(tileSlots('laptop', true, 400, 33, 6000, 2048)).toBe(200); expect(tileSlots('phone', true, 256, 33, 6000, 2048)).toBe(128); expect(tileSlots('phone', false, 256, 33, 6000, 2048)).toBe(64); expect(tileSlots('phone', true, 32, 33, 6000, 2048)).toBe(33); expect(tileSlots('desktop', true, 384, 1, 21, 2048)).toBe(21); expect(tileSlots('desktop', true, 384, 1, 999, 256)).toBe(256);
 });
 
 test('a scene names a tint and a detail that hold, or the fault', () => {

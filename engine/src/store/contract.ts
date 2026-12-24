@@ -127,7 +127,7 @@ export interface SceneDoc {
   readonly geometry?: { readonly index: string; /** the 64 KiB slots of the page pool that the scene asks for on a desktop; a laptop takes half of them and a phone a quarter. Absent: the tier's */ readonly slots?: number; /** the cut's error bound in pixels, in place of 1. A scene whose pictures carry the relief (`textures`) may take more */ readonly tau?: number };
   /** the texture tiles of the scanned rocks (optional): the index of a store of tiles (store/tiles.ts, format engine-tiles/1), relative to
    *  the document. The clustered models whose asset it holds are drawn with it in place of their material's images */
-  readonly textures?: { readonly index: string; /** the tiles that the pool holds on a desktop (512 x 512 texels, 0.74 MB each). A laptop takes half of them and a phone a quarter. Absent: 256 */ readonly slots?: number;
+  readonly textures?: { readonly index: string; /** the tiles that the pool holds on a desktop (512 x 512 texels, 0.74 MB each). A laptop and a phone take half of them. Absent: 256 */ readonly slots?: number;
     /** by asset: the saturation of its colour and then a gain a channel (store/tiles.ts Tint) */ readonly tint?: Readonly<Record<string, readonly [r: number, g: number, b: number, sat: number, even?: number]>>;
     /** fine rock that repeats, for scans that hold less than a near view shows: a piece of the index with one tile, the metres that it spans, and how
      *  strongly each asset takes it (0..2) */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, number>> } };
