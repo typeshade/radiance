@@ -314,6 +314,8 @@ export class ClusterRaster {
   }
   /** which pages are usable, now (else `select` finds out) */
   settle(): void { if (this.#live && this.#tableDirty) this.#table(); }
+  /** `usable` and the table hold the pages that are here. Not so while the pipelines are made and pages come already */
+  get settled(): boolean { return !this.#tableDirty; }
   #assetOf(g: number): number { let ai = 0; while (ai + 1 < this.base.length && this.base[ai + 1]! <= g) ai++; return ai; }
   /** whether a page is wanted now: all its dependencies usable */
   canWant(g: number): boolean { return this.deps[g]!.every((d) => this.usable[d] === 1); }

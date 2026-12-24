@@ -273,7 +273,7 @@ export class GiLight {
 
   /** what this frame does: before its uniforms are written (values), after the table of the usable pages is made (clusters.settle) */
   plan(f: GiFrame): void {
-    this.#plan = null; if (!this.on || !this.#live) return;
+    this.#plan = null; if (!this.on || !this.#live || this.clusters?.settled === false) return;   // (a cut of pages that are not usable yet would be kept as the cut of this version)
     const clear: number[] = [], C = this.clusters, W = this.#blockWords;
     // the volumes follow the eye
     this.#vols.forEach((V, v) => {
