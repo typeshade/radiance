@@ -5,7 +5,7 @@
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
+import { giRead, giFacing, giLeaf, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 
 
@@ -781,8 +781,18 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   const through = thr * max(-ndl, 0.) * select(0.55 + 0.9 * max(dot(V, -L), 0.) ** 3., 1., thin);
   const a2 = rough * rough * rough * rough;
   const nl = max(ndl, 0.);
+  // the light from around: that of the volumes where they know the place (on both sides of a leaf, on the front of anything else), else that of the sky
+  let g = vec4(0.);
+  if (frame.gi.x > 0.5) {
+    if (thr.x + thr.y + thr.z > 0.) {
+      g = giLeaf(world, n, thr, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giG, giSmp);
+    } else {
+      const l = giRead(world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
+      g = vec4(giFacing(l, n) * nearShare(nearRead(world, frame.nearProj, frame.near, nearTex), l.thin, albedo), l.w);
+    }
+  }
   let spec = 0.;
-  let amb = vec3(0.);
+  let amb = g.rgb * occ;
   if (thin) {
     // the microfacet lobe in the unit of dif (pi times), with Schlick's rise at the edge. Its height term is the one of
     // Smith with the square root taken as linear between the two ends (Hammon 2017), good to a few percent. The half vector
@@ -796,29 +806,19 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
     const e2 = e * e;
     const nv = abs(ndv);
     spec = 0.5 * a2 * nl * (shine + (1. - shine) * e2 * e2 * e) / max(dd * dd * mix(2. * nl * nv, nl + nv, rough * rough), 0.000001);
-    amb = shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ;
+    if (g.w < 1.) {
+      amb = mix(shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open), g.rgb, g.w) * occ;
+    }
   } else {
     const ndh = max(dot(n, normalize(L + V)), 0.);
     const dd = ndh * ndh * (a2 - 1.) + 1.;
     spec = 0.04 * a2 / (3.14159 * dd * dd) * nl * min(occ * open * 2., 1.);
-    amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ;
-  }
-  if (frame.gi.x > 0.5) {
-    // the light of the volumes in place of it, where they know the place: on both sides of a leaf, on the front of anything else
-    const leaf = thr.x + thr.y + thr.z > 0.;
-    const g = giRead(world, select(ng, vec3(0.), leaf), frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
-    let e = giFacing(g, n);
-    if (leaf) {
-      e = e + thr * giFacing(g, -n);
-    }
-    e = e * nearShare(nearRead(world, frame.nearProj, frame.near, nearTex), g.thin, albedo);
-    amb = mix(amb, e * occ, g.w);
-    if (frame.opts.y > 29.5 && frame.opts.y < 30.5) {
-      return vec4(logCoded(mix(amb, e, g.w)), lit);
+    if (g.w < 1.) {
+      amb = mix(shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open), g.rgb, g.w) * occ;
     }
   }
   if (frame.opts.y > 29.5 && frame.opts.y < 30.5) {
-    return vec4(logCoded(amb), lit);
+    return vec4(logCoded(mix(amb, g.rgb, g.w)), lit);
   }
   const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   if (frame.opts.y > 30.5) {

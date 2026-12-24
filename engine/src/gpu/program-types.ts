@@ -115,7 +115,7 @@ export interface ProgramBindings {
   };
   readonly gi: {
     readonly mean: { readonly run: StructValue; readonly mats: ArrayValue; readonly colorTex: TextureValue; readonly groundTex: TextureValue; readonly smp: SamplerValue; };
-    readonly splat: { readonly u: StructValue; readonly run: StructValue; readonly insts: ArrayValue; readonly parts: ArrayValue; readonly pages: ArrayValue; readonly jobs: ArrayValue; readonly blocks: ArrayValue; readonly acc: ArrayValue; readonly matsR: ArrayValue; };
+    readonly splat: { readonly u: StructValue; readonly run: StructValue; readonly insts: ArrayValue; readonly parts: ArrayValue; readonly pages: ArrayValue; readonly jobs: ArrayValue; readonly pinst: ArrayValue; readonly blocks: ArrayValue; readonly acc: ArrayValue; readonly matsR: ArrayValue; };
     readonly ground: { readonly u: StructValue; readonly parts: ArrayValue; readonly blocks: ArrayValue; readonly acc: ArrayValue; readonly matsR: ArrayValue; readonly heightTex: TextureValue; };
     readonly resolve: { readonly u: StructValue; readonly blocks: ArrayValue; readonly acc: ArrayValue; readonly volW: ArrayValue; readonly lampW: ArrayValue; readonly fullW: ArrayValue; readonly heightTex: TextureValue; };
     readonly trace: { readonly u: StructValue; readonly run: StructValue; readonly blocks: ArrayValue; readonly vol: ArrayValue; readonly full: ArrayValue; readonly raysW: ArrayValue; readonly cellW: ArrayValue; readonly heightTex: TextureValue; };

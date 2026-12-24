@@ -3,7 +3,7 @@
 // The indirect light of gi=1 (docs/gi.md), what its kernels (gi.shade.ts) and the draws share. Two box-shaped volumes round the camera, a
 // fine and a coarse one, hold in each cell the light that comes to the cell's place from every side: a texel (light: rgb, the mean over all
 // directions, times the weight) and three texels (ways: where the red, the green and the blue light comes from, times the weight; the red one's
-// w is the weight, the blue one's the share of leaves among what the cell sees). A cell in rock has almost no weight, so a read between cells takes the light of the open ones alone. The volumes wrap: the
+// and the green one's w is the weight, the blue one's the share of leaves among what the cell sees). A cell in rock has almost no weight, so a read between cells takes the light of the open ones alone. The volumes wrap: the
 // place decides the texel, whatever the camera does. Both lie in the same textures, the fine one below the coarse one along z.
 
 /** cells of a volume */
@@ -74,6 +74,40 @@ export function giFacing(l: GiLight, n: vec3): vec3 {
   return l.j * (a + (1. - a) * (p + 1.) * q ** p);
 }
 
+// The light on a leaf at p that faces n and lets the share thr of the light on its back through. rgb: the light, a: as GiLight w. A crown draws many
+// leaves behind each other, so this reads two textures and not four: the way of the green light stands for all three, and what stands close by
+// takes no part (nearShare would say so too)
+export function giLeaf(p: vec3, n: vec3, thr: vec3, gi: vec4, mid0: vec3, mid1: vec3, lightTex: texture_3d<f32>, greenTex: texture_3d<f32>, smp: sampler): vec4 {
+  const e0 = insideOf(p, mid0, gi.y);
+  let a = vec3(0.);
+  let g = vec4(0.);
+  if (e0 > 0.) {
+    const uv = placeIn(p / gi.y, 0.);
+    a = textureSampleLevel(lightTex, smp, uv, 0.).rgb * e0;
+    g = textureSampleLevel(greenTex, smp, uv, 0.) * e0;
+  }
+  const have = min(g.w * 4., 1.);
+  let inside = have;
+  if (have < 1.) {
+    const e1 = insideOf(p, mid1, gi.z);
+    const k = e1 * (1. - have);
+    inside = max(have, e1);
+    if (k > 0.) {
+      const uv = placeIn(p / gi.z, 1.);
+      a = a + textureSampleLevel(lightTex, smp, uv, 0.).rgb * k;
+      g = g + textureSampleLevel(greenTex, smp, uv, 0.) * k;
+    }
+  }
+  const inv = 1. / max(g.w, 0.0001);
+  const d = g.xyz * inv;
+  const k = clamp(length(d), 0.0001, 0.98);
+  const q = clamp(0.5 + 0.5 * dot(n, d) / k, 0., 1.);
+  const pw = 1. + 2. * k;
+  const low = (1. - k) / (1. + k);
+  const both = low + (1. - low) * (pw + 1.) * vec2(q, 1. - q) ** vec2(pw);
+  return vec4(a * inv * (both.x + thr * both.y), inside);
+}
+
 // ---- what stands close by (contact.shade.ts): half a metre is less than a cell, so the draws take it from the depth of the last picture.
 /** how open a surface point is to what lies within half a metre (0..1), as a texel holds it with the distance from the eye: whole numbers under 2^24 */
 export function nearCode(open: f32, z: f32): f32 {
@@ -97,6 +131,9 @@ export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>):
     return 1.;
   }
   const f = at - i;
+  // (the distances are compared as the texels hold them, as logarithms: a step is a share of the distance)
+  const own = (log2(c.w) + 3.) / 15. * 65535.;
+  const step = 15. / 65535. * 0.6931 * c.w / (0.02 * c.w + 0.02);
   let sum: f32 = 0.;
   let all: f32 = 0.;
   for (let k: u32 = 0; k < 4; k++) {
@@ -104,7 +141,7 @@ export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>):
     const t = textureLoad(tex, vec2i(clamp(i + o, vec2(0.), near.xy - 1.)), 0).x;
     const s = mix(1. - f, f, o);
     // (a texel of another surface says nothing: a place that was hidden is open)
-    const w = (s.x * s.y + 0.01) * clamp(2. - abs(nearDepth(t) - c.w) / (0.02 * c.w + 0.02), 0., 1.);
+    const w = (s.x * s.y + 0.01) * clamp(2. - abs(floor(t / 256.) - own) * step, 0., 1.);
     sum = sum + w * nearOpen(t);
     all = all + w;
   }

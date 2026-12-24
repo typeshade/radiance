@@ -71,6 +71,7 @@ const ACC: u32 = 11;         // words of acc per voxel
 const UNIT: f32 = 1024.;     // of an area of a voxel's face
 const WORDS: u32 = 24;       // of rays per cell
 const CELLS: u32 = 131072;   // of a volume
+const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
@@ -356,6 +357,18 @@ function under(g: vec3, vs: f32): f32 {
   return terrainHeight(heightTex, xz, u.land.x) / vs - g.y;
 }
 // the voxels of the blocks at work: one brick a group (64 groups a block)
+// the area of the cut of a plane through a voxel. n: its normal, d: how far from the voxel's middle it lies along n
+function sectionOf(n: vec3, d: f32): f32 {
+  const a = max(abs(n), vec3(0.03));
+  const h = d + 0.5 * (a.x + a.y + a.z);
+  let sum = 0.;
+  for (let i: u32 = 0; i < 8; i++) {
+    const c = vec3(f32(i & 1), f32((i >> 1) & 1), f32(i >> 2));
+    const x = max(h - dot(c, a), 0.);
+    sum = sum + select(1., -1., ((i ^ (i >> 1) ^ (i >> 2)) & 1) != 0) * x * x;
+  }
+  return max(sum, 0.) / (2. * a.x * a.y * a.z);
+}
 @compute([64, 1, 1])
 export function resolve(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const b = blocks[wid.y];
@@ -378,11 +391,15 @@ export function resolve(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
   const c = clamp(vec3(f32(atomicLoad(acc[k + 2])), f32(atomicLoad(acc[k + 3])), f32(atomicLoad(acc[k + 4]))) / (all * UNIT), vec3(0.), vec3(1.));
   const n = vec3(f32(atomicLoad(acc[k + 5])), f32(atomicLoad(acc[k + 6])), f32(atomicLoad(acc[k + 7]))) / UNIT;
   // a wall through a voxel has about the area of a face; a corner of it less
-  const solid = wall > 0.12;
-  const mixed = !solid || length(n) < 0.3 * wall;
-  const depth = 0.5 * leaf + 0.5 * wall;
   const m = vec3(f32(atomicLoad(acc[k + 8])), f32(atomicLoad(acc[k + 9])), f32(atomicLoad(acc[k + 10]))) / UNIT / max(wall, 0.0001);
-  const plane = u32(clamp(round(dot(m, normalize(n + vec3(0., 0.00001, 0.))) / 0.11 + 7.5), 0., 15.));
+  const face = normalize(n + vec3(0., 0.00001, 0.));
+  const off = dot(m, face);
+  const flat = length(n) >= 0.3 * wall;
+  // a wall that ends in the voxel, at the rim of an opening, is there when it covers half of the voxel: else each opening is a voxel too small
+  const solid = wall > 0.12 && (!flat || (u32(b.w) >> 8) == 0 || length(n) > HALF * sectionOf(face, off));
+  const mixed = !solid || !flat;
+  const depth = 0.5 * leaf + 0.5 * wall;
+  const plane = u32(clamp(round(off / 0.11 + 7.5), 0., 15.));
   const kind = select(u32(clamp(round(sqrt(depth / 4.) * 31.), 1., 31.)), plane | select(u32(32), u32(48), mixed), solid);
   // no one normal: half of the colour (relight)
   // the light between the hollows of a rough wall: f is the share of its area that shows, and what comes out is the light that got out at once
@@ -390,7 +407,7 @@ export function resolve(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
   const f = clamp(length(n) / max(wall, 0.0001), 0.3, 1.);
   const rough = select(c * f / (vec3(1.) - c * (1. - f)), c, mixed);
   const q = sqrt(rough * select(1., 0.5, mixed && wall > leaf));
-  const e = octCode(normalize(n + vec3(0., 0.00001, 0.))) * 0.5 + 0.5;
+  const e = octCode(face) * 0.5 + 0.5;
   volW[place] = u32(round(q.b * 31.)) | (u32(round(q.g * 63.)) << 5) | (u32(round(q.r * 31.)) << 11) | (u32(round(e.x * 31.)) << 16) | (u32(round(e.y * 31.)) << 21) | (kind << 26);
 }
 function bitsOf(k: u32): u32 {
@@ -729,6 +746,6 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   const m = max(j, vec3(0.0000001));
   texels[gid.x] = pack9e5(j * (have / max(s, 0.0001)));
   texels[gid.x + CELLS] = pack4x8snorm(vec4(dr / m.r, 1.) * have);
-  texels[gid.x + CELLS * 2] = pack4x8snorm(vec4(dg / m.g * have, 0.));
+  texels[gid.x + CELLS * 2] = pack4x8snorm(vec4(dg / m.g, 1.) * have);
   texels[gid.x + CELLS * 3] = pack4x8snorm(vec4(db / m.b, thin / max(s, 0.0001)) * have);
 }

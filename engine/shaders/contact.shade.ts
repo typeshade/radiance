@@ -35,11 +35,13 @@ export function firstOne(gid: builtin<"global_invocation_id">): void {
   textureStore(dst, gid.xy, vec4(nearCode(1., awayOf(textureLoad(depthOne, pixelOf(gid), 0).x)), 0., 0., 1.));
 }
 
-// the point that a texel shows, from the eye: right, up, back
+function inPicture(q: vec2i): bool {
+  return q.x >= 0 && q.y >= 0 && q.x < i32(near.size.x) && q.y < i32(near.size.y);
+}
+// the point that a texel of the picture shows, from the eye: right, up, back
 function pointOf(q: vec2i): vec3 {
-  const c = clamp(q, vec2i(0, 0), vec2i(near.size.xy) - vec2i(1, 1));
-  const z = nearDepth(textureLoad(src, c, 0).x);
-  const at = (vec2f(c) + 0.5) / near.size.xy * 2. - 1.;
+  const z = nearDepth(textureLoad(src, q, 0).x);
+  const at = (vec2f(q) + 0.5) / near.size.xy * 2. - 1.;
   return vec3(at.x * near.lens.x * z, -at.y * near.lens.y * z, -z);
 }
 function angleOf(c: f32): f32 {
@@ -58,13 +60,13 @@ export function search(gid: builtin<"global_invocation_id">): void {
     textureStore(dst, gid.xy, vec4(nearCode(1., z), 0., 0., 1.));
     return;
   }
-  // the surface: of the two neighbours on a line the one that is less far off
-  const l = pointOf(q + vec2i(-1, 0)) - p;
-  const r = pointOf(q + vec2i(1, 0)) - p;
-  const t = pointOf(q + vec2i(0, -1)) - p;
-  const b = pointOf(q + vec2i(0, 1)) - p;
-  const dx = select(-l, r, abs(r.z) < abs(l.z));
-  const dy = select(-b, t, abs(t.z) < abs(b.z));
+  // the surface: of the two neighbours on a line the one that is less far off, at the border the one that the picture has
+  const l = p - pointOf(max(q - vec2i(1, 0), vec2i(0, 0)));
+  const r = pointOf(min(q + vec2i(1, 0), vec2i(near.size.xy) - vec2i(1, 1))) - p;
+  const t = pointOf(max(q - vec2i(0, 1), vec2i(0, 0))) - p;
+  const b = p - pointOf(min(q + vec2i(0, 1), vec2i(near.size.xy) - vec2i(1, 1)));
+  const dx = select(l, r, q.x == 0 || (inPicture(q + vec2i(1, 0)) && abs(r.z) < abs(l.z)));
+  const dy = select(b, t, q.y > 0 && (!inPicture(q + vec2i(0, 1)) || abs(t.z) < abs(b.z)));
   const n = normalize(cross(dx, dy));
   const v = normalize(-p);
   // 16 turns and 16 starts in 4 x 4 texels, each once
@@ -89,7 +91,12 @@ export function search(gid: builtin<"global_invocation_id">): void {
       for (let k = 0.; k < 2.5; k = k + 1.) {
         const f = (k + start) / 3.;
         const d = e * w.xy * (f * f * reach + 1.) * vec2(1., -1.);
-        const x = pointOf(q + vec2i(round(d))) - p;
+        const to = q + vec2i(round(d));
+        // (nobody knows what stands outside the picture: it hides nothing)
+        if (!inPicture(to)) {
+          break;
+        }
+        const x = pointOf(to) - p;
         const far = length(x);
         // (what lies farther off than the reach fades out)
         const have = dot(x, v) / max(far, 0.0001);
