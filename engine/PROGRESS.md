@@ -1259,3 +1259,59 @@ Configuration: 1e8b5de, RTX 2080, Chrome headless, 1920x1080, `gi=1`, the cave s
 - Dust and sand lie at the foot of its rocks. Our shader does not know where the rocks stand.
 
 **Open points.** The light of `gi=1` bounces off the ground's plain picture, and the ground draws that colour 0.64 times as bright. The reliefs take 22.4 MB on a phone too, where 512 x 512 may be enough. Both are not started.
+
+# Stage weather (2026-12-24): dust, stains, streaks and a painting over the rocks
+
+Configuration: the commit that adds this stage, on f7fbd6b. RTX 2080, Chrome headless, 1920x1080, `gi=1`, `aa=msaa` where nothing else stands. The scene is the cave with its bare ground. "Before" is the same document without `weather`. Tools, logs and pictures: `out/weather` beside the repositories. `docs/weather.md` describes the method and the fields.
+
+**Time.** GPU ms of the whole frame, medians of two rounds that take turns, quiet lane, 70 to 81 C (main under 77 C):
+
+| view | f7fbd6b, before | this build, before | this build, after | added |
+| --- | --- | --- | --- | --- |
+| main | 7.04, 7.02 | 7.00, 7.04 | 7.96, 7.98 | 0.95 |
+| passage | 7.16, 7.17 | 7.18, 7.17 | 8.03, 8.07 | 0.88 |
+
+- The limit was 0.4 ms. The stage does not reach it. Up to 1.0 ms was then accepted for this stage.
+- The cost is arithmetic that each rock pixel does, and not the reads of textures: with streaks found at the vertices, or with reads of one level, the time did not fall. The depth pass of the rocks before their colour took 0.25 ms away.
+- `aa=taa` and a phone were not timed.
+
+**Bytes.** The painting: 22,458 B. `programs.json`: 827,067 B in place of 784,584 (gzip 135,604 in place of 127,858). The scripts of the page: 670,789 B in place of 662,116. The noise takes 1.2 MB of GPU memory and no download.
+
+**Local contrast.** The spread of the logarithm (base 2) of the luminance, for the thirds of the picture by brightness (dark, middle, light), places without an edge. "Target" is the reference picture:
+
+| picture | 9 pixels | 41 pixels |
+| --- | --- | --- |
+| target | 0.402, 0.323, 0.251 | 0.603, 0.524, 0.434 |
+| main, before | 0.409, 0.334, 0.204 | 0.603, 0.535, 0.352 |
+| main, after | 0.428, 0.350, 0.222 | 0.611, 0.550, 0.366 |
+| passage, before | 0.399, 0.373, 0.332 | 0.610, 0.555, 0.514 |
+| passage, after | 0.390, 0.367, 0.346 | 0.601, 0.554, 0.520 |
+
+In the dark third of the passage the contrast falls by 2 %. The dust and the foot lie there.
+
+**Movement.** Ten pictures each at rest and on a walk of 2.5 cm a picture, with a running clock. The share of pixels that are brighter or darker than in the picture before and the picture after by more than 24 of 255. At rest it is 0.001 % at the most, before and after, in `msaa` and `taa`. On the walk:
+
+| region | `msaa` before, after | `taa` before, after |
+| --- | --- | --- |
+| main, slabs | 2.39 %, 2.80 % | 1.73 %, 2.01 % |
+| main, curtain | 0.02 %, 0.02 % | 0 %, 0 % |
+| main, wall with the painting | 1.46 %, 1.73 % | 0.69 %, 0.77 % |
+| main, ledges | 3.24 %, 3.26 % | 2.42 %, 2.39 % |
+| main, rock on the left | 0.64 %, 0.67 % | 0.51 %, 0.50 % |
+| passage, wall on the left | 0.33 %, 0.31 % | 0.27 %, 0.25 % |
+| passage, bench | 1.04 %, 1.25 % | 0.87 %, 1.08 % |
+| passage, stones | 1.34 %, 1.33 % | 0.81 %, 0.87 % |
+| passage, wall on the right | 2.20 %, 1.67 % | 1.89 %, 1.43 % |
+
+The slabs, the wall with the painting and the bench move by up to 0.4 points more than before. That is a small shortfall against "no new flicker".
+
+**A phone's shape.** 1071x2288, `tier=phone&budget=460&pixels=1.5&gi=1`: no error, 4 MB more GPU memory. No real phone ran, and no time was taken for it.
+
+**A scene without `weather`.** Every program but `mesh` is equal to the byte to the one of f7fbd6b. In `mesh` the text of `fsRock` differs, because its first part is now the function `skinOf` that both entries use. Three loads of each build with `gi=0`: two loads of one build differ in 3 to 40 % of the pixels on main and 11 to 49 % on the passage, old and new in 22 to 41 % and 37 to 48 %. The mean difference is under 0.6 of 255 in all of them. No two loads are equal, so a proof to the bit was not possible.
+
+**Where it falls short.**
+
+- The time, as above.
+- The stones that lie about stay darker than the ground in the shade. Their colour is not the cause. Less indirect light reaches them.
+- The painting is a flat picture through the wall. On a face that turns away from it the lines grow long.
+- The limits of the method stand in `docs/weather.md`.
