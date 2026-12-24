@@ -21,8 +21,9 @@ const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, IN
 const MIPS = 3;
 /** how long a tile fades in (ms), the frames that ask between two read-backs, the share of the picture under which a tile is not worth its bytes, and what is left of an old wish at each read-back */
 const FADE = 400, EVERY = 6, LEAST = 0.0004, KEEP = 0.8;
-/** a wish is sent once it was there at so many read-backs in a row (a coarse mesh that is about to go asks for others), and kept so long (ms) after the last one: a tile on its way is not called back for a moment without it */
-const STEADY = 2, HOLD = 1000;
+/** a wish is sent once it was there at so many read-backs in a row (a coarse mesh that is about to go asks for others), and kept so long (ms) after the last one. A tile on its way is kept longer: the read-backs look at a few
+ *  triangles, so a wish of few pixels goes and comes back, and a tile that is called back is fetched twice */
+const STEADY = 2, HOLD = 1000, COMING = 4000;
 /** the read-backs without a tile to come after which the picture has all it asks for (each looks at other triangles) */
 const SURE = 4;
 
@@ -200,7 +201,7 @@ export class TileSet {
       const k = p.base + i, w = this.#plan.want[k]!, sent = this.#until[k]! > now;
       if (!(w > 0) && !sent) continue;
       if (w > 0 && this.#times[k]! < STEADY && !sent && p.own[i] === NO_TILE) continue;
-      if (w > 0) this.#until[k] = now + HOLD;
+      if (w > 0) this.#until[k] = now + (p.own[i] === NO_TILE ? COMING : HOLD);
       const t = this.#refs[k]!, gain = p.own[i] === NO_TILE ? this.#over(p, t) - t.l : 1;
       out.set(tileId(t.asset, t.l, t.y, t.x), 2 ** Math.round(Math.log2(Math.max(Math.sqrt(w) / 64 * gain, 0.05))));   // (whole powers of two: a score that wavers is no news to the manager)
     }
