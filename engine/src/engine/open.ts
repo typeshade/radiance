@@ -289,7 +289,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const base = new URL('./', texAt!).href, bytes = tileSlotBytes(tex!.tile + 2 * tex!.edge, bcOn), root = new Map<string, string>();
     for (const t of [...rocks.tiles].sort((a, b) => b.l - a.l)) {
       const id = tileId(t.asset, t.l, t.y, t.x), up = root.get(t.asset); if (up === undefined) root.set(t.asset, id);
-      tileUnits.set(id, t); (units.specs as UnitSpec[]).push({ id, kind: 'tile', files: [{ url: base + t.path, n: t.n }], gpuBytes: bytes, pool: 'tiles', ...(up === undefined ? { first: true } : { parent: up }) });
+      tileUnits.set(id, t); (units.specs as UnitSpec[]).push({ id, kind: 'tile', files: [{ url: base + t.path, n: t.file ?? t.n }], gpuBytes: bytes, pool: 'tiles', ...(up === undefined ? { first: true } : { parent: up }) });
     }
   }
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
@@ -633,7 +633,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
-    clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now);
+    clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now, clusters?.stats.pages);
     const ids: number[] = [], scores: number[] = [];
     for (const [id, s] of now) if (sent.get(id) !== s) { const i = ix.get(id); if (i !== undefined) { ids.push(i); scores.push(s); sent.set(id, s); } }
     for (const [id] of sent) if (!now.has(id)) { ids.push(ix.get(id)!); scores.push(0); sent.delete(id); }

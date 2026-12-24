@@ -76,7 +76,7 @@ Pillow that writes AVIF.
 
 1. Run `convert atlas` for each piece into `<atlas dir>/<piece>`.
 2. Run `python tools/rock_tiles.py tiles <atlas dir> <store dir>`. A run that was stopped goes on where it was.
-3. Run `python tools/rock_tiles.py index <atlas dir> <store dir>`. It writes `<store dir>/tex.json`.
+3. Run `python tools/rock_tiles.py index <atlas dir> <store dir>`. It writes `<store dir>/tex.json`, and the roots of all pieces into `<store dir>/roots.bin`.
 4. Name the index in the scene document (`docs/scene.md`, "Texture tiles").
 
 An 8K piece has 341 tiles and takes about 150 s with 5 processes on a Ryzen 7 2700X, and a set of 4K about 40 s. Each process
@@ -85,7 +85,7 @@ holds one tile, so the memory stays under 200 MB a process.
 The format:
 
 - A tile shows 512 x 512 texels of one level and 8 more on each side. The finest level is 0. The level of one tile is the root of the piece.
-- A tile is one file, `<piece>/t/<level>/<y>_<x>.bin`, and the root is `<piece>/t/root.bin`. The first 16 bytes hold a magic word, an xxh32 of what follows, and the lengths of the two pictures.
+- A tile is one file, `<piece>/t/<level>/<y>_<x>.bin`, and the root is `<piece>/t/root.bin`. The engine reads the roots from `roots.bin`, so a site needs no `root.bin`. The first 16 bytes hold a magic word, an xxh32 of what follows, and the lengths of the two pictures.
 - The two pictures are AV1 data without their AVIF container of 275 bytes. The index holds the container once for each kind.
 - The colour is 4:2:0. The normal is 4:4:4, and it has half the size where the scan's normal map has half the size of its colour.
 - Level 0 holds the scan's normal map in red and green and the occlusion in blue. The other levels hold the normal `n` of the source surface in the model's space as `128 + 127.5 n (0.5 + 0.5 occlusion)`.

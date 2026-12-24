@@ -24,6 +24,8 @@ const FADE = 400, EVERY = 6, LEAST = 0.0004, KEEP = 0.8;
 /** a wish is sent once it was there at so many read-backs in a row (a coarse mesh that is about to go asks for others), and kept so long (ms) after the last one. A tile on its way is kept longer: the read-backs look at a few
  *  triangles, so a wish of few pixels goes and comes back, and a tile that is called back is fetched twice */
 const STEADY = 2, HOLD = 1000, COMING = 4000;
+/** the same while cluster pages are coming, and how long (ms) after the last one that counts: what a coarse mesh shows, and what it does not hide yet, asks for tiles that the picture needs for a moment only */
+const MOVING = 6, REST = 250;
 /** the read-backs without a tile to come after which the picture has all it asks for (each looks at other triangles) */
 const SURE = 4;
 
@@ -39,7 +41,7 @@ export function tileSlots(tier: string, bc: boolean, asked: number | undefined, 
 }
 export const tileId = (asset: string, l: number, y: number, x: number): string => `tile:${asset}:${l}/${y}_${x}`;
 /** a tile of a piece: its place in the table and in the piece */
-export interface TileRef { readonly asset: string; readonly at: number; readonly l: number; readonly y: number; readonly x: number; readonly path: string; readonly n: number }
+export interface TileRef { readonly asset: string; readonly at: number; readonly l: number; readonly y: number; readonly x: number; readonly path: string; readonly n: number; /** its place in the file `path`, of `file` bytes (absent: the file is the tile) */ readonly from?: number; readonly file?: number }
 export interface TileRun { readonly at: number; readonly slot: number }
 interface Piece { readonly id: string; readonly a: TileAsset; readonly N: number; readonly base: number; readonly own: Uint32Array; dirty: boolean }
 
@@ -48,7 +50,7 @@ export function tileList(d: TileIndex, ids: readonly string[]): { readonly piece
   const pieces: { id: string; N: number; base: number }[] = [], tiles: TileRef[] = []; let base = 0;
   for (const id of ids) {
     const a = d.assets[id]!, N = a.size / d.tile; pieces.push({ id, N, base });
-    a.bytes.forEach((row, l) => { const W = N >> l, at = base + levelAt(N, l); row.forEach((n, i) => { const y = Math.floor(i / W), x = i % W; tiles.push({ asset: id, at: at + i, l, y, x, path: tilePath(id, a, l, y, x), n }); }); });
+    a.bytes.forEach((row, l) => { const W = N >> l, at = base + levelAt(N, l); row.forEach((n, i) => { const y = Math.floor(i / W), x = i % W; const own = d.roots && l === rootOf(a) ? { path: d.roots.p, from: d.roots.at[id]!, file: d.roots.n } : { path: tilePath(id, a, l, y, x) }; tiles.push({ asset: id, at: at + i, l, y, x, n, ...own }); }); });
     base += tilesOf(a);
   }
   return { pieces, tiles, total: base };
@@ -72,7 +74,7 @@ export class TileSet {
   readonly #asks: GPUBuffer; readonly #back: GPUBuffer[]; readonly #busy = [false, false]; #asked = 0; #pending = -1;
   readonly #view: StructData; readonly #viewBuf: GPUBuffer; #bound: { set: AskSet; bg: GPUBindGroup } | null = null;
   readonly #fading = new Map<number, { p: Piece; slot: number; level: number; d: number; t0: number }>();
-  #calm = 0; #frame = 0;
+  #calm = 0; #frame = 0; #pages = -1; #came = -1e9;
   readonly #side: number; readonly #scratch: { color: GPUTexture; normal: GPUTexture; half: GPUTexture; a: GPUTexture; b: GPUTexture; blocks: GPUBuffer | null; jobs: GPUBuffer; levels: GPUBuffer };
 
   /** list: tileList of the pieces the scene draws; enc: the block encoder (null: rgba8); tints: the scene's, by asset */
@@ -110,7 +112,7 @@ export class TileSet {
 
   /** the pictures of a tile into a slot of the pool; the picture shows it from the next frame on */
   async load(t: TileRef, bytes: Uint8Array): Promise<TileRun> {
-    const f = openTile(bytes, this.index, t.path), S = this.#side;
+    const f = openTile(t.from === undefined ? bytes : bytes.subarray(t.from, t.from + t.n), this.index, t.path), S = this.#side;
     const [c, n] = await Promise.all([bitmapOf(f.color), bitmapOf(f.normal)]);
     try {
       const nn = f.half ? S / 2 : S; if (c.width !== S || c.height !== S || n.width !== nn || n.height !== nn) throw new Error(`${t.path}: pictures of ${c.width} and ${n.width} texels, not ${S} and ${nn}`);
@@ -194,13 +196,15 @@ export class TileSet {
   }
   /** nothing that the picture asks for is to come, and nothing fades */
   get atRest(): boolean { return this.#calm >= SURE && !this.#fading.size; }
-  /** the tiles to hold and to fetch, by how many pixels they sharpen and by how much. The unit is the pages': an error of so many pixels */
-  needs(out: Map<string, number>, now = performance.now()): void {
+  /** the tiles to hold and to fetch, by how many pixels they sharpen and by how much. The unit is the pages': an error of so many pixels.
+   *  `pages`: a number that changes when a cluster page has come */
+  needs(out: Map<string, number>, pages = 0, now = performance.now()): void {
+    if (pages !== this.#pages) { this.#pages = pages; this.#came = now; } const steady = now - this.#came < REST ? MOVING : STEADY;
     this.fresh = false; if (!this.#plan) return;
     for (const p of this.#pieces) for (let i = 0; i < p.own.length; i++) {
       const k = p.base + i, w = this.#plan.want[k]!, sent = this.#until[k]! > now;
       if (!(w > 0) && !sent) continue;
-      if (w > 0 && this.#times[k]! < STEADY && !sent && p.own[i] === NO_TILE) continue;
+      if (w > 0 && this.#times[k]! < steady && !sent && p.own[i] === NO_TILE) continue;
       if (w > 0) this.#until[k] = now + (p.own[i] === NO_TILE ? COMING : HOLD);
       const t = this.#refs[k]!, gain = p.own[i] === NO_TILE ? this.#over(p, t) - t.l : 1;
       out.set(tileId(t.asset, t.l, t.y, t.x), 2 ** Math.round(Math.log2(Math.max(Math.sqrt(w) / 64 * gain, 0.05))));   // (whole powers of two: a score that wavers is no news to the manager)

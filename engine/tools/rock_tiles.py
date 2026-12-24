@@ -178,7 +178,11 @@ def index(atlas, out, pieces, rough):
         size = [[os.path.getsize(f + (f'{l}/{y}_{x}.bin' if s > TILE else 'root.bin')) for y in range(s // TILE) for x in range(s // TILE)] for l, s in enumerate(sides(S))]; total += sum(map(sum, size))
         r = fig.get('second', 0) if not p.startswith('khs_') else 0    # (an occlusion picture alone names no roughness)
         A[p] = {'size': S, 'metres': round(fig['side'], 4), 'rough': round(r if r > .2 else rough, 3), 'mean': [round(float(v), 4) for v in mean], 'open': round(fig.get('open', 1), 3), 'bytes': size}
-    d = {'format': 'engine-tiles/1', 'tile': TILE, 'edge': EDGE, 'heads': heads, 'assets': A}
+    # the roots of all pieces in one file: the first picture needs them all
+    at, n = {}, 0
+    with open(f'{out}/roots.bin', 'wb') as f:
+        for p in A: b = open(f'{out}/{p}/t/root.bin', 'rb').read(); at[p] = n; n += len(b); f.write(b)
+    d = {'format': 'engine-tiles/1', 'tile': TILE, 'edge': EDGE, 'heads': heads, 'assets': A, 'roots': {'p': 'roots.bin', 'n': n, 'at': at}}
     with open(f'{out}/tex.json', 'w', newline='\n') as f: json.dump(d, f, separators=(',', ':'))
     print(f'{len(A)} pieces, {sum(len(l) for a in A.values() for l in a["bytes"])} tiles, {total} B')
 

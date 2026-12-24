@@ -100,7 +100,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const scans = new RegExp(process.argv.find((x) => x.startsWith('--scans='))?.slice(8) || '^khs_'), slots = Number(process.argv.find((x) => x.startsWith('--slots='))?.slice(8) || 1536), tiles = process.argv.map((x) => /^--tiles=([^,]+)(?:,(\d+))?$/.exec(x)).find((x) => x);
   const J = JSON.parse(readFileSync(layoutPath, 'utf8')) as Layout, L: Layout = { ...J, instances: J.instances.map((x) => ({ ...x, piece: J.pieces?.[x.piece]?.light_version_of ?? x.piece })) }, up = relative(out, store).replace(/\\/g, '/') || '.', name = out.split('/').at(-1)!;
   const cat = JSON.parse(readFileSync(store + '/assets/catalog.json', 'utf8')) as Catalog, geo = new Map(geoAssetList(JSON.parse(readFileSync(store + '/geo.json', 'utf8')) as GeoIndexDoc).map((a) => [a.id, a]));
-  mkdirSync(out + '/places', { recursive: true });
+  mkdirSync(out, { recursive: true });
   const pieces = [...new Set(L.instances.map((x) => x.piece))].sort(), missing = pieces.filter((p) => !geo.has(p)); if (missing.length) throw new Error(`the store has no piece ${missing.join(', ')}`);
   const moved = (A: AssetRec): AssetRec => ({ ...A, files: A.files.map((f) => ({ ...f, p: `${up}/assets/${f.p}` })) }), files = new Map<string, Uint8Array>(), assets: Record<string, GeoAssetRec> = {}, sand = plain((mkdirSync(out + '/plain', { recursive: true }), out), 'sand', SAND), used: Record<string, AssetRec> = { plain_ground: { ...cat.assets['plain_ground']!, files: sand.files, materials: [sand.material('plain_ground_0')] } };
   const put = (p: string, b: Uint8Array): string => { files.set(p, b); writeFileSync(`${out}/${p}`, b); return p; }, read = (p: string): Uint8Array => { let b = files.get(p); if (!b) files.set(p, b = new Uint8Array(readFileSync(`${out}/${p}`))); return b; };
@@ -115,6 +115,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const grow = (v: readonly number[]) => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, v[k]!); hi[k] = Math.max(hi[k]!, v[k]!); } };
   const boxes = new Map(pieces.map((id) => { const m = cat.assets[id]!.models![0]!; return [id, { lo: [...m.lo], hi: m.lo.map((v, k) => v + m.size[k]!) }]; }));
   for (const x of L.instances) { const b = boxes.get(x.piece)!; for (let i = 0; i < 8; i++) grow(turned(x.q, b.lo.map((v, k) => ((i >> k) & 1 ? b.hi[k]! : v))).map((v, k) => x.p[k]! + x.s * v)); }
+  const tables: Uint8Array[] = []; let placed = 0;   // (the tables of all pieces are one file: the engine reads them all before its first picture)
   const roots: { page: GeoPageRec; put: (p: string, at: number) => void; bytes: Uint8Array }[] = [];
   for (const id of pieces) {
     const a = geo.get(id)!, b = boxes.get(id)!, l = L.instances.filter((x) => x.piece === id).map((x) => ({ ...x, p: [x.p[0]! - mid, x.p[1]!, x.p[2]! - mid] })), u = unitOf(l.map((x) => x.s)), t = placeTable(l, a.parts.length, b.lo, b.hi, u); units.set(id, u); far = Math.max(far, t.far);
@@ -122,8 +123,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     a.pages.forEach((p, i) => { if (!p.deps.length) roots.push({ page: p, bytes: sliceOf(read(`${up}/${p.p}`), p), put: (f, at) => { pages[i]!.p = f; pages[i]!.at = at; } }); });
     // a library part takes the material of the model's part of the same number. The model's own parts hold no cluster
     const lib = a.parts.map((p, i) => ({ ...p, model: '', part: 0, lib: 1, matPart: i })), own = a.parts.map((p, i) => ({ ...p, model: id, part: i }));
-    assets[id] = { ...a, ...(scans.test(id) ? { tau: 2 } : {}), parts: [...lib, ...own], pages: pages as unknown as GeoPageRec[], assembly: { models: [{ model: id, part: 0, inst: { p: put(`places/${id}.bin`, t.bytes), n: t.bytes.length, count: t.count, cells: 0, lo: t.lo, size: t.size } }] } };
+    assets[id] = { ...a, ...(scans.test(id) ? { tau: 2 } : {}), parts: [...lib, ...own], pages: pages as unknown as GeoPageRec[], assembly: { models: [{ model: id, part: 0, inst: { p: 'places.bin', at: placed, n: t.bytes.length, count: t.count, cells: 0, lo: t.lo, size: t.size } }] } };
+    tables.push(t.bytes); placed += t.bytes.length;
   }
+  put('places.bin', concat(tables));
   // the plain walls that keep the light out
   const walls = L.blockers.flatMap((b) => b.triangles.map((t) => t.map((i) => b.vertices[i]!) as unknown as [Vec3, Vec3, Vec3]));
   if (walls.length) {

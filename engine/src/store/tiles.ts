@@ -33,6 +33,8 @@ export interface TileIndex {
   /** the containers of the kinds of picture: colour, normal, normal at half the size */
   readonly heads: readonly TileHead[];
   readonly assets: Readonly<Record<string, TileAsset>>;
+  /** one file with the roots of all pieces, and the place of each in it. Absent: a file each */
+  readonly roots?: { readonly p: string; readonly n: number; readonly at: Readonly<Record<string, number>> };
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -50,6 +52,7 @@ export function readTileIndex(b: Uint8Array, name: string): TileIndex {
     if (!Array.isArray(a.bytes) || a.bytes.length !== L + 1 || a.bytes.some((l, k) => !Array.isArray(l) || l.length !== (N >> k) ** 2 || !l.every((n) => num(n) && n > 16))) bad.push(`assets.${id}.bytes: the bytes of every tile of ${L + 1} levels`);
     if (!num(a.rough) || !Array.isArray(a.mean) || a.mean.length !== 3 || !a.mean.every(num)) bad.push(`assets.${id}: rough and mean`);
   }
+  if (d.roots !== undefined && !bad.length) { const r = d.roots; if (typeof r?.p !== 'string' || !num(r.n) || !r.at || Object.entries(d.assets).some(([id, a]) => !num(r.at[id]) || r.at[id]! < 0 || r.at[id]! + a.bytes.at(-1)![0]! > r.n)) bad.push('roots: { p, n, at: the place of the root of every piece in it }'); }
   if (bad.length) throw new Error(`tile index ${name}: ${bad.slice(0, 8).join('; ')}`);
   return d;
 }
