@@ -201,6 +201,8 @@ Dust in the air, with the sun's beams in it, is the field `sky.air` of a scene a
 
 Bare ground that the shader makes (crust, gravel, wind ripples) is the field `terrain.sand` and the switch `sand`: `docs/sand.md`.
 
+What has come over scanned rocks (dust, stains, streaks, a painting) is the field `weather` and the switch `weather`: `docs/weather.md`.
+
 ## Resource model (src/resources)
 
 One manager for every unit kind. A unit has files, an expected GPU byte count, and optionally:

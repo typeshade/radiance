@@ -32,6 +32,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `exposure` | optional: how bright the picture is shown. `{ fixed }` is one exposure (1 shows the light as it is). Without `fixed` the engine measures the light of the picture. `min` and `max` are the least and the most exposure, and `stops` makes the picture brighter or darker. `local: { contrast, shade, light, detail }` says how the shade and the bright parts of one picture come together. Defaults: 0.65, 16, 0 and `{ 0.4, 0.85, 0.6, 1.15 }` (`docs/picture.md`) |
 | `geometry` | optional: `{ index, slots, tau }`, the models from cluster pages ("Cluster geometry") |
 | `textures` | optional: `{ index, slots, tint, detail }`, the texture tiles of scanned rocks ("Texture tiles") |
+| `weather` | optional: what has come over the rocks that have texture tiles. `{ dust, foot, drips, places, relief, painting }`, each optional (`docs/weather.md`) |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch, fov? }` (metres and radians, see "Axes and camera"; `fov` is the height of the view, 60 degrees if absent) |
 | `firstView` | the view the engine fetches for first |
 

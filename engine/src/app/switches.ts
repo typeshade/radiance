@@ -36,6 +36,7 @@ export const SWITCHES = {
   giratio: { name: 'giratio', def: 4, test: false, what: 'with gi=1: how many times larger the voxels of the coarse volume are' },
   air: { name: 'air', def: -1, test: false, what: 'the light in the air, with the sun\'s beams (docs/air.md): 1 on, 0 off (-1: on where the scene document has a sky.air)' },
   sand: { name: 'sand', def: -1, test: false, what: 'the bare ground that the shader makes (docs/sand.md): 1 or -1 where the scene document has a terrain.sand, 0 off' },
+  weather: { name: 'weather', def: 1, test: false, what: 'the weather over the rocks, where the scene document has one (docs/weather.md): 1, or 0 (off)' },
   trim: { name: 'trim', def: 1, test: true, what: 'test the triangles of the clusters one by one before they are drawn: 1, or 0 (an A/B)' },
   occ: { name: 'occ', def: 'auto', test: false, what: 'leave out the clusters that the picture\'s own depth hides: auto (while enough of them hide to pay for the test), 1 (always), 0 (never)' },
   res: { name: 'res', def: '', test: true, what: 'a fixed picture size WxH' },

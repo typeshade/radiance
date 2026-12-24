@@ -105,6 +105,8 @@ export function anisoSampler(g: Gpu, maxAnisotropy: number): GPUSampler {
 export function tileSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }); }
 /** the sampler of the volumes of the indirect light: trilinear, wrapping in all three */
 export function volumeSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat', magFilter: 'linear', minFilter: 'linear' }); }
+/** the sampler of a volume of noise that is read at many sizes: as the volumes', and smooth between its levels */
+export function fieldSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }); }
 /** the picture chain's sampler: bilinear, held at the edge of the picture */
 export function screenSampler(g: Gpu): GPUSampler { return nativeDevice(g).createSampler({ magFilter: 'linear', minFilter: 'linear' }); }
 /** a comparison sampler for the shadow maps */

@@ -24,6 +24,7 @@ import { clusterBoxes } from '../store/cluster-box.ts';
 import { pushBlocks, type TablePage } from './blocks.ts';
 import { SlotPlan } from '../resources/slots.ts';
 import type { AskSet, TileSet } from './tiles.ts';
+import type { Weather } from './weather.ts';
 import { GEO_FORMATS, geoAssetList, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
 
 /** engine-geo/2: one model's decoded part instances and cells (contract.ts decodeInstances) */
@@ -125,7 +126,7 @@ export class ClusterRaster {
   /** part instances on the GPU (all assembly models) */
   readonly instances: number = 0;
   #prog: RasterProgram;
-  #pipes!: { leafDepth: GPURenderPipeline; trimArgs: GPUComputePipeline; trim: GPUComputePipeline; trimList: GPUComputePipeline; sums: GPUComputePipeline; openRuns: GPUComputePipeline; runArgs: GPUComputePipeline; prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; look: GPURenderPipeline; lookDouble: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline; rock: GPURenderPipeline | null; rockDouble: GPURenderPipeline | null };
+  #pipes!: { leafDepth: GPURenderPipeline; trimArgs: GPUComputePipeline; trim: GPUComputePipeline; trimList: GPUComputePipeline; sums: GPUComputePipeline; openRuns: GPUComputePipeline; runArgs: GPUComputePipeline; prep: GPUComputePipeline; choose: GPUComputePipeline; chooseInst: GPUComputePipeline; chooseLate: GPUComputePipeline; judge: GPUComputePipeline; pick: GPUComputePipeline; mean: GPUComputePipeline; sort: GPUComputePipeline; scatter: GPUComputePipeline; opaque: GPURenderPipeline; double: GPURenderPipeline; look: GPURenderPipeline; lookDouble: GPURenderPipeline; leaf: GPURenderPipeline; shadow: GPURenderPipeline; voxel: GPURenderPipeline; voxelShadow: GPURenderPipeline; brick: GPURenderPipeline; brickShadow: GPURenderPipeline; few: GPURenderPipeline; fewShadow: GPURenderPipeline; rock: GPURenderPipeline | null; rockDouble: GPURenderPipeline | null; rockDepth: GPURenderPipeline | null; rockDepthDouble: GPURenderPipeline | null };
   #live = false;
   readonly ready: Promise<void>;
   #sel: StructData;
@@ -179,7 +180,7 @@ export class ClusterRaster {
   readonly #cap: readonly number[]; readonly #lcap: readonly number[];
 
   constructor(readonly eg: EngineGpu<'texprep'>, packs: { clusters: RasterPack; mesh: RasterPack; vis?: RasterPack; hzb?: RasterPack }, index: GeoIndex, readonly man: Tables, readonly mesh: MeshRaster, clustered: ReadonlyMap<number, number>,
-    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; /** the texels of a shadow cascade, a side */ sun: number; /** make the visibility buffer large enough for a cascade's voxels, whatever the picture's size */ room?: boolean; /** whether the camera's triangles are tested one by one (4.7 MB) */ trim?: boolean; assemblies?: ReadonlyMap<string, AssemblyData>; /** the texture tiles of the scanned rocks */ tiles?: TileSet | null }) {
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; /** the texels of a shadow cascade, a side */ sun: number; /** make the visibility buffer large enough for a cascade's voxels, whatever the picture's size */ room?: boolean; /** whether the camera's triangles are tested one by one (4.7 MB) */ trim?: boolean; assemblies?: ReadonlyMap<string, AssemblyData>; /** the texture tiles of the scanned rocks */ tiles?: TileSet | null; /** the rocks are drawn with the scene's weather (`weather`, below) */ aged?: boolean }) {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
@@ -273,16 +274,20 @@ export class ClusterRaster {
     // a cut-out part gives its opacity as a sample mask of the triangle's own (its depth first, then its colour), an opaque one draws with fs
     const main = (cull: GPUCullMode, fs: 'fsCut' | 'fsCluster' | 'fsClusterLook' | 'fsCutDepth' | 'fsCutLit') => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsCluster', buffers: [] }, fragment: { module: M, entryPoint: fs, targets: o.formats.map((format) => ({ format, ...(fs === 'fsCutDepth' ? { writeMask: 0 } : {}) })) },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: fs !== 'fsCutLit', depthCompare: fs === 'fsCutLit' ? 'equal' : 'less' }, multisample: { count: S } });
-    const rockOf = (cull: GPUCullMode) => o.tiles ? ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsRock', buffers: [] }, fragment: { module: M, entryPoint: 'fsRock', targets: o.formats.map((format) => ({ format })) },
+    const rockOf = (cull: GPUCullMode) => o.tiles ? ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: this.#rockVs, buffers: [] }, fragment: { module: M, entryPoint: this.#rockFs, targets: o.formats.map((format) => ({ format })) },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } }) : null;
+    // Weathered rock is dear to shade, and the rocks are drawn piece by piece, not from near to far. So their depth goes first. It lies a hair farther away than the
+    // colour that follows, which passes and writes the depth it always wrote: no difference between two pipelines can leave a hole
+    const rockDepthOf = (cull: GPUCullMode) => o.tiles && o.aged ? ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: 'vsRock', buffers: [] }, fragment: { module: M, entryPoint: 'fsRockDepth', targets: o.formats.map((format) => ({ format, writeMask: 0 })) },
+      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 4, depthBiasSlopeScale: 1 }, multisample: { count: S } }) : null;
     const shadowOf = (vs: string, fs: string | null = null) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, ...(fs ? { fragment: { module: M, entryPoint: fs, targets: [] } } : {}),
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
     // B3b part 2: the voxel draws (vsVoxel, one instance a brick; fsVoxel keeps the fragments whose ray meets the voxel's
     // cube; its coverage and random number give the sample mask)
     const voxelOf = (vs: string) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: vs, buffers: [] }, fragment: { module: M, entryPoint: 'fsVoxel', targets: o.formats.map((format) => ({ format })) },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
-    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', 'fsCluster'), main('none', 'fsCluster'), main('none', S > 1 ? 'fsCutLit' : 'fsCut'), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick'), cc('openRuns'), cc('runArgs'), cc('sums'), main('back', 'fsClusterLook'), main('none', 'fsClusterLook'), cc('trimArgs'), cc('trim'), cc('trimList'), main('none', 'fsCutDepth'), rockOf('back'), rockOf('none')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick, openRuns, runArgs, sums, look, lookDouble, trimArgs, trim, trimList, leafDepth, rock, rockDouble]) => {
-      this.#pipes = { leafDepth, trimArgs, trim, trimList, sums, openRuns, runArgs, prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, look, lookDouble, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh, rock, rockDouble }; this.#live = true;
+    this.ready = Promise.all([cc('prep'), cc('choose'), cc('sort'), cc('scatter'), main('back', 'fsCluster'), main('none', 'fsCluster'), main('none', S > 1 ? 'fsCutLit' : 'fsCut'), shadowOf('vsCluster', 'fsClusterShadow'), voxelOf('vsVoxel'), shadowOf('vsVoxelSun', null), voxelOf('vsBrick'), shadowOf('vsBrickSun', null), cc('chooseInst'), voxelOf('vsVoxelFew'), shadowOf('vsVoxelFewSun', null), cc('chooseLate'), cc('mean'), cc('judge'), cc('pick'), cc('openRuns'), cc('runArgs'), cc('sums'), main('back', 'fsClusterLook'), main('none', 'fsClusterLook'), cc('trimArgs'), cc('trim'), cc('trimList'), main('none', 'fsCutDepth'), rockOf('back'), rockOf('none'), rockDepthOf('back'), rockDepthOf('none')]).then(([prep, choose, sort, scatter, opaque, double, leaf, sh, vx, vsh, bx, bsh, chooseInst, fx, fsh, chooseLate, mean, judge, pick, openRuns, runArgs, sums, look, lookDouble, trimArgs, trim, trimList, leafDepth, rock, rockDouble, rockDepth, rockDepthDouble]) => {
+      this.#pipes = { leafDepth, trimArgs, trim, trimList, sums, openRuns, runArgs, prep, choose, chooseInst, chooseLate, mean, judge, pick, sort, scatter, opaque, double, look, lookDouble, leaf, shadow: sh, voxel: vx, voxelShadow: vsh, brick: bx, brickShadow: bsh, few: fx, fewShadow: fsh, rock, rockDouble, rockDepth, rockDepthDouble }; this.#live = true;
     }).then(() => this.vis?.ready).then(() => this.pyramid?.ready).then(() => { this.#stale = true; });
     this.ready.catch((e: unknown) => { this.failed = String((e as Error)?.message ?? e); });
   }
@@ -372,11 +377,13 @@ export class ClusterRaster {
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         const rocks = this.o.tiles;
-        if (!s && d.tiles && rocks) return out.program.group(this.#pipeOf(d), ['vsRock', 'fsRock'], { ...common, ctris, smp: sh.smp, rockA: rocks.a.createView({ dimension: '2d-array' }), rockB: rocks.b.createView({ dimension: '2d-array' }), rockTable: { buffer: rocks.table }, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'rock draw ' + i);
+        if (!s && d.tiles && rocks && this.o.aged && !this.weather) return null;
+        if (!s && d.tiles && rocks) return out.program.group(this.#pipeOf(d), [this.#rockVs, this.#rockFs], { ...(this.o.aged ? this.weather!.views : {}), ...common, ctris, smp: sh.smp, rockA: rocks.a.createView({ dimension: '2d-array' }), rockB: rocks.b.createView({ dimension: '2d-array' }), rockTable: { buffer: rocks.table }, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'rock draw ' + i);
         if (s) return out.program.group(P.shadow, ['vsCluster', 'fsClusterShadow'], { ...common, ctris, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
         return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover, ...sh.gi }, 'cluster draw ' + i);
       });
       into.pre = this.draws.map((d, i) => {
+        if (d.tiles && !s && this.weather) return out.program.group(this.#rockDepthOf(d), ['vsRock', 'fsRockDepth'], { frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris }, 'rock depth ' + i);
         const t = d.mat >= 0 && d.alpha && !s && this.o.samples > 1 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
         return out.program.group(P.leafDepth, ['vsCluster', 'fsCutDepth'], { frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris, colorTex: t.color, smp: sh.smp, cards: { buffer: this.mesh.cards } }, 'cluster depth ' + i);
       });
@@ -406,9 +413,13 @@ export class ClusterRaster {
     this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi },
       [1, 2].map((s) => { const x = this.#sets[s]!; return { frame: out.frame[s]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp }; }));
     this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
-    this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#stale = false;
+    this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#aged = this.weather?.version ?? -1; this.#stale = false;
   }
   #texVersion = -1;
+  /** with `aged`: the weather over the rocks, which are not drawn before it is set. The version that is bound */
+  weather: Weather | null = null; #aged = -1;
+  get #rockVs(): 'vsRock' | 'vsRockAged' { return this.o.aged ? 'vsRockAged' : 'vsRock'; }
+  get #rockFs(): 'fsRock' | 'fsRockAged' { return this.o.aged ? 'fsRockAged' : 'fsRock'; }
   /** per view: the share of the lists' room that the last read-back shows in use (over 1: unknown yet); the frame of that cut */
   readonly #use = [2, 2, 2]; #useFrame = -1; #wantFrame = 0;
   /** frames in a row that the view was calm (CALM) */
@@ -419,6 +430,7 @@ export class ClusterRaster {
   #saw: number[][] = [[], [], []]; #tables = 0;
   #moved(s: number, now: number[]): boolean { now.push(this.#tables); const was = this.#saw[s]!, same = was.length === now.length && was.every((x, i) => x === now[i]); this.#saw[s] = now; return !same; }
   #warned = false;
+  #rockDepthOf(d: { double: boolean }): GPURenderPipeline { return (d.double ? this.#pipes.rockDepthDouble : this.#pipes.rockDepth)!; }
   #pipeOf(d: { alpha: boolean; double: boolean; look: boolean; tiles: boolean }): GPURenderPipeline { return d.tiles ? (d.double ? this.#pipes.rockDouble : this.#pipes.rock)! : d.alpha ? this.#pipes.leaf : d.look ? (d.double ? this.#pipes.lookDouble : this.#pipes.look) : d.double ? this.#pipes.double : this.#pipes.opaque; }
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
@@ -429,7 +441,7 @@ export class ClusterRaster {
     const py = this.pyramid?.live && this.#ask() ? this.pyramid : null;
     this.#two = false;
     if (py?.fit(f.size)) this.#stale = true;
-    if (this.#stale || this.#bound !== this.mesh.version || this.#texVersion !== this.mesh.texVersion) this.#bind();
+    if (this.#stale || this.#bound !== this.mesh.version || this.#texVersion !== this.mesh.texVersion || this.#aged !== (this.weather?.version ?? -1)) this.#bind();
     if (this.#stale) return;
     this.#means(enc);
     const run = [0, 1, 2].filter((s) => !s || redraw[s - 1]), sel = this.#sel; this.#redraw = redraw;
@@ -591,9 +603,9 @@ export class ClusterRaster {
   readonly #bundles = new Map<string, GPURenderBundle>();
   #record(e: GPURenderBundleEncoder, st: { readonly dargs: GPUBuffer } & Readonly<Record<'draw' | 'pre' | 'vdraw' | 'bdraw' | 'fdraw', readonly (GPUBindGroup | null)[]>>, which: 'opaque' | 'cutout' | 'shadow'): void {
     // the depth of the cut-out parts before every colour but the voxels'
-    if (which === 'opaque') this.draws.forEach((_d, i) => {
+    if (which === 'opaque') this.draws.forEach((d, i) => {
       const bg = st.pre[i]; if (!bg || !(this.#has[i]! & 1)) return;
-      e.setPipeline(this.#pipes.leafDepth); e.setBindGroup(0, bg); e.drawIndirect(st.dargs, i * 16);
+      e.setPipeline(d.tiles ? this.#rockDepthOf(d) : this.#pipes.leafDepth); e.setBindGroup(0, bg); e.drawIndirect(st.dargs, i * 16);
     });
     this.draws.forEach((d, i) => {
       const bg = st.draw[i]; if (!bg || !(this.#has[i]! & 1)) return;

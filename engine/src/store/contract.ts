@@ -62,6 +62,8 @@ export interface GroundMix {
 export const LIMITS = {
   /** the bodies of thicker air of `sky.air` (lib-air.shade.ts Air) */
   airBodies: 4,
+  /** the places of `weather` (lib-weather.shade.ts Weather): each is asked for at every pixel of a rock */
+  weatherPlaces: 12,
   /** the terrain's layers are one array texture and one vec4 of weights */
   grounds: 4,
   /** the placement word holds the mesh index in 10 bits (place.shade.ts, cull.shade.ts) */
@@ -131,6 +133,24 @@ export interface SceneDoc {
     /** by asset: the saturation of its colour and then a gain a channel (store/tiles.ts Tint) */ readonly tint?: Readonly<Record<string, readonly [r: number, g: number, b: number, sat: number, even?: number]>>;
     /** fine rock that repeats, for scans that hold less than a near view shows: a piece of the index with one tile, the metres that it spans, and how
      *  strongly each asset takes it (0..2) */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, number>> } };
+  /** what has come over the rocks that have texture tiles (optional): dust, the ground at their feet, streaks, stains and a painting (docs/weather.md) */
+  readonly weather?: WeatherDoc;
+}
+
+/** The weather of a scene (docs/weather.md). Every field is optional, and what is absent is not there. Colours are linear light */
+export interface WeatherDoc {
+  /** dust in the ground's own colour, on what looks up and in hollows. `amount` 0..1; `ragged` 0..2: how far the noise moves its edge (1); `film` 0..1: a thin coat beside the thick dust (0.5); `pale` 0.2..6: how much paler than the ground it is (1) */
+  readonly dust?: { readonly amount: number; readonly ragged?: number; readonly film?: number; readonly pale?: number };
+  /** the ground stands up the feet of the rocks: how high (m), how ragged its line is, 0..1 (1), and how damp and dark the rock is over that, 0..1 (0) */
+  readonly foot?: { readonly height: number; readonly ragged?: number; readonly damp?: number };
+  /** dark streaks down steep rock: how many, 0..1, and their colour */
+  readonly drips?: { readonly amount: number; readonly color: Vec3 };
+  /** stains and damp places, twelve at most: the middle (m), the half sizes (m), the colour of the stained rock, how strong (0..1, 1), how far it runs down in streaks (0..1, 0) and how damp it is (0..1, 0) */
+  readonly places?: readonly { readonly at: Vec3; readonly size: Vec3; readonly color: Vec3; readonly strength?: number; readonly streaks?: number; readonly damp?: number }[];
+  /** by asset: finer relief for a dripstone whose scan is smooth: flutes that run down it, rings round it and the grain of its drops, each 0..2 */
+  readonly relief?: Readonly<Record<string, readonly [flutes: number, rings: number, grain: number]>>;
+  /** one painting on the rock: its picture (alpha: how much paint), the middle (m), the yaw of a viewer who looks straight at it, its width and height (m), how deep into the relief it reaches (m), how strong (0..1, 1) and how worn (0..1, 0.5) */
+  readonly painting?: { readonly file: FileRec; readonly at: Vec3; readonly yaw: number; readonly size: readonly [number, number]; readonly depth: number; readonly strength?: number; readonly worn?: number };
 }
 
 /** What fills the air of a scene (docs/air.md). Every field is optional */
@@ -217,6 +237,33 @@ function checkSand(a: SandDoc): string[] {
     else if (k === 'wind') { if (!isVec(v, 2) || Math.hypot(...(v as [number, number])) < 1e-3) bad.push('terrain.sand.wind: [x, z], the way the wind goes, not [0, 0]'); }
     else if (k === 'stone') { if (!isVec(v, 3) || (v as number[]).some((x) => x < 0 || x > 2)) bad.push('terrain.sand.stone: [r, g, b], each 0..2'); }
     else bad.push(`terrain.sand.${k}: not a field of the sand (${[...Object.keys(SAND_LIMITS), 'wind', 'stone'].join(', ')})`);
+  }
+  return bad;
+}
+/** the least and the most of the numbers of `weather`, by part */
+const WEATHER_LIMITS: Readonly<Record<string, Readonly<Record<string, readonly [least: number, most: number]>>>> = { dust: { amount: [0, 1], ragged: [0, 2], film: [0, 1], pale: [0.2, 6] }, foot: { height: [0, 2], ragged: [0, 1], damp: [0, 1] }, drips: { amount: [0, 1] }, place: { strength: [0, 1], streaks: [0, 1], damp: [0, 1] }, painting: { yaw: [-10, 10], depth: [0.05, 50], strength: [0, 1], worn: [0, 1] } };
+function checkWeather(w: WeatherDoc): string[] {
+  if (!w || typeof w !== 'object' || Array.isArray(w)) return ['weather: an object'];
+  const bad: string[] = [], hue = (v: unknown) => isVec(v, 3) && (v as number[]).every((x) => x >= 0 && x <= 2);
+  const part = (at: string, v: unknown, kind: string, must: readonly string[], own: Readonly<Record<string, readonly [string, (v: unknown) => boolean]>> = {}): void => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) { bad.push(`${at}: an object`); return; }
+    const L = WEATHER_LIMITS[kind]!, o = v as Record<string, unknown>;
+    for (const k of must) if (o[k] === undefined) bad.push(`${at}.${k}: missing`);
+    for (const [k, x] of Object.entries(o)) {
+      const l = L[k], f = own[k];
+      if (l) { if (!isNum(x) || x < l[0] || x > l[1]) bad.push(`${at}.${k}: ${l[0]} to ${l[1]}, not ${JSON.stringify(x)}`); }
+      else if (f) { if (!f[1](x)) bad.push(`${at}.${k}: ${f[0]}`); } else bad.push(`${at}.${k}: not a field of it (${[...Object.keys(L), ...Object.keys(own)].join(', ')})`);
+    }
+  };
+  const color = ['[r, g, b], linear light, each 0..2', hue] as const, at = ['[x, y, z] in metres', (v: unknown) => isVec(v, 3)] as const;
+  for (const [k, v] of Object.entries(w) as [string, unknown][]) {
+    if (k === 'dust') part('weather.dust', v, 'dust', ['amount']);
+    else if (k === 'foot') part('weather.foot', v, 'foot', ['height']);
+    else if (k === 'drips') part('weather.drips', v, 'drips', ['amount', 'color'], { color });
+    else if (k === 'places') { if (!Array.isArray(v) || v.length > LIMITS.weatherPlaces) bad.push(`weather.places: a list of at most ${LIMITS.weatherPlaces}`); else v.forEach((p, i) => part(`weather.places[${i}]`, p, 'place', ['at', 'size', 'color'], { at, color, size: ['half sizes in metres, each from 0.05', (x) => isVec(x, 3) && (x as number[]).every((y) => y >= 0.05)] })); }
+    else if (k === 'painting') part('weather.painting', v, 'painting', ['file', 'at', 'yaw', 'size', 'depth'], { at, file: ['{ p, n }', isFile], size: ['[width, height] in metres, each from 0.05', (x) => isVec(x, 2) && (x as number[]).every((y) => y >= 0.05)] });
+    else if (k === 'relief') { if (!v || typeof v !== 'object' || Array.isArray(v)) bad.push('weather.relief: an object by asset'); else for (const [id, x] of Object.entries(v)) if (!isVec(x, 3) || (x as number[]).some((y) => y < 0 || y > 2)) bad.push(`weather.relief.${id}: [flutes, rings, grain], each 0..2`); }
+    else bad.push(`weather.${k}: not a field of the weather (dust, foot, drips, places, relief, painting)`);
   }
   return bad;
 }
@@ -309,6 +356,7 @@ export function checkScene(d: unknown): string[] {
   if (!o.sun || !isVec(o.sun.dir, 3) || Math.hypot(...o.sun.dir) < 1e-6 || !isVec(o.sun.color, 4)) bad.push('sun: { dir: [x, y, z] not zero, color: [r, g, b, sky] }');
   if (!o.sky || !isNum(o.sky.fog) || o.sky.fog < 0) bad.push('sky.fog: >= 0');
   else if (o.sky.air !== undefined) bad.push(...checkAir(o.sky.air));
+  if (o.weather !== undefined) bad.push(...checkWeather(o.weather));
   if (o.exposure !== undefined) {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);
     if (!x || typeof x !== 'object' || !pos(x.fixed) || !pos(x.min) || !pos(x.max) || !(x.stops === undefined || isNum(x.stops)) || (x.min ?? 0) > (x.max ?? Infinity)) bad.push('exposure: { fixed, min, max } over 0, min <= max, stops a number');

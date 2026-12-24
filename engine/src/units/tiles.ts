@@ -80,7 +80,7 @@ export class TileSet {
   readonly #side: number; readonly #scratch: { color: GPUTexture; normal: GPUTexture; half: GPUTexture; a: GPUTexture; b: GPUTexture; blocks: GPUBuffer | null; jobs: GPUBuffer; levels: GPUBuffer };
 
   /** list: tileList of the pieces the scene draws; enc: the block encoder (null: rgba8); tints: the scene's, by asset */
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly index: TileIndex, readonly list: ReturnType<typeof tileList>, readonly slots: number, readonly enc: Encoder | null, readonly tints: Readonly<Record<string, Tint>> = {}, /** the scene's repeating detail: its piece is the first of the list */ readonly detail: { readonly metres: number; readonly assets: Readonly<Record<string, number>> } | null = null) {
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly index: TileIndex, readonly list: ReturnType<typeof tileList>, readonly slots: number, readonly enc: Encoder | null, readonly tints: Readonly<Record<string, Tint>> = {}, /** the scene's repeating detail: its piece is the first of the list */ readonly detail: { readonly metres: number; readonly assets: Readonly<Record<string, number>> } | null = null, /** the weather's finer relief, by asset (docs/weather.md) */ readonly relief: Readonly<Record<string, readonly number[]>> = {}) {
     const ops = eg.raster, S = this.#side = index.tile + 2 * index.edge, own = 'tiles', bc = !!enc, f = enc ? BLOCK_FORMATS[enc.blocks] : null;
     this.#pieces = list.pieces.map((p) => ({ ...p, a: index.assets[p.id]!, own: new Uint32Array(tilesOf(index.assets[p.id]!)).fill(NO_TILE), dirty: true })); this.#by = new Map(this.#pieces.map((p) => [p.id, p]));
     for (const t of list.tiles) this.#refs[t.at] = t;
@@ -107,9 +107,9 @@ export class TileSet {
     this.#write();
   }
   readonly #levels: Uint32Array<ArrayBuffer>;
-  /** what the draws of a piece take of it (lib-plant.shade.ts Part csz, look, axis, mix0), or null: the piece has no tiles. axis: how strongly it takes the detail, how often that repeats in a metre, 1 / the mean occlusion, the saturation. mean[3], even[0]: how far dark and bright places come to the mean, and that power of the mean. `mean`: its colour with the scene's tint, for the indirect light and until a tile is there */
+  /** what the draws of a piece take of it (lib-plant.shade.ts Part csz, look, axis, mix0), or null: the piece has no tiles. axis: how strongly it takes the detail, how often that repeats in a metre, 1 / the mean occlusion, the saturation. mean[3], even[0]: how far dark and bright places come to the mean, and that power of the mean; even[1..3]: the weather's finer relief. `mean`: its colour with the scene's tint, for the indirect light and until a tile is there */
   valuesOf(asset: string): { readonly csz: readonly number[]; readonly look: readonly number[]; readonly axis: readonly number[]; readonly mean: readonly number[]; readonly even: readonly number[] } | null {
-    const p = this.#by.get(asset), t = this.tints[asset] ?? [1, 1, 1, 1], even = t[4] ?? 0; return p ? { csz: [p.base, p.a.size, rootOf(p.a), p.a.rough], look: [t[0], t[1], t[2], 0], axis: [this.detail?.assets[asset] ?? 0, this.detail ? 1 / this.detail.metres : 0, 1 / (p.a.open ?? 1), t[3]], mean: [...tinted(p.a.mean, t), even], even: [greyOf(p.a.mean) ** even, 0, 0, 0] } : null;
+    const p = this.#by.get(asset), t = this.tints[asset] ?? [1, 1, 1, 1], even = t[4] ?? 0; return p ? { csz: [p.base, p.a.size, rootOf(p.a), p.a.rough], look: [t[0], t[1], t[2], 0], axis: [this.detail?.assets[asset] ?? 0, this.detail ? 1 / this.detail.metres : 0, 1 / (p.a.open ?? 1), t[3]], mean: [...tinted(p.a.mean, t), even], even: [greyOf(p.a.mean) ** even, ...(this.relief[asset] ?? [0, 0, 0])] } : null;
   }
 
   /** the pictures of a tile into a slot of the pool; the picture shows it from the next frame on */

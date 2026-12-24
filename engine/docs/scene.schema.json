@@ -125,6 +125,18 @@
       "properties": { "fixed": { "type": "number", "exclusiveMinimum": 0 }, "min": { "type": "number", "exclusiveMinimum": 0 }, "max": { "type": "number", "exclusiveMinimum": 0 }, "stops": { "type": "number" },
         "local": { "type": "object", "additionalProperties": false, "properties": { "contrast": { "type": "number", "minimum": 0, "maximum": 1 }, "shade": { "type": "number", "minimum": 0, "maximum": 0.95 }, "light": { "type": "number", "minimum": 0, "maximum": 0.95 }, "detail": { "type": "number", "minimum": 0, "maximum": 2 } } } }
     },
+    "weather": {
+      "description": "What has come over the rocks with texture tiles (docs/weather.md): dust in the ground's colour, the ground at the feet, drip streaks, stains and damp places, one painting. Every part is optional.",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "dust": { "type": "object", "required": ["amount"], "additionalProperties": false, "properties": { "amount": { "type": "number", "minimum": 0, "maximum": 1 }, "ragged": { "type": "number", "minimum": 0, "maximum": 2 }, "film": { "type": "number", "minimum": 0, "maximum": 1 }, "pale": { "type": "number", "minimum": 0.2, "maximum": 6 } } },
+        "foot": { "type": "object", "required": ["height"], "additionalProperties": false, "properties": { "height": { "type": "number", "minimum": 0, "maximum": 2 }, "ragged": { "type": "number", "minimum": 0, "maximum": 1 }, "damp": { "type": "number", "minimum": 0, "maximum": 1 } } },
+        "drips": { "type": "object", "required": ["amount", "color"], "additionalProperties": false, "properties": { "amount": { "type": "number", "minimum": 0, "maximum": 1 }, "color": { "$ref": "#/$defs/vec3" } } },
+        "places": { "type": "array", "maxItems": 12, "items": { "type": "object", "required": ["at", "size", "color"], "additionalProperties": false, "properties": { "at": { "$ref": "#/$defs/vec3" }, "size": { "$ref": "#/$defs/vec3" }, "color": { "$ref": "#/$defs/vec3" }, "strength": { "type": "number", "minimum": 0, "maximum": 1 }, "streaks": { "type": "number", "minimum": 0, "maximum": 1 }, "damp": { "type": "number", "minimum": 0, "maximum": 1 } } } },
+        "relief": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 2 }, "minItems": 3, "maxItems": 3 } },
+        "painting": { "type": "object", "required": ["file", "at", "yaw", "size", "depth"], "additionalProperties": false, "properties": { "file": { "$ref": "#/$defs/file" }, "at": { "$ref": "#/$defs/vec3" }, "yaw": { "type": "number" }, "size": { "type": "array", "items": { "type": "number", "minimum": 0.05 }, "minItems": 2, "maxItems": 2 }, "depth": { "type": "number", "minimum": 0.05, "maximum": 50 }, "strength": { "type": "number", "minimum": 0, "maximum": 1 }, "worn": { "type": "number", "minimum": 0, "maximum": 1 } } }
+      }
+    },
     "views": {
       "type": "object", "minProperties": 1,
       "additionalProperties": {

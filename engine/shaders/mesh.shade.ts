@@ -3,10 +3,11 @@
 // Every plant, rock and log of a scene: one instanced draw per (model, LOD, material). The instance list of the draw
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
-import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion } from "./lib-common.shade.ts";
+import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion, vnoise } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giFacing, giLeaf, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
+import { Weather } from "./lib-weather.shade.ts";
 
 
 declare const frame: uniform<Frame>;
@@ -1032,8 +1033,18 @@ export function vsRock(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
 
 /** the detail is read over this many pixels: at one, its smallest grains are pixels, and they read as salt and pepper */
 const DETAIL_SOFT = 1.75;
-@fragment
-export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
+/** what a rock is at a fragment, before the light */
+class Skin {
+  albedo: vec3;
+  n: vec3;      // with the relief of its tile
+  ng: vec3;     // of the mesh
+  occ: f32;
+  rough: f32;
+  dp1: vec3;    // what the pixel spans
+  dp2: vec3;
+  tile: vec2;   // the level that shows (-1: none) and the level asked for
+}
+function skinOf(c: RockVar, front: bool): Skin {
   const dp1 = dpdx(c.world);
   const dp2 = dpdy(c.world);
   const du1 = dpdx(c.uv);
@@ -1125,13 +1136,19 @@ export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
     albedo = albedo * mix(1., gain, strength);
     n = normalize(n + (slope - n * dot(slope, n)) * strength);
   }
-  albedo = albedo * mix(0.82, 1.12, c.misc.z);
+  return { albedo: albedo * mix(0.82, 1.12, c.misc.z), n: n, ng: ng, occ: occ, rough: part.csz.w, dp1: dp1, dp2: dp2, tile: vec2(select(f32(have), -1., word == 0xFFFFFFFF), f32(l)) };
+}
+function litRock(c: RockVar, s: Skin): Lit {
+  const albedo = s.albedo;
+  const n = s.n;
+  const ng = s.ng;
+  const occ = s.occ;
   // The relief is in the normal alone and casts no shadow: at a low sun the slopes that face it would burn white beside black ones. The
   // share of the sun that the relief itself would let through (Estevez, Lecocq and Stein 2019, the bump terminator)
   const slant = max(dot(ng, frame.sun.xyz), 0.0001);
   const bend = clamp(dot(n, ng), 0.05, 1.);
   const own = 2. / (1. + sqrt(1. + clamp(0.125 * (1. - bend * bend) / (bend * bend), 0., 1.) * (1. - slant * slant) / (slant * slant)));
-  const r = lightOf(albedo, n, ng, c.world, occ, max(part.csz.w, 0.08), vec3(0.), c.misc.w, 1., own, 0., 0., c.misc.x, false, 0.);
+  const r = lightOf(albedo, n, ng, c.world, occ, max(s.rough, 0.08), vec3(0.), c.misc.w, 1., own, 0., 0., c.misc.x, false, 0.);
   let outc = lightOut(r.rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5); }
@@ -1145,8 +1162,201 @@ export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
   }
   if (frame.opts.y > 27.5) { outc = select(vec3(1., 0., 1.), r.rgb, frame.opts.y > 29.5); }
   // 33: the level that shows and the level asked for, in sixteenths of red and green; blue: neither the tile nor one above it is there
-  if (frame.opts.y > 32.5 && frame.opts.y < 33.5) { outc = select(vec3(f32(have) / 16., f32(l) / 16., 0.), vec3(0., 0., 1.), word == 0xFFFFFFFF); }
+  if (frame.opts.y > 32.5 && frame.opts.y < 33.5) { outc = select(vec3(s.tile / 16., 0.), vec3(0., 0., 1.), s.tile.x < 0.); }
   return { color: vec4(outc, 1.), moved: vec2(0.) };
+}
+@fragment
+export function fsRock(c: RockVar, front: builtin<"front_facing">): Lit {
+  return litRock(c, skinOf(c, front));
+}
+
+// The weather over the rocks (docs/weather.md): dust, the ground at their feet, drip streaks, stains and a painting. It counts in the
+// world, so it goes on from piece to piece. An entry of its own: a scene without it does not pay for it.
+declare const weather: uniform<Weather>;
+declare const noiseTex: texture_3d<f32>;       // rgb: the noise's slope, a: its value; repeats (weather.shade.ts)
+declare const noiseSmp: sampler;               // trilinear, repeat, between its levels too
+declare const landTex: texture_2d<f32>;        // the scene's height samples, metres
+declare const sandTex: texture_2d_array<f32>;  // the grounds' colours, gamma encoded
+declare const artTex: texture_2d<f32>;         // the painting, gamma encoded, a: how much paint there is
+
+// the ground under a point: its height and its slopes, straight between the samples (the drawn ground is a smooth surface through them, and the two differ by millimetres)
+function landAt(p: vec2): vec3 {
+  const n = i32(textureDimensions(landTex, 0).x);
+  const u = clamp((p / weather.foot.y + 0.5) * f32(n - 1), vec2(0.), vec2(f32(n) - 1.001));
+  const i = vec2i(floor(u));
+  const f = fract(u);
+  const a = textureLoad(landTex, i, 0).x;
+  const b = textureLoad(landTex, i + vec2i(1, 0), 0).x;
+  const c = textureLoad(landTex, i + vec2i(0, 1), 0).x;
+  const d = textureLoad(landTex, i + vec2i(1, 1), 0).x;
+  const k = f32(n - 1) / weather.foot.y;
+  return vec3(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(b - a, d - c, f.y) * k, mix(c - a, d - b, f.x) * k);
+}
+
+// the slope of a read of the noise (weather.shade.ts wordOf), and what a slope makes of a normal
+function slopeOf(v: vec4): vec3 {
+  return (v.xyz - 0.5) * 2.;
+}
+function tilted(n: vec3, g: vec3): vec3 {
+  return normalize(n - (g - n * dot(n, g)));
+}
+
+interface AgedVar {
+  clip: builtin<"position">;
+  world: vec3;
+  nrm: vec3;
+  uv: vec2;
+  misc: vec4;
+  turn: location<4, vec4, { interpolate: "flat" }>;
+  land: vec4;    // x: how high the point stands over the ground (m), y, z: the ground's slope, w: the wide noise
+  near: vec4;    // the stains near here: x: how far outside of the nearest one (0: on its edge, -1: its middle), y: how strong, z: how far it runs down in streaks, w: the fine noise
+  stain: vec4;   // rgb: their colour, w: how damp
+  dust: vec4;    // rgb: the mean of the ground's texture near here
+}
+// The triangles are about as small as the pixels, and each pixel is shaded for more than one of them. So whatever is smooth is found here, once a vertex
+@vertex
+export function vsRockAged(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): AgedVar {
+  const l = clist[cstart[part.info.w] + ii];
+  const e = entryOf(l);
+  const o = clusterVertex(e, triangleOf(l, vi), vi % 3);
+  const p = o.world.xyz;
+  const w = weather;
+  const land = landAt(p.xz);
+  const noise = textureSampleLevel(noiseTex, noiseSmp, p * 0.18, 0.);
+  let out = 9.;
+  let sum = 0.;
+  let much = vec2(0.);
+  let color = vec4(0.);
+  for (let k: i32 = 0; k < i32(w.count.x); k++) {
+    let q = (p - w.at[k].xyz) * w.inv[k].xyz;
+    const low = select(0., w.inv[k].w, q.y < 0.);
+    q.y = q.y * (1. - 0.62 * low);
+    const d = length(q) - 1.;
+    const share = exp(-6. * min(d, 9.));
+    out = min(out, d);
+    sum = sum + share;
+    much = much + vec2(w.at[k].w, low) * share;
+    color = color + w.colour[k] * share;
+  }
+  sum = max(sum, 1e-30);
+  const sand = textureSampleLevel(sandTex, noiseSmp, p.xz * w.dust.w, i32(max(w.count.w - 1., 0.)), 6.).rgb ** vec3(2.2) * 0.64;
+  return { clip: o.clip, world: p, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: quatMul(insts[e.x & 0xFFFFFF].q, instQ(e)),
+    land: vec4(p.y - land.x, land.yz, noise.a - 0.5), near: vec4(min(out, 2.), much / sum, (noise.r + noise.b - 1.) * 0.9), stain: color / sum, dust: vec4(sand, 0.) };
+}
+
+function weathered(c: AgedVar, s: Skin): Skin {
+  const w = weather;
+  const p = c.world;
+  // Two reads of the noise a pixel serve every part, beside the wide one of the vertices. The noise's slopes are noise as well, finer than its
+  // value. The level of a read at p times f is px + log2(f)
+  const px = log2(max(max(length(s.dp1), length(s.dp2)) * 64., 0.000001));
+  const big = c.land.w;
+  const fine = c.near.w;
+  const grit = textureSampleLevel(noiseTex, noiseSmp, p * 2.3, px + 1.2);
+  const g = grit.a - 0.5;
+  // (read far stretched along y: what runs down)
+  const down = textureSampleLevel(noiseTex, noiseSmp, p * vec3(1.5, 0.07, 1.5) + g * vec3(0.03, 0., 0.03), px + 0.58);
+  const streak = (down.a - 0.5) * 1.1 + (down.r + down.b - 1.) * 1.2;
+  const mean = max(dot(part.mix0.xyz, vec3(0.2126, 0.7152, 0.0722)), 0.001);
+  let albedo = s.albedo;
+  let n = s.n;
+  let occ = s.occ;
+  let rough = s.rough;
+  // the relief that a smooth scan of a dripstone lacks: flutes that run down it, rings round it, which stand at uneven heights and break off,
+  // and the grain of its drops
+  if (part.mix1.y + part.mix1.z + part.mix1.w > 0.) {
+    const ring = textureSampleLevel(noiseTex, noiseSmp, p * vec3(0.9, 2.1, 0.9) + vec3(0., big * 2.4 + streak * 0.35 + fine * 0.5, 0.), px + 1.1);
+    const whole = part.mix1.z * clamp(0.35 + fine * 2.6 + g * 1.2, 0., 1.3);
+    n = tilted(n, slopeOf(down) * vec3(1.3, 0., 1.3) * part.mix1.y + slopeOf(ring) * vec3(0.1, 1., 0.1) * whole + slopeOf(grit) * part.mix1.w);
+    const deep = streak * 0.6 * part.mix1.y + (ring.a - 0.5) * whole + g * part.mix1.w;
+    albedo = albedo * clamp(1. + deep * 0.9, 0.4, 1.5);
+    occ = clamp(occ + min(deep, 0.) * 0.7, 0.3, 1.);
+  }
+  // how dark or bright the rock's own pattern is here: what comes over the rock keeps some of it
+  const pattern = clamp(dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / mean, 0.25, 2.5);
+  const shown = mix(sqrt(pattern), pattern, 0.5);
+  const steep = smoothstep(0.8, 0.35, abs(s.ng.y));
+  // the stains of the places: a soft body with a ragged edge that runs down in streaks. They lie thicker where the rock is dark or hollow
+  const holds = clamp(0.62 + fine * 1.5 + g * 0.8 + (1. - pattern) * 0.45 + (1. - occ) * 0.5, 0.12, 1.);
+  let damp = 0.;
+  if (c.near.x < 0.9) {
+    const low = c.near.z;
+    const m = smoothstep(0.15, -0.45, c.near.x + (big * 0.8 + fine * 0.9) * (1. - 0.6 * low) + streak * 1.5 * low * steep) * c.near.y * holds;
+    const wet = m * c.stain.w;
+    albedo = mix(albedo, c.stain.rgb * shown, m - wet);
+    albedo = albedo * mix(vec3(1.), c.stain.rgb, wet);
+    damp = wet;
+  }
+  // the dark streaks of dripping water, on what is steep
+  if (w.drip.w * steep > 0.) {
+    const from = mix(0.5, -0.12, w.drip.w) - big * 0.7;
+    const m = smoothstep(from, from + 0.34, streak) * steep * (0.75 + fine * 0.6);
+    albedo = mix(albedo, w.drip.rgb * shown, m);
+    rough = mix(rough, 0.55, m);
+  }
+  const h = c.land.x;
+  // the ground stands up the foot of a rock, higher on a flat one, to a ragged line. Over it the rock is dark with damp
+  if (w.foot.w > 0.) {
+    damp = max(damp, w.foot.w * smoothstep(-0.12, 0.2, big + steep * 0.12) * (1. - smoothstep(0.9, 3.2, h / max(w.foot.x, 0.01) + fine * 2.2)));
+  }
+  albedo = albedo * mix(vec3(1.), vec3(0.5, 0.47, 0.44), damp);
+  rough = mix(rough, 0.42, damp);
+  // the painting: laid on through the wall, gone where the wall is rubbed, where it is hollow or cracked and where the plaster fell off
+  if (w.count.y > 0.5) {
+    const at = p - w.artAt.xyz;
+    const u = vec3(dot(at, w.artX.xyz), dot(at, w.artY.xyz), dot(at, w.artZ.xyz));
+    if (all(abs(u) < vec3(0.5))) {
+      const g1 = vec2(dot(s.dp1, w.artX.xyz), -dot(s.dp1, w.artY.xyz));
+      const g2 = vec2(dot(s.dp2, w.artX.xyz), -dot(s.dp2, w.artY.xyz));
+      const a = textureSampleGrad(artTex, smp, vec2(u.x + 0.5, 0.5 - u.y), g1, g2);
+      const face = smoothstep(0.05, 0.4, dot(s.ng, normalize(w.artZ.xyz)));
+      const gone = w.artZ.w * 1.5 - 0.75 + big * 0.7 + fine * 2.2 + g * 1.7 + (0.93 - occ) * 1.6 + (0.95 - pattern) * 0.6 - streak * 0.5;
+      const m = a.a * w.artAt.w * face * smoothstep(0.14, -0.1, gone) * smoothstep(0.5, 0.42, max(abs(u.x), abs(u.y)));
+      albedo = mix(albedo, a.rgb ** vec3(2.2) * mix(shown, 1., 0.25), m);
+      rough = mix(rough, 0.85, m);
+    }
+  }
+  // the dust lies on what looks up, in the relief's own ledges and hollows and in its dark cracks, and more of it near the ground. It is
+  // thin: the rock's relief and pattern show through it. On what is flat it lies thicker, with a grain of its own
+  const lies = s.ng.y * 0.9 + (n.y - s.ng.y) * 1.6 + (1. - occ) * 1.3 + (0.85 - min(pattern, 1.3)) * 0.8 + (big * 1.1 + fine * 0.5) * w.dust.y + 0.25 * exp(-max(h, 0.) * 0.9) - mix(1.5, -0.1, w.dust.x);
+  const film = w.dust.z * smoothstep(-0.9, 0.3, lies) * 0.3;
+  const dust = clamp(smoothstep(0., 0.3, lies) * 0.75 + film, 0., 0.9) * smoothstep(-0.1, 0.45, s.ng.y * 0.6 + n.y * 0.4) * step(0.001, w.dust.x + w.dust.z);
+  if (dust > 0.004) {
+    const thick = dust * smoothstep(0.6, 0.92, s.ng.y) * smoothstep(0.1, 0.5, lies);
+    let speck = 0.;
+    n = normalize(mix(n, s.ng, 0.25 * dust));
+    if (thick > 0.02) {
+      const grain = textureSampleLevel(noiseTex, noiseSmp, p * 13., px + 3.7);
+      speck = ((grain.a - 0.5) * 1.3 - smoothstep(0.1, 0.22, grain.a - 0.5 + g * 0.3) * 0.4) * thick;
+      n = tilted(n, (slopeOf(grain) * 0.8 + slopeOf(grit) * 0.4) * thick);
+    }
+    albedo = mix(albedo, c.dust.rgb * w.count.z * mix(pattern, 1., 0.3 + 0.3 * thick) * (1. + speck), dust);
+    rough = mix(rough, 1., dust);
+  }
+  if (h < w.foot.x * 1.4) {
+    const reach = w.foot.x * mix(1., clamp(0.5 + big * 1.2 + fine * 1.6 + g * 1.2, 0.05, 1.6), w.foot.z) * mix(0.3, 1., clamp(s.n.y + 0.35, 0., 1.));
+    const foot = (1. - smoothstep(reach * 0.55, reach, h)) * (0.75 + 0.5 * clamp(g + 0.5, 0., 0.5));
+    // the ground's own texture where the ground has it, so its colour goes on up the rock (terrain.shade.ts and sand.shade.ts: a ground, and its large patches)
+    const bare = min(w.count.w, 1.);
+    const sand = textureSampleGrad(sandTex, smp, p.xz * w.dust.w, i32(max(w.count.w - 1., 0.)), s.dp1.xz * w.dust.w, s.dp2.xz * w.dust.w).rgb ** vec3(2.2);
+    const patch = mix(0.5 + 0.45 * vnoise(p.xz * 0.13 + 5.) * vnoise(p.xz * 0.031 + 9.), 0.64 * (1. + 0.6 * big) * (1. + g * 1.4), bare);
+    albedo = mix(albedo, sand * patch, foot);
+    // (bare ground is rough: there the rock's own relief goes on under the sand, with a grain)
+    n = normalize(mix(n, tilted(normalize(vec3(-c.land.y, 1., -c.land.z)), slopeOf(grit) * 0.7 * bare), foot * mix(0.85, 0.5, bare)));
+    occ = mix(occ, 1., foot);
+    rough = mix(rough, 1., foot);
+  }
+  return { albedo: albedo, n: n, ng: s.ng, occ: occ, rough: rough, dp1: s.dp1, dp2: s.dp2, tile: s.tile };
+}
+// the depth of the rocks before their colour, a hair behind it (src/units/clusters.ts): a rock behind another one is then not shaded
+@fragment
+export function fsRockDepth(c: RockVar): vec4 {
+  return vec4(0.);
+}
+@fragment
+export function fsRockAged(c: AgedVar, front: builtin<"front_facing">): Lit {
+  const r: RockVar = { clip: c.clip, world: c.world, nrm: c.nrm, uv: c.uv, misc: c.misc, turn: c.turn };
+  return litRock(r, weathered(c, skinOf(r, front)));
 }
 
 // The cut-out triangle clusters: the opacity as samples of the triangle's own (voxelSamples; tile.w is its random number),
