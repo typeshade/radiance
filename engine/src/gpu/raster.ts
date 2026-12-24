@@ -48,11 +48,15 @@ export class RasterProgram {
   }
   /** a bind group of a pipeline (auto layout, group 0) from resources by name: only the names `entries` reach */
   group(pipe: GPURenderPipeline | GPUComputePipeline, entries: readonly string[], res: Readonly<Record<string, GPUBindingResource>>, label = ''): GPUBindGroup {
-    const want = this.namesOf(...entries);
-    return this.ops.group({ label, layout: pipe.getBindGroupLayout(0), entries: want.map((n) => {
-      const b = this.pack.bindings.find((x) => x.name === n)!, r = res[n]; if (r === undefined) throw new Error(`bind group ${label}: no resource for ${n}`);
-      return { binding: b.binding, resource: r };
+    // (hundreds of groups are made at a time: what the entries reach and the pipeline's layout are looked up once)
+    const key = entries.join(); let want = this.#reach.get(key); if (!want) this.#reach.set(key, want = this.namesOf(...entries).map((n) => [n, this.pack.bindings.find((x) => x.name === n)!.binding]));
+    let layout = this.#layouts.get(pipe); if (!layout) this.#layouts.set(pipe, layout = pipe.getBindGroupLayout(0));
+    return this.ops.group({ label, layout, entries: want.map(([n, binding]) => {
+      const r = res[n]; if (r === undefined) throw new Error(`bind group ${label}: no resource for ${n}`);
+      return { binding, resource: r };
     }) });
   }
+  readonly #reach = new Map<string, (readonly [name: string, binding: number])[]>();
+  readonly #layouts = new WeakMap<object, GPUBindGroupLayout>();
   compute(entry: string): GPUComputePipeline { return this.ops.compute({ layout: 'auto', compute: { module: this.module, entryPoint: entry } }); }
 }

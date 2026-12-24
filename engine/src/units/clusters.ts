@@ -367,6 +367,10 @@ export class ClusterRaster {
   #bind(): void {
     const out = this.mesh.cullOut, sh = this.mesh.o.shared, pool = this.pool.chunks[0]?.buf;
     if (!pool) return;
+    // only pictures landed since the last time: the draws of their materials alone are bound again
+    const was = this.#texVersion, few = !this.#stale && this.#bound === this.mesh.version && this.#aged === (this.weather?.version ?? -1), kept = (d: { mat: number }): boolean => few && !((this.mesh.texAt.get(d.mat) ?? 0) > was);
+    this.#texVersion = this.mesh.texVersion;
+    if (few && this.draws.every(kept)) return;
     this.#bundles.clear();
     const views = this.#late ? [0, 1, 2, 3] : [0, 1, 2], hzb = this.pyramid?.view ?? sh.hzb;
     views.forEach((at) => {
@@ -375,10 +379,11 @@ export class ClusterRaster {
         cmodel: { buffer: this.#cmodel }, cbox: { buffer: this.#cbox }, ctable: { buffer: this.#ctable }, usable: { buffer: this.#usableBuf }, pages: { buffer: pool }, work: { buffer: st.work }, disp: { buffer: st.disp }, found: { buffer: st.found }, nfound: { buffer: st.nfound },
         dcount: { buffer: st.dcount }, dstart: { buffer: st.dstart }, dargs: { buffer: st.dargs }, list: { buffer: st.list }, want: { buffer: this.#want },
         runs: { buffer: st.runs }, runsOut: { buffer: st.runs }, pinst: { buffer: this.#pinst }, cinst: { buffer: this.#cinst }, lpart: { buffer: this.#lpart }, tris: { buffer: this.#tris }, ...(this.vis ? { parts: { buffer: this.vis.parts } } : {}) };
-      const P = this.#pipes; into.bg = at === 3 ? { chooseLate: this.#prog.group(P.chooseLate, ['chooseLate'], r), sums: this.#prog.group(P.sums, ['sums'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) } : { prep: this.#prog.group(P.prep, ['prep'], r), choose: this.#prog.group(P.choose, ['choose'], r), chooseInst: this.#prog.group(P.chooseInst, ['chooseInst'], r), openRuns: this.#prog.group(P.openRuns, ['openRuns'], r), runArgs: this.#prog.group(P.runArgs, ['runArgs'], r), judge: this.#prog.group(P.judge, ['judge'], r), pick: this.#prog.group(P.pick, ['pick'], r), sums: this.#prog.group(P.sums, ['sums'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) };
-      if (!s && this.#trims) for (const e of ['trimArgs', 'trim', 'trimList'] as const) into.bg[e] = this.#prog.group(P[e], [e], r);
+      const P = this.#pipes; if (!few) into.bg = at === 3 ? { chooseLate: this.#prog.group(P.chooseLate, ['chooseLate'], r), sums: this.#prog.group(P.sums, ['sums'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) } : { prep: this.#prog.group(P.prep, ['prep'], r), choose: this.#prog.group(P.choose, ['choose'], r), chooseInst: this.#prog.group(P.chooseInst, ['chooseInst'], r), openRuns: this.#prog.group(P.openRuns, ['openRuns'], r), runArgs: this.#prog.group(P.runArgs, ['runArgs'], r), judge: this.#prog.group(P.judge, ['judge'], r), pick: this.#prog.group(P.pick, ['pick'], r), sums: this.#prog.group(P.sums, ['sums'], r), sort: this.#prog.group(P.sort, ['sort'], r), scatter: this.#prog.group(P.scatter, ['scatter'], r) };
+      if (!few && !s && this.#trims) for (const e of ['trimArgs', 'trim', 'trimList'] as const) into.bg![e] = this.#prog.group(P[e], [e], r);
       const pinst = { buffer: this.#pinst }, ctris = { buffer: this.#tris };
       into.draw = this.draws.map((d, i) => {
+        if (kept(d)) return into.draw[i]!;
         const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
@@ -389,10 +394,12 @@ export class ClusterRaster {
         return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover, ...sh.gi }, 'cluster draw ' + i);
       });
       into.pre = this.draws.map((d, i) => {
+        if (kept(d)) return into.pre[i]!;
         if (d.tiles && !s && this.weather) return out.program.group(this.#rockDepthOf(d), ['vsRock', 'fsRockDepth'], { frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris }, 'rock depth ' + i);
         const t = d.mat >= 0 && d.alpha && !s && this.o.samples > 1 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
         return out.program.group(P.leafDepth, ['vsCluster', 'fsCutDepth'], { frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris, colorTex: t.color, smp: sh.smp, cards: { buffer: this.mesh.cards } }, 'cluster depth ' + i);
       });
+      if (few) return;   // (the voxels and bricks have no pictures)
       into.vdraw = this.draws.map((d, i) => {
         if (d.mat < 0) return null;
         const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
@@ -416,10 +423,10 @@ export class ClusterRaster {
       });
     });
     const s0 = this.#sets[0]!;
-    this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi },
+    if (!few) this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi },
       [1, 2].map((s) => { const x = this.#sets[s]!; return { frame: out.frame[s]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp }; }));
     this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
-    this.#bound = this.mesh.version; this.#texVersion = this.mesh.texVersion; this.#aged = this.weather?.version ?? -1; this.#stale = false;
+    this.#bound = this.mesh.version; this.#aged = this.weather?.version ?? -1; this.#stale = false;
   }
   #texVersion = -1;
   /** with `aged`: the weather over the rocks, which are not drawn before it is set. The version that is bound */

@@ -391,14 +391,17 @@ export class MeshRaster {
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#stale = true; this.texVersion++; }
+  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#retex.add(mat); this.texAt.set(mat, ++this.texVersion); }
+  /** per material: the texVersion its textures came with. A picture that lands binds the draws of its own material again, not the scene's */
+  readonly texAt = new Map<number, number>(); readonly #retex = new Set<number>();
   /** B3: bumped when a material's textures change (the cluster raster's bind groups follow) */
   texVersion = 0;
   get cards(): GPUBuffer { return this.#cards; }
 
   #bind(): void {
-    const sh = this.o.shared, man = this.man;
+    const sh = this.o.shared, man = this.man, all = this.#stale;
     this.draws.forEach((d, i) => {
+      if (!all && !this.#retex.has(d.mat)) return;
       const t = this.tex.get(d.mat); if (!t) { this.#bgMain[i] = null; this.#bgShadow[0]![i] = null; this.#bgShadow[1]![i] = null; return; }
       const m = man.materials[d.mat]!, pipe = this.#pipeOf(d), sp = d.card ? this.#p.shadowCard : m.alpha ? this.#p.shadowLeaf : this.#p.shadow;
       const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
@@ -406,7 +409,7 @@ export class MeshRaster {
       this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover, ...sh.gi }, 'draw ' + i);
       for (const c of [0, 1]) this.#bgShadow[c]![i] = this.#mesh.group(sp, [vsE, 'fsShadow'], { frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
     });
-    this.#stale = false;
+    this.#stale = false; this.#retex.clear();
   }
   #pipeOf(d: Draw): GPURenderPipeline { const m = this.man.materials[d.mat]!; return d.card ? this.#p.card : m.alpha ? this.#p.leaf : m.double ? this.#p.double : this.#p.opaque; }
 
@@ -415,7 +418,7 @@ export class MeshRaster {
     if (!this.#live) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
     if (this.#modelsDirty) this.#fillModels();
-    if (this.#stale) this.#bind();
+    if (this.#stale || this.#retex.size) this.#bind();
     const fv = this.#fv, vv = this.#vv;
     f.sets.forEach((set, s) => { for (const [k, v] of Object.entries(set)) fv.put(k, v); q.writeBuffer(this.#frame[s]!, 0, fv.bytes); });
     const N = this.inst.pool.high;
