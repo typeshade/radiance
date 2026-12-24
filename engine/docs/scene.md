@@ -27,6 +27,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `instances[]` | sets, each of one kind (below); an instance names a mesh by its index in `meshes` |
 | `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |
 | `sky.fog` | fog density, >= 0 |
+| `sky.air` | optional: the dust in the air, lit by the sun through its shadow map. `{ density, falloff, base, color, forward, uneven, size, drift, streaks, around, bodies, reach, motes }`, each optional (`docs/air.md`). It takes the place of `sky.fog` |
 | `exposure` | optional: how bright the picture is shown. `{ fixed }` is one exposure (1 shows the light as it is). Without `fixed` the engine measures the light of the picture. `min` and `max` are the least and the most exposure, and `stops` makes the picture brighter or darker. `local: { contrast, shade, light, detail }` says how the shade and the bright parts of one picture come together. Defaults: 0.65, 16, 0 and `{ 0.4, 0.85, 0.6, 1.15 }` (`docs/picture.md`) |
 | `geometry` | optional: `{ index, slots, tau }`, the models from cluster pages ("Cluster geometry") |
 | `textures` | optional: `{ index, slots, tint, detail }`, the texture tiles of scanned rocks ("Texture tiles") |

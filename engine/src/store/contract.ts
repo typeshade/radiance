@@ -60,6 +60,8 @@ export interface GroundMix {
 
 /** Limits the engine checks (checkScene), each with its reason. */
 export const LIMITS = {
+  /** the bodies of thicker air of `sky.air` (lib-air.shade.ts Air) */
+  airBodies: 4,
   /** the terrain's layers are one array texture and one vec4 of weights */
   grounds: 4,
   /** the placement word holds the mesh index in 10 bits (place.shade.ts, cull.shade.ts) */
@@ -107,7 +109,9 @@ export interface SceneDoc {
   readonly instances: readonly InstanceSet[];
   /** the direction toward the sun, and its colour (rgb) and the share of sky light (a) */
   readonly sun: { readonly dir: Vec3; readonly color: readonly [number, number, number, number] };
-  readonly sky: { readonly fog: number };
+  /** `fog`: the density of the haze that the draws put on the surfaces (1/m at the lowest ground). `air` (optional): what fills the air, lit by the
+   *  sun through its shadow map, so its beams are seen (units/air.ts, docs/air.md); it takes the place of `fog` */
+  readonly sky: { readonly fog: number; readonly air?: AirDoc };
   /** how bright the picture is shown (optional; units/post.ts Exposure). `fixed`: this exposure, 1 shows the light as it is. Else the engine
    *  measures the light of the picture: `min` and `max` are the least and the most exposure, `stops` makes it brighter or darker.
    *  `local`: how far the shade and the bright parts of one picture are brought together (units/post.ts LOCAL). */
@@ -127,12 +131,58 @@ export interface SceneDoc {
      *  strongly each asset takes it (0..2) */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, number>> } };
 }
 
+/** What fills the air of a scene (docs/air.md). Every field is optional */
+export interface AirDoc {
+  /** the share of the light that a metre of it takes at `base` (1/m); default 0.01 */
+  readonly density?: number;
+  /** how fast it thins with the height (1/m); default 0.035 */
+  readonly falloff?: number;
+  /** the height where the density is `density` (m); default: the lowest ground */
+  readonly base?: number;
+  /** the share of that light that it scatters, by colour, 0..1 */
+  readonly color?: Vec3;
+  /** how much of the light goes on forward, 0 (every way alike) to 0.95 */
+  readonly forward?: number;
+  /** how uneven it is, 0..1, and how large its clouds are (m) */
+  readonly uneven?: number; readonly size?: number;
+  /** how the unevenness moves (m/s) */
+  readonly drift?: Vec3;
+  /** how far the unevenness is drawn out along the sun's way, 0 (clouds) to 1 (streaks along the beams): a choice of look */
+  readonly streaks?: number;
+  /** how much of the light from around the air shows, 0..1; 1 is what it scatters, less is a choice of look that keeps the contrast of the shade */
+  readonly around?: number;
+  /** bodies of thicker air, four at most: the middle (m), how far from it a third is left along each axis (m), what the middle adds to the density (1/m) */
+  readonly bodies?: readonly { readonly at: Vec3; readonly size: Vec3; readonly density: number }[];
+  /** how far from the eye the beams are followed (m, along the view); past it the haze goes on in closed form */
+  readonly reach?: number;
+  /** the motes of dust near the eye, 0 (none) to 1 */
+  readonly motes?: number;
+}
+
 export class SceneError extends Error {}
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isVec = (v: unknown, n: number): boolean => Array.isArray(v) && v.length === n && v.every(isNum);
 const isFile = (v: unknown): v is FileRec => !!v && typeof v === 'object' && typeof (v as FileRec).p === 'string' && isNum((v as FileRec).n) && (v as FileRec).n >= 0;
 const PARAMS = ['smin', 'smax', 'lean', 'sink', 'far', 'shadow', 'thin', 'sway', 'flutter', 'through'] as const;
+
+/** the least and the most of the numbers of `sky.air` */
+const AIR_LIMITS: Readonly<Record<string, readonly [least: number, most: number]>> = { density: [0, 1], falloff: [0, 10], base: [-Infinity, Infinity], forward: [0, 0.95], uneven: [0, 1], size: [0.1, 1000], streaks: [0, 1], around: [0, 1], reach: [1, 1000], motes: [0, 1] };
+function checkAir(a: AirDoc): string[] {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return ['sky.air: an object'];
+  const bad: string[] = [];
+  for (const [k, v] of Object.entries(a) as [string, unknown][]) {
+    const l = AIR_LIMITS[k];
+    if (l) { if (!isNum(v) || v < l[0] || v > l[1]) bad.push(`sky.air.${k}: ${l[0] === -Infinity ? 'a height in metres' : `${l[0]} to ${l[1]}`}, not ${JSON.stringify(v)}`); }
+    else if (k === 'color') { if (!isVec(v, 3) || (v as number[]).some((x) => x < 0 || x > 1)) bad.push('sky.air.color: [r, g, b], each 0..1'); }
+    else if (k === 'drift') { if (!isVec(v, 3)) bad.push('sky.air.drift: [x, y, z] in metres a second'); }
+    else if (k === 'bodies') {
+      if (!Array.isArray(v) || v.length > LIMITS.airBodies || v.some((b: { at?: unknown; size?: unknown; density?: unknown } | null) => !b || !isVec(b.at, 3) || !isVec(b.size, 3) || (b.size as number[]).some((x) => x < 0.1) || !isNum(b.density) || b.density < 0 || b.density > 1)) bad.push(`sky.air.bodies: at most ${LIMITS.airBodies} of { at: [x, y, z], size: [x, y, z] from 0.1 m, density: 0..1 }`);
+    }
+    else bad.push(`sky.air.${k}: not a field of the air (${[...Object.keys(AIR_LIMITS), 'color', 'drift', 'bodies'].join(', ')})`);
+  }
+  return bad;
+}
 
 /** Every rule of the contract the schema cannot say: returns the list of faults (empty: the document holds). */
 export function checkScene(d: unknown): string[] {
@@ -220,6 +270,7 @@ export function checkScene(d: unknown): string[] {
   }
   if (!o.sun || !isVec(o.sun.dir, 3) || Math.hypot(...o.sun.dir) < 1e-6 || !isVec(o.sun.color, 4)) bad.push('sun: { dir: [x, y, z] not zero, color: [r, g, b, sky] }');
   if (!o.sky || !isNum(o.sky.fog) || o.sky.fog < 0) bad.push('sky.fog: >= 0');
+  else if (o.sky.air !== undefined) bad.push(...checkAir(o.sky.air));
   if (o.exposure !== undefined) {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);
     if (!x || typeof x !== 'object' || !pos(x.fixed) || !pos(x.min) || !pos(x.max) || !(x.stops === undefined || isNum(x.stops)) || (x.min ?? 0) > (x.max ?? Infinity)) bad.push('exposure: { fixed, min, max } over 0, min <= max, stops a number');

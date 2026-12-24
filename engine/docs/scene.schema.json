@@ -90,7 +90,24 @@
       "type": "object", "required": ["dir", "color"], "additionalProperties": false,
       "properties": { "dir": { "$ref": "#/$defs/vec3" }, "color": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } }
     },
-    "sky": { "type": "object", "required": ["fog"], "additionalProperties": false, "properties": { "fog": { "type": "number", "minimum": 0 } } },
+    "sky": { "type": "object", "required": ["fog"], "additionalProperties": false, "properties": { "fog": { "type": "number", "minimum": 0 },
+      "air": { "type": "object", "additionalProperties": false, "properties": {
+        "density": { "type": "number", "minimum": 0, "maximum": 1 },
+        "falloff": { "type": "number", "minimum": 0, "maximum": 10 },
+        "base": { "type": "number" },
+        "color": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 3, "maxItems": 3 },
+        "forward": { "type": "number", "minimum": 0, "maximum": 0.95 },
+        "uneven": { "type": "number", "minimum": 0, "maximum": 1 },
+        "size": { "type": "number", "minimum": 0.1, "maximum": 1000 },
+        "drift": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "streaks": { "type": "number", "minimum": 0, "maximum": 1 },
+        "around": { "type": "number", "minimum": 0, "maximum": 1 },
+        "bodies": { "type": "array", "maxItems": 4, "items": { "type": "object", "required": ["at", "size", "density"], "additionalProperties": false, "properties": {
+          "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "size": { "type": "array", "items": { "type": "number", "minimum": 0.1 }, "minItems": 3, "maxItems": 3 },
+          "density": { "type": "number", "minimum": 0, "maximum": 1 } } } },
+        "reach": { "type": "number", "minimum": 1, "maximum": 1000 },
+        "motes": { "type": "number", "minimum": 0, "maximum": 1 } } } } },
     "exposure": {
       "description": "How bright the picture is shown. fixed: this exposure (1: the light as it is). Else the engine measures the light of the picture, between min and max, and stops makes it brighter or darker. local: how far the shade and the bright parts of one picture are brought together (docs/picture.md).",
       "type": "object", "additionalProperties": false,
