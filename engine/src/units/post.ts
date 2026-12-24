@@ -157,23 +157,21 @@ export class PostChain {
     const V = this.#glowViews;
     if (T.bloom > 0 || near) {
       this.#first[k] ??= g.group(P.first, ['vs', 'shrinkFirst'], { ...res, picture: this.#views[k]! }, 'bloom first');
-      draw('bloom', V[0]!, P.first, this.#first[k]!);
-    }
-    if (near) this.#surround(enc, V[0]!, res);
-    if (T.bloom > 0) {
-      const n = V.length;
       if (!this.#down.length) { this.#down = V.slice(1).map((_, i) => g.group(P.shrink, ['vs', 'shrink'], { ...res, src: V[i]! }, 'bloom down')); this.#up = V.slice(1).map((v) => g.group(P.widen, ['vs', 'widen'], { ...res, src: v }, 'bloom up')); }
+      const n = T.bloom > 0 ? V.length : 2;
+      draw('bloom', V[0]!, P.first, this.#first[k]!);
       for (let i = 1; i < n; i++) draw('bloom', V[i]!, P.shrink, this.#down[i - 1]!);
-      for (let i = n - 2; i >= 0; i--) over('bloom', V[i]!, P.widen, this.#up[i]!);
+      if (near) this.#surround(enc, V[1]!, res);
+      if (T.bloom > 0) for (let i = n - 2; i >= 0; i--) over('bloom', V[i]!, P.widen, this.#up[i]!);
     }
     this.#show[k] ??= g.group(P.fs, ['vs', 'fs'], { ...res, picture: this.#views[k]!, glow: this.#glowViews[0]!, eyeR: { buffer: this.#eye }, cellsR: this.#cells[1]! }, 'post show');
     draw('resolve', canvas, P.fs, this.#show[k]!);
     this.#last = this.#shot;
   }
-  /** the coarse light for the local exposure, from the picture at a quarter of its side */
-  #surround(enc: GPUCommandEncoder, quarter: GPUTextureView, res: Record<string, GPUBindingResource>): void {
+  /** the coarse light for the local exposure, from the picture at an eighth of its side */
+  #surround(enc: GPUCommandEncoder, small: GPUTextureView, res: Record<string, GPUBindingResource>): void {
     const P = this.#meter!, [work, light] = this.#cells;
-    if (!this.#near.length) this.#near = [this.#prog.group(P.cells, ['cells'], { ...res, src: quarter, cellsW: work! }, 'local exposure cells'), this.#prog.group(P.soften, ['soften'], { ...res, cellsR: work!, cellsW: light! }, 'local exposure soften')];
+    if (!this.#near.length) this.#near = [this.#prog.group(P.cells, ['cells'], { ...res, src: small, cellsW: work! }, 'local exposure cells'), this.#prog.group(P.soften, ['soften'], { ...res, cellsR: work!, cellsW: light! }, 'local exposure soften')];
     const p = enc.beginComputePass({ label: 'local' }); p.setPipeline(P.cells); p.setBindGroup(0, this.#near[0]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] / 2); p.setPipeline(P.soften); p.setBindGroup(0, this.#near[1]!); p.dispatchWorkgroups(CELLS[0] / 8, CELLS[1] * CELLS[2] / 8); p.end();
   }
   /** the exposure of this frame, from its own light, before it is gathered: the first frame of another place is exposed right */

@@ -10,9 +10,11 @@ pass does, which switches there are, and what a scene document can fix. The meas
 2. `exposure` (compute) reads the light at 160 x 96 places and sets the exposure of this frame.
 3. `filter` puts the samples of a pixel together and writes a picture of 4 bytes a pixel (`rgb10a2unorm`). It holds exposed light, pressed under 1.
 4. `bloom` makes five smaller pictures, the first with a quarter of the side, and gathers them back up.
-5. `resolve` sharpens the picture a little (with the temporal filter only), adds the bloom, applies the tone curve and writes the canvas.
+5. `local` (compute) makes the coarse light that the local exposure reads, from the second of those smaller pictures.
+6. `resolve` sharpens the picture a little (with the temporal filter only), adds the bloom, applies the local exposure and the tone
+   curve, and writes the canvas.
 
-A debug view (`debug`) writes the screen's colours and skips passes 2 to 4.
+A debug view (`debug`) writes the screen's colours and skips passes 2 to 5.
 
 ## The edges: `aa`
 
@@ -44,6 +46,20 @@ darker one 0.5 seconds. A cut sets it at once.
 
 A scene document can set it: `"exposure": { "fixed": 1.5 }`, or `{ "min": 1, "max": 3, "stops": -0.5 }`. The order is the
 switch `expo`, then `open()`'s `render.exposure`, then the document. `engine.exposure()` reads back the exposure of now and the light it was set for.
+
+## The local exposure
+
+A dark passage and the sunlit hall behind it do not fit into one exposure. So each pixel also gets brighter or darker by the light of what surrounds it.
+
+- What surrounds it is a mean of the picture near it, of the pixels about as bright as it is (a bilateral grid, 32 x 18 places and 16
+  layers of a stop). So a dark wall beside a bright opening takes no part of its light, and there is no halo.
+- Deep shade, more than 2.4 stops under the middle, loses 85 % of its further depth (`shade`).
+- In a picture of normal range, what lies under the middle gets darker by 40 % of its distance from it (`contrast`). This keeps the depth of a forest. It
+  ends as the exposure goes from 4 to 9.
+- In a picture as dark as that, light more than 1.5 stops over the middle loses 60 % of its further height (`light`). In a forest it stays.
+- The detail of a pixel against its surroundings is 1.15 times as strong (`detail`).
+
+A scene document can set the four numbers: `"exposure": { "local": { "shade": 0.5, "contrast": 0.2, "light": 0.6, "detail": 1 } }`. `{ "contrast": 0, "shade": 0, "light": 0, "detail": 1 }` turns it off.
 
 ## The tone curve
 
