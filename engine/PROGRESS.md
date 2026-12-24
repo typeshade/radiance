@@ -915,6 +915,89 @@ The scene is the grey cave (proxies of the pieces, one opening). The reference i
 - `convert solid --drift 0.125` removes this and gives a cave wall 11 to 19 times the triangles at the same error. The stored bytes stay equal, 34.2 and 34.3 MB. The option is off.
 - The vertex normals take 16.5 to 16.9 % of the stored bytes of the geometry pages (three pieces, about 60 pages of each). The page format did not change.
 
+Steps 3 and 4: the tiles in the engine. Configuration unless a line says otherwise: branch `engine` at 15cf4c2, scene `cave_v3`, RTX 2080, Chrome headless, 1920x1080, `gi=1`, 256 slots, 2026-12-24. The tools and pictures lie in `out/rock_tex`.
+
+- One file holds one tile: a colour picture and a normal picture of 528 x 528 texels, 512 and a border of 8. The accepted plan was a file of 2x2 tiles of 256 texels. One picture takes 8 to 12 % fewer bytes and has half the seams. This is a deviation, and it is made part of the design here.
+- Groups of 2x2 of these tiles take 56 % of the tile requests away and add 36 to 38 % to the tile bytes. They were not taken, because the bytes rank first.
+- The store holds 6,859 tiles in 147.2 MB for all pieces. The roots of all pieces are one file of 1.8 MB (`roots.bin`), and the tables of the places are one file (`places.bin`).
+- The pool is BC3 and BC5 with 5 mip levels a slot, 0.744 MB a slot.
+- The finest level keeps the scan's normal map. Each coarser level holds the source surface's normal in the model's space, and its length holds the occlusion, taken against the piece's mean. Coarse normals carry no film grain.
+- The bakery takes 118 to 156 s for a piece of 8K, 36 to 42 s for 4K and 12 to 23 s for 2K (5 processes, Ryzen 7 2700X).
+- A cave with tiles is cut at `geometry.tau` 2. Its GPU time without tiles is 6.05 (main) and 6.17 ms (passage), against 8.58 and 8.63 ms at 1.
+
+Bytes and requests, the sum of all requests of a fresh load until rest:
+
+| load | before (d368a65, 384 slots) | now, 384 slots | now, 256 slots | tiles of it, 256 slots |
+| --- | --- | --- | --- | --- |
+| main | 374 to 384, 39.4 to 39.9 MB | 327 to 329, 37.9 to 38.0 MB | 312 to 315, 37.4 MB | 188 to 191, 6.5 to 6.6 MB |
+| passage, opened directly | 541, 53.4 MB | 484, 51.1 MB | 382, 47.8 MB | 217, 7.1 MB |
+| main until rest, then passage | 656, 63.1 MB | 581, 60.4 MB | 489, 57.2 MB | 298, 10.1 MB |
+
+- The document as it stands now opens on passage, with `gi=0` and with the air: 363 requests and 47.3 MB until rest. The main view after it brings the sum to 505 requests and 58.0 MB.
+- Each surface has a colour after 14 requests and 5.85 MB. The first picture came after 4.0 to 5.5 s on this machine.
+- Tiles that no pixel reads: main 35 of 211 (1.1 MB), passage 17 of 309 (0.45 MB) at 384 slots. Before: 49 of 258 and 31. About 26 of main are wishes of the time when the pages still came. The others belong to triangles that the occlusion test lets pass.
+
+Pool size. Normal error in degrees (median, mean, p90) against a cut at 0.25 px with 768 slots:
+
+| slots | pool, MB | GPU memory, MB | main | passage |
+| --- | --- | --- | --- | --- |
+| 384 | 286 | 739 | 1.3, 3.3, 7.8 | 2.3, 4.2, 9.5 |
+| 256 (chosen) | 190 | 644 | 1.3, 3.3, 7.8 | 2.3, 4.2, 9.5 |
+| 128 | 95 | 548 | 1.4, 3.4, 8.1 | 2.5, 4.3, 9.7 |
+
+- When more than 0.9 of the slots are asked for, the plan drops the tiles that the fewest pixels see, by half-octave steps of area. Before, it dropped a whole level, and passage lost a level with 256 slots.
+
+Against tiles made without loss from the 8K source, the same geometry, frames of the engine:
+
+| view | FLIP mean | FLIP p95 | SSIM |
+| --- | --- | --- | --- |
+| main | 0.043 | 0.150 | 0.961 |
+| passage | 0.039 | 0.129 | 0.964 |
+| column, close | 0.066 | 0.205 | 0.866 |
+| arch, close | 0.064 | 0.203 | 0.943 |
+| cliff, close | 0.048 | 0.150 | 0.961 |
+| lava wall, close | 0.047 | 0.150 | 0.960 |
+
+- The same frame taken twice differs by a FLIP of 0.008 to 0.018. The close views are of the scene `cave`. The column is the weakest: its finest pattern is softer than the source.
+
+A walk of 26.7 s from passage to the chamber and back, 59 looks, 0 GPU errors, no pixel without a tile in any look:
+
+| slots | tile files | tile MB | evictions | fetched again | share of the pixels 0, 1, 2, 3 levels short |
+| --- | --- | --- | --- | --- | --- |
+| 384 | 863 to 904 | 31.7 to 33.0 | 493 to 543 | 113 to 122 | 85.6, 9.8, 2.9, 1.8 % |
+| 256 | 658 | 24.8 | 474 | 83 | 80.5, 15.1, 3.0, 1.4 % |
+| 128 | 264 | 11.9 | not noted | not noted | 64.8, 23.9, 8.5, 2.7 % |
+
+- The walk has long frames of 70 to 86 ms at the 95th and 99th percentile with tiles, and of 71 to 81 ms without tiles. So the tiles do not cause them. The cause is open.
+
+The repeating detail (`textures.detail`, `docs/scene.md`), 52 KB for the scene:
+
+- It is read by the place in the world from three sides, never by the texture coordinates. It is read over 1.75 pixels.
+- Its strength a piece follows from the contrast that the piece lacks. The lava pieces take 0.5 to 0.6, and the cliffs 0.5.
+- Contrast in stops, `gi=0`, the exposure held. Left lava ledge: source 0.676, before 0.859, now 0.740, without detail 0.727. Right lava wall: 0.591, 0.787, 0.643, 0.615. So it is 9 % above the source.
+- With `gi=1` the contrast is about 20 % and 14 % below the source, because the light is softer.
+- Flicker on a walk (ledge) without, before and now: 0.336, 0.488, 0.361 with four samples, 0.321, 0.461, 0.347 with `aa=taa`. The strengths of that run were 1 and 0.6, above the final ones.
+- The GPU time of a frame is 5.79 to 6.05 ms with it and 5.74 to 5.93 ms without it (384 slots, 71 to 81 C).
+
+A tile that does not come (test server, 384 slots, tests in `src/resources/manager.test.ts`):
+
+| case | time until settled |
+| --- | --- |
+| no fault | 9.4 s |
+| one tile gives 404 | 9.1 s, asked 3 times |
+| one tile never answers | 9.7 s |
+| a whole level gives 404 | 12.2 s |
+| a whole level never answers | between 60 and 100 s |
+
+- The coarser tile stands in each time, and the other tiles are not held up.
+
+Open:
+
+- The scans of the lava walls are streaked themselves (16 % of the windows, cliffs 4 %). Their normal maps are 2K.
+- Chrome gives the same film grain at each decode. What other browsers do is unknown. A picture without grain keeps 0.48 of the fine detail, against 0.86.
+- `tier=phone` does not open `cave_v3` at 1920x1080: its budget of 320.0 MB is below the 337.4 MB that the scene needs.
+- The turn of a place is stored rounded and moves the corner of the largest piece by up to 35 mm.
+
 # Stage picture-2 (the shade, a wide range of light, the filter at rest)
 Configuration: RTX 2080, Chrome headless, 1920x1080, 2026-12-24. Pictures and tools: `out/post_taa/r2`.
 - The tone curve takes nothing off the dark. The Khronos curve showed light of 0.01 as 2 of 255. Now it is 22. In the cave view `main` the share of the picture under L 4 goes from 24 % to 1 %, in `passage` from 81 % to 65 %.

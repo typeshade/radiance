@@ -6,7 +6,7 @@
 // usage (from engine/): bun tools/cave_scene.ts <layout.json> <store dir> <scene dir inside the store> [--scans=<pattern>] [--slots=<n>] [--tiles=<index>,<n>] [--like=<scene.json>] [--mark]
 //   --like: the scene document whose look the new one keeps (default: the one that it replaces). See `kept`. A field that an option names is new
 //   --scans: the pieces that take an error of two pixels in place of one (a pattern of ids, default ^khs_)     --slots: the 64 KiB page slots the scene asks for (default 1536)
-//   --tiles: the index of the pieces' texture tiles, relative to the scene (docs/scene.md "Texture tiles"), and the slots of their pool (default 384). `rock_tiles.py tint` makes the tint of pieces that have none
+//   --tiles: the index of the pieces' texture tiles, relative to the scene (docs/scene.md "Texture tiles"), and the slots of their pool (default 256). `rock_tiles.py tint` makes the tint of pieces that have none
 //   <store dir>: from tools/rock_store.ts     --mark: the plain walls are red, so a picture shows where they can be seen
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -164,7 +164,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     instances: [{ kind: 'list', items: meshes.map((_, i) => [i, 0, 0, 0, 1, 0.5] as const) }],
     sun: { dir: L.sun.direction.map((v) => -v) as V3, color: [2.6, 2.3, 1.9, 0.6] }, sky: { fog: 0.00001 }, views, firstView: Object.keys(views)[0]!, geometry: { index: 'geo.json', slots: 1536 },
   } as SceneDoc;
-  const { doc, bare } = kept(fresh, old, { ...(slots ? { slots } : {}), ...(tiles ? { textures: { index: tiles[1]!, slots: Number(tiles[2] || old?.textures?.slots || 384) } } : {}), up: relative(out, dirname(at)).replace(/\\/g, '/') });
+  const { doc, bare } = kept(fresh, old, { ...(slots ? { slots } : {}), ...(tiles ? { textures: { index: tiles[1]!, slots: Number(tiles[2] || old?.textures?.slots || 256) } } : {}), up: relative(out, dirname(at)).replace(/\\/g, '/') });
   // the assemblies hang at height 0 of the layout: the engine stands an instance on the ground, so it sinks by the ground there
   const ground = groundAt(T.h, toInternal(doc).scene, mid, mid), final: SceneDoc = { ...doc, meshes: doc.meshes.map((m) => ({ ...m, params: { ...m.params, sink: ground / m.params.smin } })) }, bad = checkScene(final);
   if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
