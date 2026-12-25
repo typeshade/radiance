@@ -139,7 +139,9 @@ if (action === 'preview' && arg) {
   )
     stop(`the latest version ${latest.id} is not the live one, so its files may differ`);
   const old = await call('GET', `/workers/workers/${name}/versions/${before}?include=modules`);
-  if (old.main_module) stop('the live version has code of its own');
+  // (the live version may be one of this script: its page files are replaced, its stored files stay)
+  if (old.main_module && !old.annotations?.['workers/tag']?.startsWith('over-'))
+    stop('the live version has code that this script did not write');
   // the rules for the headers are a module of the version, and a patch of the modules drops them
   const rules = (old.modules ?? []).filter((m) => m.name === '_headers' || m.name === '_redirects');
   for (const m of rules) console.log(`${m.name}:\n${Buffer.from(m.content_base64, 'base64')}`);
