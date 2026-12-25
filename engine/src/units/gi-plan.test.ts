@@ -1,0 +1,122 @@
+// What a frame of the indirect light asks of the GPU (gi.ts plan, record), on a stand-in for the device: which blocks are filled, and with what.
+import { expect, test } from 'bun:test';
+import type { EngineGpu } from '../gpu/device.ts';
+import type { RasterPack } from '../gpu/raster.ts';
+import type { Scene } from '../store/types.ts';
+import type { ClusterRaster } from './clusters.ts';
+import { GiLight, type GiTextures } from './gi.ts';
+import type { InstanceRun, MeshRaster } from './meshes.ts';
+
+const SIZE = 256, REC = 16, ACC = 44, BLOCK = 4096;
+const random = (seed: number) => (): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+
+/** a cluster: its part, error, its parent's error, the page of its children (or none), its box */
+interface Cl { part: number; err: number; up: number; child?: number; at: readonly [number, number, number]; half: number }
+const page = (l: readonly Cl[]) => {
+  const rec = new Uint32Array(l.length * REC), F = new Float32Array(rec.buffer), box = new Float32Array(l.length * 8);
+  l.forEach((c, i) => { F[i * REC + 4] = c.err; F[i * REC + 9] = c.up; rec[i * REC + 10] = c.child ?? 0; rec[i * REC + 13] = c.part << 16 | (c.child === undefined ? 16 : 0) << 24; box.set([...c.at, 0, c.half, c.half, c.half, 0], i * 8); });
+  return { rec, box };
+};
+/** Two models. A bush: a coarse page, and a finer one that reaches farther. A tree: its trunk, and a library part in two places that comes later and
+ *  then finer, farther out. Page g has the slot g. */
+const PAGES = [
+  page([{ part: 0, err: 2, up: 9, child: 1, at: [0, 1, 0], half: 1 }]),
+  page([{ part: 0, err: 0.05, up: 2, at: [-1, 1, 0], half: 1 }, { part: 0, err: 0.05, up: 2, at: [1, 1.5, 0], half: 1.2 }]),
+  page([{ part: 0, err: 0.05, up: 9, at: [0, 5, 0], half: 5 }]),
+  page([{ part: 1, err: 2, up: 9, child: 2, at: [0, 0, 0], half: 1 }]),
+  page([{ part: 1, err: 0.05, up: 2, at: [0, 0, 0], half: 1 }, { part: 1, err: 0.05, up: 2, at: [3, 0, 0], half: 1 }]),
+];
+const BASE = [0, 2];
+
+/** the scene that every light of a test looks at */
+function world() {
+  const mesh = { placedRuns: new Set<InstanceRun>(), placedVersion: 0, version: 0, info: [{ sphere: [0, 1.5, 0, 4] }, { sphere: [0, 5, 0, 9] }], inst: { insts: {} }, tex: new Map<number, { color: object }>() };
+  // the library part stands at 8 m on two sides, half as large
+  const inst = new Float32Array(32); [[4, 8, 0], [-4, 8, 1]].forEach(([x, y, z], i) => { inst.set([x!, y!, z!, 0.5, 0, 0, 0, 1], i * 16); inst[i * 16 + 12] = -1; inst[i * 16 + 13] = 1; });
+  const clusters = {
+    models: [{ mi: 0, asset: 0, parts: [0], drawBase: 0, asm: null }, { mi: 1, asset: 1, parts: [0], drawBase: 1, asm: { part: 0, first: 0, count: 2 } }],
+    assets: [{ pages: [0, 0] }, { pages: [0, 0, 0] }], base: BASE, kept: PAGES.map(() => null) as (typeof PAGES[0] | null)[], usable: new Uint32Array(5), slot: Int32Array.from([0, 1, 2, 3, 4]), pagesVersion: [0, 0],
+    partInst: { data: inst, buf: {} }, partValues: {}, pool: { chunks: [] }, draws: [{ mat: -1, tiles: true }, { mat: -1 }, { mat: -1 }], o: { mode: 'compute' }, settled: true, rock: null as number[] | null, rockMean() { return this.rock; },
+  };
+  let slot = 0; const at = (v: number): number => Math.round((v / SIZE + 0.5) * 16383);
+  return {
+    mesh, clusters,
+    page(g: number, here: boolean): void { if (!!clusters.kept[g] === here) return; clusters.kept[g] = here ? PAGES[g]! : null; clusters.usable[g] = here ? 1 : 0; clusters.pagesVersion[g >= BASE[1]! ? 1 : 0]!++; },
+    land(plants: readonly (readonly [model: number, x: number, z: number])[], first = slot): InstanceRun {
+      const words = new Uint32Array(plants.length * 2); plants.forEach(([mi, x, z], i) => { words[2 * i] = at(x) | at(z) << 14; words[2 * i + 1] = mi | (i * 37 & 255) << 10 | (i * 11 & 127) << 18; });
+      const run = { first, count: plants.length, words, perModel: new Map(), range: {} } as unknown as InstanceRun; slot = Math.max(slot, first + plants.length); mesh.placedRuns.add(run); mesh.placedVersion++; return run;
+    },
+    drop(run: InstanceRun): void { mesh.placedRuns.delete(run); mesh.placedVersion++; },
+  };
+}
+
+/** a light on a device that keeps, for each block, what it was filled with last: its place and its clusters */
+async function light(w: ReturnType<typeof world>) {
+  const held = new Map<number, string[]>(), names = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread'];
+  interface Buf { label: string } let jobs = new Uint32Array(0), blocks = new Int32Array(0), jobN = 0;
+  const pass = new Proxy({}, { get: () => () => {} });
+  const enc = {
+    beginComputePass: () => pass, copyBufferToTexture() {},
+    clearBuffer(b: Buf, from: number, n: number) {
+      if (b.label === 'gi voxels') held.delete(from / (BLOCK * 4));
+      if (b.label === 'gi splats') for (let k = 0; k < n / (BLOCK * ACC); k++) {
+        const word = blocks[4 * k + 3]!, l = [`at ${blocks.slice(4 * k, 4 * k + 3).join()}`]; for (let i = 0; i < jobN; i++) if ((jobs[4 * i + 3]! & 255) === k) l.push([jobs[4 * i], jobs[4 * i + 1], jobs[4 * i + 2], jobs[4 * i + 3]! >>> 8].join());
+        held.set((word >> 8) * 256 + (word & 255), l.sort());
+      }
+    },
+  };
+  const queue = { writeBuffer(b: Buf, _at: number, data: Uint32Array | Int32Array, _from = 0, n = data.length) { if (b.label === 'gi jobs') { jobs = Uint32Array.from(data.subarray(0, n)); jobN = n / 4; } if (b.label === 'gi blocks') blocks = Int32Array.from(data); } };
+  const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue, querySet: () => null, nativeEncoder: () => enc };
+  const eg = { raster, buffer: (_n: number, _use: number, _a: string, _b: string, label: string): Buf => ({ label }) } as unknown as EngineGpu<'texprep'>;
+  const field = (name: string, i: number, count = 1) => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type: 'f32' } } : { kind: 'vector', type: 'f32' } });
+  const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
+  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;
+  const params = { smin: 0.8, smax: 1.3, lean: 0.3, sink: 0.02 }, n = 65, heights = new Uint16Array(n * n); for (let i = 0; i < n * n; i++) heights[i] = 30000 + 9000 * Math.sin((i % n) / 9) * Math.cos(Math.floor(i / n) / 7);
+  const scene = { size: SIZE, modelParams: [params, params], height: { n, min: 0, max: 12 } } as unknown as Scene, tex = { tex: [{}, {}, {}, {}], views: {} } as unknown as GiTextures, any = {} as never;
+  const g = new GiLight(eg, pack, w.mesh as unknown as MeshRaster, w.clusters as unknown as ClusterRaster, tex, { scene, heights, height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19 });
+  await g.ready;
+  const frame = (x: number, z: number): void => { jobN = 0; g.plan({ eye: [x, 8, z], sun: [0, 1, 0], sunCol: [1, 1, 1], sky: [1, 1, 1] }); g.record({}, { vp: new Float32Array(16), on: true, bias: 0 }); };
+  return { g, held, frame, /** (finer pages are looked for every 12 frames) */ rest(x: number, z: number): void { for (let i = 0, still = 0; still < 13; i++) { if (i > 20000) throw new Error('the light finds no rest'); frame(x, z); still = g.atRest ? still + 1 : 0; } } };
+}
+
+test('whatever came and went, every block holds what a light that starts now puts there', async () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const R = random(seed), w = world(), l = await light(w), runs: InstanceRun[] = [], pick = (n: number): number => Math.floor(R() * n);
+    const some = () => { const X = (R() - 0.5) * 160, Z = (R() - 0.5) * 160; return Array.from({ length: 1 + pick(12) }, () => [pick(2), X + (R() - 0.5) * 40, Z + (R() - 0.5) * 40] as const); };
+    let x = 0, z = 0;
+    for (let step = 0; step < 120; step++) {
+      const k = pick(10);
+      if (k < 4) runs.push(w.land(some()));
+      else if (k === 4 && runs.length) w.drop(runs.splice(pick(runs.length), 1)[0]!);
+      else if (k === 5 && runs.length) { const i = pick(runs.length), was = runs[i]!; w.drop(was); runs[i] = w.land(some().slice(0, was.count), was.first); }   // (the same slots in the same frame)
+      else if (k < 8) w.page(pick(PAGES.length), R() < 0.7);
+      else if (k === 8) { x = (R() - 0.5) * 60; z = (R() - 0.5) * 60; }
+      for (let i = pick(3) ? pick(40) : 0; i > 0; i--) l.frame(x, z);
+    }
+    PAGES.forEach((_, g) => w.page(g, true));
+    // (an eye on a corner of the blocks: both lights have their volumes at one place)
+    const fresh = await light(w); l.rest(16, -16); fresh.rest(16, -16);
+    expect(runs.length).toBeGreaterThan(3); expect([...fresh.held.values()].filter((b) => b.length > 1).length).toBeGreaterThan(20);
+    expect([...l.held].sort((a, b) => a[0] - b[0])).toEqual([...fresh.held].sort((a, b) => a[0] - b[0]));
+  }
+});
+
+test('a run that comes or goes fills the blocks round its plants again, and no others', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 20, 20], [1, -20, 10]]); l.rest(0, 0);
+  const before = new Map(l.held), all = l.g.stats.fills; const run = w.land([[0, 2, 2]]); l.rest(0, 0);
+  const more = l.g.stats.fills - all; expect(more).toBeGreaterThan(0); expect(more).toBeLessThan(60);
+  expect([...l.held.values()].filter((b) => b.some((s) => s.split(',')[1] === String(run.first))).length).toBeGreaterThan(1);
+  w.drop(run); l.rest(0, 0); expect(l.held).toEqual(before);   // (a block in the air that lost its last plant is empty again)
+});
+
+test('a run outside the volumes fills nothing, but the light goes round again for its shadow', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); l.rest(0, 0);
+  const { fills, rounds } = l.g.stats; w.land([[1, 100, 100]]); l.rest(0, 0);
+  expect(l.g.stats.fills).toBe(fills); expect(l.g.stats.rounds).toBe(rounds + 8);
+});
+
+test('the blocks that were filled before the mean colour of a rock came are filled again', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.mesh.tex.set(0, { color: {} }); w.land([[0, 2, 2]]); l.rest(0, 0);
+  const { fills } = l.g.stats, full = l.held.size; w.clusters.rock = [0.2, 0.2, 0.2]; w.land([[1, 100, 100]]); l.rest(0, 0);
+  expect(l.g.stats.fills - fills).toBe(full);
+});
