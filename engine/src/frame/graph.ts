@@ -3,6 +3,8 @@
 // them across frames while their size holds. And the device tiers that size the targets. Pure: the
 // passes' record functions and the targets' make/drop come in from the app.
 
+import type { FrameCeiling } from './ceiling.ts';
+
 export interface PassDecl<C = unknown, T = unknown> {
   readonly name: string;
   readonly kind: 'compute' | 'render' | 'copy';
@@ -83,12 +85,14 @@ export function runFrame<C, T>(passes: readonly PassDecl<C, T>[], ctx: C, transi
 /** Device tiers: the target size, MSAA, the shadow map size and the voxels' bound for a class of device. `vtau`: the camera's
  *  voxels take this many times the cluster cut's error bound (1.5: a voxel of 1.5 pixels, about half the voxels; the owner's choice for every tier). `maxPixels`: the most pixels the engine draws; the
  *  browser enlarges the canvas to the page (2560 x 1440 on a 4K display: every buffer of the picture is 2.25 times smaller). */
-export interface Tier { readonly name: 'desktop' | 'laptop' | 'phone'; readonly maxSide: number; readonly maxPixels: number; readonly samples: number; readonly shadow: number; readonly cascades: number; readonly budget: number; readonly vtau: number }
+export interface Tier { readonly name: 'desktop' | 'laptop' | 'phone'; readonly maxSide: number; readonly maxPixels: number; readonly samples: number; /** the texels of a side of the shadow map */ readonly shadow: number; readonly budget: number; readonly vtau: number; /** the most a frame draws (ceiling.ts), or null: no ceiling */ readonly frame: FrameCeiling | null }
 export const TIERS: readonly Tier[] = [
-  { name: 'desktop', maxSide: 3840, maxPixels: 2560 * 1440, samples: 4, shadow: 2048, cascades: 2, budget: 1024e6, vtau: 1.5 },
-  { name: 'laptop', maxSide: 2560, maxPixels: Infinity, samples: 4, shadow: 2048, cascades: 2, budget: 640e6, vtau: 1.5 },
-  { name: 'phone', maxSide: 1600, maxPixels: Infinity, samples: 1, shadow: 1024, cascades: 1, budget: 320e6, vtau: 1.5 },
+  { name: 'desktop', maxSide: 3840, maxPixels: 2560 * 1440, samples: 4, shadow: 2048, budget: 1024e6, vtau: 1.5, frame: null },
+  { name: 'laptop', maxSide: 2560, maxPixels: Infinity, samples: 4, shadow: 2048, budget: 640e6, vtau: 1.5, frame: null },
+  { name: 'phone', maxSide: 1600, maxPixels: Infinity, samples: 1, shadow: 2048, budget: 512e6, vtau: 1.5, frame: { geometry: 25, ms: 250 } },
 ];
+/** what a phone opens with after its browser took the GPU device away: half of everything */
+export const LOW: Tier = { name: 'phone', maxSide: 1600, maxPixels: 0.6e6, samples: 1, shadow: 1024, budget: 320e6, vtau: 1.5, frame: { geometry: 12, ms: 250 } };
 /** the voxels' bound in use: the one asked for, or the tier's */
 export const voxelBound = (tier: Tier, asked?: number): number => (asked !== undefined && asked > 0 ? asked : tier.vtau);
 

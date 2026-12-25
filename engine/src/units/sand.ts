@@ -12,6 +12,8 @@ export const lookOf = (d: SandDoc): SandLook => ({ ...SAND, ...d });
 
 /** the reliefs: texels a side, how many, their mip levels */
 const SIDE = 1024, LAYERS = 4, LEVELS = 11;
+/** the texels a side of a part of the bake */
+const LOT = 256;
 /** GPU bytes of the reliefs */
 export const SAND_BYTES = LAYERS * 4 * Array.from({ length: LEVELS }, (_, k) => (SIDE >> k) ** 2).reduce((a, b) => a + b, 0);
 
@@ -68,13 +70,22 @@ export class Sand {
     this.#entry = o.moved ? 'fsMoved' : 'fs';
     const cc = (entryPoint: string) => ops.computeAsync({ label: 'sand ' + entryPoint, layout: 'auto', compute: { module: M, entryPoint } });
     const level = (k: number) => this.#relief.createView({ dimension: '2d-array', baseMipLevel: k, mipLevelCount: 1 });
-    const baked = Promise.all([cc('bake'), cc('mip')]).then(([bake, mip]) => {
-      const enc = ops.encoder('sand reliefs');
-      for (let k = 0; k < LEVELS; k++) {
-        const pipe = k ? mip : bake, e = k ? 'mip' : 'bake', n = Math.ceil((SIDE >> k) / 8), p = enc.beginComputePass({ label: 'sand ' + e });
-        p.setPipeline(pipe); p.setBindGroup(0, prog.group(pipe, [e], { bakeW: level(k), ...(k ? { bakeR: level(k - 1) } : {}) }, 'sand ' + e)); p.dispatchWorkgroups(n, n, LAYERS); p.end();
+    // in parts, a few on the queue at a time: as one submission the bake is billions of steps, which holds up every frame behind it,
+    // and Safari takes the device away when one runs for 3 seconds (gpu/backlog.ts)
+    const lots = Array.from({ length: LAYERS * (SIDE / LOT) ** 2 }, (_, i) => { const n = SIDE / LOT, k = i % (n * n); return [(k % n) * LOT, Math.floor(k / n) * LOT, Math.floor(i / (n * n)), 0]; });
+    const baked = Promise.all([cc('bake'), cc('mip')]).then(async ([bake, mip]) => {
+      const at = eg.buffer(lots.length * 256, 64 /* UNIFORM */ | 8 /* COPY_DST */, 'terrain', 'sand', 'sand parts'), words = new Float32Array(lots.length * 64), out = level(0); lots.forEach((l, i) => words.set(l, i * 64)); ops.queue.writeBuffer(at, 0, words);
+      for (let i = 0; i < lots.length; i++) {
+        const enc = ops.encoder('sand reliefs'), p = enc.beginComputePass({ label: 'sand bake' });
+        p.setPipeline(bake); p.setBindGroup(0, prog.group(bake, ['bake'], { bakeW: out, lot: { buffer: at, offset: i * 256, size: 16 } }, 'sand bake')); p.dispatchWorkgroups(LOT / 8, LOT / 8, 1); p.end();
+        ops.queue.submit([enc.finish()]); if (i % 2) await ops.queue.onSubmittedWorkDone();
       }
-      ops.queue.submit([enc.finish()]);
+      const enc = ops.encoder('sand reliefs');
+      for (let k = 1; k < LEVELS; k++) {
+        const n = Math.ceil((SIDE >> k) / 8), p = enc.beginComputePass({ label: 'sand mip' });
+        p.setPipeline(mip); p.setBindGroup(0, prog.group(mip, ['mip'], { bakeW: level(k), bakeR: level(k - 1) }, 'sand mip')); p.dispatchWorkgroups(n, n, LAYERS); p.end();
+      }
+      ops.queue.submit([enc.finish()]); eg.free(at);
     });
     const pipe = ops.renderAsync({ label: 'sand', layout: 'auto', vertex: { module: M, entryPoint: 'vs', buffers: [] }, fragment: { module: M, entryPoint: this.#entry, targets: o.formats.map((format) => ({ format })) }, primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: o.samples } }).then((p) => { this.#pipe = p; });
     this.ready = Promise.all([baked, pipe]).then(() => undefined);
