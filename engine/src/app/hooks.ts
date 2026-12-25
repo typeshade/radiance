@@ -2,6 +2,7 @@
 // the shipped build is what a measurement runs (tools/run_view.cjs) and a visitor never fetches this file.
 // It fixes the picture's size and the clock, keeps the canvas readable, and puts the engine's numbers, a
 // read-back of the canvas and a frame bench on `window.__app`.
+import { wordsOf } from '../frame/refused.ts';
 import type { Engine } from '../engine/open.ts';
 import { DEBUG_NAMES } from './switches.ts';
 
@@ -35,6 +36,6 @@ export function hooks(q: URLSearchParams): Hooks {
       const tick = () => { const s = e.stats(); app['stats'] = s; app['ready'] = s.ready; app['settled'] = s.settled; app['error'] = s.error; app['settledAt'] = s.settledAt; requestAnimationFrame(tick); };
       tick();
     },
-    fail(err) { app['error'] = String((err as Error)?.stack ?? err); },
+    fail(err) { app['error'] = wordsOf(err); },
   };
 }

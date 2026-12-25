@@ -5,6 +5,7 @@ import { LoadLog } from '../engine/loading.ts';
 import { open, type Engine } from '../engine/open.ts';
 import type { Smooth } from '../units/post.ts';
 import { again, keep } from './again.ts';
+import { wordsOf } from '../frame/refused.ts';
 import { input, type Input, type Mode } from './input.ts';
 import { LoadPanel } from './loading.ts';
 import { readSwitches } from './switches.ts';
@@ -53,7 +54,7 @@ async function main(): Promise<void> {
         (globalThis as unknown as { gc?: () => void }).gc?.();
         await new Promise((r) => setTimeout(r, Number(q.get('pause') ?? 0)));   // test: time for the browser's GPU process between cycles
       }
-    } catch (err) { app['error'] = String((err as Error)?.stack ?? err); }
+    } catch (err) { app['error'] = wordsOf(err); }
     app['cycleDone'] = true; return;
   }
   try {
@@ -94,7 +95,7 @@ async function main(): Promise<void> {
       // the box goes when the view is whole, or when someone walks off before that: what comes from then on is in the line below it
       else if (panel.shown && s.ready && (((s.settled || s.caughtUp) && (!s.gi || s.gi.atRest)) || Math.hypot(cam.pos[0] - v.pos[0], cam.pos[2] - v.pos[2]) > 0.5)) panel.stop();
       hud.hidden = panel.shown;
-      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}${s.clusters && s.clusters.coarser > 1 ? `  tau x${s.clusters.coarser.toFixed(2)}` : ''}${back ? `  ${back.note}, low` : ''}`;
+      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}${s.clusters && s.clusters.coarser > 1 ? `  tau x${s.clusters.coarser.toFixed(2)}` : ''}${s.refused ? `  ${s.refused}` : ''}${back ? `  ${back.note}, low` : ''}`;
     }
     requestAnimationFrame(tick);
   };

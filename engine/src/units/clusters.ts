@@ -155,6 +155,10 @@ export class ClusterRaster {
   /** the occlusion culling: on, off, or on while it pays ('auto'). The picture is the same: the test costs its passes, and a
    *  view whose clusters hardly hide each other (a crown is a sieve) does not earn them back */
   occlusion: boolean | 'auto' = 'auto';
+  /** the draws go through a render bundle; false: into the pass each frame (a browser that refuses the bundles) */
+  bundled = true;
+  /** false: nothing is cut and nothing is drawn (frame/refused.ts) */
+  shown = true;
   /** 'auto': the share of the camera's clusters that last waited is worth the passes; the frame the trial ends */
   #pays = true; #trialEnd = 0; #wantTwo = false;
   #ask(): boolean {
@@ -456,6 +460,7 @@ export class ClusterRaster {
 
   /** the cut of every view set into the frame's encoder, after the culling kernel (meshes.ts cull) */
   select(encoder: object, f: { planes: readonly (readonly number[])[]; cascades: readonly (readonly (readonly number[])[])[]; eye: readonly number[]; pixelsAtOne: number; tau: readonly number[]; /** by view set: the distance at which the casters' least detail is a pixel at 1080 lines (frameValues().floor), as the mesh LOD path takes it */ floor: readonly number[]; /** the camera's voxels: their error bound over tau */ vtau: number; size: readonly [number, number]; vp: ArrayLike<number>; /** the wind: the frame's time (s) and its strength */ wind: readonly [number, number]; /** the shadows: by cascade the planes of the camera's picture (a little wider, as far as its receivers), the way of the sunlight, the lowest ground */ cam: readonly (readonly (readonly number[])[])[]; sweep: readonly number[] }, redraw: readonly boolean[]): void {
+    if (!this.shown) { this.#stale = true; this.#two = false; return; }
     if (!this.#live || !this.models.length) return;
     const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
     if (this.#tableDirty) this.#table();
@@ -612,6 +617,7 @@ export class ClusterRaster {
     if (!this.#live || this.#stale) return;
     const pe = this.eg.raster.nativePass(pass), st = phase ? this.#late! : this.#sets[s]!;
     if (which === 'shadow' && this.#sunRaster) this.vis!.drawSun(pe, s === 1 ? 0 : 1);
+    if (!this.bundled) { this.#record(pe, st, which); return; }
     // the draws are the same from frame to frame (their counts are on the GPU): recorded once, then run by name
     const key = `${s} ${which} ${phase} ${this.#sunRaster} ${!!this.vis?.live}`; let made = this.#bundles.get(key);
     if (!made) {
@@ -622,7 +628,7 @@ export class ClusterRaster {
   }
   /** the recorded draws, by view set, kind and phase, of the bind groups and of the resident clusters' parts (`has`) of now */
   readonly #bundles = new Map<string, GPURenderBundle>();
-  #record(e: GPURenderBundleEncoder, st: { readonly dargs: GPUBuffer } & Readonly<Record<'draw' | 'pre' | 'vdraw' | 'bdraw' | 'fdraw', readonly (GPUBindGroup | null)[]>>, which: 'opaque' | 'cutout' | 'shadow'): void {
+  #record(e: GPURenderBundleEncoder | GPURenderPassEncoder, st: { readonly dargs: GPUBuffer } & Readonly<Record<'draw' | 'pre' | 'vdraw' | 'bdraw' | 'fdraw', readonly (GPUBindGroup | null)[]>>, which: 'opaque' | 'cutout' | 'shadow'): void {
     // the depth of the cut-out parts before every colour but the voxels'
     if (which === 'opaque') this.draws.forEach((d, i) => {
       const bg = st.pre[i]; if (!bg || !(this.#has[i]! & 1)) return;
