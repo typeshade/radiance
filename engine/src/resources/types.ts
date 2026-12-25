@@ -52,9 +52,9 @@ export class FetchError extends Error {
 }
 
 /** The bytes of a file. `reload`: ask past the browser's cache (after a failure). `signal`: aborted when
- *  no unit that waits on the file is wanted any more. `progress`: told the bytes that have come so far (a fetcher
- *  may leave it out). Rejects with FetchError. */
-export type Fetcher = (url: string, o: { readonly timeoutMs: number; readonly reload: boolean; readonly signal: AbortSignal; readonly progress?: (bytes: number) => void }) => Promise<Uint8Array>;
+ *  no unit that waits on the file is wanted any more. `progress`: told the bytes that have come so far, and all of
+ *  them where the answer says it (a fetcher may leave it out). Rejects with FetchError. */
+export type Fetcher = (url: string, o: { readonly timeoutMs: number; readonly reload: boolean; readonly signal: AbortSignal; readonly progress?: (bytes: number, all?: number) => void }) => Promise<Uint8Array>;
 
 export interface Clock {
   now(): number;
