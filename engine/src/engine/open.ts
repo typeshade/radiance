@@ -335,7 +335,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
   // picture's files come (and their images decode) meanwhile; a load waits for that setup (`setup`)
   let setupDone: () => void = () => {}; const setup = new Promise<void>((ok) => { setupDone = ok; });
-  let ledgerNow = (): number => 0;
+  let ledgerNow = (): number => 0, bytesNow = (_id: string): number => 0;   // (the manager asks before the device is open)
   const gm = man.ground.map((g) => man.materials[g.mat]!);
   const firstOfGround = new Map<number, number[]>(); gm.forEach((m, i) => firstOfGround.set(m.first.f, [...(firstOfGround.get(m.first.f) ?? []), i]));
   const pairsOfFirst = new Map<number, string[]>(); for (const t of units.pairs) { const f = man.materials[t.mat]!.first.f; pairsOfFirst.set(f, [...(pairsOfFirst.get(f) ?? []), t.key]); }
@@ -394,7 +394,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let lost = false;
   void gpu.lost.then((why) => { if (closed) return; lost = true; error = `the GPU device is lost (${why})`; gpu.errors.push(error); rm.close(); });
   const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => bytesNow(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
@@ -408,7 +408,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
   const prep = await prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
-  ledgerNow = () => eg.ledger.total;
+  ledgerNow = () => eg.ledger.total; bytesNow = (id) => eg.alloc.bytesOf(id);
   let sun = { dir: doc.sun.dir as readonly number[], color: doc.sun.color as readonly number[] };
 
   // ---- the terrain's textures, the detail records, the shadow map, the shade cover
