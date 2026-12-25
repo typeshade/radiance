@@ -154,6 +154,30 @@ describe('a plan with a look ahead', () => {
   });
 });
 
+describe('what the view left', () => {
+  test('a page still to come goes soon after its last want, one that is here stays while there is room', () => {
+    const p = new SlotPlan({ deps: [[], [0], [0]], roots: [0], slots: 3, grace: 150 }), here = (g: number) => g < 2; p.update([0, 9, 8], 0, null, here);
+    p.update([0, 0, 0], 100, null, here); expect([...p.score].map((x) => x > 0)).toEqual([true, true, true]);   // (a want that flickers)
+    p.update([0, 0, 0], 200, null, here); expect([...p.score].map((x) => x > 0)).toEqual([true, true, false]); p.update([0, 0, 0], 2100, null, here); expect(p.score[1]).toBe(0);
+  });
+  test('the same for a page of the way ahead', () => {
+    const p = new SlotPlan({ deps: [[], [0]], roots: [0], slots: 2, grace: 150 }), none = () => false; p.update([0, 0], 0, [0, 3], none); p.update([0, 0], 100, [0, 0], none); expect(p.score[1]).toBeGreaterThan(0); p.update([0, 0], 200, [0, 0], none); expect(p.score[1]).toBe(0);
+  });
+  const flat = async (par: number) => {
+    const clock = new FakeClock(), net = new FakeNet(), told = new Map<string, (n: number) => void>();
+    const m = new ResourceManager<string>({ fetch: (u, o) => { if (o.progress) told.set(u, o.progress); return net.fetch(u, o); }, clock, par, pools: { pages: { slots: 9 } }, unload: () => undefined, load: (u) => u.id });
+    for (let k = 0; k < 9; k++) m.register({ id: `p${k}`, kind: 'page', files: [{ url: `p${k}`, n: 100 }], gpuBytes: 1, pool: 'pages', ...(k ? { parent: 'p0' } : { first: true }) });
+    m.pump(); net.open[0]!.ok(); await settle(); m.firstPictureDone();
+    const want = async (w: Record<string, number>) => { m.setNeeds(new Map(Object.entries(w))); m.pump(); await settle(); };
+    return { m, net, told, want, open: () => net.open.map((r) => r.url).sort() };
+  };
+  test('a fetch with most of its bytes here is let finish, another stops', async () => {
+    const w = await flat(4); await w.want({ p1: 5, p2: 5 }); w.told.get('p1')!(90); w.told.get('p2')!(50); await w.want({});
+    expect(w.net.aborted).toEqual(['p2']); expect(w.open()).toEqual(['p1']); expect(w.m.state('p1')).toBe('absent');
+    await w.want({ p1: 5 }); expect(w.net.log.filter((x) => x.url === 'p1').length).toBe(1); w.net.open[0]!.ok(); await settle(); expect(w.m.state('p1')).toBe('resident');   // (wanted again: it takes the one on its way)
+  });
+});
+
 describe('damaged files', () => {
   const setup = (bad: (url: string, reload: boolean) => boolean) => {
     const clock = new FakeClock(), net = new FakeNet(), told: string[] = [], fatal: string[] = []; net.auto = true;

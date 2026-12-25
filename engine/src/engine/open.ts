@@ -371,7 +371,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const heldPacks = new PackCache((PACK_HELD_MB[tier.name] ?? 32) * 1e6, (url) => packUrls.has(url)), fetchPacked = heldPacks.wrap(browserFetch);
   let ahead: Ahead | null = null;
   const fetchAhead: typeof browserFetch = async (url, fo) => {
-    const early = fo.reload ? null : ahead?.take(url), b = await (early ? early.catch(() => fetchPacked(url, fo)) : fetchPacked(url, fo)), rs = cutsOf.get(url);
+    const early = fo.reload ? null : ahead?.take(url, fo.signal), b = await (early ? early.catch((e: unknown) => { if (fo.signal.aborted) throw e; return fetchPacked(url, fo); }) : fetchPacked(url, fo)), rs = cutsOf.get(url);
     if (rs && !closed && !deflated(url)) {
       const m = new Map<number, Promise<ImageBitmap>>();
       for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1]), fitOf.get(url)); p.catch(() => undefined); m.set(r[0], p); }
@@ -401,7 +401,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, lists = await openingP, sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
   let openedAt = doc.views[openingView]!.pos;
   const listOf = (view: string) => openingWants(lists, view, sizeNow()).filter(([id]) => ix.has(id)), opening = listOf(openingView), openingUntil = { at: opening.length ? Infinity : 0 };
-  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); const stop = new AbortController().signal; ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal: stop })); }
+  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url, signal) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal })); }
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
@@ -724,7 +724,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
     if (openingUntil.at) {
       if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
-      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(); ahead = null; }
+      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(500); }   // (the cut's own wants may still take some of them)
       else for (const [id, s] of listed) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
     }
     const ids: number[] = [], scores: number[] = [];

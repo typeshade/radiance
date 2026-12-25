@@ -1414,3 +1414,23 @@ Measured in Chromium 158 without a real GPU: the engine page with stand-in pipel
 | turn of half a circle in 0.5 s | 60 ms, 100 Mbit/s | 24.9 ms | 11.0 ms | 3.0 MB | 3.0 MB |
 
 **Open points.** No real GPU ran and no picture was compared. Texture tiles have no look ahead. A world of many different assets fills the 512 slots, and then the slots are the limit, not the link: in a model on a virtual network (160 assets, each once, 6 m/s, 100 Mbit/s) the mean wait was 1,078 ms before and 1,060 ms after with 512 slots, and 9.5 ms and under 0.1 ms with 1,536 slots.
+
+**What the view left stops** (same day). A page that was no longer wanted was fetched on for up to 2 s, a texture tile for up to 4 s after its last wish, and the files of the opening list could not be stopped at all.
+
+- `resources/slots.ts`: a page still on its way goes 150 ms after its last want (`grace`). A page that is here stays 2 s as before.
+- `resources/manager.ts`: a file with 80 % of its bytes here is let finish. A unit that wants it again takes it.
+- `units/tiles.ts`: the tiles on their way for a piece stop when no read-back asked for that piece for 0.5 s.
+- `engine/opening.ts`: when the eye leaves the opening view, what nobody took stops after 0.5 s. A file that was taken stops with its reader.
+
+Measured in the same way (Chromium 158, no real GPU, HTTP/2, 150 ms, 30 Mbit/s), a made-up scene of 160 different assets, 1,536 slots: 50 m/s, then a turn of 135 degrees in 0.3 s. Means of three runs, before and after this change.
+
+| | before | after |
+| --- | --- | --- |
+| files on their way that the picture never shows again, at once | 8.3 | 3.4 |
+| of those asked for before the turn, still coming 0.5 s after it began | 13.3 | 5.0 |
+| the same after 1 s | 3.3 | 1.3 |
+| mean wait of a page | 227 ms | 221 ms |
+
+The wait does not change: the link is full either way. At 16 m/s, 60 ms and 100 Mbit/s with 12 assets, one run: 14.1 MB on the link before and 12.5 MB after, because a want that flickers no longer stops a fetch and starts it again.
+
+An abort stops the transfer in Chromium over HTTP/2 when the server hands over the body piece by piece: of 32 files, 24 aborted, 7.9 MB came down to 3.8 MB. The stop of the tiles and of the opening list is covered by reading and by a test of the list, not by a measurement.

@@ -22,8 +22,11 @@ export interface SlotPlanOptions {
   readonly slots: number;
   /** a unit not held takes the place of a held one only when it is wanted more by this factor (default 1.25) */
   readonly margin?: number;
-  /** ms a unit no longer wanted stays in the set while there is room (a fetch on its way is not thrown away; default 2000) */
+  /** ms a unit that is here and no longer wanted stays in the set while there is room (default 2000) */
   readonly hold?: number;
+  /** ms a unit that is still to come stays in the set after the last want of it. Its fetch ends with it: long enough that a
+   *  want that flickers does not ask twice, short enough that what the view left does not pile up (default 150) */
+  readonly grace?: number;
 }
 
 export class SlotPlan {
@@ -40,7 +43,10 @@ export class SlotPlan {
   readonly #roots: readonly number[];
   readonly #margin: number;
   readonly #hold: number;
+  readonly #grace: number;
+  /** per unit: when the view wanted it last, and when the view or the way ahead did */
   readonly #asked: Float64Array;
+  readonly #named: Float64Array;
   readonly #known: Uint8Array;
   readonly #lost: Uint8Array;
   #lostAny = false;
@@ -49,9 +55,9 @@ export class SlotPlan {
 
   constructor(o: SlotPlanOptions) {
     const n = o.deps.length;
-    this.#deps = o.deps; this.#roots = [...new Set(o.roots)]; this.slots = o.slots; this.#margin = o.margin ?? 1.25; this.#hold = o.hold ?? 2000;
+    this.#deps = o.deps; this.#roots = [...new Set(o.roots)]; this.slots = o.slots; this.#margin = o.margin ?? 1.25; this.#hold = o.hold ?? 2000; this.#grace = o.grace ?? 150;
     if (!(o.slots >= this.#roots.length)) throw new Error(`a pool of ${o.slots} slots does not hold its ${this.#roots.length} root units`);
-    this.score = new Float64Array(n); this.#next = new Float64Array(n); this.#asked = new Float64Array(n).fill(-Infinity); this.#known = new Uint8Array(n); this.#lost = new Uint8Array(n);
+    this.score = new Float64Array(n); this.#next = new Float64Array(n); this.#asked = new Float64Array(n).fill(-Infinity); this.#named = new Float64Array(n).fill(-Infinity); this.#known = new Uint8Array(n); this.#lost = new Uint8Array(n);
     for (const r of this.#roots) this.score[r] = HELD;
     this.size = this.#roots.length;
   }
@@ -81,14 +87,15 @@ export class SlotPlan {
   }
 
   /** the set for these wants (0: not wanted). ahead: what the view is expected to want next (look-ahead.ts); they take
-   *  room that no wanted unit asks for, so they never leave one out */
-  update(want: ArrayLike<number>, now: number, ahead?: ArrayLike<number>): void {
+   *  room that no wanted unit asks for, so they never leave one out. here: whether a unit has come (default: all have) */
+  update(want: ArrayLike<number>, now: number, ahead?: ArrayLike<number> | null, here?: (g: number) => boolean): void {
     const n = this.score.length, next = this.#next, old = this.score, wanted: number[] = [], held: number[] = [];
     next.fill(0); this.size = 0; this.threshold = 1; this.leftOut = 0;
     for (const r of this.#roots) { next[r] = HELD; this.size++; }
     for (let g = 0; g < n; g++) {
       const w = want[g]!, k = w > 0; this.#known[g] = k ? 1 : 0;
-      if (k) { this.#asked[g] = now; wanted.push(g); } else if (old[g]! > 0 && now - this.#asked[g]! < this.#hold) held.push(g);
+      if (k || (ahead && ahead[g]! > 0)) this.#named[g] = now;
+      if (k) { this.#asked[g] = now; wanted.push(g); } else if (old[g]! > 0 && (!here || here(g) ? now - this.#asked[g]! < this.#hold : now - this.#named[g]! < this.#grace)) held.push(g);
     }
     const eff = (g: number): number => want[g]! * (old[g]! > 0 ? this.#margin : 1);
     wanted.sort((a, b) => eff(b) - eff(a) || a - b);
@@ -99,7 +106,7 @@ export class SlotPlan {
       l.sort((a, b) => ahead[b]! - ahead[a]! || a - b);
       for (const g of l) this.#take(g, ahead[g]!);
     }
-    held.sort((a, b) => this.#asked[b]! - this.#asked[a]! || a - b);
+    held.sort((a, b) => this.#named[b]! - this.#named[a]! || a - b);
     for (const g of held) if (this.size < this.slots) this.#take(g, HELD);
     this.score.set(next);
   }

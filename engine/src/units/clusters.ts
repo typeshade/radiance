@@ -658,7 +658,7 @@ export class ClusterRaster {
    *  (resources/slots.ts); the rest is not asked of the manager, so nothing is fetched for it. The manager loads a page
    *  after its parent, the first dependency, is resident. What the camera is on its way to (`ahead`) takes the room that is left. */
   needs(out: Map<string, number>, now = performance.now(), inFlight = -1): void {
-    this.plan.update(this.wanted, now, this.ahead?.want);
+    this.plan.update(this.wanted, now, this.ahead?.want, (g) => this.slot[g]! >= 0);
     let cut = 0, asked = 0;
     for (let g = 0; g < this.G; g++) if (this.wanted[g]! > 0) cut++;
     this.assets.forEach((A, ai) => {

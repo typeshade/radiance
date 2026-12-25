@@ -134,7 +134,9 @@ interface Unit {
 
 const NO_CHILDREN: Unit[] = [];
 
-interface FileJob { readonly p: Promise<Uint8Array>; readonly ctl: AbortController; readonly waiting: Set<Unit>; /** when it counts as slow (UnitSpec.spare) */ readonly slowAt: number }
+/** a fetch that nobody waits for any more goes on when this share of it is here: the rest costs less than to ask again */
+const NEARLY = 0.8;
+interface FileJob { /** the bytes that have come, where the fetcher tells, of so many */ got: number; readonly n: number; readonly p: Promise<Uint8Array>; readonly ctl: AbortController; readonly waiting: Set<Unit>; /** when it counts as slow (UnitSpec.spare) */ readonly slowAt: number }
 
 /** a binary heap of unit indices with their places (removal and re-keying in O(log n)) */
 class IxHeap {
@@ -1001,7 +1003,7 @@ export class ResourceManager<H = unknown> {
     for (const f of u.spec.files) {
       const j = this.#inflight.get(f.url); if (!j) continue;
       j.waiting.delete(u);
-      if (!j.waiting.size) { j.ctl.abort(); this.#gone(f.url, j); this.#aborted++; }
+      if (!j.waiting.size && !(u.pool && j.got > NEARLY * j.n)) { j.ctl.abort(); this.#gone(f.url, j); this.#aborted++; }
     }
     this.#release(u, u.evictedOnce ? 'evicted' : 'absent');
   }
@@ -1010,12 +1012,12 @@ export class ResourceManager<H = unknown> {
     const have = this.#inflight.get(url); if (have) { have.waiting.add(u); return have.p; }
     const kept = this.#held.get(url); if (kept) { this.#dropHeld(url); this.#keepFor(url, kept, u); return Promise.resolve(kept); }
     const reload = this.#burned.has(url), ctl = new AbortController(), kind = u.spec.kind;
-    const p = this.#o.fetch(url, { timeoutMs: Math.min(timeoutOf(n, this.par), u.spec.spare?.timeoutMs ?? Infinity), reload, signal: ctl.signal }).then((b) => {
+    const p = this.#o.fetch(url, { progress: (got) => { job.got = got; }, timeoutMs: Math.min(timeoutOf(n, this.par), u.spec.spare?.timeoutMs ?? Infinity), reload, signal: ctl.signal }).then((b) => {
       if (ctl.signal.aborted) throw new FetchError(`${url} aborted`, url, 0);
       this.#requests++; this.#wire += b.length; this.#byKind[kind] = (this.#byKind[kind] ?? 0) + b.length;
       this.#burned.delete(url); this.#keepFor(url, b, u); return b;
     }, (e: unknown) => { if (!ctl.signal.aborted) { this.#requests++; this.#burned.add(url); } throw e; });
-    const s = u.spec.spare, job: FileJob = { p, ctl, waiting: new Set([u]), slowAt: s ? this.#o.clock.now() + s.slowMs : Infinity }; if (s) (u.tries ? this.#slow : this.#timed).add(job);
+    const s = u.spec.spare, job: FileJob = { got: 0, n, p, ctl, waiting: new Set([u]), slowAt: s ? this.#o.clock.now() + s.slowMs : Infinity }; if (s) (u.tries ? this.#slow : this.#timed).add(job);
     this.#inflight.set(url, job);
     const drop = () => { if (this.#inflight.get(url) === job) this.#gone(url, job); };
     p.then(drop, drop);

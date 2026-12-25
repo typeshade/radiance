@@ -33,3 +33,11 @@ test('files come ahead at most `par` at once, each is given once, and one not be
   fails.get('3')!(new Error('no')); await new Promise((ok) => setTimeout(ok, 0)); expect(a.take('3')).toBeNull(); expect(asked).toEqual(['1', '2', '3']); expect(a.open).toBe(1);
   a.close(); expect(a.take('2')).toBeNull();
 });
+
+test('at the end what nobody took stops; what was taken goes on, and stops with its reader', async () => {
+  const stopped: string[] = [], ends = new Map<string, (b: Uint8Array) => void>();
+  const a = new Ahead(['1', '2', '3'], 3, (u, signal) => new Promise((ok, bad) => { ends.set(u, ok); signal.addEventListener('abort', () => { stopped.push(u); bad(new Error('aborted')); }); }));
+  const reader = new AbortController(), one = a.take('1', reader.signal)!; one.catch(() => undefined); ends.get('2')!(new Uint8Array(1)); await Promise.resolve();
+  a.close(5); expect(stopped).toEqual([]); expect(a.take('2')).not.toBeNull(); await new Promise((ok) => setTimeout(ok, 15)); expect(stopped).toEqual(['3']); expect(a.take('3')).toBeNull();
+  reader.abort(); expect(stopped).toEqual(['3', '1']);
+});
