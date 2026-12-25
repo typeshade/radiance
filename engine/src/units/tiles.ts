@@ -26,6 +26,8 @@ const FADE = 400, EVERY = 6, LEAST = 0.0004, KEEP = 0.8, RISE = 0.5;
 /** a wish is sent once it was there at so many read-backs in a row (a coarse mesh that is about to go asks for others), and kept so long (ms) after the last one. A tile on its way is kept longer: the read-backs look at a few
  *  triangles, so a wish of few pixels goes and comes back, and a tile that is called back is fetched twice. WEAK: the read-backs for a wish near the least area */
 const STEADY = 2, WEAK = 8, HOLD = 1000, COMING = 4000;
+/** but when no read-back asked for any tile of its piece for so long (ms), the piece is out of the picture: what is on its way for it stops, whatever is left of the wish */
+const LEFT = 500;
 /** the same while cluster pages are coming, and how long (ms) after the last one that counts: what a coarse mesh shows, and what it does not hide yet, asks for tiles that the picture needs for a moment only */
 const MOVING = 14, REST = 250;
 /** the read-backs without a tile to come after which the picture has all it asks for (each looks at other triangles) */
@@ -72,7 +74,7 @@ export class TileSet {
   readonly #refs: (TileRef | undefined)[] = [];
   readonly #prog: RasterProgram; #pipes: { join: GPUComputePipeline; halve: GPUComputePipeline; ask: GPUComputePipeline } | null = null;
   readonly #free: number[];
-  readonly #area: Float32Array; #plan: TilePlan | null = null; #pixels = 0; readonly #times: Uint8Array; readonly #until: Float64Array;
+  readonly #area: Float32Array; #plan: TilePlan | null = null; #pixels = 0; readonly #times: Uint8Array; readonly #until: Float64Array; readonly #seen: Float64Array;
   readonly #asks: GPUBuffer; readonly #back: GPUBuffer[]; readonly #busy = [false, false]; #asked = 0; #pending = -1;
   readonly #view: StructData; readonly #viewBuf: GPUBuffer; #bound: { set: AskSet; bg: GPUBindGroup } | null = null;
   readonly #late: Uint8Array; readonly #gone: Uint8Array; readonly #rests = new Map<number, number>();
@@ -86,7 +88,7 @@ export class TileSet {
     this.#pieces = list.pieces.map((p) => ({ ...p, a: index.assets[p.id]!, own: new Uint32Array(tilesOf(index.assets[p.id]!)).fill(NO_TILE), dirty: true })); this.#by = new Map(this.#pieces.map((p) => [p.id, p]));
     for (const t of list.tiles) this.#refs[t.at] = t;
     this.#free = Array.from({ length: slots }, (_, i) => slots - 1 - i);
-    this.#area = new Float32Array(list.total); this.#times = new Uint8Array(list.total); this.#until = new Float64Array(list.total); this.#late = new Uint8Array(list.total); this.#gone = new Uint8Array(list.total);
+    this.#area = new Float32Array(list.total); this.#times = new Uint8Array(list.total); this.#until = new Float64Array(list.total); this.#seen = new Float64Array(list.pieces.length).fill(-Infinity); this.#late = new Uint8Array(list.total); this.#gone = new Uint8Array(list.total);
     const pool = (format: GPUTextureFormat, label: string): GPUTexture => eg.rawTexture({ size: [S, S, slots], format, mipLevelCount: MIPS, usage: T.TEXTURE | T.COPY_DST, label }, slots * tileSlotBytes(S, bc) / 2, 'images', own);
     this.a = pool(f?.rgba ?? 'rgba8unorm', 'tiles, colour'); this.b = pool(f?.rg ?? 'rgba8unorm', 'tiles, normal');
     this.table = eg.buffer(Math.max(list.total, 1) * 4, B.STORAGE | B.COPY_DST, 'images', own, 'tile table');
@@ -186,7 +188,8 @@ export class TileSet {
     const k = this.#pending; this.#pending = -1; if (k < 0) return;
     const b = this.#back[k]!, n = this.#asked, t0 = performance.now(); this.#asked = 0; this.#busy[k] = true;
     b.mapAsync(B.MAP_READ).then(() => {
-      const w = new Uint32Array(b.getMappedRange()), A = this.#area; for (let i = 0; i < A.length; i++) { const d = w[i]! / 16 / n - A[i]!; A[i]! += d * (d > 0 ? RISE : 1 - KEEP); } b.unmap(); this.#busy[k] = false;
+      const w = new Uint32Array(b.getMappedRange()), A = this.#area; for (let i = 0; i < A.length; i++) { const d = w[i]! / 16 / n - A[i]!; A[i]! += d * (d > 0 ? RISE : 1 - KEEP); }
+      const now = performance.now(); this.#pieces.forEach((p, j) => { for (let i = p.base; i < p.base + p.own.length; i++) if (w[i]! > 0) { this.#seen[j] = now; break; } }); b.unmap(); this.#busy[k] = false;
       this.stats.backMs = performance.now() - t0; this.stats.readbacks++; this.#replan();
     }, () => { this.#busy[k] = false; });
   }
@@ -206,8 +209,9 @@ export class TileSet {
   needs(out: Map<string, number>, pages = 0, now = performance.now()): void {
     if (pages !== this.#pages) { this.#pages = pages; this.#came = now; } const steady = now - this.#came < REST ? MOVING : STEADY;
     this.fresh = false; if (!this.#plan) return; const low = this.#plan.low;
-    for (const p of this.#pieces) for (let i = 0; i < p.own.length; i++) {
+    for (const [j, p] of this.#pieces.entries()) for (let i = 0; i < p.own.length; i++) {
       const k = p.base + i, w = this.#plan.want[k]!, sent = this.#until[k]! > now;
+      if (p.own[i] === NO_TILE && now - this.#seen[j]! >= LEFT) { this.#until[k] = 0; continue; }
       if (!(w > 0) && !sent) continue;
       if (w > 0 && this.#times[k]! < (w < 2 * low ? Math.max(steady, WEAK) : steady) && !sent && p.own[i] === NO_TILE) continue;
       if (w > 0) this.#until[k] = now + (p.own[i] === NO_TILE ? COMING : HOLD);

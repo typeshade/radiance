@@ -28,31 +28,35 @@ export function openingWants(o: OpeningDoc | null, view: string, size: readonly 
 }
 
 /** Files on their way before the unit that reads them is asked for: at most `par` at once, in the order given. `take` gives the
- *  file to its reader, once; a file not begun yet is left to the reader. */
+ *  file to its reader, once, and from then on the reader's signal stops it. A file not begun yet is left to the reader. */
 export class Ahead {
-  readonly #get: (url: string) => Promise<Uint8Array>;
-  readonly #at = new Map<string, Promise<Uint8Array>>();
+  readonly #get: (url: string, signal: AbortSignal) => Promise<Uint8Array>;
+  readonly #at = new Map<string, { readonly p: Promise<Uint8Array>; readonly ctl: AbortController; done: boolean }>();
   readonly #queue: string[];
   #open = 0;
   #closed = false;
-  constructor(urls: Iterable<string>, par: number, get: (url: string) => Promise<Uint8Array>) {
+  constructor(urls: Iterable<string>, par: number, get: (url: string, signal: AbortSignal) => Promise<Uint8Array>) {
     this.#get = get; this.#queue = [...new Set(urls)].reverse();
     for (let i = 0; i < par; i++) this.#next();
   }
   #next(): void {
     const u = this.#closed ? undefined : this.#queue.pop(); if (u === undefined) return;
     this.#open++;
-    const p = this.#get(u), end = (): void => { this.#open--; this.#next(); };
-    this.#at.set(u, p); p.then(end, () => { this.#at.delete(u); end(); });
+    const ctl = new AbortController(), f = { p: this.#get(u, ctl.signal), ctl, done: false }, end = (): void => { f.done = true; this.#open--; this.#next(); };
+    this.#at.set(u, f); f.p.then(end, () => { if (this.#at.get(u) === f) this.#at.delete(u); end(); });
   }
-  take(url: string): Promise<Uint8Array> | null {
-    const p = this.#at.get(url);
-    if (p) { this.#at.delete(url); return p; }
+  take(url: string, signal?: AbortSignal): Promise<Uint8Array> | null {
+    const f = this.#at.get(url);
+    if (f) { this.#at.delete(url); signal?.addEventListener('abort', () => f.ctl.abort(), { once: true }); return f.p; }
     const i = this.#queue.indexOf(url); if (i >= 0) this.#queue.splice(i, 1);
     return null;
   }
   /** files on their way */
   get open(): number { return this.#open; }
-  /** begin no more, and let go of what nobody took */
-  close(): void { this.#closed = true; this.#queue.length = 0; this.#at.clear(); }
+  /** begin no more. What nobody has taken after `grace` ms is let go of, and stops when it is still on its way */
+  close(grace = 0): void {
+    this.#closed = true; this.#queue.length = 0;
+    const drop = (): void => { for (const f of this.#at.values()) if (!f.done) f.ctl.abort(); this.#at.clear(); };
+    if (grace > 0) setTimeout(drop, grace); else drop();
+  }
 }

@@ -25,8 +25,10 @@
 //   (`drained`), unless the unit is wanted again before it ends AND its reservation fits the budget then
 //   (the same run goes on). One unit never has two runs. A run that throws: the manager calls
 //   `freeRun(unit, run)` and counts what it had to free (`reclaimed`); bytes left after that are `leaks`.
-// - a parent is resident before a child starts; a unit with live children (resident or loading) is never
-//   let go (eviction, trim, shed, a finer step landing).
+// - a parent is resident before a child's load works. The child's files come before that: a unit of a pool starts its fetch
+//   as soon as its parent is loading, so a chain of pages comes in one round trip and not in one for each page. Its load
+//   waits for the parent (`#parentHere`), and it stops when the parent stops. A unit with no pool starts after its parent.
+// - a unit with live children (resident or loading) is never let go (eviction, trim, shed, a finer step landing).
 // - one step of a group in flight at a time; the best step that fits now goes (the target, or the finest
 //   coarser step that fits); a coarser step in flight gives way to the target when the target fits.
 //
@@ -126,11 +128,15 @@ interface Unit {
   /** its file was damaged once (true: the next damage gives it up); `lost`: given up */
   hurt: boolean;
   lost: boolean;
+  /** its files are here and it waits for its parent to land: goes on (or sees that it was cancelled) */
+  wake: (() => void) | null;
 }
 
 const NO_CHILDREN: Unit[] = [];
 
-interface FileJob { readonly p: Promise<Uint8Array>; readonly ctl: AbortController; readonly waiting: Set<Unit>; /** when it counts as slow (UnitSpec.spare) */ readonly slowAt: number }
+/** a fetch that nobody waits for any more goes on when this share of it is here: the rest costs less than to ask again */
+const NEARLY = 0.8;
+interface FileJob { /** the bytes that have come, where the fetcher tells, of so many */ got: number; readonly n: number; readonly p: Promise<Uint8Array>; readonly ctl: AbortController; readonly waiting: Set<Unit>; /** when it counts as slow (UnitSpec.spare) */ readonly slowAt: number }
 
 /** a binary heap of unit indices with their places (removal and re-keying in O(log n)) */
 class IxHeap {
@@ -321,7 +327,7 @@ export class ResourceManager<H = unknown> {
     if (pool && spec.first && ++pool.fixed > pool.slots) throw new Error(`pool ${pool.name}: ${pool.fixed} first units, ${pool.slots} slots`);
     const ix = this.#u.length;
     this.#grow(ix + 1);
-    const u: Unit = { spec, ix, div: spec.div ?? 1, group, parent, needs, pool, children: NO_CHILDREN, state: 'absent', lastScore: 0, unwantedSince: -Infinity, leftAt: -Infinity, owed: false, owedSince: 0, bytes: 0, tries: 0, at: 0, evictedOnce: false, run: 0, phase: 0, doomed: false, handle: undefined, live: 0, est: spec.gpuBytes, started: 0, full: 0, hurt: false, lost: false };
+    const u: Unit = { spec, ix, div: spec.div ?? 1, group, parent, needs, pool, children: NO_CHILDREN, state: 'absent', lastScore: 0, unwantedSince: -Infinity, leftAt: -Infinity, owed: false, owedSince: 0, bytes: 0, tries: 0, at: 0, evictedOnce: false, run: 0, phase: 0, doomed: false, handle: undefined, live: 0, est: spec.gpuBytes, started: 0, full: 0, hurt: false, lost: false, wake: null };
     let depth = 0; for (const d of needs) depth = Math.max(depth, this.#depth[d.ix]! + 1);
     this.#depth[ix] = depth;
     this.#score[ix] = spec.first ? Infinity : 0;
@@ -432,13 +438,15 @@ export class ResourceManager<H = unknown> {
 
   #spent(u: Unit): boolean { return u.group !== null && u.state !== 'resident' && u.div >= u.group.finest; }
   #owedNow(u: Unit): boolean { return this.#score[u.ix]! > 0 && !u.lost && (u.state === 'absent' || u.state === 'evicted' || u.state === 'waiting') && !this.#spent(u); }
+  /** may u's files be asked for? Its parent is resident, or (in a pool) on its way */
+  #parentReady(u: Unit): boolean { const p = u.parent; return !p || p.state === 'resident' || (u.pool !== null && p.state === 'loading' && !p.doomed); }
   /** keep the owed count, the sleepers, the queue and the patience heaps true for u */
   #refresh(u: Unit): void {
     const o = this.#owedNow(u);
     if (o !== u.owed) { if (u.pool) { if (o) u.pool.owed.add(u); else { u.pool.owed.delete(u); u.pool.waits.delete(u); } } u.owed = o; this.#owedCount += o ? 1 : -1; if (o) u.owedSince = this.#o.clock.now(); else this.#tooLarge.delete(u); this.#dirty = true; }
     const sleeping = o && u.state === 'waiting' && u.at > this.#o.clock.now();
     if (sleeping) this.#sleep.add(u); else this.#sleep.delete(u);
-    const q = o && !sleeping && !this.#tooLarge.has(u) && !u.pool?.waits.has(u) && (!u.parent || u.parent.state === 'resident') && !(u.group && !u.spec.first && u.group.inflight);
+    const q = o && !sleeping && !this.#tooLarge.has(u) && !u.pool?.waits.has(u) && this.#parentReady(u) && !(u.group && !u.spec.first && u.group.inflight);
     const ix = u.ix;
     const Q = u.pool && !u.spec.first ? this.#ps : this.#q;
     if (q) {
@@ -523,6 +531,9 @@ export class ResourceManager<H = unknown> {
   }
   /** first units not yet resident */
   firstLeft(): number { return this.#firstLeft; }
+  /** Each unit that the picture waits for: wanted or of the first picture, and not resident (for a loading screen, a few times a
+   *  second: O(units)). */
+  *coming(): Generator<UnitSpec> { for (const u of this.#u) if (u.state !== 'resident' && !u.lost && (u.owed || u.spec.first || u.state === 'loading')) yield u.spec; }
   /** Units still to come of any kind (every file here and loaded: 0). O(units): for tests and tools. */
   left(): number { let n = 0; for (const u of this.#u) if (u.state !== 'resident' && !this.#spent(u)) n++; return n; }
   /** the finest div resident of a group (Infinity: none) */
@@ -716,7 +727,7 @@ export class ResourceManager<H = unknown> {
   #prefetch(par: number): void {
     for (; this.#prefetchAt < this.#u.length; this.#prefetchAt++) {
       const u = this.#u[this.#prefetchAt]!;
-      if (u.state !== 'absent' || this.#score[u.ix]! > 0 || this.#spent(u) || (u.parent && u.parent.state !== 'resident') || (u.group && u.group.inflight) || u.lost || (u.pool && u.pool.fixed + u.pool.used >= u.pool.slots)) continue;
+      if (u.state !== 'absent' || this.#score[u.ix]! > 0 || this.#spent(u) || !this.#parentReady(u) || (u.group && u.group.inflight) || u.lost || (u.pool && u.pool.fixed + u.pool.used >= u.pool.slots)) continue;
       if (this.#slowUnits >= Math.max(1, par >> 1) || !this.#fits(u, par)) return;
       if (!u.pool && this.#high < Infinity && this.#used + this.#need(u) > this.#low) return;
       this.#start(u, true, false);
@@ -878,10 +889,14 @@ export class ResourceManager<H = unknown> {
     const g = u.group;
     if (g && !u.spec.first) { g.inflight = u; g.ladder = ladder; if (ladder) this.#ladders.add(g); this.#regroup(g, now); }
     this.#refresh(u);
+    for (const c of u.children) if (c.pool) this.#refresh(c);
     const files = u.spec.files.map((f) => this.#file(f.url, f.n, u));
     this.#most = Math.max(this.#most, this.#inflight.size);
     Promise.all(files).then(async (bytes) => {
       if (u.run !== run) return;                    // cancelled while its files came: nothing was made
+      // (its file is here: its place in flight goes to the next one while it waits)
+      if (u.parent && u.parent.state !== 'resident') { this.#dirty = true; this.pump(); }
+      while (u.parent && u.parent.state !== 'resident') { if (u.run !== run || this.#stale) return; await this.#parentHere(u); if (u.run !== run || this.#stale) return; }
       // B2: at most `uploads` loads work at once (the engine: 1), so the ledger passes the ceiling by at most
       // one upload (its real bytes above its reservation, or a doomed run's bytes until it ends)
       // B2.1: a unit of the first picture holds no streamed bytes (it is part of the fixed bytes the smallest budget
@@ -897,6 +912,10 @@ export class ResourceManager<H = unknown> {
     }, (e: unknown) => { if (u.run === run && u.phase === 1 && u.state === 'loading') this.#failed(u, e); })
       .finally(() => { if (later) this.#slowUnits--; this.#dirty = true; this.pump(); });
   }
+
+  /** u's parent landed, or u was cancelled (the caller looks) */
+  #parentHere(u: Unit): Promise<void> { return new Promise((ok) => { u.wake = ok; }); }
+  #wake(u: Unit): void { const w = u.wake; u.wake = null; w?.(); }
 
   /** the run's load ended: it lands, or (cancelled meanwhile) it is unloaded at once */
   #finish(u: Unit, h: H): void {
@@ -925,10 +944,13 @@ export class ResourceManager<H = unknown> {
     if (u.pool) { if (!u.spec.first) u.pool.used--; this.#poolChanged(u.pool); }
     else if (!u.spec.first) this.#used -= u.bytes;
     u.bytes = 0; u.state = to; this.#dirty = true;
+    // what was fetched on its account stops too, and starts again with it
+    for (const c of u.children) if (c.parent === u && c.state === 'loading') this.#cancel(c);
     for (const d of u.needs) this.#childGone(d);
     const g = u.group;
     if (g && g.inflight === u) { g.inflight = null; g.ladder = false; this.#ladders.delete(g); this.#regroup(g, now); }
     this.#refresh(u);
+    for (const c of u.children) if (c.pool) this.#refresh(c);
   }
 
   #landed(u: Unit, h: H): void {
@@ -948,7 +970,7 @@ export class ResourceManager<H = unknown> {
     if (g && !u.spec.first) { if (g.inflight === u) { g.inflight = null; g.ladder = false; this.#ladders.delete(g); } }
     if (g && !u.spec.first && u.div > g.finest) { this.#late++; this.#let(u, 'absent'); return; }   // a finer step is here: this one is spent
     this.#o.landed?.(u.spec, h);
-    for (const c of u.children) this.#refresh(c);
+    for (const c of u.children) { this.#refresh(c); this.#wake(c); }
     if (g) {
       // a finer step takes the place of the coarser ones (not the first, not one with live children)
       for (const o of g.steps) if (o !== u && o.state === 'resident' && !o.spec.first && o.div > u.div && o.live === 0) this.#let(o, 'absent');
@@ -979,12 +1001,12 @@ export class ResourceManager<H = unknown> {
   #cancel(u: Unit): void {
     if (u.state !== 'loading' || u.spec.first) return;
     if (u.phase === 2) { if (!u.doomed) { u.doomed = true; this.#drainBytes += u.bytes; } return; }
-    u.run = 0; u.phase = 0; this.#cancelled++;
+    u.run = 0; u.phase = 0; this.#cancelled++; this.#wake(u);
     this.#loading.delete(u);
     for (const f of u.spec.files) {
       const j = this.#inflight.get(f.url); if (!j) continue;
       j.waiting.delete(u);
-      if (!j.waiting.size) { j.ctl.abort(); this.#gone(f.url, j); this.#aborted++; }
+      if (!j.waiting.size && !(u.pool && j.got > NEARLY * j.n)) { j.ctl.abort(); this.#gone(f.url, j); this.#aborted++; }
     }
     this.#release(u, u.evictedOnce ? 'evicted' : 'absent');
   }
@@ -993,12 +1015,12 @@ export class ResourceManager<H = unknown> {
     const have = this.#inflight.get(url); if (have) { have.waiting.add(u); return have.p; }
     const kept = this.#held.get(url); if (kept) { this.#dropHeld(url); this.#keepFor(url, kept, u); return Promise.resolve(kept); }
     const reload = this.#burned.has(url), ctl = new AbortController(), kind = u.spec.kind;
-    const p = this.#o.fetch(url, { timeoutMs: Math.min(timeoutOf(n, this.par), u.spec.spare?.timeoutMs ?? Infinity), reload, signal: ctl.signal }).then((b) => {
+    const p = this.#o.fetch(url, { progress: (got) => { job.got = got; }, timeoutMs: Math.min(timeoutOf(n, this.par), u.spec.spare?.timeoutMs ?? Infinity), reload, signal: ctl.signal }).then((b) => {
       if (ctl.signal.aborted) throw new FetchError(`${url} aborted`, url, 0);
       this.#requests++; this.#wire += b.length; this.#byKind[kind] = (this.#byKind[kind] ?? 0) + b.length;
       this.#burned.delete(url); this.#keepFor(url, b, u); return b;
     }, (e: unknown) => { if (!ctl.signal.aborted) { this.#requests++; this.#burned.add(url); } throw e; });
-    const s = u.spec.spare, job: FileJob = { p, ctl, waiting: new Set([u]), slowAt: s ? this.#o.clock.now() + s.slowMs : Infinity }; if (s) (u.tries ? this.#slow : this.#timed).add(job);
+    const s = u.spec.spare, job: FileJob = { got: 0, n, p, ctl, waiting: new Set([u]), slowAt: s ? this.#o.clock.now() + s.slowMs : Infinity }; if (s) (u.tries ? this.#slow : this.#timed).add(job);
     this.#inflight.set(url, job);
     const drop = () => { if (this.#inflight.get(url) === job) this.#gone(url, job); };
     p.then(drop, drop);
