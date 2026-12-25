@@ -127,7 +127,7 @@ export const done = (g: Gpu): Promise<void> => nativeDevice(g).queue.onSubmitted
 
 /** every submit of the device counted, by the label of its encoders (backlog.ts) */
 export function watch(g: Gpu): Backlog {
-  const d = nativeDevice(g), q = d.queue, b = new Backlog(() => performance.now()), names = new WeakMap<object, string>(), make = d.createCommandEncoder.bind(d), submit = q.submit.bind(q);
+  const d = nativeDevice(g), q = d.queue, b = new Backlog(() => performance.now(), () => pipelinesOf(g)), names = new WeakMap<object, string>(), make = d.createCommandEncoder.bind(d), submit = q.submit.bind(q);
   d.createCommandEncoder = (o) => { const e = make(o), finish = e.finish.bind(e); e.finish = (x) => { const c = finish(x); names.set(c, o?.label || 'frame'); return c; }; return e; };
   q.submit = (list) => { const l = [...list]; submit(l); const end = b.add(l.map((c) => names.get(c) ?? '').join('+')); q.onSubmittedWorkDone().then(end, () => undefined); };
   return b;
