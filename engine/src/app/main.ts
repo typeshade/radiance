@@ -4,6 +4,7 @@
 import { LoadLog } from '../engine/loading.ts';
 import { open, type Engine } from '../engine/open.ts';
 import type { Smooth } from '../units/post.ts';
+import { again, keep } from './again.ts';
 import { input, type Input, type Mode } from './input.ts';
 import { LoadPanel } from './loading.ts';
 import { readSwitches } from './switches.ts';
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
   const sw = readSwitches(location.search);
   const hk: Hooks | null = q.get('hooks') === '1' ? (await import('./hooks.ts')).hooks(q) : null;
   let e: Engine;
+  const tab = (() => { try { return sessionStorage; } catch { return null; } })(), back = again(tab, location.search);
   // test (hooks only): open and close the engine `cycle` times; the ledger after each close goes on window.__app.cycles
   const cycles = hk ? Number(q.get('cycle') ?? 0) : 0;
   if (hk && cycles > 0) {
@@ -55,13 +57,14 @@ async function main(): Promise<void> {
     app['cycleDone'] = true; return;
   }
   try {
-    e = await open(canvas, { scene: sw.scene, view: sw.view, loading: log, ...(sw.pixels ? { maxPixels: sw.pixels * 1e6 } : {}), ...(sw.store ? { store: sw.store } : {}), ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, par: sw.par, par0: sw.par0, ...(hk?.size ? { size: hk.size } : {}), readable: !!hk?.readable, ...(hk?.without.length ? { without: hk.without } : {}), textures: { bc: sw.bc !== 0, check: !!hk?.texCheck },
+    e = await open(canvas, { scene: sw.scene, view: sw.view, loading: log, ...(sw.pixels ? { maxPixels: sw.pixels * 1e6 } : {}), ...(sw.store ? { store: sw.store } : {}), ...(sw.budget ? { budget: sw.budget } : {}), tier: sw.tier, ...(back ? { low: true } : {}), par: sw.par, par0: sw.par0, ...(hk?.size ? { size: hk.size } : {}), readable: !!hk?.readable, ...(hk?.without.length ? { without: hk.without } : {}), textures: { bc: sw.bc !== 0, check: !!hk?.texCheck },
       render: { detail: sw.detail, adapt: sw.adapt, debug: hk?.debug || sw.debug, ...(sw.aa ? { smooth: sw.aa as Smooth } : {}), scale: sw.scale, ...(sw.expo > 0 ? { exposure: { fixed: sw.expo } } : {}), ...(sw.bloom >= 0 ? { bloom: sw.bloom } : {}), weather: sw.weather, gi: sw.gi, giVoxel: sw.givox, giRatio: sw.giratio, air: sw.air, sand: sw.sand }, geometry: { ...(sw.geoindex ? { index: sw.geoindex } : {}), mode: sw.geo === 'lod' || sw.geo === 'mesh' || sw.geo === 'voxel' ? sw.geo : 'auto', tau: sw.tau, ...(sw.vtau ? { vtau: sw.vtau } : {}), cards: sw.geocards === 1, slots: sw.geoslots, ahead: sw.ahead !== 0, tiles: sw.tiles !== 0, ...(sw.tileindex ? { tileIndex: sw.tileindex } : {}), tileSlots: sw.tileslots, raster: sw.raster === 'hw' ? 'hw' : 'compute', trim: sw.trim !== 0, occlusion: sw.occ === 'auto' ? 'auto' : sw.occ === '1' } });
   } catch (err) { hk?.fail(err); throw err; }
   const view = e.views[sw.view] ? sw.view : e.firstView, v = e.views[view]!;
   const cam = { pos: [...v.pos] as [number, number, number], yaw: v.yaw, pitch: v.pitch, eye: v.pos[1] - e.groundAt(v.pos[0], v.pos[2]), fov: 0 };
   // a tall screen sees 45 degrees across where it can, and never more than 85 degrees from bottom to top
   const fovOf = (w: typeof v) => { const up = w.fov ?? Math.PI / 3, wide = 2 * Math.atan(Math.tan(Math.PI / 8) * innerHeight / Math.max(1, innerWidth)); return Math.max(up, Math.min(wide, 1.48)); };
+  if (back) { cam.pos = [...back.pos]; cam.yaw = back.yaw; cam.pitch = back.pitch; cam.eye = back.pos[1] - e.groundAt(back.pos[0], back.pos[2]); }
   cam.fov = fovOf(v);
   e.setCamera(cam);
   let shown = v;
@@ -86,11 +89,12 @@ async function main(): Promise<void> {
     e.setCamera(cam);
     if (n++ % 15 === 0) {
       const s = e.stats(), mb = (b: number) => (b / 1e6).toFixed(1);
-      if (s.error) panel.fail(s.error);
+      if (s.lost && s.tier.name === 'phone' && !back && keep(tab, { at: location.search, pos: cam.pos, yaw: cam.yaw, pitch: cam.pitch, note: `GPU lost at ${mb(s.gpu.total)} MB, peak ${mb(s.gpu.peak)}, ${(performance.now() / 1000).toFixed(0)} s` })) { location.reload(); return; }
+      if (s.error) panel.fail(back ? `${s.error}\n${back.note}` : s.error);
       // the box goes when the view is whole, or when someone walks off before that: what comes from then on is in the line below it
       else if (panel.shown && s.ready && (((s.settled || s.caughtUp) && (!s.gi || s.gi.atRest)) || Math.hypot(cam.pos[0] - v.pos[0], cam.pos[2] - v.pos[2]) > 0.5)) panel.stop();
       hud.hidden = panel.shown;
-      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}`;
+      hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}${s.clusters && s.clusters.coarser > 1 ? `  tau x${s.clusters.coarser.toFixed(2)}` : ''}${back ? `  ${back.note}, low` : ''}`;
     }
     requestAnimationFrame(tick);
   };

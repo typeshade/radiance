@@ -1446,3 +1446,14 @@ Where the start goes. The forest of the public demo (its files, from a local ser
 The cost. The same forest at 60 ms and 100 Mbit/s, the pages in turn, five runs without the box and six with it, means: first frame 4.37 and 4.28 s, third frame 5.43 and 5.38 s, settled 9.06 and 9.10 s. A write of the box takes 0.3 ms at the median and 3.6 ms at most, five times a second. The box asks for no file. The page's code grows by about 8 kB (704,840 B in all chunks).
 
 Seen as they are: the first seconds, the downloads, the pipelines, streaming, the end, and a lost device (the software GPU gives up during the pipelines of the unchanged build). Made by hand: a device destroyed after the start, a browser without WebGPU, a missing height file, a missing `main.js`. The picture behind the box is black in all of them. Not run: a real GPU, Safari.
+
+## 2026-12-25 A phone works inside ceilings
+
+An iPhone lost the GPU device after the first picture. Measured there (iOS 27.2.1, Safari and Chrome, a test page of its own, 593 x 1010): a page held 1,280 MB of GPU memory in Safari and 704 MB of textures in Chrome before it was closed, one submission of 2.7 s passed, and one of 3.2 s took the device. WebKit's source has that limit too (`Queue.mm`, 3 s for one command buffer). A million triangles took 12 ms and a million voxels as quads 15 ms.
+
+- **The tier's ceiling** (`src/frame/ceiling.ts`): 25 ms for the camera's triangles and voxels. Past it, or when the cut wants more pages than the pool holds, the error bound rises, and it falls back while there is room. A desktop and a laptop have no ceiling, so their factor is 1. Memory: 512 MB in place of 320, and 512 page slots in place of 128. A scene that names its own slots keeps a quarter of them.
+- **The reliefs of the sand in 64 parts** (`src/units/sand.ts`), on every tier. They were one submission: 56.6 s on the software GPU, and now 2.6 s for the longest part. The four reliefs have the same texels (equal hashes). Whether this bake took the iPhone's device is not known yet.
+- **What ran at a loss** (`src/gpu/backlog.ts`): with a ceiling every submission has a name and a time, the loads wait while the GPU is behind, and a lost device says which work ran and which ran the longest.
+- **After a loss** (`src/app/again.ts`): the page of a phone loads once more, at the same place, with 320 MB, 12 ms, a shadow map of 1,024 and no `gi`. It does so once. Seen in Chromium with a device destroyed by hand.
+
+Checks: `bun run check` and `bun test src` pass. The desktop's cave asks for the same files as before. Not run: any picture on a real GPU, a real phone, the cluster cut under its ceiling in a scene (the software GPU has too few storage buffers for it).
