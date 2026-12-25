@@ -131,9 +131,19 @@ if (action === 'preview' && arg) {
     before = await deployed(),
     latest = await call('GET', `/workers/workers/${name}/versions/latest`);
   console.log(`live version (to go back to): ${before}`);
-  if (latest.id !== before)
+  // a version of this script holds the files of the live version too, so it may stand in between
+  if (
+    latest.id !== before &&
+    latest.annotations?.['workers/tag'] !== `over-${before}` &&
+    latest.id !== process.env.CF_OVER
+  )
     stop(`the latest version ${latest.id} is not the live one, so its files may differ`);
-  if (latest.main_module) stop('the live version has code of its own');
+  const old = await call('GET', `/workers/workers/${name}/versions/${before}?include=modules`);
+  if (old.main_module) stop('the live version has code of its own');
+  // the rules for the headers are a module of the version, and a patch of the modules drops them
+  const rules = (old.modules ?? []).filter((m) => m.name === '_headers' || m.name === '_redirects');
+  for (const m of rules) console.log(`${m.name}:\n${Buffer.from(m.content_base64, 'base64')}`);
+  console.log(`asset settings of the live version: ${JSON.stringify(old.assets?.config ?? null)}`);
   const b64 = (s) => Buffer.from(s).toString('base64'),
     js = 'application/javascript+module';
   const v = await call(
@@ -143,8 +153,12 @@ if (action === 'preview' && arg) {
       main_module: 'worker.js',
       bindings: [{ type: 'assets', name: 'ASSETS' }],
       assets: { config: { run_worker_first: first } },
-      annotations: { 'workers/message': process.env.CF_MESSAGE ?? 'page over the kept assets' },
+      annotations: {
+        'workers/message': process.env.CF_MESSAGE ?? 'page over the kept assets',
+        'workers/tag': `over-${before}`,
+      },
       modules: [
+        ...rules,
         {
           name: 'worker.js',
           content_type: js,
@@ -173,8 +187,11 @@ if (action === 'preview' && arg) {
     const r = await fetch(url + p);
     if (!r.ok || (await r.text()) !== f.text) stop(`${p} is not the new file`);
   }
-  const paths = await named(live),
-    bad = await same(live, url, paths);
+  const count = {};
+  const paths = await named(live);
+  for (const p of paths) count[p.split('/')[1]] = (count[p.split('/')[1]] ?? 0) + 1;
+  console.log(`stored files by folder: ${JSON.stringify(count)}`);
+  const bad = await same(live, url, paths);
   if (bad.length)
     stop(`${bad.length} of ${paths.length} stored files differ:\n${bad.slice(0, 10).join('\n')}`);
   console.log(
