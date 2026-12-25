@@ -51,6 +51,7 @@ import type { Stand } from '../resources/look-ahead.ts';
 import { CascadeTurns } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
+import { Refusals, wordsOf } from '../frame/refused.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
@@ -161,6 +162,8 @@ export interface EngineStats {
   /** the mesh pools (B2): chunks made and let go, bytes, slack; the instance slot pool's slots and resizes */
   readonly pools: { readonly vertices: Readonly<PagePoolStats>; readonly indices: Readonly<PagePoolStats>; readonly instances: { readonly slots: number; readonly high: number; readonly bytes: number; readonly grown: number; readonly shrunk: number; readonly refusals: number } };
   readonly gpuErrors: readonly string[];
+  /** the parts that this browser refused in the first frames, with its words ('': none) */
+  readonly refused: string;
   /** the images' GPU format and the load-time encoder's numbers (null: rgba8, no encoder) */
   readonly textures: { readonly bc: boolean; /** the formats of the images and tiles on the GPU */ readonly format: 'bc' | 'etc2' | 'rgba8'; readonly encoder: EncodeStats | null };
   readonly passes: readonly string[];
@@ -807,6 +810,13 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
    *  the GPU stands still while the page waits for its answer, for the next animation frame and for the browser to take the
    *  commands. Two and no more: a frame shows the camera of at most one frame earlier. */
   const FLIGHT = 2, flying: Promise<void>[] = [];
+  // a browser that refuses the first frames: the parts that are not in every scene are left out in turn (frame/refused.ts)
+  const refusals = new Refusals([
+    ...(clusters ? [['bundles', () => { clusters.bundled = false; }], ['occlusion', () => { clusters.occlusion = false; }]] as const : []),
+    ...(air ? [['air', () => { air.on = false; off.add('air'); }]] as const : []),
+    ...(clusters ? [['clusters', () => { clusters.shown = false; }]] as const : []),
+  ]);
+  let drawnAt = -1;
   const loop = async () => {
     if (closed || lost) return;
     const t = performance.now(); track(t);
@@ -818,8 +828,15 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     }
     const drawn = render(undefined, frameNo % 15 === 0); drawn.catch(() => {}); flying.push(drawn);   // (its failure is thrown below, a frame later)
     recordMs.push(performance.now() - t); if (startedAt) frameMs.push(t - startedAt); startedAt = t;
-    while (flying.length >= FLIGHT) await flying.shift();
-    if (pace?.late) await Promise.all(flying.splice(0));   // the next frame waits for this one
+    try {
+      while (flying.length >= FLIGHT) { await flying.shift(); drawnAt = frameNo; }
+      if (pace?.late) await Promise.all(flying.splice(0));   // the next frame waits for this one
+    } catch (e) {
+      if (closed || lost) return;
+      const more = gpu.errors.splice(0, 3); await Promise.allSettled(flying.splice(0));
+      if (!refusals.next(e, frameNo, more)) { broke(refusals.notes.length ? refusals.line(false) : wordsOf(e)); return; }
+      drawnAt = -1; touched = frameNo; nextFrame(); return;
+    }
     frameNo++; if (frameNo === 1) stamp('frame1');
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
@@ -834,7 +851,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     else loopParked = true;
   };
   // the frame loop: each turn is held in `work` (close() waits for it); a turn that comes after close() does nothing
-  const nextFrame = () => requestAnimationFrame(() => { if (!closed && !lost) void held(loop()).catch((e) => { if (!closed && !lost) error = String((e as Error)?.stack ?? e); }); });
+  const nextFrame = () => requestAnimationFrame(() => { if (!closed && !lost) void held(loop()).catch((e) => { if (!closed && !lost) error = wordsOf(e); }); });
   let benching = false, loopParked = false;
   // B2: the smallest workable budget. Below it the first picture and one streamed unit do not fit together; open()
   // refuses it with the figures rather than thrash or pass the ceiling.
@@ -891,7 +908,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         work: backlog ? { running: backlog.running(), longest: backlog.longest, most: backlog.most } : null, frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
-        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, refused: refusals.line(drawnAt >= 0), passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
         clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, coarser: ceiling.factor, load: ceiling.load, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
     },
     wanted() { return [...sent]; }, early,
