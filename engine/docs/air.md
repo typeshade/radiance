@@ -54,6 +54,8 @@ The light from around comes from the volumes of `gi=1` (`docs/gi.md`). Where the
 
 Past `reach` the haze goes on in closed form, in the mean light of the last three slices. Bodies, clouds and beams end there.
 
+Past the edge of the map nothing stands that lights the air or shades it. The air goes on there, so the edge does not show in thick air. Its light is the haze that the sky has at its horizon (`hazeFar` in `lib-common.shade.ts`), and the sun adds no beam. So the haze under the horizon and the sky over it have one colour at every height of the camera.
+
 The motes are soft specks of 3 mm radius within 7 m of the camera, at most 6,000. They ask the same shadow map, so only motes in the sun shine.
 
 No pass reads an earlier frame. So a moved camera or sun leaves no trail, and a picture at rest with a held clock does not change by a bit.
@@ -68,8 +70,9 @@ The measurements stand in `PROGRESS.md`, stage air.
 ## Limits
 
 - Past the reach the air is in closed form, in the mean light of the last three slices. Where those hold next to no air (a view up, an eye high over the ground), the mean of the whole way takes their place, and where the whole way holds none, the open sky and the sun. A way down past the edge of the map ends at the lowest ground.
+- Over a forest that light comes from above the crowns when the eye is high. So the haze before a shaded place far off is too bright: the walked reference (`steps`) is darker there.
 - Far edges of a beam are 24 pixels soft at 1920 x 1080, because 4 x 4 rays make one value.
-- A shadow in the air comes from the texel of the shadow map: 3 cm within 30 m, and 19 cm farther off (5.6 cm in a scene under 237 m).
+- A shadow in the air comes from the texel of the shadow map: 3 cm within 30 m, and 19 cm farther off (5.6 cm on 72 m, and up to 33 cm for an eye over 100 m high: `docs/picture.md`).
 - The terrain is not in the shadow map, so a hill throws no shadow into the air.
 - Outside the shadow map the air counts as lit.
 - With `gi=0` the light from around does not know a cave. A cave with `gi=0` has air that is too bright.

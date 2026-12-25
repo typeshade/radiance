@@ -8,7 +8,7 @@
 //   vs          the ground's grid, in tiles that are finer near the eye. The crust moves its vertices up and down, so lumps and plates have an outline
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
-import { Frame, applyFog, hash21, lightOut, shadeLight, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
+import { Frame, applyFog, hash21, lightOut, shadeLight, shadowEnd, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
 import { fmix32, triGrid } from "./lib-detail.shade.ts";
 import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 
@@ -579,8 +579,7 @@ function groundAt(f: VOut): vec4 {
   // ---- the light
   const n = normalize(vec3(ng.x / ng.y - slope.x, 1., ng.z / ng.y - slope.y));
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
-  const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, away));
+  let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
   // the ground itself turned away from the sun: no crest on it is lit from behind. Then the relief's own shadow, two places toward the sun
   const up = max(dot(L, ng), 0.);
   lit = lit * smoothstep(0., 0.12, up);

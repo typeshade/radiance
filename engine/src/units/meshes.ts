@@ -75,7 +75,7 @@ export interface FrameIn {
   readonly floor: readonly number[];
   readonly eye: readonly number[];
   /** by cascade: whether it is drawn this frame, and world -> clip of the picture its casters are chosen for (frame/cascades.ts) */
-  readonly redraw: readonly boolean[]; readonly wide: readonly Float32Array[];
+  readonly redraw: readonly boolean[]; readonly wide: readonly Float32Array[]; /** the factor on the shadow distances for the far one (uniforms.ts farMap) */ readonly wider: number;
   readonly lodScale: number;
   readonly lead: number;
   readonly sunDir: readonly number[];
@@ -424,7 +424,7 @@ export class MeshRaster {
     const N = this.inst.pool.high;
     [f.planes, f.cascades[0]!, f.cascades[1]!].forEach((pl, s) => {
       pl.forEach((p, i) => vv.put('planes', p, 0, i)); (s ? pl : f.needPlanes).forEach((p, i) => vv.put('need', p, 0, i));
-      vv.put('lead', [f.lead * f.lodScale, 0, 0, 0]); vv.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.lodScale]); vv.put('opts', [s ? 1 : 0, N, s ? view.sshift : 0, f.floor[s]!]);
+      vv.put('lead', [f.lead * f.lodScale, 0, 0, 0]); vv.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.lodScale]); vv.put('opts', [s ? (s > 1 ? f.wider : 1) : 0, N, s ? view.sshift : 0, f.floor[s]!]);
       vv.put('prev', f.vp); vv.put('cam', s ? f.wide[s - 1]! : f.vp); vv.put('sweep', [-f.sunDir[0]!, -f.sunDir[1]!, -f.sunDir[2]!, this.scene.height.min]);
       vv.put('occ', s ? [view.socc > 0 ? 1 : 0, 0, 0, 5 * (f.sets[s]!['camUp']![3] ?? 0)] : [0, 0, 0, 0]);
       q.writeBuffer(this.#view[s]!, 0, vv.bytes);

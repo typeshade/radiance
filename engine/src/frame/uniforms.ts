@@ -19,6 +19,19 @@ export interface Shift { readonly ndc: readonly [number, number]; readonly turn:
  *  (half its diagonal and a margin for what stands at the edge), so its texels are as fine as the scene allows: 5.6 cm on 72 m, not 18.6. */
 export function farHalf(o: Pick<FrameOpts, 'shadowFar'>, size: number): { readonly half: number; readonly still: boolean } { const half = 0.8 * size; return half < o.shadowFar ? { half, still: true } : { half: o.shadowFar, still: false }; }
 
+/** The far shadow map for a camera `up` metres over the ground. Near the ground it goes round the eye. An eye that rises has the middle of its map stay
+ *  near the ground, for that is where the shadows are, and the map grows with the height, in steps of a quarter of a doubling: its texels change
+ *  a few times on the way up, not in every frame. Over a scene that MOST holds the grown map stands still and has all of it (as farHalf).
+ *  At every size it holds what lies within shadowFar of the eye. off: how far its middle is from the eye (m). */
+export function farMap(o: Pick<FrameOpts, 'shadowFar'>, scene: { readonly size: number; readonly heightMin: number }, pos: readonly number[], up: number): { readonly half: number; readonly mid: readonly [number, number, number]; readonly off: number } {
+  const F = farHalf(o, scene.size), most = Math.max(Math.min(0.8 * scene.size, MOST), o.shadowFar), y = pos[1]! - Math.max(up - LOW, 0);
+  const want = o.shadowFar + 1.5 * Math.max(up - HIGH, 0), half = F.still ? F.half : Math.min(o.shadowFar * 2 ** (Math.ceil(4 * Math.log2(want / o.shadowFar) - 1e-6) / 4), most);
+  const k = F.still ? 1 : 0.8 * scene.size <= MOST ? (half - o.shadowFar) / Math.max(most - o.shadowFar, 1e-6) : 0, mid: [number, number, number] = [pos[0]! * (1 - k), y * (1 - k) + scene.heightMin * k, pos[2]! * (1 - k)];
+  return { half, mid, off: Math.hypot(...mid.map((v, i) => v - pos[i]!)) };
+}
+/** the largest half of a map that ZD of depth is enough for (m), and the heights where its middle stops to follow the eye and where it begins to grow */
+const MOST = 340, LOW = 10, HIGH = 30;
+
 export type FrameValues = Record<string, number[] | Float32Array>;
 
 /** The eye's adaptation to the shade (0 the open, 1 under closed crowns): follows the cover over about half a second, at once after a jump or with the time held. */
@@ -36,14 +49,14 @@ export class Adapt {
 }
 
 /** The Frame values of set s (0 the camera, 1 and 2 the shadow cascades), and the camera's viewProj. */
-export function frameValues(cam: Camera, width: number, height: number, time: number, adapt: number, o: FrameOpts, scene: { size: number; heightMin: number; grid: number; groundDetail: number; sun?: readonly number[]; sunColor?: readonly number[] }, /** the temporal filter's part (units/post.ts begin); absent: none */ shift?: Shift): { sets: FrameValues[]; vp: Float32Array; /** vp without the filter's shift */ still: Float32Array; cascades: number[][][]; texel: number[]; floor: number[]; lodScale: number } {
+export function frameValues(cam: Camera, width: number, height: number, time: number, adapt: number, o: FrameOpts, scene: { size: number; heightMin: number; grid: number; groundDetail: number; sun?: readonly number[]; sunColor?: readonly number[] }, /** the temporal filter's part (units/post.ts begin); absent: none */ shift?: Shift): { sets: FrameValues[]; vp: Float32Array; /** vp without the filter's shift */ still: Float32Array; /** the far shadow map: half its side, its middle's way from the eye (m) */ far: { readonly half: number; readonly off: number }; cascades: number[][][]; texel: number[]; floor: number[]; lodScale: number } {
   const SUNd = norm([...(scene.sun ?? SUN)] as [number, number, number]), SX = norm(cross([0, 1, 0], SUNd)), SY = cross(SUNd, SX);
   const b = basis(cam.yaw, cam.pitch), th = Math.tan(cam.fov / 2), VP = mul(perspective(cam.fov, width / height, 0.15, 3000), viewMatrix(cam.pos, b));
   // the picture moved by a part of a pixel; what is culled is culled for the picture that stands still (`planes`)
   const still = Float32Array.from(VP); if (shift) for (let c = 0; c < 4; c++) { VP[c * 4]! += shift.ndc[0] * VP[c * 4 + 3]!; VP[c * 4 + 1]! += shift.ndc[1] * VP[c * 4 + 3]!; }
-  const SHN = o.shadowMap, far = farHalf(o, scene.size), CR = [o.split * 1.06, far.half], LM: Float32Array[] = [], LP: number[][][] = [];
+  const SHN = o.shadowMap, far = farMap(o, scene, cam.pos, cam.eye), CR = [o.split * 1.06, far.half], LM: Float32Array[] = [], LP: number[][][] = [];
   for (let c = 0; c < 2; c++) {
-    const R = CR[c]!, mid = c && far.still ? [0, scene.heightMin, 0] : cam.pos, tx = 2 * R / SHN, cx = Math.round(dot(SX, mid) / tx) * tx, cy = Math.round(dot(SY, mid) / tx) * tx, zn = dot(SUNd, cam.pos) + ZD, rg = 2 * ZD;
+    const R = CR[c]!, mid = c ? far.mid : cam.pos, tx = 2 * R / SHN, cx = Math.round(dot(SX, mid) / tx) * tx, cy = Math.round(dot(SY, mid) / tx) * tx, zn = dot(SUNd, mid) + ZD, rg = 2 * ZD;
     LM.push(new Float32Array([SX[0] / R, SY[0] / R, -SUNd[0] / rg, 0, SX[1] / R, SY[1] / R, -SUNd[1] / rg, 0, SX[2] / R, SY[2] / R, -SUNd[2] / rg, 0, -cx / R, -cy / R, zn / rg, 1]));
     LP.push([[...SX, -cx + R], [-SX[0], -SX[1], -SX[2], cx + R], [...SY, -cy + R], [-SY[0], -SY[1], -SY[2], cy + R], [...SUNd, -(zn - rg)], [-SUNd[0], -SUNd[1], -SUNd[2], zn]]);
   }
@@ -61,5 +74,5 @@ export function frameValues(cam: Camera, width: number, height: number, time: nu
     camUp: [b.u[0] * th, b.u[1] * th, b.u[2] * th, s ? texelOf[s]! : -2 * th / height], camFwd: [...b.f, floorOf[s]!],
     ...(!s && shift ? { jit: [shift.ndc[0], shift.ndc[1], shift.turn, shift.texture], was: [shift.time, shift.motion ? 1 : 0, 0, 0], prevProj: Float32Array.from(shift.prev) } : {}),
   }));
-  return { sets, vp: VP, still, cascades: LP, texel: texelOf, floor: floorOf, lodScale };
+  return { sets, vp: VP, still, far, cascades: LP, texel: texelOf, floor: floorOf, lodScale };
 }
