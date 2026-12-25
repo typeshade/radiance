@@ -1,0 +1,60 @@
+name: forest demo
+
+# The page of the forest demo (Worker forest-engine), built from this branch and put over the stored files that the
+# Worker already holds (deploy/forest/deploy.mjs). deploy/forest/plan says what a push does:
+#   preview             a new version that takes no traffic
+#   live <version id>   all traffic to that version, a new one or the one before
+on:
+  push:
+    branches: [deploy/forest-demo]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forest-demo
+  cancel-in-progress: false
+
+jobs:
+  forest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: cloudflare
+    env:
+      CF_ACCOUNT: 7c029c2ac777ff3c45a4bcbe67918a1e
+      CF_WORKER: forest-engine
+      CF_LIVE: https://forest-engine.x-gis.workers.dev
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          read -r action version < deploy/forest/plan
+          case "$action" in preview|live) ;; *) echo "unknown plan: $action"; exit 1;; esac
+          echo "action=$action" >> "$GITHUB_OUTPUT"; echo "version=$version" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.action == 'preview'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the page
+        if: steps.plan.outputs.action == 'preview'
+        working-directory: engine
+        run: |
+          bun install --frozen-lockfile
+          bun run programs
+          mkdir -p "$RUNNER_TEMP/site" && cp out/site/programs.json "$RUNNER_TEMP/site/"
+          SITE_OUT="$RUNNER_TEMP/site" bun tools/build_site.ts
+          (cd "$RUNNER_TEMP/site" && sha256sum *)
+      - name: Upload a version without traffic
+        if: steps.plan.outputs.action == 'preview'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_MESSAGE: page of PR 150 (1df76fd) over the kept assets
+        run: node deploy/forest/deploy.mjs preview "$RUNNER_TEMP/site"
+      - name: Send the traffic to a version
+        if: steps.plan.outputs.action == 'live'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: node deploy/forest/deploy.mjs live "$VERSION"

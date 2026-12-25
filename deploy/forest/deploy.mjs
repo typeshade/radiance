@@ -1,0 +1,191 @@
+// Put a build of the page over the files that a static Worker already holds, as a version that takes no traffic.
+//   node deploy.mjs preview <site folder>    upload a version, compare its files with the live ones, print its address
+//   node deploy.mjs live <version id>        send all traffic to a version (a new one, or the old one to go back)
+// env: CLOUDFLARE_API_TOKEN, CF_ACCOUNT, CF_WORKER, CF_LIVE (the live address)
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+
+const need = (k) => {
+  const v = process.env[k];
+  if (!v) {
+    console.error(`${k} is not set`);
+    process.exit(1);
+  }
+  return v;
+};
+const token = need('CLOUDFLARE_API_TOKEN'),
+  account = need('CF_ACCOUNT'),
+  name = need('CF_WORKER'),
+  live = need('CF_LIVE').replace(/\/$/, '');
+const api = process.env.CF_API ?? 'https://api.cloudflare.com/client/v4';
+const stop = (why) => {
+  console.error('STOP: ' + why);
+  process.exit(1);
+};
+
+async function call(method, path, body, type = 'application/json') {
+  const r = await fetch(`${api}/accounts/${account}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': type } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.success)
+    stop(`${method} ${path}: HTTP ${r.status} ${JSON.stringify(j?.errors ?? null)}`);
+  return j.result;
+}
+const deployed = async () => {
+  const d = (await call('GET', `/workers/scripts/${name}/deployments`)).deployments[0];
+  if (d?.versions.length !== 1 || d.versions[0].percentage !== 100)
+    stop('the live traffic is split between versions');
+  return d.versions[0].version_id;
+};
+
+const TYPES = {
+  html: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  json: 'application/json',
+};
+function modules(dir) {
+  const files = {};
+  for (const f of readdirSync(dir)) {
+    if (f === '_headers') continue; // the version keeps the rules that it has
+    const type = TYPES[f.split('.').pop()];
+    if (!type) stop(`no content type for ${f}`);
+    const b = readFileSync(`${dir}/${f}`),
+      text = b.toString('utf8');
+    if (Buffer.compare(Buffer.from(text), b)) stop(`${f} is not text`);
+    files[f === 'index.html' ? '/' : f === 'orbit.html' ? '/orbit' : '/' + f] = {
+      type,
+      sha: createHash('sha256').update(b).digest('hex').slice(0, 32),
+      text,
+    };
+  }
+  for (const p of ['/', '/main.js', '/programs.json']) if (!files[p]) stop(`the build has no ${p}`);
+  return {
+    files,
+    first: [
+      ...Object.keys(files).filter((p) => !/^\/chunk-/.test(p)),
+      '/index.html',
+      '/orbit.html',
+      '/chunk-*',
+    ],
+  };
+}
+
+/** every file that the scene, its catalog and its indexes name, as paths of the site */
+async function named(base) {
+  const out = new Set(),
+    docs = ['/scenes/forest.scene.json'],
+    seen = new Set();
+  while (docs.length) {
+    const at = docs.pop();
+    if (seen.has(at)) continue;
+    seen.add(at);
+    out.add(at);
+    const r = await fetch(base + at);
+    if (!r.ok) stop(`${base}${at}: HTTP ${r.status}`);
+    const j = await r.json().catch(() => stop(`${at} is not JSON`)),
+      to = (p) => new URL(p, 'http://x' + at).pathname;
+    if (typeof j.store === 'string') docs.push(to(j.store.replace(/\/?$/, '/') + 'catalog.json'));
+    const walk = (v, k) => {
+      if (Array.isArray(v)) return v.forEach((x) => walk(x, k));
+      if (v && typeof v === 'object') return Object.entries(v).forEach(([a, b]) => walk(b, a));
+      if (
+        typeof v !== 'string' ||
+        !/^[\w./-]+\.\w+$/.test(v) ||
+        !['p', 'index', 'early', 'file'].includes(k)
+      )
+        return;
+      if (/\.json$/.test(v) && k !== 'early') docs.push(to(v));
+      else out.add(to(v));
+    };
+    walk(j, '');
+  }
+  return [...out];
+}
+async function same(a, b, paths) {
+  const bad = [];
+  let i = 0;
+  const one = async () => {
+    while (i < paths.length) {
+      const p = paths[i++],
+        [x, y] = await Promise.all([a, b].map((s) => fetch(s + p, { method: 'HEAD' })));
+      const pick = (r) =>
+        JSON.stringify([
+          r.status,
+          ...['etag', 'content-type', 'cache-control', 'access-control-allow-origin'].map((h) =>
+            r.headers.get(h)?.replace(/^W\//, ''),
+          ),
+        ]);
+      if (!x.ok || pick(x) !== pick(y)) bad.push(`${p}: live ${pick(x)}, version ${pick(y)}`);
+    }
+  };
+  await Promise.all(Array.from({ length: 16 }, one));
+  return bad;
+}
+
+const [action, arg] = process.argv.slice(2);
+if (action === 'preview' && arg) {
+  const { files, first } = modules(arg),
+    before = await deployed(),
+    latest = await call('GET', `/workers/workers/${name}/versions/latest`);
+  console.log(`live version (to go back to): ${before}`);
+  if (latest.id !== before)
+    stop(`the latest version ${latest.id} is not the live one, so its files may differ`);
+  if (latest.main_module) stop('the live version has code of its own');
+  const b64 = (s) => Buffer.from(s).toString('base64'),
+    js = 'application/javascript+module';
+  const v = await call(
+    'PATCH',
+    `/workers/workers/${name}/versions/latest`,
+    {
+      main_module: 'worker.js',
+      bindings: [{ type: 'assets', name: 'ASSETS' }],
+      assets: { config: { run_worker_first: first } },
+      annotations: { 'workers/message': process.env.CF_MESSAGE ?? 'page over the kept assets' },
+      modules: [
+        {
+          name: 'worker.js',
+          content_type: js,
+          content_base64: b64(readFileSync(new URL('./worker.js', import.meta.url))),
+        },
+        {
+          name: 'files.js',
+          content_type: js,
+          content_base64: b64('export default ' + JSON.stringify(files)),
+        },
+      ],
+    },
+    'application/merge-patch+json',
+  );
+  if ((await deployed()) !== before) stop('the live version changed');
+  const url = v.urls?.[0]?.replace(/\/$/, '');
+  console.log(`new version: ${v.id}\naddress: ${url}`);
+  if (!url) stop('the version has no address');
+  for (let n = 0; ; n++) {
+    const r = await fetch(url + '/main.js').catch(() => null);
+    if (r?.ok && (await r.text()) === files['/main.js'].text) break;
+    if (n > 40) stop('the version does not answer with the new main.js');
+    await new Promise((d) => setTimeout(d, 3000));
+  }
+  for (const [p, f] of Object.entries(files)) {
+    const r = await fetch(url + p);
+    if (!r.ok || (await r.text()) !== f.text) stop(`${p} is not the new file`);
+  }
+  const paths = await named(live),
+    bad = await same(live, url, paths);
+  if (bad.length)
+    stop(`${bad.length} of ${paths.length} stored files differ:\n${bad.slice(0, 10).join('\n')}`);
+  console.log(
+    `${Object.keys(files).length} new files and ${paths.length} stored files answer as they should`,
+  );
+} else if (action === 'live' && /^[0-9a-f-]{36}$/.test(arg ?? '')) {
+  const before = await deployed();
+  await call('POST', `/workers/scripts/${name}/deployments`, {
+    strategy: 'percentage',
+    versions: [{ version_id: arg, percentage: 100 }],
+  });
+  if ((await deployed()) !== arg) stop('the version is not live');
+  console.log(`live: ${arg}\nbefore (to go back to): ${before}`);
+} else stop('usage: preview <site folder> | live <version id>');
