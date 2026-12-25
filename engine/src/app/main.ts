@@ -89,7 +89,7 @@ async function main(): Promise<void> {
     e.setCamera(cam);
     if (n++ % 15 === 0) {
       const s = e.stats(), mb = (b: number) => (b / 1e6).toFixed(1);
-      if (s.lost && s.tier.name === 'phone' && !back && keep(tab, { at: location.search, pos: cam.pos, yaw: cam.yaw, pitch: cam.pitch, note: `GPU lost at ${mb(s.gpu.total)} MB, peak ${mb(s.gpu.peak)}, ${(performance.now() / 1000).toFixed(0)} s` })) { location.reload(); return; }
+      if (s.lost && s.tier.name === 'phone' && !back && keep(tab, { at: location.search, pos: cam.pos, yaw: cam.yaw, pitch: cam.pitch, note: `GPU lost at ${mb(s.gpu.total)} MB, peak ${mb(s.gpu.peak)}, ${(performance.now() / 1000).toFixed(0)} s, ${s.error ?? ''}` })) { location.reload(); return; }
       if (s.error) panel.fail(back ? `${s.error}\n${back.note}` : s.error);
       // the box goes when the view is whole, or when someone walks off before that: what comes from then on is in the line below it
       else if (panel.shown && s.ready && (((s.settled || s.caughtUp) && (!s.gi || s.gi.atRest)) || Math.hypot(cam.pos[0] - v.pos[0], cam.pos[2] - v.pos[2]) > 0.5)) panel.stop();

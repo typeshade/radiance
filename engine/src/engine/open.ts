@@ -50,6 +50,7 @@ import { modelAt, standOf } from '../scene/stand.ts';
 import type { Stand } from '../resources/look-ahead.ts';
 import { CascadeTurns } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
+import { Pace } from '../gpu/backlog.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
@@ -131,7 +132,7 @@ export interface OpenOptions {
 }
 export interface EngineStats {
   /** a tier with a frame ceiling: the GPU work that runs now, and the one that ran the longest (gpu/backlog.ts) */
-  readonly work: { readonly running: { readonly name: string; readonly ms: number } | null; readonly longest: { readonly name: string; readonly ms: number } } | null;
+  readonly work: { readonly running: { readonly name: string; readonly ms: number } | null; readonly longest: { readonly name: string; readonly ms: number }; readonly most: { readonly behind: number; readonly jobs: number } } | null;
   /** the browser took the GPU device away: nothing is drawn any more (`error` says how) */
   readonly lost: boolean;
   readonly ready: boolean;
@@ -299,6 +300,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // the store check with the device's tier: the contract's size limits of a mesh file and an image (B2.1 item 5)
   const storeBad = checkAgainstStore(doc, cat as unknown as Parameters<typeof checkAgainstStore>[1], TIER_NAMES.find((t) => t === tier.name)); if (storeBad.length) { closeGpu(gpu); throw new Error(storeBad.join('; ')); }
   const { scene, inline } = toInternal(doc), backlog = tier.frame ? watch(gpu) : null;
+  // a tier with a frame ceiling: the loads and the frames wait while the GPU is behind (gpu/backlog.ts)
+  const pace = backlog ? new Pace(backlog, () => done(gpu), (ms) => new Promise((ok) => setTimeout(ok, ms))) : null;
   // B3: the cluster store's index, when the document or the host names one and the mode is not 'lod'
   const geoAt = o.geometry?.index ? new URL(o.geometry.index, location.href).href : doc.geometry?.index ? new URL(doc.geometry.index, sceneUrl).href : null;
   const geo = geoAt && o.geometry?.mode !== 'lod' ? await getSound(geoAt, (b) => readGeoIndex(b, geoAt) as GeoIndex) : null;
@@ -420,9 +423,9 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const alive = () => { if (closed) throw new Error('the engine is closed'); if (lost) throw new Error(error!); };
   // the browser took the device away: no frame can come. The loss is the engine's error, the frame loop and the fetches stop
   let lost = false;
-  void gpu.lost.then((why) => { if (closed) return; lost = true; const r = backlog?.running(), of = (n: string, ms: number) => `${n} ${ms.toFixed(0)} ms`; broke(`the GPU device is lost (${why})${backlog ? `, running ${r ? [of(r.name, r.ms), ...r.next].join(', ') : 'nothing'}, longest ${of(backlog.longest.name || '-', backlog.longest.ms)}` : ''}`, 'gpu'); gpu.errors.push(error!); rm.close(); });
+  void gpu.lost.then((why) => { if (closed) return; lost = true; broke(`the GPU device is lost (${why})${backlog ? `, ${backlog.report()}` : ''}`, 'gpu'); gpu.errors.push(error!); rm.close(); });
   const ceilingMB = low ? tier.budget / 1e6 : o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => turn()).then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => bytesNow(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { broke(`${u.id}: ${e.message}`, ROW_OF[u.kind]); } });
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => pace ? pace.run(() => load(u, b)) : load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => bytesNow(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { broke(`${u.id}: ${e.message}`, ROW_OF[u.kind]); } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   if (log) {
     for (const s of units.specs) for (const f of s.files) if (!rowAt.has(f.url)) rowAt.set(f.url, [ROW_OF[s.kind] ?? 'scene', f.n]);
@@ -513,9 +516,6 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   let farDirty = false;
 
   // ---- the one resource manager: every unit of the scene. A load is one run and returns its handle.
-  /** a tier with a frame ceiling: the loads go to the GPU one after another, and wait while it is behind (once: slow frames alone must not hold them for ever) */
-  let turns0: Promise<void> = Promise.resolve();
-  const turn = (): Promise<void> => backlog ? (turns0 = turns0.then(async () => { if (!closed && !lost && (backlog.jobs > 3 || backlog.behind > 200)) await done(gpu).catch(() => undefined); })) : Promise.resolve();
   const load = (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => held(loadUnit(u, rawBytes));
   const loadUnit = async (u: UnitSpec, rawBytes: readonly Uint8Array[]): Promise<H> => {
     alive();
@@ -819,6 +819,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const drawn = render(undefined, frameNo % 15 === 0); drawn.catch(() => {}); flying.push(drawn);   // (its failure is thrown below, a frame later)
     recordMs.push(performance.now() - t); if (startedAt) frameMs.push(t - startedAt); startedAt = t;
     while (flying.length >= FLIGHT) await flying.shift();
+    if (pace?.late) await Promise.all(flying.splice(0));   // the next frame waits for this one
     frameNo++; if (frameNo === 1) stamp('frame1');
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
@@ -888,7 +889,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
       return { ready, lost, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq - heldPacks.stats.hits, bytes: st.wireBytes + pageBytes - heldPacks.stats.hitBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
-        work: backlog ? { running: backlog.running(), longest: backlog.longest } : null, frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
+        work: backlog ? { running: backlog.running(), longest: backlog.longest, most: backlog.most } : null, frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
         pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
         clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, coarser: ceiling.factor, load: ceiling.load, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
