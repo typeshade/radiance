@@ -24,7 +24,8 @@ export interface UnitSpec {
   readonly group?: string;
   /** the unit's step in its group: 1/div of the full size each way (smaller is finer) */
   readonly div?: number;
-  /** a unit that must be resident before this one is fetched (a cluster page's parent page); a parent
+  /** a unit that must be resident before this one is loaded (a cluster page's parent page). A unit without a pool is
+   *  not fetched before that either, a unit of a pool is fetched as soon as its parent is loading. A parent
    *  is not evicted while one of its children is resident or loading, and is wanted at least as much
    *  as its most wanted child */
   readonly parent?: string;

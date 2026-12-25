@@ -44,7 +44,9 @@ import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
-import { basis, planesOf } from '../scene/math.ts';
+import { basis, mul, perspective, planesOf, viewMatrix } from '../scene/math.ts';
+import { modelAt, standOf } from '../scene/stand.ts';
+import type { Stand } from '../resources/look-ahead.ts';
 import { CascadeTurns } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, depthLayer, done, readCanvasInto, type Gpu } from '../gpu/ext.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
@@ -117,6 +119,7 @@ export interface OpenOptions {
     /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default 'auto': where
      *  enough of them hide to pay for the test */
     readonly occlusion?: boolean | 'auto';
+    /** ask for the cluster pages that the camera is on its way to before the picture needs them (default true) */ readonly ahead?: boolean;
     /** test the camera's triangles one by one before they are drawn (default: on, the phone tier off: 4.7 MB) */
     readonly trim?: boolean };
 }
@@ -256,6 +259,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
   for (const p of doc.opening ? [doc.opening.file.p, ...doc.opening.early ?? []] : []) { const u = new URL(p, sceneUrl).href; if (!soon.has(u)) { const f = fetch1(u); f.catch(() => undefined); soon.set(u, f); } }
+  // the catalog and the indexes that the document names are on their way with it too: none of them has to wait for the one before it
+  for (const [p, base] of [['catalog.json', new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href], ...(o.geometry?.mode === 'lod' ? [] : [[o.geometry?.index ?? doc.geometry?.index, o.geometry?.index ? location.href : sceneUrl], ...(o.geometry?.tiles === false ? [] : [[o.geometry?.tileIndex ?? doc.textures?.index, o.geometry?.tileIndex ? location.href : sceneUrl]])])] as [string | undefined, string][]) { const u = p ? new URL(p, base).href : ''; if (u && !soon.has(u)) { const f = fetch1(u); f.catch(() => undefined); soon.set(u, f); } }
   // (a hint: a list that does not come or is damaged is no list)
   const openingP = doc.opening ? get(new URL(doc.opening.file.p, sceneUrl).href).then((b) => { checkStored(b, doc.opening!.file); return readOpening(json<unknown>(b)); }).catch((e: unknown) => { console.warn(`opening list, left out: ${String((e as Error)?.message ?? e)}`); return null; }) : Promise.resolve(null);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
@@ -393,8 +398,9 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
-  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, openedAt = doc.views[openingView]!.pos;
-  const opening = openingWants(await openingP, openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
+  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, lists = await openingP, sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
+  let openedAt = doc.views[openingView]!.pos;
+  const listOf = (view: string) => openingWants(lists, view, sizeNow()).filter(([id]) => ix.has(id)), opening = listOf(openingView), openingUntil = { at: opening.length ? Infinity : 0 };
   if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); const stop = new AbortController().signal; ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal: stop })); }
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
@@ -440,7 +446,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: FRAME_DEFAULTS.shadowMap, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged: !!tiles && !!doc.weather && o.render?.weather !== 0 }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: FRAME_DEFAULTS.shadowMap, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, ahead: o.geometry?.ahead === false || o.geometry?.mode === 'voxel' ? null : { vtau: voxelBound(tier, o.geometry?.vtau) }, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged: !!tiles && !!doc.weather && o.render?.weather !== 0 }) : null;
   if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
@@ -688,16 +694,38 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the needs, as changes: the scores sent last, and the ones of now (CPU rules for the terrain and the
   // instance squares, the culling kernel's word for meshes, images and their detail records)
   const sent = new Map<string, number>(opening);
+  /** the plants of the clustered models, for the look ahead: a run is read at most STANDS plants a time, so that a large one costs no frame */
+  const STANDS = 3000, shapeOf = new Map(clusters?.models.map((M, k) => [M.mi, k])), standing = new Map<object, { at: number; list: [number, Stand][] }>();
+  const lookOn = (c: Camera): void => {
+    const L = clusters?.ahead; if (!L) return;
+    for (const r of [...L.runs]) if (!mesh.placedRuns.has(r as InstanceRun)) L.leave(r); for (const r of standing.keys()) if (!mesh.placedRuns.has(r as InstanceRun)) standing.delete(r);
+    let room = STANDS; const placed = new Set(L.runs);
+    for (const r of mesh.placedRuns) {
+      if (room <= 0) break; if (placed.has(r)) continue; let S = standing.get(r); if (!S) standing.set(r, S = { at: 0, list: [] });
+      for (; S.at < r.count && room > 0; S.at++, room--) { const k = shapeOf.get(modelAt(r.words, S.at)); if (k !== undefined) S.list.push([k, standOf(r.words, S.at, scene, HM)]); }
+      if (S.at >= r.count) { L.place(r, S.list); standing.delete(r); }
+    }
+    L.look(c, performance.now(), c.height / (2 * Math.tan(c.fov / 2)) / TAU, (e) => planesOf(mul(perspective(c.fov, c.aspect, 0.15, 3000), viewMatrix(e.pos, basis(e.yaw, e.pitch)))), rm.stats().loadMs ?? -1);
+  };
+  // a jump to a view that the opening list knows (a button, a key): its units are asked for at once, not level by level
+  let listed = opening, lastEye: readonly number[] = cam.pos.slice();
+  const jumped = () => {
+    const was = lastEye; lastEye = [...cam.pos]; if (Math.hypot(...cam.pos.map((v, a) => v - was[a]!)) < 3) return;
+    const at = Object.entries(doc.views).find(([, v]) => Math.hypot(...v.pos.map((x, a) => x - cam.pos[a]!)) < 0.01 && Math.abs(v.yaw - cam.yaw) + Math.abs(v.pitch - cam.pitch) < 0.01); const l = at ? listOf(at[0]) : [];
+    if (l.length) { listed = l; openedAt = at![1].pos; openingUntil.at = performance.now() + 3000; }
+  };
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
+    lookOn(c);
     clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now, clusters?.stats.pages);
+    jumped();
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
     if (openingUntil.at) {
       if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
       if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(); ahead = null; }
-      else for (const [id, s] of opening) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
+      else for (const [id, s] of listed) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
     }
     const ids: number[] = [], scores: number[] = [];
     for (const [id, s] of now) if (sent.get(id) !== s) { const i = ix.get(id); if (i !== undefined) { ids.push(i); scores.push(s); sent.set(id, s); } }
@@ -747,7 +775,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const t = performance.now(); track(t);
     firstCheck(); farLanded();
     // streamed needs go out once every first unit is in (as before B3: the first units have the fetch slots to themselves)
-    if (firstAll && (t - lastPump > 250 || ((clusters?.fresh || tiles?.fresh) && t - lastPump > 30))) {
+    if (firstAll && (t - lastPump > 250 || ((clusters?.fresh || tiles?.fresh) && t - lastPump > 30) || (clusters?.ahead && (lead.metres > 0 || lead.angle > 0) && t - lastPump > 50))) {
       lastPump = t; pumpNeeds();
       const ms = rm.stats(); if (ms.highBytes < Infinity) eg.ledger.raise(ms.highBytes + ms.externalBytes);
     }

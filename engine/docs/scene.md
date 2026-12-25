@@ -55,9 +55,10 @@ units of the opening view at once, and their files come while the pipelines comp
 The list is a hint. A unit that the store does not have is passed over. A picture that is higher than wide has a list of its own
 (`<view>@tall`), or none. A smaller picture than the one the list was made with takes
 only the pages whose error it still shows. The list lapses 1.5 s after the cut has answered, or when the eye is 3 m away.
+When the camera jumps to another view that the list knows, the engine asks for the units of that view at once.
 
 `opening.early` names the files that the open reads one after another (the catalog, the indexes). The engine fetches them together
-with the list. The tool prints both for the scene document.
+with the list. Without it, the engine asks for the catalog and the indexes together as soon as it has the scene document. The tool prints both for the scene document.
 
 Make it again when the geometry, the tiles or the views change: `node tools/opening.cjs <test site>;<store site> <scene> <view,view>
 [query]`.

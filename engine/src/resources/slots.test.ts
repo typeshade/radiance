@@ -114,6 +114,46 @@ describe('rule S: a pool is a budget of its own', () => {
   });
 });
 
+describe('a chain of pages (each the parent of the next)', () => {
+  const chain = (n: number, par = 32) => {
+    const clock = new FakeClock(), net = new FakeNet(), loads: string[] = [], units = Array.from({ length: n }, (_, k) => 'p' + k);
+    const m = new ResourceManager<string>({ fetch: net.fetch, clock, par, pools: { pages: { slots: n } }, load: (u) => { loads.push(u.id); return u.id; }, unload: () => undefined });
+    units.forEach((id, k) => m.register({ id, kind: 'page', files: [{ url: id, n: 100 }], gpuBytes: 1, pool: 'pages', ...(k ? { parent: 'p' + (k - 1) } : { first: true }) }));
+    const answer = async (id: string, status = 0) => { const r = net.open.find((x) => x.url === id)!; if (status) r.fail(status); else r.ok(); await settle(); };
+    return { clock, net, m, loads, answer, async go(ids: string[]) { m.pump(); await answer('p0'); m.firstPictureDone(); m.setNeeds(new Map(ids.map((id) => [id, 5]))); m.pump(); } };
+  };
+  test('its files are all asked for in one pump, and the pages load parents first, whatever the order they come in', async () => {
+    const w = chain(9); await w.go(['p8']);
+    expect(w.net.open.map((r) => r.url)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
+    for (const id of ['p8', 'p3', 'p5', 'p2', 'p7', 'p6', 'p4']) { await w.answer(id); expect(w.loads).toEqual(['p0']); expect(w.m.state(id)).toBe('loading'); }
+    await w.answer('p1'); expect(w.loads).toEqual(['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']); expect(w.m.state('p8')).toBe('resident'); expect(w.net.log.length).toBe(9);
+  });
+  test('the places in flight hold for it: the parents go first', async () => {
+    const w = chain(9, 3); await w.go(['p8']); expect(w.net.open.map((r) => r.url)).toEqual(['p1', 'p2', 'p3']);
+    await w.answer('p2'); expect(w.net.open.map((r) => r.url)).toEqual(['p1', 'p3', 'p4']);
+  });
+  test('no view wants it any more: every fetch is aborted, and a page that waited for its parent with its file gives its slot back', async () => {
+    const w = chain(5); await w.go(['p4']); await w.answer('p3'); w.m.setNeeds(new Map()); w.m.pump(); await settle();
+    expect(w.net.open).toEqual([]); expect(w.m.stats().pools!['pages']!.used).toBe(1); for (const k of [1, 2, 3, 4]) expect(w.m.state('p' + k)).toBe('absent'); expect(w.m.stats().leaks).toBe(0);
+  });
+  test('its parent fails: it stops, and both come when the parent comes', async () => {
+    const w = chain(3); await w.go(['p2']); await w.answer('p2'); await w.answer('p1', 503); expect(w.m.state('p2')).toBe('absent'); expect(w.m.stats().pools!['pages']!.used).toBe(1);
+    await w.clock.advance(5000); for (let n = 0; n < 4 && w.net.open.length; n++) await w.answer(w.net.open[0]!.url);
+    expect(w.m.state('p2')).toBe('resident'); expect(w.loads).toEqual(['p0', 'p1', 'p2']);
+  });
+});
+
+describe('a plan with a look ahead', () => {
+  const plan = (slots: number) => new SlotPlan({ deps: [[], [0], [0], [0], [3]], roots: [0], slots });
+  test('what comes next takes the room that is left, with the pages it needs', () => {
+    const p = plan(4); p.update([0, 9, 0, 0, 0], 0, [0, 0, 0, 0, 2]); expect([...p.score]).toEqual([9, 9, 0, 2, 2]); expect(p.leftOut).toBe(0);
+  });
+  test('it never leaves out a page that the view wants, and goes before one that the view wanted a moment ago', () => {
+    const p = plan(3); p.update([0, 9, 8, 0, 0], 0, [0, 0, 0, 50, 50]); expect([...p.score]).toEqual([9, 9, 8, 0, 0]);
+    p.update([0, 9, 0, 0, 0], 100, [0, 0, 0, 2, 0]); expect([...p.score]).toEqual([9, 9, 0, 2, 0]);
+  });
+});
+
 describe('damaged files', () => {
   const setup = (bad: (url: string, reload: boolean) => boolean) => {
     const clock = new FakeClock(), net = new FakeNet(), told: string[] = [], fatal: string[] = []; net.auto = true;
@@ -129,7 +169,9 @@ describe('damaged files', () => {
   });
   test('damage of the stored file: two fetches, then the page is given up, named, and its parent stays', async () => {
     const w = setup((u) => u === 'p1'); await w.go();
-    expect(w.net.log.filter((x) => x.url === 'p1').length).toBe(2); expect(w.net.log.some((x) => x.url === 'p2')).toBe(false);
+    expect(w.net.log.filter((x) => x.url === 'p1').length).toBe(2);
+    // (p2's file comes with its parent's, once for each of its tries; it is never loaded)
+    expect(w.net.log.filter((x) => x.url === 'p2').length).toBeLessThanOrEqual(2); expect(w.m.state('p2')).toBe('absent');
     expect(w.m.state('p0')).toBe('resident'); expect(w.told).toEqual(['p1 p1: the checksum is 1, the index names 2']);
     expect(w.m.stats().damaged).toEqual([{ unit: 'p1', url: 'p1', error: 'p1: the checksum is 1, the index names 2' }]); expect(w.fatal).toEqual([]);
   });

@@ -1391,3 +1391,26 @@ The card stood at 68 to 80 C, but at 83 C at the end of the second round of the 
 - The ground scans are at half size, 2 mm a texel. Nearer than about 2.5 m that is too coarse.
 - There is no pass for contact shade under 0.5 m. It did not fit into the time.
 - No phone ran. The pictures in a phone's shape were made on the desktop.
+
+# Stage loading (2026-12-25): files that came one after another
+
+Cause: not the number of requests that the engine allows (32, and 48 for first files). A finer cluster page was asked for only after its parent was drawn: one GPU read-back and one round trip for each level. While the camera moved, one or two files were on the way for most of the time.
+
+What changed:
+
+- `resources/manager.ts`: a page is fetched while its parent still loads. Only its load waits.
+- `resources/look-ahead.ts`: the pages for the way ahead are asked for before the picture needs them (switch `ahead`).
+- `engine/open.ts`: the catalog and both indexes are asked for together. A jump to a view of the opening list asks for its units at once.
+
+Measured in Chromium 158 without a real GPU: the engine page with stand-in pipelines and the cut computed on the CPU, a made-up scene of 12 rock assets, HTTP/2 on one machine behind a link of a set delay and rate. Wait: from the moment a page is needed to the moment it can be drawn, mean over all pages needed. The 100 Mbit/s rows are means of three runs, the others are one run.
+
+| camera | link | wait before | wait after | bytes before | bytes after |
+| --- | --- | --- | --- | --- | --- |
+| 6 m/s | 60 ms, 100 Mbit/s | 10.5 ms | 0.4 ms | 2.1 MB | 3.1 MB |
+| 16 m/s | 60 ms, 100 Mbit/s | 40.3 ms | 1.4 ms | 11.0 MB | 12.6 MB |
+| 50 m/s | 60 ms, 100 Mbit/s | 39.8 ms | 11.0 ms | 11.1 MB | 13.1 MB |
+| 6 m/s | 150 ms, 30 Mbit/s | 13.5 ms | 1.2 ms | 2.1 MB | 3.1 MB |
+| 16 m/s | 150 ms, 30 Mbit/s | 66.4 ms | 21.7 ms | 10.8 MB | 12.0 MB |
+| turn of half a circle in 0.5 s | 60 ms, 100 Mbit/s | 24.9 ms | 11.0 ms | 3.0 MB | 3.0 MB |
+
+**Open points.** No real GPU ran and no picture was compared. Texture tiles have no look ahead. A world of many different assets fills the 512 slots, and then the slots are the limit, not the link: in a model on a virtual network (160 assets, each once, 6 m/s, 100 Mbit/s) the mean wait was 1,078 ms before and 1,060 ms after with 512 slots, and 9.5 ms and under 0.1 ms with 1,536 slots.

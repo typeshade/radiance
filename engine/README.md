@@ -214,7 +214,9 @@ One manager for every unit kind. A unit has files, an expected GPU byte count, a
   (it is aborted). A step no finer than the finest resident one is spent (computed: it becomes fetchable again
   when the finer step is evicted). When a finer step lands, the coarser non-first steps are let go, except one
   with live children: it stays until its last child goes, then it is let go.
-- `parent`: a unit starts only when its parent is resident (the ladder's choice too). A parent is ranked at least
+- `parent`: a unit starts only when its parent is resident (the ladder's choice too). A unit of a pool (a cluster page)
+  is fetched as soon as its parent is loading. Only its load waits for the parent, and a unit that waits holds no place
+  in flight. If the parent stops loading, the unit's fetch is aborted. A parent is ranked at least
   as its most wanted child and before its children at equal score. A unit with live children (resident or
   loading) is never let go: not by eviction, trim, shed, out-of-memory trim, nor a finer step landing. A unit's
   own ancestors are never victims of its admission.
@@ -269,6 +271,11 @@ is a budget of its own. Its buffer is made whole, so a page takes nothing of the
   of a page that is not here. So the picture is the cut at the threshold, and the threshold moves with the view.
 - The slots: 512 on desktop, 256 on laptop, 128 on phone, at least the scene's root pages, at most its pages. The switch
   `geoslots=<n>` sets another number.
+- The look ahead (`resources/look-ahead.ts`, switch `ahead`, default 1): the GPU cut names a missing page only after its
+  parent is drawn, one level for each read-back. While the camera moves, the CPU walks the pages that are here for the
+  view of now and for two views on the way (0.7 to 2.5 s ahead, by the measured time of a load), and it asks for the pages
+  that they miss. `SlotPlan` gives these pages room after the wanted ones and before the held ones. They never push out a
+  page that the picture shows.
 - Any other pool that refuses a load (`PoolFull`) gets it again after 250 ms, then after twice the last wait, to 60 s.
 - A view is settled only when no unit is left that rule E starts later (`toCome`). `tools/pool_rest.cjs` measures the
   requests of a view at rest.
@@ -289,7 +296,7 @@ unit's real bytes exceed its reservation, units it outranks are evicted at once,
 
 Cost (rule G). A unit is an integer (registration index); need, score, depth and place in the queue are typed
 arrays; strings only at the edge. `applyNeeds(ids, scores)` takes only the changes (0 = leaves the view); the
-queue is a binary heap of the units that can start now (owed, parent resident, not sleeping after a failure,
+queue is a binary heap of the units that can start now (owed, parent resident or, in a pool, loading, not sleeping after a failure,
 group not busy), kept up to date one unit at a time; a pump with nothing changed returns at once. `setNeeds(map)`
 is the full-map wrapper: it diffs the map against the wanted list (O(named + wanted)). Measured
 (`src/resources/scale.test.ts`, 2026-12-16, bun 1.4.2, this machine), 100,000 units, par 6:

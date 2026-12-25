@@ -23,6 +23,7 @@ import { DepthPyramid } from './pyramid.ts';
 import { clusterBoxes } from '../store/cluster-box.ts';
 import { pieceOf, putBlocks, scanPages, type Piece, type TablePage } from './blocks.ts';
 import { SlotPlan } from '../resources/slots.ts';
+import { LookAhead } from '../resources/look-ahead.ts';
 import type { AskSet, TileSet } from './tiles.ts';
 import type { Weather } from './weather.ts';
 import { GEO_FORMATS, geoAssetList, type GeoAssetRec, type GeoIndexDoc, type InstCell, type PartInstance } from '../store/contract.ts';
@@ -176,11 +177,13 @@ export class ClusterRaster {
   get #trim(): boolean { return this.trim && this.#trims; }
   /** the camera's cut: per global page the largest projected error that wants it (read back) */
   readonly wanted: Float32Array;
+  /** the pages that the camera needs next, from the CPU (resources/look-ahead.ts); its shapes are the clustered models in order. null: off */
+  readonly ahead: LookAhead | null = null;
   /** per view set (the camera, the two shadow cascades): the clusters `found` holds and the clusters and bricks `list` holds */
   readonly #cap: readonly number[]; readonly #lcap: readonly number[];
 
   constructor(readonly eg: EngineGpu<'texprep'>, packs: { clusters: RasterPack; mesh: RasterPack; vis?: RasterPack; hzb?: RasterPack }, index: GeoIndex, readonly man: Tables, readonly mesh: MeshRaster, clustered: ReadonlyMap<number, number>,
-    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; /** the texels of a shadow cascade, a side */ sun: number; /** make the visibility buffer large enough for a cascade's voxels, whatever the picture's size */ room?: boolean; /** whether the camera's triangles are tested one by one (4.7 MB) */ trim?: boolean; assemblies?: ReadonlyMap<string, AssemblyData>; /** the texture tiles of the scanned rocks */ tiles?: TileSet | null; /** the rocks are drawn with the scene's weather (`weather`, below) */ aged?: boolean }) {
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; slots: number; capacity?: number; canGrow?: (bytes: number) => boolean; mode?: GeoMode; /** look ahead of the camera for the pages it needs next; `vtau`: the voxels' bound over the triangles' */ ahead?: { readonly vtau: number } | null; /** the texels of a shadow cascade, a side */ sun: number; /** make the visibility buffer large enough for a cascade's voxels, whatever the picture's size */ room?: boolean; /** whether the camera's triangles are tested one by one (4.7 MB) */ trim?: boolean; assemblies?: ReadonlyMap<string, AssemblyData>; /** the texture tiles of the scanned rocks */ tiles?: TileSet | null; /** the rocks are drawn with the scene's weather (`weather`, below) */ aged?: boolean }) {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
@@ -251,6 +254,11 @@ export class ClusterRaster {
     // (after the instances, each model's runs: runAt)
     const pdata = new Float32Array(Math.max(nInst, 1) * 16 + runs.reduce((s, r) => s + r.length, 0)), runAt: [number, number][] = []; { let at = 0; for (const f of packed) { pdata.set(f, at); at += f.length; } for (const r of runs) { runAt.push([at / 4, r.length / 8]); pdata.set(r, at); at += r.length; } }
     this.#pinst = eg.buffer(pdata.byteLength, B.STORAGE | B.COPY_DST, 'culling', 'clusters', 'part instances'); ops.queue.writeBuffer(this.#pinst, 0, pdata); this.partInst = { data: pdata, buf: this.#pinst };
+    if (o.ahead) {
+      const L = this.ahead = new LookAhead(this.G), key = (ai: number, part: number): number => ai * 256 + part;
+      this.models.forEach((M) => { const n = M.asm?.count ?? 0, f = M.asm?.first ?? 0, at = new Float32Array(n * 8); for (let i = 0; i < n; i++) at.set(pdata.subarray((f + i) * 16, (f + i) * 16 + 8), i * 8);
+        L.shape({ parts: M.parts.map((k) => key(M.asset, k)), ball: mesh.info[M.mi]!.sphere, ...(n ? { inst: { part: Array.from({ length: n }, (_, i) => key(M.asset, pdata[(f + i) * 16 + 13]!)), at } } : {}) }); });
+    }
     let lb = 0; for (const a of this.assets) { this.#lbase.push(lb); lb += a.parts.length; }
     this.#lparts = lb;
     const ci = new Uint32Array(NC * 4); { let k = 0; this.models.forEach((M, j) => { if (M.asm) ci.set([...runAt[k++]!, this.#lbase[M.asset]!, 0], j * 4); }); }
@@ -303,12 +311,12 @@ export class ClusterRaster {
     for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
     this.eg.raster.queue.writeBuffer(range.buffer, range.at, w);
     this.eg.raster.queue.writeBuffer(this.#cbox, range.at / PAGE * BOX, box);
-    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.pagesVersion[ai]!++; this.#tableDirty = true;
+    this.slot[g] = range.at / PAGE; const rec = w.slice(HEAD, HEAD + n * REC); this.kept[g] = { rec, box }; this.ahead?.learn(g, this.base[ai]!, rec, (k) => ai * 256 + k, this.o.ahead?.vtau); this.stats.pages++; this.pagesVersion[ai]!++; this.#tableDirty = true;
     return { g, range };
   }
   dropPage(r: PageRun): void {
     if ((this.slot[r.g] ?? -1) < 0) return;
-    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.#tableDirty = true;
+    this.slot[r.g] = -1; this.kept[r.g] = null; this.ahead?.forget(r.g); this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.#tableDirty = true;
   }
   /** the part values of the draws (lib-plant.shade.ts Part), one after another */
   #tight: ArrayBuffer; #partValues: GPUBuffer | null = null;
@@ -647,10 +655,10 @@ export class ClusterRaster {
 
   /** the pages to hold (scores > 0). The cut writes a want for each page it uses or misses (the largest projected error
    *  that asks for it). The plan takes them in that order with every page they depend on, as many as the pool has slots
-   *  (resources/slots.ts); the rest is not asked of the manager, so nothing is fetched for it. The manager starts a page
-   *  after its parent, the first dependency, is resident. */
+   *  (resources/slots.ts); the rest is not asked of the manager, so nothing is fetched for it. The manager loads a page
+   *  after its parent, the first dependency, is resident. What the camera is on its way to (`ahead`) takes the room that is left. */
   needs(out: Map<string, number>, now = performance.now(), inFlight = -1): void {
-    this.plan.update(this.wanted, now);
+    this.plan.update(this.wanted, now, this.ahead?.want);
     let cut = 0, asked = 0;
     for (let g = 0; g < this.G; g++) if (this.wanted[g]! > 0) cut++;
     this.assets.forEach((A, ai) => {

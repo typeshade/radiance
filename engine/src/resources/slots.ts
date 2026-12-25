@@ -80,8 +80,9 @@ export class SlotPlan {
     return true;
   }
 
-  /** the set for these wants (0: not wanted) */
-  update(want: ArrayLike<number>, now: number): void {
+  /** the set for these wants (0: not wanted). ahead: what the view is expected to want next (look-ahead.ts); they take
+   *  room that no wanted unit asks for, so they never leave one out */
+  update(want: ArrayLike<number>, now: number, ahead?: ArrayLike<number>): void {
     const n = this.score.length, next = this.#next, old = this.score, wanted: number[] = [], held: number[] = [];
     next.fill(0); this.size = 0; this.threshold = 1; this.leftOut = 0;
     for (const r of this.#roots) { next[r] = HELD; this.size++; }
@@ -92,7 +93,12 @@ export class SlotPlan {
     const eff = (g: number): number => want[g]! * (old[g]! > 0 ? this.#margin : 1);
     wanted.sort((a, b) => eff(b) - eff(a) || a - b);
     for (const g of wanted) if (!this.#take(g, want[g]!)) { this.leftOut++; this.threshold = Math.max(this.threshold, want[g]!); }
-    // what is left of the pool: units the view wanted a moment ago, the latest first
+    // what is left of the pool: what the camera is on its way to, then units the view wanted a moment ago, the latest first
+    if (ahead) {
+      const l: number[] = []; for (let g = 0; g < n; g++) if (ahead[g]! > 0 && !(want[g]! > 0)) l.push(g);
+      l.sort((a, b) => ahead[b]! - ahead[a]! || a - b);
+      for (const g of l) this.#take(g, ahead[g]!);
+    }
     held.sort((a, b) => this.#asked[b]! - this.#asked[a]! || a - b);
     for (const g of held) if (this.size < this.slots) this.#take(g, HELD);
     this.score.set(next);
