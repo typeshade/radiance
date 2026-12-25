@@ -531,6 +531,9 @@ export class ResourceManager<H = unknown> {
   }
   /** first units not yet resident */
   firstLeft(): number { return this.#firstLeft; }
+  /** Each unit that the picture waits for: wanted or of the first picture, and not resident (for a loading screen, a few times a
+   *  second: O(units)). */
+  *coming(): Generator<UnitSpec> { for (const u of this.#u) if (u.state !== 'resident' && !u.lost && (u.owed || u.spec.first || u.state === 'loading')) yield u.spec; }
   /** Units still to come of any kind (every file here and loaded: 0). O(units): for tests and tools. */
   left(): number { let n = 0; for (const u of this.#u) if (u.state !== 'resident' && !this.#spent(u)) n++; return n; }
   /** the finest div resident of a group (Infinity: none) */

@@ -63,6 +63,17 @@ with the list. Without it, the engine asks for the catalog and the indexes toget
 Make it again when the geometry, the tiles or the views change: `node tools/opening.cjs <test site>;<store site> <scene> <view,view>
 [query]`.
 
+## Loading
+
+`open(canvas, { loading: log })` writes into a `LoadLog` (`src/engine/loading.ts`) what the picture waits for, and the page reads it. The rows are the page's code, the GPU device, the documents and indexes, the pipelines, the files by what they hold (terrain, geometry, textures, instances) and the indirect light.
+
+- Totals are the sizes that the catalog and the indexes give. They cover the units that the view wants now, so they grow when a finer level is asked for and shrink when the view leaves.
+- A row that has all its bytes shows the units that are not on the GPU yet (`upload`).
+- Pipelines and light blocks have a count and no time. The time left is for the known bytes only, at the rate of the last 2.5 s.
+- `log.fail` keeps the first failure with everything as it stood: the row, the reason, the GPU bytes in use, the peak, the budget and the bytes by part. A lost device ends there too, also after the start.
+
+The forest page (`src/app/loading.ts`) writes the box every 200 ms. The box and its first row are in `index.html`, so they are up before the code is. The box goes when the view has settled and its light is at rest, or when the camera walks off before that. It asks for no file.
+
 ## Axes and camera
 
 - World axes: y is up. x and z span the ground. The terrain is a square of `terrain.size` metres with its centre

@@ -20,7 +20,7 @@ Unmet goals and shortfalls first (measured 2026-12-16, below):
 Each layer imports only its own layer and the layers under it. `src/layers.test.ts` holds this map.
 
 ```
-app       src/app        hosts: main.ts (forest page: free-fly camera, HUD, switches), orbit.ts (second host),
+app       src/app        hosts: main.ts (forest page: free-fly camera, HUD, loading box, switches), orbit.ts (second host),
                          hooks.ts (test hooks, a chunk loaded only with ?hooks=1)
 engine    src/engine     open.ts: the public entry (scene in, picture out), frame loop, need feed, passes
 metrics   src/metrics    view numbers, HUD line, settle rule (reads the types of resources and gpu: so it sits above them)
