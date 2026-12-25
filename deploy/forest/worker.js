@@ -10,8 +10,7 @@ const headers = (f) => ({
 
 export default {
   fetch(request, env) {
-    const path = new URL(request.url).pathname,
-      f = files['/index.html' === path ? '/' : path === '/orbit.html' ? '/orbit' : path];
+    const f = files[new URL(request.url).pathname];
     if (!f) return env.ASSETS.fetch(request);
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });

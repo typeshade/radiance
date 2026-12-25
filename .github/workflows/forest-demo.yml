@@ -50,8 +50,9 @@ jobs:
         if: steps.plan.outputs.action == 'preview'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # the first upload of this workflow, over the same files
-          CF_OVER: 10ab1e2d-960d-4cdf-ae5f-39b00d922f3d
+          # the last upload of this workflow, over the same files
+          CF_OVER: 38567c00-d0d7-4e94-a0de-0f3214e17dd8
+          CF_SCENES: /scenes/forest.scene.json /scenes/forest_air.scene.json /f1/geo.json /c1/cave_3c/cave_b.scene.json /c1/cave_3c/cave_b_plain.scene.json
           CF_MESSAGE: page of PR 150 (1df76fd) over the kept assets
         run: node deploy/forest/deploy.mjs preview "$RUNNER_TEMP/site"
       - name: Send the traffic to a version
