@@ -27,7 +27,7 @@ class Model {
 class View {
   planes: array<vec4, 6>;   // frustum planes, pointing inward
   eye: vec4;                // xyz: the camera the LOD is measured from, w LOD scale
-  opts: vec4;               // x: 1 for a shadow view (uses the shadow distance), y: number of instances, z: LODs coarser than the main view,
+  opts: vec4;               // x: 0 for the picture; a shadow view: the factor on the shadow distance (1, and more for a far map that has grown: src/frame/uniforms.ts farMap), y: number of instances, z: LODs coarser than the main view,
                             // w: the least distance the LOD is chosen for (a shadow map shows no more than its texels do)
   prev: mat4;               // world -> clip of the camera's picture the depth pyramid is from
   cam: mat4;                // world -> clip of the camera's picture of this frame (a shadow view: the picture its casters are chosen for, src/frame/cascades.ts: is the shadow in it at all)
@@ -194,7 +194,7 @@ export function cull(gid: builtin<"global_invocation_id">): void {
   const d = plantDistance(it.p, it.q, md.cyl, view.eye.xyz) * view.eye.w;
   const dn = max(d - view.lead.x, 0.);   // as near as the camera may come before a file is here
   const shadowView = view.opts.x > 0.5;
-  const far = select(md.lodB.y, min(md.lodB.y, md.lodB.z), shadowView);
+  const far = select(md.lodB.y, min(md.lodB.y, md.lodB.z * view.opts.x), shadowView);
   if (dn > far) {
     return;
   }

@@ -714,7 +714,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir, still: settled && frameNo - touched > 1 });
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
-    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
+    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
@@ -724,7 +724,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const viewPl = planesOf(fv.still);
     const np = lead.metres > 0 || lead.angle > 0 ? needPlanes(camera, lead) : viewPl;
     const frame = eg.frame();
-    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
+    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, wider: Math.max(fv.far.half / opts.shadowFar, 1), lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
     clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);

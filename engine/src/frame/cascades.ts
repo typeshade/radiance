@@ -28,8 +28,9 @@ export class CascadeTurns {
   every = false;
   /** by cascade, how far from the eye (m) a receiver may be that takes its shadow from the cascade's map. The near one: up to
    *  the split (with the margin of its map). The far one: every point inside its map, for the shaders (sunShadow) ask only
-   *  that. The map is a square of shadowFar a side of the eye across the sunlight, and ZD deep along it: its corner. */
-  static reach(o: Pick<FrameOpts, 'split' | 'shadowFar'>): readonly [number, number] { return [o.split * 1.06, Math.hypot(o.shadowFar, o.shadowFar, ZD)]; }
+   *  that. The map is a square of `half` a side of its middle across the sunlight, and ZD deep along it: its corner, and the way
+   *  from the eye to that middle (uniforms.ts farMap). */
+  static reach(o: Pick<FrameOpts, 'split'>, far: { readonly half: number; readonly off: number }): readonly [number, number] { return [o.split * 1.06, Math.hypot(far.half, far.half, ZD) + far.off]; }
   /** the world -> clip of the picture that cascade c (its receivers up to `far` metres) chooses its casters for */
   static wide(cam: Camera, far: number): Float32Array {
     const b = basis(cam.yaw, cam.pitch), t = Math.tan(cam.fov / 2), wide = (x: number): number => Math.tan(Math.min(Math.atan(x) + ANGLE, 1.5));

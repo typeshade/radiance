@@ -76,6 +76,14 @@ So a green leaf keeps its green, and a blue sky stays blue.
 The Khronos curve also takes up to 0.04 off every colour, for the light that a glossy surface throws back. The engine left that out
 on 2026-12-24. Our shade holds no such light, so the curve showed 0.01 as 0.0006. The colours are 1.2 times as strong in its place.
 
+## The far shadow map
+
+Two shadow maps follow the camera (`src/frame/uniforms.ts`, `cascades.ts`). The near one goes 32 m round the eye. The far one goes 190 m round the eye while the camera is near the ground.
+
+A camera that rises leaves the ground, but the shadows stay on it. So from 10 m up the middle of the far map stays near the ground (`farMap`). From 30 m up the map grows by 1.5 m for each metre, in steps of a quarter of a doubling, up to 340 m. Over a scene of 425 m or less the grown map stands still and has the whole scene. Its texel is then 0.33 m in place of 0.19 m on the forest of 420 m. The shadow distances of the plants grow by the same factor.
+
+Past the map the shade cover of the crowns stands in for the shadow. It takes over by the edge of the map itself (`shadowEnd` in `lib-common.shade.ts`), not by the distance to the eye.
+
 ## Switches
 
 | switch | value | what |
