@@ -315,6 +315,7 @@ its commits, and those commits stay reachable.
 `bun run harness` is a second run, for the checks that need a browser with a GPU (design record
 0103). It builds the reference game's page, opens it in headless Chromium with WebGPU, and holds
 the cells the GPU computed to the CPU tier. CI runs it in the job `harness (headless WebGPU)`.
+The checks of `engine/` run in the job `engine (typecheck + test + programs)`.
 
 `bun install` runs `tshc sync`, which writes the host view of each `.shade.ts`.
 
