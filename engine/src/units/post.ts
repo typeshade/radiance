@@ -70,8 +70,8 @@ const same = (a: Shot, b: Shot): boolean => b.still !== false && a.time === b.ti
 export class PostChain {
   readonly ready: Promise<void>;
   readonly formats: readonly GPUTextureFormat[];
-  /** the least weight of a frame in the filter's result, how far (sigmas) a colour of the history may lie from the mean round its pixel, how sharp the current frame is read */
-  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, rest: 1, calm: 0.25, slow: 1, young: 0.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, mid: -2.7, under: 2.4, over: 1.5, local: 1, ...LOCAL, ...EYE };
+  /** the least weight of a frame in the filter's result, how far (sigmas) a colour of the history may lie from the mean round its pixel (`beside`: the same next to where a nearer thing was), how sharp the current frame is read */
+  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, rest: 1, calm: 0.25, slow: 1, beside: 1, young: 0.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, mid: -2.7, under: 2.4, over: 1.5, local: 1, ...LOCAL, ...EYE };
   /** a test: `alone` shows each frame's own samples (their mean over many frames is the picture to compare with), `still` leaves out the shift too */
   test: '' | 'alone' | 'still' = '';
   #prog: RasterProgram; #pipes: Record<'join' | 'fs' | 'plain' | 'first' | 'shrink' | 'widen', GPURenderPipeline> | null = null; #set: StructData; #buf: GPUBuffer; #lin: GPUSampler;
@@ -127,7 +127,7 @@ export class PostChain {
     S.put('size', [size[0], size[1], 1 / size[0], 1 / size[1]]); S.put('src', [src[0], src[1], 1 / src[0], 1 / src[1]]);
     S.put('jit', [j[0], j[1], this.#cut ? 1 : 0, (this.#n * 0.61803398875) % 1]);
     S.put('hide', [T.hide, T.split, T.wide, T.rest * Math.min(rest / 8, 1)]); // (a camera that turns and stays where it is uncovers nothing: only a walk ends the calm)
-    const walk = Math.hypot(...[0, 1, 2].map((i) => shot.eye[i]! - was.eye[i]!)); S.put('calm', [T.calm, T.slow / Math.max(Math.min(walk / 0.01, 1), 0.01), T.young * Math.min(angle(was.dir, shot.dir) / shot.fov * size[1] / 4, 1), 0]); // (a turn brings a band of new places in at one side of the picture)
+    const walk = Math.hypot(...[0, 1, 2].map((i) => shot.eye[i]! - was.eye[i]!)); S.put('calm', [T.calm, T.slow / Math.max(Math.min(walk / 0.01, 1), 0.01), T.young * Math.min(angle(was.dir, shot.dir) / shot.fov * size[1] / 4, 1), Math.min(T.beside, T.box)]); // (a turn brings a band of new places in at one side of the picture)
     S.put('taa', [Math.min(T.weight, 1 / (this.#still + 1)), T.box * (1 + rest / 8), T.kernel, this.test ? 1 : 0]);
     return { ndc: [2 * j[0] / src[0], -2 * j[1] / src[1]], turn: taa && this.test !== 'still' && T.turn ? ((T.turn > 1 ? this.#n % T.turn : this.#n) * 0.61803398875) % 1 : 0, texture: taa ? T.texture * Math.sqrt(1 / per) : 1, motion: taa && T.motion > 0, time: was.time, prev: was.clip };
   }

@@ -1760,7 +1760,7 @@ computePass(depth pyramid)#2.dispatchWorkgroups 32, 16
    ... 9 times, with other numbers: 74c7135ecb2e
 computePass(depth pyramid)#2.end 
 encoder().copyTextureToTexture {texture:texture(depth pyramid)}, {texture:texture(depth held)}, [512 256]
-queue().writeBuffer buffer(post set), 0, 256B 8982e608c34e
+queue().writeBuffer buffer(post set), 0, 256B eb5171eefc43
 device().createBindGroup {label:post meter layout:computePipeline(post meter).layout0 entries:[{binding:0 resource:{buffer:buffer(post set)}} {binding:1 resource:view(texture()#7 {})} {binding:11 resource:{buffer:buffer(light histogram)}}]} -> bindGroup(post meter)
 device().createBindGroup {label:post adapt layout:computePipeline(post adapt).layout0 entries:[{binding:0 resource:{buffer:buffer(post set)}} {binding:11 resource:{buffer:buffer(light histogram)}} {binding:12 resource:{buffer:buffer(exposure)}}]} -> bindGroup(post adapt)
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
@@ -2333,7 +2333,7 @@ computePass(depth pyramid)#2.dispatchWorkgroups 32, 16
    ... 9 times, with other numbers: 74c7135ecb2e
 computePass(depth pyramid)#2.end 
 encoder().copyTextureToTexture {texture:texture(depth pyramid)}, {texture:texture(depth held)}, [512 256]
-queue().writeBuffer buffer(post set), 0, 256B 1473a6578207
+queue().writeBuffer buffer(post set), 0, 256B fe984d73e512
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -3721,7 +3721,7 @@ computePass(depth pyramid)#2.dispatchWorkgroups 32, 16
    ... 9 times, with other numbers: 74c7135ecb2e
 computePass(depth pyramid)#2.end 
 encoder().copyTextureToTexture {texture:texture(depth pyramid)}, {texture:texture(depth held)}, [512 256]
-queue().writeBuffer buffer(post set), 0, 256B 7cc5e7c62519
+queue().writeBuffer buffer(post set), 0, 256B 8d28516809e8
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -4181,7 +4181,7 @@ computePass(depth pyramid)#2.dispatchWorkgroups 32, 16
    ... 9 times, with other numbers: 74c7135ecb2e
 computePass(depth pyramid)#2.end 
 encoder().copyTextureToTexture {texture:texture(depth pyramid)}, {texture:texture(depth held)}, [512 256]
-queue().writeBuffer buffer(post set), 0, 256B 5668722d94bd
+queue().writeBuffer buffer(post set), 0, 256B f10b446637c6
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -4293,14 +4293,14 @@ buffer(timestamps back 1).unmap
 buffer(gi timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
--- frame 5: 501 calls 7028499696b3
--- frame 6: 598 calls a87e6de475ab
--- frame 7: 505 calls ecb6c54c4f00
--- frame 8: 487 calls d24e8330efa7
--- frame 9: 503 calls 552d7e9f5853
--- frame 10: 584 calls 921239c8db47
--- frame 11: 501 calls ad057b5b306d
--- frame 12: 519 calls a33dcf75b7bb
+-- frame 5: 501 calls 7f526ee550e5
+-- frame 6: 598 calls acb70c11de6b
+-- frame 7: 505 calls d023cdea869f
+-- frame 8: 487 calls fca47bb42bde
+-- frame 9: 503 calls e3e63e71ac7c
+-- frame 10: 584 calls f796e3f94b20
+-- frame 11: 501 calls f5a8ad4f48e0
+-- frame 12: 519 calls 9f78d4d6b43f
 -- frame 13
 queue().writeBuffer buffer(frame 0), 0, 608B aca0cafcc1eb
 queue().writeBuffer buffer(frame 1), 0, 608B 83f852bbadff
@@ -4593,7 +4593,7 @@ computePass(depth pyramid)#2.dispatchWorkgroups 32, 16
    ... 9 times, with other numbers: 74c7135ecb2e
 computePass(depth pyramid)#2.end 
 encoder().copyTextureToTexture {texture:texture(depth pyramid)}, {texture:texture(depth held)}, [512 256]
-queue().writeBuffer buffer(post set), 0, 256B fce7220eea78
+queue().writeBuffer buffer(post set), 0, 256B 83684aec1c04
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -5042,7 +5042,7 @@ renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
 encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 1), 0, 80
-queue().writeBuffer buffer(post set), 0, 256B 6751e45187be
+queue().writeBuffer buffer(post set), 0, 256B 99b7ef903e79
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -5371,7 +5371,7 @@ renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
 encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 0), 0, 80
-queue().writeBuffer buffer(post set), 0, 256B 01cccf70b548
+queue().writeBuffer buffer(post set), 0, 256B 9e66c3138669
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
