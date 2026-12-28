@@ -51,9 +51,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           # the last upload of this workflow, over the same files
-          CF_OVER: ce60d583-78b7-43b6-b784-afe86ba604b2
+          CF_OVER: ef74dc0c-0377-43cd-b9ee-d211ea21fe24
           CF_SCENES: /scenes/forest.scene.json /scenes/forest_air.scene.json /f1/geo.json /c1/cave_3c/cave_b.scene.json /c1/cave_3c/cave_b_plain.scene.json
-          CF_MESSAGE: main at 44553e7 (149, 150, 153, 159, 161) and the phone work of PR 155 (682cd65) over the kept assets
+          CF_MESSAGE: main at e727fc6 and PR 148 (7f8b16d) over the kept assets
         run: node deploy/forest/deploy.mjs preview "$RUNNER_TEMP/site"
       - name: Send the traffic to a version
         if: steps.plan.outputs.action == 'live'
