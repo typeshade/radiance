@@ -18,7 +18,7 @@ abstract class Step<P extends GPUComputePipeline | GPURenderPipeline> {
     (ready as Promise<P>).then((p) => { this.#pipe = p; }, () => undefined);
   }
   /** the things it reads and writes, by name. A name that it does not reach is left out */
-  bind(things: Readonly<Record<string, Resource>>, label: string): Binding { return this.program.group(this.pipe, this.entries, things, label); }
+  bind(things: Readonly<Record<string, Resource>>, label = ''): Binding { return this.program.group(this.pipe, this.entries, things, label); }
   /** for the passes of this file */
   get pipe(): P { if (!this.#pipe) throw new Error(`${this.entries.join()} is not made yet`); return this.#pipe; }
 }
@@ -27,21 +27,33 @@ export class Draw extends Step<GPURenderPipeline> {}
 /** when all of them are made */
 export const made = (...steps: readonly (Kernel | Draw)[]): Promise<unknown> => Promise.all(steps.map((s) => s.ready));
 
-/** what a draw without vertex buffers is made of */
-export interface DrawDesc { readonly label: string; readonly vertex: string; readonly fragment: string; readonly format: Format; readonly blend: Blend; readonly samples: number }
+/** what a draw without vertex buffers is made of, one full triangle or the vertices that its shader makes */
+export interface DrawDesc {
+  readonly label?: string; readonly vertex: string; readonly fragment: string;
+  readonly targets: readonly { readonly format: Format; readonly blend?: Blend }[];
+  /** the entries whose names it is bound with, when not those of both stages */
+  readonly reads?: readonly string[];
+  /** said for a surface that has two sides */
+  readonly cull?: 'none' | 'back';
+  /** it writes the depth where it passes: nearer than what is there, or always */
+  readonly depth?: 'less' | 'always';
+  readonly samples?: number;
+}
 
 /** the shader of a unit, and what it is made into */
 export class Shader {
   readonly #program: RasterProgram;
-  constructor(readonly ops: RasterOps, readonly pack: RasterPack, label: string) { this.#program = new RasterProgram(ops, pack, label); }
+  readonly pack: RasterPack;
+  /** of: the pack of a program, or a program that another unit has too */
+  constructor(readonly ops: RasterOps, of: RasterPack | RasterProgram, label = '') { this.#program = of instanceof RasterProgram ? of : new RasterProgram(ops, of, label); this.pack = this.#program.pack; }
   kernel(entry: string, label?: string): Kernel {
     return new Kernel(this.#program, [entry], this.ops.computeAsync({ ...(label === undefined ? {} : { label }), layout: 'auto', compute: { module: this.#program.module, entryPoint: entry } }));
   }
-  /** a draw over a picture. reads: the entries whose names it is bound with, when not those of both stages */
-  draw(d: DrawDesc, reads: readonly string[] = [d.vertex, d.fragment]): Draw {
+  draw(d: DrawDesc): Draw {
     const module = this.#program.module;
-    return new Draw(this.#program, reads, this.ops.renderAsync({ label: d.label, layout: 'auto', vertex: { module, entryPoint: d.vertex, buffers: [] },
-      fragment: { module, entryPoint: d.fragment, targets: [{ format: d.format, blend: d.blend }] }, primitive: { topology: 'triangle-list' }, multisample: { count: d.samples } }));
+    return new Draw(this.#program, d.reads ?? [d.vertex, d.fragment], this.ops.renderAsync({ ...(d.label === undefined ? {} : { label: d.label }), layout: 'auto', vertex: { module, entryPoint: d.vertex, buffers: [] },
+      fragment: { module, entryPoint: d.fragment, targets: [...d.targets] }, primitive: { topology: 'triangle-list', ...(d.cull ? { cullMode: d.cull } : {}) },
+      ...(d.depth ? { depthStencil: { format: 'depth32float' as const, depthWriteEnabled: true, depthCompare: d.depth } } : {}), ...(d.samples === undefined ? {} : { multisample: { count: d.samples } }) }));
   }
   /** the values of a struct of the shader, and the buffer they go to */
   values(name: string): StructData { return new StructData(structOf(this.pack, name)); }
@@ -56,6 +68,8 @@ export class ComputeWork {
     if (z !== undefined) p.dispatchWorkgroups(x, y, z); else if (y !== undefined) p.dispatchWorkgroups(x, y); else p.dispatchWorkgroups(x);
     return this;
   }
+  /** the kernel in use, over as many groups as the GPU wrote at `at` of a buffer */
+  runBy(b: Binding, groups: Buf, at: number): this { this.pass.setBindGroup(0, b as GPUBindGroup); this.pass.dispatchWorkgroupsIndirect(groups as GPUBuffer, at); return this; }
   end(): void { this.pass.end(); }
 }
 
@@ -68,6 +82,13 @@ export class RenderWork {
     if (times === undefined) p.draw(vertices); else p.draw(vertices, times);
     return this;
   }
+  /** the draw in use, with the counts that the GPU wrote at `at` of a buffer */
+  runBy(b: Binding, counts: Buf, at: number): this { this.pass.setBindGroup(0, b as GPUBindGroup); this.pass.drawIndirect(counts as GPUBuffer, at); return this; }
+  /** the number that a blend of kind `constant` takes */
+  mix(c: readonly [number, number, number, number]): this { this.pass.setBlendConstant([...c]); return this; }
+  bind(b: Binding): this { this.pass.setBindGroup(0, b as GPUBindGroup); return this; }
+  /** with what is bound: `count` places of a list of 16-bit numbers, `times` times, the first of them number `first` */
+  indexed(list: Buf, count: number, times: number, first: number): this { this.pass.setIndexBuffer(list as GPUBuffer, 'uint16'); this.pass.drawIndexed(count, times, 0, 0, first); return this; }
   end(): void { this.pass.end(); }
 }
 
@@ -77,15 +98,26 @@ export type Timed = readonly [clock: PassClock, kind: string];
 /** a list of work in the order the GPU does it */
 export class Commands {
   constructor(private readonly encoder: GPUCommandEncoder) {}
-  compute(label: string, timed?: Timed): ComputeWork { return new ComputeWork(this.encoder.beginComputePass({ label, ...timed?.[0].pass(timed[1]) })); }
+  compute(label?: string, timed?: Timed): ComputeWork { return new ComputeWork(this.encoder.beginComputePass({ ...(label === undefined ? {} : { label }), ...timed?.[0].pass(timed[1]) })); }
   /** draws over a picture that is there */
   over(label: string, picture: View, timed?: Timed): RenderWork {
     return new RenderWork(this.encoder.beginRenderPass({ label, colorAttachments: [{ view: picture as GPUTextureView, loadOp: 'load', storeOp: 'store' }], ...timed?.[0].pass(timed[1]) }));
   }
+  /** draws into a picture that starts black */
+  fresh(label: string, picture: View): RenderWork {
+    return new RenderWork(this.encoder.beginRenderPass({ label, colorAttachments: [{ view: picture as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] }));
+  }
+  /** zeros into a buffer, or into its first `size` bytes */
+  clear(b: Buf, size?: number): void { if (size === undefined) this.encoder.clearBuffer(b as GPUBuffer); else this.encoder.clearBuffer(b as GPUBuffer, 0, size); }
+  copy(from: Buf, at: number, to: Buf, toAt: number, size: number): void { this.encoder.copyBufferToBuffer(from as GPUBuffer, at, to as GPUBuffer, toAt, size); }
+  /** a level of a texture into the same level of a layer of another */
+  copyLevel(from: Tex, level: number, to: Tex, layer: number, size: readonly [number, number, number]): void {
+    this.encoder.copyTextureToTexture({ texture: from as GPUTexture, mipLevel: level }, { texture: to as GPUTexture, mipLevel: level, origin: [0, 0, layer] }, [...size]);
+  }
   copyTexture(from: Tex, to: Tex, size: readonly [number, number]): void { this.encoder.copyTextureToTexture({ texture: from as GPUTexture }, { texture: to as GPUTexture }, [...size]); }
   /** rows of `bytesPerRow` bytes from `offset` of a buffer into a level of a texture */
-  fill(from: { readonly buffer: Buf; readonly offset: number; readonly bytesPerRow: number; readonly rowsPerImage: number }, to: Tex, level: number, size: readonly [number, number, number]): void {
-    this.encoder.copyBufferToTexture({ ...from, buffer: from.buffer as GPUBuffer }, { texture: to as GPUTexture, mipLevel: level }, [...size]);
+  fill(from: { readonly buffer: Buf; readonly offset: number; readonly bytesPerRow: number; readonly rowsPerImage: number }, to: Tex, level: number, size: readonly [number, number, number], layer?: number): void {
+    this.encoder.copyBufferToTexture({ ...from, buffer: from.buffer as GPUBuffer }, { texture: to as GPUTexture, mipLevel: level, ...(layer === undefined ? {} : { origin: [0, 0, layer] }) }, [...size]);
   }
   /** the clock's times of the passes since it began */
   time(clock: PassClock, work = 0): void { clock.end(this.encoder, work); }
@@ -97,7 +129,13 @@ export class Work {
   of(encoder: object): Commands { return new Commands(this.ops.nativeEncoder(encoder)); }
   /** a list of its own, given to the GPU at once */
   now(label: string, record: (c: Commands) => void): void { const e = this.ops.encoder(label); record(new Commands(e)); this.ops.queue.submit([e.finish()]); }
-  write(to: Buf, at: number, data: ArrayBuffer | ArrayBufferView<ArrayBuffer>): void { this.ops.queue.writeBuffer(to as GPUBuffer, at, data); }
-  /** an image that the browser decoded, into the first level of a texture */
+  /** a render pass of the Device that is open (RenderPass.raw) */
+  within(pass: object): RenderWork { return new RenderWork(this.ops.nativePass(pass)); }
+  /** when the GPU has done what it was given */
+  done(): Promise<unknown> { return this.ops.queue.onSubmittedWorkDone(); }
+  /** the bytes of a read-back buffer, once the GPU has written them. They are there while `take` runs */
+  read(from: Buf, take: (bytes: ArrayBuffer) => void): Promise<void> { const b = from as GPUBuffer; return b.mapAsync(1 /* READ */).then(() => { take(b.getMappedRange()); b.unmap(); }); }
+  write(to: Buf, at: number, data: ArrayBuffer | ArrayBufferView<ArrayBuffer>, count?: number): void { if (count === undefined) this.ops.queue.writeBuffer(to as GPUBuffer, at, data); else this.ops.queue.writeBuffer(to as GPUBuffer, at, data, 0, count); }
+  /** an image that the browser decoded, into the first level of a texture. write's `count`: so many of its numbers, from the first */
   image(from: ImageBitmap, to: Tex): void { this.ops.queue.copyExternalImageToTexture({ source: from }, { texture: to as GPUTexture, premultipliedAlpha: false }, [from.width, from.height]); }
 }

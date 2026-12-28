@@ -662,7 +662,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
   let gridBuf: ReturnType<typeof eg.array> | null = null; const gridOf = () => (gridBuf ??= eg.array(gidx, 'terrain', 'grid', 'ground index list')); if (!sandOn) gridOf();
-  const sand = sandPipes ? new Sand(eg, raw.sand, sandPipes, { size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
+  const sand = sandPipes ? new Sand(eg, sandPipes, { size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
   if (sand) await sand.ready;
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
   const four = <T>(f: (i: number) => T, none: T): T[] => [0, 1, 2, 3].map((i) => (i < gm.length ? f(i) : none));
@@ -683,7 +683,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const native = (t: Texture) => eg.raster.nativeTexture(t.texture), SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
   const askTiles = (enc: object, vp: Float32Array, px: readonly [number, number], texel: number, early = false) => { const s = clusters?.askSet(); if (s && !(early && s.trim)) tiles?.ask(enc, s, vp, px, texel); };
   const PASSES: PassDecl<Ctx, Texture>[] = [
-    { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, native(t('depth')), c.vp, post.cut); post.end(eg.raster.nativeEncoder(c.frame.encoder), { light: native(t('light')), depth: smooth === 'taa' ? native(t('depth')) : null, depthWas: smooth === 'taa' ? native(t('depth@prev')) : null, moved: smooth === 'taa' ? native(t('moved')) : null }, canvasView(gpu), c.look); } },
+    { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, native(t('depth')), c.vp, post.cut); post.end(c.frame.encoder, { light: native(t('light')), depth: smooth === 'taa' ? native(t('depth')) : null, depthWas: smooth === 'taa' ? native(t('depth@prev')) : null, moved: smooth === 'taa' ? native(t('moved')) : null }, canvasView(gpu), c.look); } },
     { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) { if (!c.redraw[l]) continue; clusters?.sun(c.frame.encoder, l); c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } } },
     { name: 'gi', kind: 'compute', reads: ['shadowMap'], writes: ['gi'], optional: true, record: (c) => { gi?.record(c.frame.encoder, { vp: c.values['shadow1'] as number[], on: R.shadows > 0, bias: 0.1 / (2 * ZD) }); } },
     { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
@@ -912,8 +912,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   async function readExposure(): Promise<{ exposure: number; light: number }> {
     const b = eg.readback(16, 'exposure');
     try {
-      const enc = eg.raster.encoder('exposure'); enc.copyBufferToBuffer(post.eye, 0, b, 0, 16); eg.raster.queue.submit([enc.finish()]);
-      await b.mapAsync(1 /* READ */); const f = new Float32Array(b.getMappedRange().slice(0)); b.unmap(); return { exposure: f[0]!, light: f[2]! };
+      eg.work.now('exposure', (c) => c.copy(post.eye, 0, b, 0, 16)); let f = new Float32Array(4);
+      await eg.work.read(b, (x) => { f = new Float32Array(x.slice(0)); }); return { exposure: f[0]!, light: f[2]! };
     } finally { eg.free(b); }
   }
   async function benchRun(n: number): Promise<{ wall: number[]; gpu: number[] }> {
