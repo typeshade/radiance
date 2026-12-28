@@ -34,7 +34,27 @@ gpu       src/gpu        the one allocator (device.ts) over TypeShade's Device, 
                          handles.ts (what a unit holds of the GPU), work.ts (its passes, writes and copies)
 store     src/store      contract.ts (the scene contract), catalog and scene tables, plant/height decode, site audit
 ```
-Shaders: `engine/shaders/*.shade.ts`, copied from out/lane_mob/src/shaders; `bun run programs` compiles them.
+Shaders: `engine/shaders/*.shade.ts`. `bun run programs` compiles them.
+
+`engine/shaders/math/` is the lowest layer of the shaders (design record 0113, section 12). It knows numbers only,
+and it imports nothing but its own files and TypeShade. `src/layers.test.ts` checks that.
+
+| File                  | What it holds                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------- |
+| `bits.shade.ts`       | A field, a bit or a byte of a word, and a place in a small cube as one number                |
+| `packed.shade.ts`     | Fractions and places that share a word, and the colour formats `Rgb565` and `Rgb9e5`         |
+| `octahedral.shade.ts` | `Octahedral`: a direction as two numbers, or as two fields of a word                         |
+| `quat.shade.ts`       | `Quat`: a rotation with the methods `rotate`, `times` and `inverse`                          |
+| `random.shade.ts`     | Random numbers from whole numbers and from places                                            |
+| `noise.shade.ts`      | Value noise, interleaved gradient noise and the two curves that ease from 0 to 1             |
+| `spline.shade.ts`     | The Catmull-Rom weights, and the cubic B-spline of a texture in four reads (`Taps`)          |
+
+`src/units/shader-math.test.ts` runs each function on the CPU (`tools/shader_cpu.ts`). Two rules for a caller:
+
+- Two hashes give two different sets of numbers, so a change from one to the other changes the picture.
+- A function with a `Quat` parameter gets a copy in the WGSL for each kind of memory that its calls pass. Pass a value
+  in all of them: `const q = Quat.of(it.q.xyzw)`. The cut (`clusters.shade.ts`) grew by a third without this.
+
 `src/engine/names.test.ts` fails if any engine layer (all but src/app, tests excluded) names an asset or model
 of the forest's catalog, or the words forest, glade, aerial.
 
