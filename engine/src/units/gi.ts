@@ -348,7 +348,7 @@ export class GiLight {
     // what a way meets may lie far off: once all are filled, every block's ways are traced again. Those of the coarse volume never enter the fine one
     if ((done && done === fills.length) || (this.#blind && !blind)) {
       const [a, b] = this.#stale; this.#vols.forEach((V, v) => { if (b || (a && v === 0)) for (let at = 0; at < BLOCKS; at++) if (V.open[at] && !V.trace[at]) V.trace[at] = 1; });
-      this.#stale[0] = this.#stale[1] = this.#guessed = false;
+      this.#stale[0] = this.#stale[1] = false; if (!this.#vols.some((V) => V.seen.includes(0))) this.#guessed = false;   // (a model may still lack its page)
     }
     this.#blind = blind;
     const traces = this.#order(f.eye, (V, at) => (first(V, at) ? 3 : V.trace[at]!)); let trace = 0, through = 0; const pace = this.#pace[1].room;

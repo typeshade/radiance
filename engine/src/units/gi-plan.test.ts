@@ -167,3 +167,11 @@ test('the ways that were traced while a block of the sky was unknown are traced 
   for (let i = 0; i < 7; i++) l.frame(4, 0, undefined, 4);
   l.rest(4, 0, 8); expect([...l.guessed]).toEqual([]);
 });
+
+test('a first page that comes after a colour, and brings only blocks of the sky, has the ways traced again', async () => {
+  // (a tree outside the volume whose ball alone reaches into it, high above the ground)
+  const w = world(), l = await light(w), page = (g: number): void => w.page(g, true); w.mesh.info[1]!.sphere = [0, 24, 0, 9]; w.clusters.draws = [{ mat: 0 }, { mat: 1 }, { mat: 1 }];
+  [0, 1].forEach(page); w.land([[1, 70, 2]]); l.rest(0, 0); expect(l.g.stats.unseen).toBeGreaterThan(0);
+  w.mesh.tex.set(0, { color: {} }); w.land([[0, 126, 126]]); l.rest(0, 0);
+  const { traces } = l.g.stats; w.mesh.tex.set(1, { color: {} }); page(2); l.rest(0, 0); expect(l.g.stats.unseen).toBe(0); expect(l.g.stats.traces).toBeGreaterThan(traces);
+});
