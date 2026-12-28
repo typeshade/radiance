@@ -35,14 +35,18 @@ test('files come ahead at most `par` at once, each is given once, and one not be
   a.close(); expect(a.take('2')).toBeNull();
 });
 
-test('a list that does not come is not waited for', async () => {
-  expect(await inTime(Promise.resolve(3), 20)).toBe(3); const t = performance.now(); expect(await inTime(new Promise<number>(() => {}), 20)).toBeNull(); expect(performance.now() - t).toBeLessThan(500);
+test('at the end what nobody took stops; what was taken goes on, and stops with its reader', async () => {
+  const stopped: string[] = [], ends = new Map<string, (b: Uint8Array) => void>();
+  const a = new Ahead(['1', '2', '3'], 3, (u, signal) => new Promise((ok, bad) => { ends.set(u, ok); signal.addEventListener('abort', () => { stopped.push(u); bad(new Error('aborted')); }); }));
+  const reader = new AbortController(), one = a.take('1', reader.signal)!; one.catch(() => undefined); ends.get('2')!(new Uint8Array(1)); await Promise.resolve();
+  a.close(5); expect(stopped).toEqual([]); expect(a.take('2')).not.toBeNull(); await new Promise((ok) => setTimeout(ok, 15)); expect(stopped).toEqual(['3']); expect(a.take('3')).toBeNull();
+  reader.abort(); expect(stopped).toEqual(['3', '1']);
+  const again = new Ahead(['4'], 1, (u, signal) => new Promise((_, bad) => signal.addEventListener('abort', () => { stopped.push(u); bad(new Error('aborted')); })));
+  again.close(5000); again.close(5000); expect(stopped).toEqual(['3', '1']); again.close(); expect(stopped).toEqual(['3', '1', '4']);
 });
 
-test('the end stops the files on their way: those that nobody took, or all', async () => {
-  const run = (all: boolean) => { const stopped: string[] = [], a = new Ahead(['1', '2', '3'], 2, (u, s) => new Promise((_, bad) => s.addEventListener('abort', () => { stopped.push(u); bad(new Error('stopped')); }))); const one = a.take('1')!.catch(() => new Uint8Array()); a.close(all); return { stopped, a, one }; };
-  const left = run(false); expect(left.stopped).toEqual(['2']); await new Promise((ok) => setTimeout(ok, 0)); expect(left.a.open).toBe(1);
-  const end = run(true); expect(end.stopped).toEqual(['1', '2']); await end.one; await new Promise((ok) => setTimeout(ok, 0)); expect(end.a.open).toBe(0);
+test('a list that does not come is not waited for', async () => {
+  expect(await inTime(Promise.resolve(3), 20)).toBe(3); const t = performance.now(); expect(await inTime(new Promise<number>(() => {}), 20)).toBeNull(); expect(performance.now() - t).toBeLessThan(500);
 });
 
 test('a fetch that was stopped before it began asks for nothing', async () => {

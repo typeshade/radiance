@@ -647,10 +647,10 @@ export class ClusterRaster {
 
   /** the pages to hold (scores > 0). The cut writes a want for each page it uses or misses (the largest projected error
    *  that asks for it). The plan takes them in that order with every page they depend on, as many as the pool has slots
-   *  (resources/slots.ts); the rest is not asked of the manager, so nothing is fetched for it. The manager starts a page
+   *  (resources/slots.ts); the rest is not asked of the manager, so nothing is fetched for it. The manager loads a page
    *  after its parent, the first dependency, is resident. */
   needs(out: Map<string, number>, now = performance.now(), inFlight = -1): void {
-    this.plan.update(this.wanted, now);
+    this.plan.update(this.wanted, now, (g) => this.slot[g]! >= 0);
     let cut = 0, asked = 0;
     for (let g = 0; g < this.G; g++) if (this.wanted[g]! > 0) cut++;
     this.assets.forEach((A, ai) => {
