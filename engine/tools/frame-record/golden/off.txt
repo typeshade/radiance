@@ -496,7 +496,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B fb391d576fa8
+queue().writeBuffer buffer(post set), 0, 256B 423adf2df841
 device().createBindGroup {label:post meter layout:computePipeline(post meter).layout0 entries:[{binding:0 resource:{buffer:buffer(post set)}} {binding:1 resource:view(texture()#7 {})} {binding:11 resource:{buffer:buffer(light histogram)}}]} -> bindGroup(post meter)
 device().createBindGroup {label:post adapt layout:computePipeline(post adapt).layout0 entries:[{binding:0 resource:{buffer:buffer(post set)}} {binding:11 resource:{buffer:buffer(light histogram)}} {binding:12 resource:{buffer:buffer(exposure)}}]} -> bindGroup(post adapt)
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
@@ -609,7 +609,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B c0a649d46e0c
+queue().writeBuffer buffer(post set), 0, 256B 0d41c1da4a3e
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -700,7 +700,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B 7c7819e7c108
+queue().writeBuffer buffer(post set), 0, 256B 450c9f23ed31
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -1190,7 +1190,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B 57dcd7a5fa98
+queue().writeBuffer buffer(post set), 0, 256B eed2c6f6a674
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -1237,14 +1237,14 @@ buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
--- frame 5: 92 calls 81ea17792aee
--- frame 6: 92 calls 4ed3ff58cbe8
--- frame 7: 92 calls d5d31227ffe7
--- frame 8: 92 calls c3760b33d705
--- frame 9: 92 calls 8aeb624eb879
--- frame 10: 92 calls 6c6c2176bd82
--- frame 11: 92 calls f9274a95f0df
--- frame 12: 92 calls cf08f3038bf5
+-- frame 5: 92 calls 4652198718f0
+-- frame 6: 92 calls 823b424b30bb
+-- frame 7: 92 calls 398b78719482
+-- frame 8: 92 calls 07b39c293fb1
+-- frame 9: 92 calls 55cca128b37f
+-- frame 10: 92 calls d976355fa0e4
+-- frame 11: 92 calls c8dee60e7288
+-- frame 12: 92 calls 32650cff5384
 -- frame 13
 queue().writeBuffer buffer(frame 0), 0, 608B da12b2ad8b85
 queue().writeBuffer buffer(frame 1), 0, 608B ecaf302b6fc9
@@ -1291,7 +1291,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B 43a8f5f37ef9
+queue().writeBuffer buffer(post set), 0, 256B ed2a90461bcd
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -1384,7 +1384,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B b8d7bd9caff9
+queue().writeBuffer buffer(post set), 0, 256B 56d8856ff2d6
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
@@ -1477,7 +1477,7 @@ renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
 renderPass().end 
-queue().writeBuffer buffer(post set), 0, 256B 5c36a9fb431d
+queue().writeBuffer buffer(post set), 0, 256B 84c674e9d358
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
 computePass(exposure).setPipeline computePipeline(post meter)
 computePass(exposure).setBindGroup 0, bindGroup(post meter)
