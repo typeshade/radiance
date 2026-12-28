@@ -70,7 +70,8 @@ typescript 7.0.2 under the name `typescript7` for the type check, @webgpu/types 
   `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to those
   sources. When `engine/node_modules/typeshade` is absent the check prints "engine check NOT RUN" and the
   reason and exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the
-  runtime from the same folder (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
+  runtime from the same folder (a Bun plugin). No test loads the runtime. CI runs the type check, the tests and the
+  programs in the job `engine (typecheck + test + programs)`.
 - Outputs: `engine/out/` (git-ignored): `site/` (shipped build, store, scene documents, `programs.json`),
   `site_test/` (test build), `report/` (measurements). `PLAYWRIGHT_CORE` names playwright-core for the browser
   tools (default `D:/poc/vtex/node_modules/playwright-core`).
