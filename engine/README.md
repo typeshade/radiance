@@ -31,6 +31,7 @@ scene     src/scene      math, models, camera type, camera paths, canopy cover
 resources src/resources  ResourceManager: residency ladders, parents, budget, eviction, cancel, retry
 gpu       src/gpu        the one allocator (device.ts) over TypeShade's Device, the ledger, ext.ts (the one WebGPU
                          adapter), pool.ts (sub-allocated ranges), raster.ts (native pipelines by binding name)
+                         handles.ts (what a unit holds of the GPU), work.ts (its passes, writes and copies)
 store     src/store      contract.ts (the scene contract), catalog and scene tables, plant/height decode, site audit
 ```
 Shaders: `engine/shaders/*.shade.ts`, copied from out/lane_mob/src/shaders; `bun run programs` compiles them.
@@ -42,6 +43,8 @@ Changes from stage A, with reasons:
   The camera types it shares with `scene/path.ts` and `frame/uniforms.ts` are in `scene/camera.ts`.
 - metrics moved above units/resources/gpu in the map: it formats their numbers.
 - The app reads no native limit: `Gpu.limits` is the record of the limits the engine requested.
+- A unit holds handles (`gpu/handles.ts`) and gives its work to `gpu/work.ts`. `src/layers.test.ts` fails a type
+  or a call of WebGPU outside `gpu/`. Its list `OWED` names the files that still have them.
 - Only `gpu/ext.ts` calls the WebGPU device to allocate (`createTexture`, `createBuffer`, `createSampler`,
   `requestDevice`); the native `GPUDevice` is no field of `Gpu` (a module-private map), and `EngineGpu` has no
   `device`. Only `gpu/device.ts` takes it (`nativeDevice`). `layers.test.ts` checks both by source scan.

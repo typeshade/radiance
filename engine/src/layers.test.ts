@@ -67,3 +67,19 @@ test('no binding cast: draws and pipelines are typed by the generated program ty
   const casts = files.filter((f) => / as never/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(ROOT.length + 1).replace(/\\/g, '/'));
   expect(casts).toEqual([]);
 });
+
+/** the files outside gpu/ that still name an object of WebGPU. The list only gets shorter (design record 0113, step 3) */
+const OWED: readonly string[] = ['units/gi.ts'];
+/** the source without its comments and texts, where the name of a type or a call can stand */
+const codeOf = (src: string): string => src.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*/g, '').replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''");
+const TOUCHES = /\bGPU[A-Z]\w*|\.(?:nativeEncoder|nativePass|nativeTexture|createView|setPipeline|setBindGroup|setIndexBuffer|setVertexBuffer|dispatchWorkgroups\w*|begin(?:Compute|Render)Pass|copy\w+To\w+|clearBuffer|write(?:Buffer|Texture)|executeBundles|mapAsync|getMappedRange|resolveQuerySet|onSubmittedWorkDone|destroy)\(|queue\.submit\(/;
+
+test('the scan for WebGPU sees a type and a call, and no comment or text', () => {
+  expect(TOUCHES.test(codeOf('let a: GPUBuffer;'))).toBe(true); expect(TOUCHES.test(codeOf('p.setPipeline(x);'))).toBe(true);
+  expect(TOUCHES.test(codeOf("// a GPUBuffer\n/* e.mapAsync(1) */ const a = 'GPUBuffer';"))).toBe(false);
+});
+
+test('only gpu/ touches WebGPU, but for the files that step 3 has not reached', () => {
+  const users = files.filter((f) => layerOf(f) !== 'gpu' && TOUCHES.test(codeOf(readFileSync(f, 'utf8')))).map((f) => f.slice(ROOT.length + 1));
+  expect(users.sort()).toEqual([...OWED].sort());
+});

@@ -2,13 +2,13 @@
 // streaks, stains and one painting. The draws of the rocks with texture tiles read it in the world (shaders/mesh.shade.ts fsRockAged), so it
 // goes on from piece to piece. This unit makes the noise once (shaders/weather.shade.ts) and holds the values. A scene without the field makes none of it.
 import type { EngineGpu } from '../gpu/device.ts';
-import { layerView } from '../gpu/ext.ts';
-import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import { BUF, TEX, type Buf, type Resource, type Smp, type Tex, type View } from '../gpu/handles.ts';
+import { StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import { made, Shader, viewOf } from '../gpu/work.ts';
 import type { WeatherDoc } from '../store/contract.ts';
 
 /** the noise volume: its side and its levels */
 const SIDE = 64, LEVELS = 5;
-const U = { TEXTURE: 4, STORAGE: 8, COPY_DST: 2, RENDER: 16 } as const;
 /** GPU bytes of the noise */
 export const noiseBytes = (): number => { let n = 0; for (let l = 0; l < LEVELS; l++) n += (SIDE >> l) ** 3 * 4; return n; };
 /** the words of the levels before level l in the buffer that the kernels fill: rows of 64 words */
@@ -27,58 +27,63 @@ export function weatherValues(d: WeatherDoc, metres: number, size: number, paint
   };
 }
 
-export interface WeatherShared { /** 0: terrain.shade.ts draws the ground; else 1 + the layer of the ground's textures that gives its colour (sand.shade.ts) */ readonly bare: number; readonly land: GPUTextureView; /** the grounds' colours: another texture when finer images have come */ readonly sand: () => GPUTexture }
+export interface WeatherShared { /** 0: terrain.shade.ts draws the ground; else 1 + the layer of the ground's textures that gives its colour (sand.shade.ts) */ readonly bare: number; readonly land: View; /** the grounds' colours: another texture when finer images have come */ readonly sand: () => Tex }
 
 export class Weather {
   readonly ready: Promise<void>;
   /** counts up when a view changes: the draws bind again */
   version = 0;
   bytes = 0;
-  readonly #values: StructData; readonly #buf: GPUBuffer; readonly #noise: GPUTexture; readonly #smp: GPUSampler; #art: GPUTexture; #sand: GPUTexture;
-  readonly #prog: RasterProgram;
+  readonly #values: StructData; readonly #buf: Buf; readonly #noise: Tex; readonly #smp: Smp; #art: Tex; #sand: Tex;
+  readonly #shader: Shader;
 
   constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, mesh: RasterPack, readonly doc: WeatherDoc, readonly metres: number, readonly size: number, readonly shared: WeatherShared) {
-    const ops = eg.raster; this.#prog = new RasterProgram(ops, pack, 'weather'); this.#sand = shared.sand();
-    this.#values = new StructData(structOf(mesh, 'weather')); this.#buf = eg.buffer(this.#values.layout.size, 64 /* UNIFORM */ | 8 /* COPY_DST */, 'targets', 'weather', 'weather values');
-    this.#noise = eg.rawTexture({ size: [SIDE, SIDE, SIDE], dimension: '3d', format: 'rgba8unorm', mipLevelCount: LEVELS, usage: U.TEXTURE | U.COPY_DST, label: 'weather noise' }, noiseBytes(), 'images', 'weather');
-    this.#art = eg.rawTexture({ size: [1, 1], format: 'rgba8unorm', usage: U.TEXTURE | U.COPY_DST, label: 'no painting' }, 4, 'images', 'weather'); this.#smp = eg.nativeSampler('field'); this.bytes = noiseBytes() + 4; this.#put(false);
-    const cc = (entryPoint: string) => ops.computeAsync({ label: 'weather ' + entryPoint, layout: 'auto', compute: { module: this.#prog.module, entryPoint } });
-    this.ready = Promise.all([cc('noise'), cc('soften')]).then(([noise, soften]) => {
-      const words = eg.buffer(wordsBefore(LEVELS) * 4, 128 /* STORAGE */ | 4 /* COPY_SRC */, 'work', 'weather', 'weather noise words'), runs = eg.buffer(LEVELS * 256, 64 | 8, 'work', 'weather', 'weather noise levels'), R = new Uint32Array(LEVELS * 64);
+    const shader = this.#shader = new Shader(eg.raster, pack, 'weather'); this.#sand = shared.sand();
+    this.#values = new StructData(structOf(mesh, 'weather')); this.#buf = eg.buffer(this.#values.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'targets', 'weather', 'weather values');
+    this.#noise = eg.rawTexture({ size: [SIDE, SIDE, SIDE], dimension: '3d', format: 'rgba8unorm', mipLevelCount: LEVELS, usage: TEX.READ | TEX.COPY_DST, label: 'weather noise' }, noiseBytes(), 'images', 'weather');
+    this.#art = eg.rawTexture({ size: [1, 1], format: 'rgba8unorm', usage: TEX.READ | TEX.COPY_DST, label: 'no painting' }, 4, 'images', 'weather'); this.#smp = eg.nativeSampler('field'); this.bytes = noiseBytes() + 4; this.#put(false);
+    const noise = shader.kernel('noise', 'weather noise'), soften = shader.kernel('soften', 'weather soften');
+    this.ready = made(noise, soften).then(() => {
+      const words = eg.buffer(wordsBefore(LEVELS) * 4, BUF.STORAGE | BUF.COPY_SRC, 'work', 'weather', 'weather noise words'), runs = eg.buffer(LEVELS * 256, BUF.UNIFORM | BUF.COPY_DST, 'work', 'weather', 'weather noise levels'), R = new Uint32Array(LEVELS * 64);
       for (let l = 1; l < LEVELS; l++) R.set([wordsBefore(l - 1), wordsBefore(l), SIDE >> l], l * 64);
-      ops.queue.writeBuffer(runs, 0, R);
-      const e = ops.encoder('weather'), cp = e.beginComputePass({ label: 'weather noise' });
-      for (let l = 0; l < LEVELS; l++) {
-        const pipe = l ? soften! : noise!, entry = l ? 'soften' : 'noise', n = Math.ceil((SIDE >> l) / 4);
-        cp.setPipeline(pipe); cp.setBindGroup(0, this.#prog.group(pipe, [entry], { words: { buffer: words }, ...(l ? { level: { buffer: runs, offset: l * 256, size: 16 } } : {}) }, 'weather noise')); cp.dispatchWorkgroups(n, n, n);
-      }
-      cp.end();
-      for (let l = 0; l < LEVELS; l++) { const n = SIDE >> l; e.copyBufferToTexture({ buffer: words, offset: wordsBefore(l) * 4, bytesPerRow: SIDE * 4, rowsPerImage: n }, { texture: this.#noise, mipLevel: l }, [n, n, n]); }
-      ops.queue.submit([e.finish()]); eg.free(words); eg.free(runs);
+      eg.work.write(runs, 0, R);
+      eg.work.now('weather', (c) => {
+        const cp = c.compute('weather noise');
+        for (let l = 0; l < LEVELS; l++) {
+          const k = l ? soften : noise, n = Math.ceil((SIDE >> l) / 4);
+          cp.use(k).run(k.bind({ words: { buffer: words }, ...(l ? { level: { buffer: runs, offset: l * 256, size: 16 } } : {}) }, 'weather noise'), n, n, n);
+        }
+        cp.end();
+        for (let l = 0; l < LEVELS; l++) { const n = SIDE >> l; c.fill({ buffer: words, offset: wordsBefore(l) * 4, bytesPerRow: SIDE * 4, rowsPerImage: n }, this.#noise, l, [n, n, n]); }
+      });
+      eg.free(words); eg.free(runs);
     });
     this.ready.catch(() => undefined);
   }
   #put(painted: boolean): void {
     for (const [name, rows] of Object.entries(weatherValues(this.doc, this.metres, this.size, painted, this.shared.bare))) rows.forEach((v, i) => this.#values.put(name, v, 0, i));
-    this.eg.raster.queue.writeBuffer(this.#buf, 0, this.#values.bytes);
+    this.eg.work.write(this.#buf, 0, this.#values.bytes);
   }
   /** the painting has come: its texture with the coarser levels, and the values that show it. It takes the bitmap */
   async paint(b: ImageBitmap): Promise<void> {
     try {
-      const ops = this.eg.raster, w = b.width, h = b.height, n = levelsOf(w, h), pipe = await ops.computeAsync({ label: 'weather fade', layout: 'auto', compute: { module: this.#prog.module, entryPoint: 'fade' } });
+      const w = b.width, h = b.height, n = levelsOf(w, h), fade = this.#shader.kernel('fade', 'weather fade');
+      await fade.ready;
       let bytes = 0; for (let l = 0; l < n; l++) bytes += (w >> l) * (h >> l) * 4;
-      const t = this.eg.rawTexture({ size: [w, h], format: 'rgba8unorm', mipLevelCount: n, usage: U.TEXTURE | U.STORAGE | U.COPY_DST | U.RENDER, label: 'painting' }, bytes, 'images', 'weather');
-      ops.queue.copyExternalImageToTexture({ source: b }, { texture: t, premultipliedAlpha: false }, [w, h]);
-      const e = ops.encoder('painting'), cp = e.beginComputePass({ label: 'painting' }); cp.setPipeline(pipe);
-      for (let l = 1; l < n; l++) { cp.setBindGroup(0, this.#prog.group(pipe, ['fade'], { paintIn: layerView(t, { level: l - 1 }), paintOut: layerView(t, { level: l }) }, 'painting')); cp.dispatchWorkgroups(Math.ceil((w >> l) / 8), Math.ceil((h >> l) / 8)); }
-      cp.end(); ops.queue.submit([e.finish()]);
+      const t = this.eg.rawTexture({ size: [w, h], format: 'rgba8unorm', mipLevelCount: n, usage: TEX.READ | TEX.STORAGE | TEX.COPY_DST | TEX.TARGET, label: 'painting' }, bytes, 'images', 'weather');
+      this.eg.work.image(b, t);
+      this.eg.work.now('painting', (c) => {
+        const cp = c.compute('painting').use(fade), at = (level: number) => viewOf(t, { dimension: '2d', layer: 0, level });
+        for (let l = 1; l < n; l++) cp.run(fade.bind({ paintIn: at(l - 1), paintOut: at(l) }, 'painting'), Math.ceil((w >> l) / 8), Math.ceil((h >> l) / 8));
+        cp.end();
+      });
       this.eg.free(this.#art); this.#art = t; this.bytes = noiseBytes() + bytes; this.#put(true); this.version++;
     } finally { b.close(); }
   }
   /** before a frame: the ground's images may be others now */
   begin(): void { const t = this.shared.sand(); if (t !== this.#sand) { this.#sand = t; this.version++; } }
   /** what the draws of the rocks take of it (mesh.shade.ts fsRockAged) */
-  get views(): Readonly<Record<string, GPUBindingResource>> {
-    return { weather: { buffer: this.#buf }, noiseTex: this.#noise.createView({ dimension: '3d' }), noiseSmp: this.#smp, landTex: this.shared.land, sandTex: this.#sand.createView({ dimension: '2d-array' }), artTex: this.#art.createView() };
+  get views(): Readonly<Record<string, Resource>> {
+    return { weather: { buffer: this.#buf }, noiseTex: viewOf(this.#noise, { dimension: '3d' }), noiseSmp: this.#smp, landTex: this.shared.land, sandTex: viewOf(this.#sand, { dimension: '2d-array' }), artTex: viewOf(this.#art) };
   }
 }
