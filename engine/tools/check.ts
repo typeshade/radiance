@@ -2,7 +2,7 @@
 // (tools/env.ts). tsconfig.json cannot read an environment variable, so this writes out/tsconfig.check.json
 // (extends tsconfig.json, adds the path) and runs the engine's own tsc (engine/node_modules/typescript7).
 // When the compiler's sources are absent the check is NOT RUN: it prints the reason and exits 1 (a check that
-// did not run never reads as green). CI does not run the engine's checks yet.
+// did not run never reads as green). CI runs it in the job `engine (typecheck + test + programs)`.
 // usage (from engine/): bun run check
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { compilerAbsent, ENGINE, OUT, TYPESHADE_SRC } from './env.ts';
