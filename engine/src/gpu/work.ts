@@ -29,14 +29,19 @@ export const made = (...steps: readonly (Kernel | Draw)[]): Promise<unknown> => 
 
 /** what a draw without vertex buffers is made of, one full triangle or the vertices that its shader makes */
 export interface DrawDesc {
-  readonly label?: string; readonly vertex: string; readonly fragment: string;
-  readonly targets: readonly { readonly format: Format; readonly blend?: Blend }[];
+  readonly label?: string; readonly vertex: string;
+  /** absent: it writes the depth alone */
+  readonly fragment?: string;
+  /** `writeMask` 0: the picture stays as it is */
+  readonly targets: readonly { readonly format: Format; readonly blend?: Blend; readonly writeMask?: number }[];
   /** the entries whose names it is bound with, when not those of both stages */
   readonly reads?: readonly string[];
   /** said for a surface that has two sides */
-  readonly cull?: 'none' | 'back';
-  /** it writes the depth where it passes: nearer than what is there, or always */
-  readonly depth?: 'less' | 'always';
+  readonly cull?: 'none' | 'back'; readonly front?: 'ccw';
+  /** where it passes: nearer than what is there, or always, and then it writes its depth. Or `equal`: at the depth that is there, which stays */
+  readonly depth?: 'less' | 'always' | 'equal';
+  /** how much farther its depth lies than it is: so many steps, and so many times its slope */
+  readonly bias?: readonly [steps: number, slope: number];
   readonly samples?: number;
 }
 
@@ -51,9 +56,9 @@ export class Shader {
   }
   draw(d: DrawDesc): Draw {
     const module = this.#program.module;
-    return new Draw(this.#program, d.reads ?? [d.vertex, d.fragment], this.ops.renderAsync({ ...(d.label === undefined ? {} : { label: d.label }), layout: 'auto', vertex: { module, entryPoint: d.vertex, buffers: [] },
-      fragment: { module, entryPoint: d.fragment, targets: [...d.targets] }, primitive: { topology: 'triangle-list', ...(d.cull ? { cullMode: d.cull } : {}) },
-      ...(d.depth ? { depthStencil: { format: 'depth32float' as const, depthWriteEnabled: true, depthCompare: d.depth } } : {}), ...(d.samples === undefined ? {} : { multisample: { count: d.samples } }) }));
+    return new Draw(this.#program, d.reads ?? [d.vertex, ...(d.fragment ? [d.fragment] : [])], this.ops.renderAsync({ ...(d.label === undefined ? {} : { label: d.label }), layout: 'auto', vertex: { module, entryPoint: d.vertex, buffers: [] },
+      ...(d.fragment ? { fragment: { module, entryPoint: d.fragment, targets: [...d.targets] } } : {}), primitive: { topology: 'triangle-list', ...(d.cull ? { cullMode: d.cull } : {}), ...(d.front ? { frontFace: d.front } : {}) },
+      ...(d.depth ? { depthStencil: { format: 'depth32float' as const, depthWriteEnabled: d.depth !== 'equal', depthCompare: d.depth, ...(d.bias ? { depthBias: d.bias[0], depthBiasSlopeScale: d.bias[1] } : {}) } } : {}), ...(d.samples === undefined ? {} : { multisample: { count: d.samples } }) }));
   }
   /** the values of a struct of the shader, and the buffer they go to */
   values(name: string): StructData { return new StructData(structOf(this.pack, name)); }
@@ -73,8 +78,11 @@ export class ComputeWork {
   end(): void { this.pass.end(); }
 }
 
-export class RenderWork {
-  constructor(private readonly pass: GPURenderPassEncoder) {}
+/** draws that were recorded once, for many passes */
+export type Recorded = GPURenderBundle;
+/** draws, into a pass or into a record of them */
+export class DrawWork<P extends GPURenderPassEncoder | GPURenderBundleEncoder = GPURenderPassEncoder | GPURenderBundleEncoder> {
+  constructor(protected readonly pass: P) {}
   use(d: Draw): this { this.pass.setPipeline(d.pipe); return this; }
   /** the draw in use: so many vertices, so many times */
   run(b: Binding, vertices: number, times?: number): this {
@@ -84,11 +92,14 @@ export class RenderWork {
   }
   /** the draw in use, with the counts that the GPU wrote at `at` of a buffer */
   runBy(b: Binding, counts: Buf, at: number): this { this.pass.setBindGroup(0, b as GPUBindGroup); this.pass.drawIndirect(counts as GPUBuffer, at); return this; }
-  /** the number that a blend of kind `constant` takes */
-  mix(c: readonly [number, number, number, number]): this { this.pass.setBlendConstant([...c]); return this; }
   bind(b: Binding): this { this.pass.setBindGroup(0, b as GPUBindGroup); return this; }
   /** with what is bound: `count` places of a list of 16-bit numbers, `times` times, the first of them number `first` */
   indexed(list: Buf, count: number, times: number, first: number): this { this.pass.setIndexBuffer(list as GPUBuffer, 'uint16'); this.pass.drawIndexed(count, times, 0, 0, first); return this; }
+}
+export class RenderWork extends DrawWork<GPURenderPassEncoder> {
+  /** the number that a blend of kind `constant` takes */
+  mix(c: readonly [number, number, number, number]): this { this.pass.setBlendConstant([...c]); return this; }
+  replay(r: Recorded): this { this.pass.executeBundles([r]); return this; }
   end(): void { this.pass.end(); }
 }
 
@@ -107,8 +118,8 @@ export class Commands {
   fresh(label: string, picture: View): RenderWork {
     return new RenderWork(this.encoder.beginRenderPass({ label, colorAttachments: [{ view: picture as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] }));
   }
-  /** zeros into a buffer, or into its first `size` bytes */
-  clear(b: Buf, size?: number): void { if (size === undefined) this.encoder.clearBuffer(b as GPUBuffer); else this.encoder.clearBuffer(b as GPUBuffer, 0, size); }
+  /** zeros into a buffer, or into `size` bytes of it from `at` */
+  clear(b: Buf, size?: number, at = 0): void { if (size === undefined) this.encoder.clearBuffer(b as GPUBuffer); else this.encoder.clearBuffer(b as GPUBuffer, at, size); }
   copy(from: Buf, at: number, to: Buf, toAt: number, size: number): void { this.encoder.copyBufferToBuffer(from as GPUBuffer, at, to as GPUBuffer, toAt, size); }
   /** a level of a texture into the same level of a layer of another */
   copyLevel(from: Tex, level: number, to: Tex, layer: number, size: readonly [number, number, number]): void {
@@ -131,11 +142,15 @@ export class Work {
   now(label: string, record: (c: Commands) => void): void { const e = this.ops.encoder(label); record(new Commands(e)); this.ops.queue.submit([e.finish()]); }
   /** a render pass of the Device that is open (RenderPass.raw) */
   within(pass: object): RenderWork { return new RenderWork(this.ops.nativePass(pass)); }
+  /** draws recorded for passes with these targets */
+  record(label: string, o: { readonly formats: readonly Format[]; readonly samples: number }, draw: (w: DrawWork) => void): Recorded {
+    const e = this.ops.bundle({ label, colorFormats: [...o.formats], depthStencilFormat: 'depth32float', sampleCount: o.samples }); draw(new DrawWork(e)); return e.finish();
+  }
   /** when the GPU has done what it was given */
   done(): Promise<unknown> { return this.ops.queue.onSubmittedWorkDone(); }
   /** the bytes of a read-back buffer, once the GPU has written them. They are there while `take` runs */
   read(from: Buf, take: (bytes: ArrayBuffer) => void): Promise<void> { const b = from as GPUBuffer; return b.mapAsync(1 /* READ */).then(() => { take(b.getMappedRange()); b.unmap(); }); }
-  write(to: Buf, at: number, data: ArrayBuffer | ArrayBufferView<ArrayBuffer>, count?: number): void { if (count === undefined) this.ops.queue.writeBuffer(to as GPUBuffer, at, data); else this.ops.queue.writeBuffer(to as GPUBuffer, at, data, 0, count); }
+  write(to: Buf, at: number, data: ArrayBuffer | ArrayBufferView, count?: number): void { if (count === undefined) this.ops.queue.writeBuffer(to as GPUBuffer, at, data); else this.ops.queue.writeBuffer(to as GPUBuffer, at, data, 0, count); }
   /** an image that the browser decoded, into the first level of a texture. write's `count`: so many of its numbers, from the first */
   image(from: ImageBitmap, to: Tex): void { this.ops.queue.copyExternalImageToTexture({ source: from }, { texture: to as GPUTexture, premultipliedAlpha: false }, [from.width, from.height]); }
 }
