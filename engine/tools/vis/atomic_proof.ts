@@ -6,7 +6,7 @@ import { REPORT, TYPESHADE_SRC, ENGINE } from '../env.ts';
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 const out = REPORT + '/vis/proof', file = ENGINE + '/shaders/atomicproof.shade.ts';
 mkdirSync(out, { recursive: true });
-const r = compile(readFileSync(file, 'utf8'), { fileName: file }), bad = r.diagnostics.filter((d) => d.category === 'error');
+const r = compile(readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error');
 if (bad.length) { console.log(bad.map((d) => d.message).join('\n')); process.exit(1); }
 writeFileSync(out + '/proof.json', JSON.stringify(packModule(r.module)));
 writeFileSync(out + '/index.html', '<!doctype html><script type="module" src="atomic_proof_entry.js"></script>');

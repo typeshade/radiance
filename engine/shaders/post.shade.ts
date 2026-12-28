@@ -9,6 +9,7 @@
 // A gathered picture is kept coded (coded, light): exposed, pressed under 1, ten bits a channel. The mean of
 // pressed values is near the mean of what the screen shows, so one bright sample does not win over its pixel.
 import { change, level, nearby } from "./lib-local.shade.ts";
+import { interleaved, interleaved3 } from "./math/noise.shade.ts";
 
 class Post {
   back: mat4;    // clip space of this frame -> of the last one, both without their shift, for a point that stands still
@@ -87,14 +88,10 @@ function toYCoCg(c: vec3): vec3 {
 function fromYCoCg(c: vec3): vec3 {
   return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
 }
-// A noise in 0..1 whose neighbours differ (interleaved gradient noise, Jimenez 2014), another one every frame. It turns the
+// What a pass writes, with a noise that is another one every frame. It turns the
 // rounding to ten bits into noise: a value that is rounded the same way every frame would never reach its mean.
-function noise(p: vec2): f32 {
-  return fract(52.9829189 * fract(dot(p + post.jit.w * 5.588238, vec2(0.06711056, 0.00583715))) + post.jit.w);
-}
 function stored(s: vec3, p: vec2, held: f32): vec4 {
-  const n = noise(p);
-  return vec4(s + (vec3(n, fract(n + 0.35), fract(n + 0.7)) - 0.5) / 1023., held);
+  return vec4(s + (interleaved3(p, post.jit.w) - 0.5) / 1023., held);
 }
 
 // The history at uv through a cubic filter in five bilinear reads. A picture that is read between its texels every frame loses
@@ -253,7 +250,7 @@ export function blend(p: builtin<"position">): vec4 {
   }
   const w = (select(max(post.taa.x, 1. / (held + 1.)), post.taa.x, held > 7.5) + max(post.fine.w * off, post.hide.y * split)) * say;
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
-  const up = select(1., 0., noise(p.yx + 17.) * max(held, 1.) > 1.);
+  const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
   const level = clamp(log2(held) + up, 0., 3.);
   return stored(kept(mix(hc * hc, cur, w)), p.xy, level / 3.);
 }

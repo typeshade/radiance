@@ -19,8 +19,12 @@
 //   tests those against this frame's pyramid, with the bricks of the clusters that waited.
 // The samples of a pixel are those of WebGPU's 4-sample targets, and a voxel's coverage takes them as in the hardware draw
 // (voxelSamples, the same random number), so the two paths give the same crown.
-import { Frame, quatRotate, rndNow, windOffset } from "./lib-common.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visKey, voxelCover, voxelGain, voxelSamples } from "./lib-plant.shade.ts";
+import { Frame, rndNow, windOffset } from "./lib-common.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, seedOf, visKey, voxelCover, voxelGain, voxelSamples } from "./lib-plant.shade.ts";
+import { bits, cubePlace, hasBit, nthBit } from "./math/bits.shade.ts";
+import { shorts3, unorm } from "./math/packed.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
+import { randomOf } from "./math/random.shade.ts";
 
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
@@ -93,18 +97,19 @@ function xformOf(i: u32, to: vec3): void {
   const it = insts[f.x];
   const tag = f.w >> 8;
   const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
-  const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
+  const iq = Quat.of(select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0));
   const qmin = parts[d].qmin;
   const qstep = parts[d].qstep;
   const base = (f.y >> 8) * 16384;
   const r = base + 4 + (f.y & 255) * 16;
   const w13 = pages[r + 13];
   const s = ip.w * it.p.w;
-  const ax = quatRotate(it.q, quatRotate(iq, vec3(qstep.x * s, 0., 0.)));
-  const ay = quatRotate(it.q, quatRotate(iq, vec3(0., qstep.y * s, 0.)));
-  const az = quatRotate(it.q, quatRotate(iq, vec3(0., 0., qstep.z * s)));
-  const o = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, qmin.xyz * ip.w)) * it.p.w);
-  const sh = (w13 >> 8) & 255;
+  const q = Quat.of(it.q.xyzw);   // (one read of the buffer for the four)
+  const ax = q.rotate(iq.rotate(vec3(qstep.x * s, 0., 0.)));
+  const ay = q.rotate(iq.rotate(vec3(0., qstep.y * s, 0.)));
+  const az = q.rotate(iq.rotate(vec3(0., 0., qstep.z * s)));
+  const o = it.p.xyz + q.rotate((ip.xyz + iq.rotate(qmin.xyz * ip.w)) * it.p.w);
+  const sh = bits(w13, 8, 8);
   const half = 0.5 * f32(u32(1) << sh) * qstep.x * s;
   const windy = select(u32(0), u32(1), frame.opts.z * (qstep.w + parts[d].mat.z) > 0. && parts[d].shape.z > 0.5);
   const gain = voxelGain(pages[r + 14], vec3(dot(ax, to), dot(ay, to), dot(az, to)) / (qstep.x * s));
@@ -132,18 +137,19 @@ export function setup(gid: builtin<"global_invocation_id">): void {
   const it = insts[f.x];
   const tag = f.w >> 8;
   const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
-  const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
+  const iq = Quat.of(select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0));
   const qstep = parts[d].qstep;
   const s = ip.w * it.p.w;
   const bx = ((f.y >> 8) * 128 + (f.y & 255)) * 2;
-  const middleOf = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w);
+  const q = Quat.of(it.q.xyzw);
+  const middleOf = it.p.xyz + q.rotate((ip.xyz + iq.rotate(cbox[bx].xyz * ip.w)) * it.p.w);
   xformOf(i, normalize(frame.eye.xyz - middleOf));
   // the tiles under the outline of its box, wider by what the wind and a splat may add
   const bh = cbox[bx + 1].xyz * s;
   const g = frame.viewProj * vec4(middleOf, 1.);
-  const gx = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(bh.x, 0., 0.))), 0.);
-  const gy = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(0., bh.y, 0.))), 0.);
-  const gz = frame.viewProj * vec4(quatRotate(it.q, quatRotate(iq, vec3(0., 0., bh.z))), 0.);
+  const gx = frame.viewProj * vec4(q.rotate(iq.rotate(vec3(bh.x, 0., 0.))), 0.);
+  const gy = frame.viewProj * vec4(q.rotate(iq.rotate(vec3(0., bh.y, 0.))), 0.);
+  const gz = frame.viewProj * vec4(q.rotate(iq.rotate(vec3(0., 0., bh.z))), 0.);
   const reach = (1.21 * parts[d].mat.z + 1.46 * qstep.w) * frame.opts.z;
   const near = g.w - abs(gx.w) - abs(gy.w) - abs(gz.w) - reach;
   let a = vec2(4.);
@@ -172,7 +178,7 @@ export function setup(gid: builtin<"global_invocation_id">): void {
 // how far the wind moves a point of a plant (mesh.shade.ts placeWith): q the grid point of the cluster of entry fi, world its place
 function windAt(fi: u32, d: u32, world: vec3): vec3 {
   const it = insts[found[fi].x];
-  const local = quatRotate(vec4(-it.q.xyz, it.q.w), world - it.p.xyz) / it.p.w;
+  const local = it.q.inverse().rotate(world - it.p.xyz) / it.p.w;
   const shape = parts[d].shape;
   const hrel = clamp(local.y * shape.x, 0., 1.);
   const rad = clamp(length(local.xz) * shape.y, 0., 1.);
@@ -206,7 +212,7 @@ function splat(id: u32, centre: vec3, half: f32, mask: u32, tie: f32): void {
   const y0 = ceil(vec4(p.y - h) - sy);
   const y1 = ceil(vec4(p.y + h) - sy);
   for (let s: u32 = 0; s < ns; s++) {
-    if (((mask >> s) & 1) != 0) {
+    if (hasBit(mask, s)) {
       const xb = u32(min(x1[s], size.x));
       const yb = u32(min(y1[s], size.y));
       for (let y: u32 = u32(max(y0[s], 0.)); y < yb; y++) {
@@ -282,7 +288,7 @@ function behind(c: vec3, r: vec3): bool {
   }
   return vset.depth.x + vset.depth.y / wn > far;
 }
-// the seed of the cluster of an entry of `found`: voxel or brick n of it has the random number hashU(seed + n)
+// the seed of the cluster of an entry of `found`: voxel or brick n of it has the random number randomOf(seed + n)
 function seedAt(f: vec4u): u32 {
   const r = (f.y >> 8) * 16384 + 4 + (f.y & 255) * 16;
   return seedOf(insts[f.x].p.xyz, pages[r], pages[r + 1], f.w >> 8);
@@ -292,22 +298,22 @@ function middle(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): vec3 {
   const w = brick[b];
   const n0 = countOneBits(w.x);
   const bit = select(32 + nthBit(w.y, max(ix, n0) - n0), nthBit(w.x, min(ix, n0)), ix < n0);
-  const q = (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * f32(u32(1) << ((m.w >> 8) & 127));
+  const q = (vec3(cubePlace(bit, 2)) + 0.5) * f32(u32(1) << bits(m.w, 8, 7));
   return corner[b].xyz + vec3(dot(rx, q), dot(ry, q), dot(rz, q));
 }
 function put(fi: u32, b: u32, ix: u32, mask: u32, seed: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
   const vk = bitcast<u32>(corner[b].w) + ix;
-  splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), unpack2x16float(m.x).x, mask, hashU(seed + vk));
+  splat((fi << 14) | vk, middle(b, ix, m, rx, ry, rz), unpack2x16float(m.x).x, mask, randomOf(seed + vk));
 }
 // Brick bi of the cluster of entry fi, into place lid of the workgroup: its record, and its corner moved by the wind. Its middle
 function take(lid: u32, bi: u32, fi: u32, m: vec4u, rx: vec4, ry: vec4, rz: vec4): vec3 {
   const bw = m.y + bi * 4;
   const w = vec4u(pages[bw], pages[bw + 1], pages[bw + 2], pages[bw + 3]);
-  const o = vec4(f32(w.x & 65535), f32(w.x >> 16), f32(w.y & 65535), 1.);
-  const mid = o + vec4(vec3(2. * f32(u32(1) << ((m.w >> 8) & 127))), 0.);
+  const o = vec4(shorts3(w.x, w.y), 1.);
+  const mid = o + vec4(vec3(2. * f32(u32(1) << bits(m.w, 8, 7))), 0.);
   const rest = vec3(dot(rx, mid), dot(ry, mid), dot(rz, mid));
   let c: vec3 = rest;
-  if (((m.w >> 15) & 1) != 0) {
+  if (hasBit(m.w, 15)) {
     c = c + windAt(fi, m.w >> 16, rest);
   }
   brick[lid] = w.zw;
@@ -359,9 +365,9 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const bi = (l & 255) * 64 + lid;
   // 1. the bricks
   let many: u32 = 0;
-  if (bi < (m.w & 255) && (!second || ((lists[rec + 1 + lid / 32] >> (lid & 31)) & 1) != 0)) {
+  if (bi < (m.w & 255) && (!second || hasBit(lists[rec + 1 + lid / 32], lid & 31))) {
     const c = take(lid, bi, fi, m, rx, ry, rz);
-    const r = reachOf(rx.xyz, ry.xyz, rz.xyz, f32(u32(1) << ((m.w >> 8) & 127)), unpack2x16float(m.x).x);
+    const r = reachOf(rx.xyz, ry.xyz, rz.xyz, f32(u32(1) << bits(m.w, 8, 7)), unpack2x16float(m.x).x);
     const g: vec4 = frame.viewProj * vec4(c, 1.);
     const past = abs(g.xy) - g.w - 1.2 * (r.xy + r.z);   // (last frame's camera may have turned: a little wider)
     if (g.w > -r.z && !(g.w > r.z + 0.2 && max(past.x, past.y) > 0.)) {
@@ -394,7 +400,7 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
     const vk = bitcast<u32>(corner[b].w) + ix;
-    const mask = voxelSamples(voxelCover(pages[m.z + vk], gain), rndNow(hashU(seed + vk), frame.jit.z)) & select(u32(1), u32(15), vset.size.z > 1);
+    const mask = voxelSamples(voxelCover(pages[m.z + vk], gain), rndNow(randomOf(seed + vk), frame.jit.z)) & select(u32(1), u32(15), vset.size.z > 1);
     if (mask != 0) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
@@ -409,7 +415,7 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const n = min(atomicLoad(kept), 1024);
   for (let i: u32 = lid; i < n; i = i + 64) {
     const t = atomicLoad(table[i / 2]) >> ((i & 1) * 16);
-    put(fi, t & 63, (t >> 6) & 63, (t >> 12) & 15, seed, m, rx.xyz, ry.xyz, rz.xyz);
+    put(fi, t & 63, bits(t, 6, 6), bits(t, 12, 4), seed, m, rx.xyz, ry.xyz, rz.xyz);
   }
 }
 
@@ -463,7 +469,7 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
     const b = brickOf(v);
     const ix = v - select(u32(0), ends[max(b, 1) - 1], b > 0);
     const vk = bitcast<u32>(corner[b].w) + ix;
-    if (voxelCover(pages[m.z + vk], gain) >= hashU(seed + vk)) {
+    if (voxelCover(pages[m.z + vk], gain) >= randomOf(seed + vk)) {
       const k = atomicAdd(kept, 1);
       if (k < 1024) {
         atomicOr(table[k / 2], (b | (ix << 6)) << ((k & 1) * 16));
@@ -476,7 +482,7 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
   const n = min(atomicLoad(kept), 1024);
   for (let i: u32 = lid; i < n; i = i + 64) {
     const t = atomicLoad(table[i / 2]) >> ((i & 1) * 16);
-    putSun(t & 63, (t >> 6) & 63, m, rx.xyz, ry.xyz, rz.xyz);
+    putSun(t & 63, bits(t, 6, 6), m, rx.xyz, ry.xyz, rz.xyz);
   }
 }
 // that map into the cascade's depth texture: the pass's first draw
@@ -517,19 +523,19 @@ export function bricks(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const nv = countOneBits(pages[bw + 2]) + countOneBits(pages[bw + 3]);
   let depth = 0.;
   for (let i: u32 = 0; i < nv; i++) {
-    depth = depth - log(1. - min(f32(pages[m.z + (b1 >> 16) + i] >> 28) / 15., 0.967));
+    depth = depth - log(1. - min(unorm(pages[m.z + (b1 >> 16) + i], 28, 4), 0.967));
   }
   const f = found[fi];
-  const rnd = hashU(seedAt(f) + brick);
+  const rnd = randomOf(seedAt(f) + brick);
   const size = unpack2x16float(m.x);
   const mask = voxelSamples(1. - exp(-depth / 24. * select(size.y, 1., size.y == 0.)), rndNow(rnd, frame.jit.z));
   if (mask == 0 || (vset.size.z == 1 && (mask & 1) == 0)) {
     return;
   }
-  const edge = f32(u32(4) << ((m.w >> 8) & 127));
-  const q = vec4(vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge, 1.);
+  const edge = f32(u32(4) << bits(m.w, 8, 7));
+  const q = vec4(shorts3(b0, b1) + 0.5 * edge, 1.);
   let centre = vec3(dot(xf[fi].rx, q), dot(xf[fi].ry, q), dot(xf[fi].rz, q));
-  if (((m.w >> 15) & 1) != 0) {
+  if (hasBit(m.w, 15)) {
     centre = centre + windAt(fi, m.w >> 16, centre);
   }
   splat((fi << 14) | brick, centre, 4. * size.x, mask, rnd);

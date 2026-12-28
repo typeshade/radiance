@@ -13,6 +13,8 @@
 //   image's red and green (the normal's x and y), bc5ba its blue and alpha (roughness and occlusion), so one rgba8 image
 //   of the four planes gives the two BC5 images.
 // Texels outside a level smaller than a block repeat the edge.
+import { bits, putBits, widened } from "./math/bits.shade.ts";
+import { Rgb565 } from "./math/packed.shade.ts";
 
 class Enc {
   p: vec4u;   // x: blocks across, y: blocks down, z: words a row of blocks takes in the buffer, w: first word of the level
@@ -25,18 +27,6 @@ function texel(org: vec2i, k: u32): vec4 {
   const size = vec2i(textureDimensions(src, 0));
   const c = clamp(org + vec2i(i32(k % 4), i32(k / 4)), vec2i(0, 0), size - vec2i(1, 1));
   return textureLoad(src, c, 0);
-}
-
-// put the low `n` bits of v at bit `pos` of a 128-bit block (pos + n <= 128)
-function putBits(w: vec4u, pos: u32, n: u32, v: u32): vec4u {
-  const i = pos >> 5;
-  const s = pos & 31;
-  let r = w;
-  r[i] = r[i] | (v << s);
-  if (s + n > 32) {
-    r[i + 1] = r[i + 1] | (v >> (32 - s));
-  }
-  return r;
 }
 
 // the main axis of the colours of a block (power iteration on the covariance), and their mean
@@ -76,14 +66,11 @@ function axis3(org: vec2i): array<vec3, 2> {
 }
 
 function to565(c: vec3): u32 {
-  const q = vec3u(round(clamp(c, vec3(0.), vec3(1.)) * vec3(31., 63., 31.)));
-  return (q.x << 11) | (q.y << 5) | q.z;
+  return Rgb565.pack(clamp(c, vec3(0.), vec3(1.)));
 }
+// (as the format gives it back: its bits at 8 bits, not its fraction of 31 or 63)
 function from565(c: u32): vec3 {
-  const r = (c >> 11) & 31;
-  const g = (c >> 5) & 63;
-  const b = c & 31;
-  return vec3(f32((r << 3) | (r >> 2)), f32((g << 2) | (g >> 4)), f32((b << 3) | (b >> 2))) / 255.;
+  return vec3(widened(vec3u(bits(c, 11, 5), bits(c, 5, 6), c & 31), vec3u(5, 6, 5))) / 255.;
 }
 
 // the indices of a block for two 5:6:5 ends (e0 > e1: four colours): x the index bits, y the squared error (in 1/255 steps)
@@ -152,7 +139,7 @@ function colourBlock(org: vec2i): vec2u {
     let v0: vec3 = vec3(0., 0., 0.);
     let v1: vec3 = vec3(0., 0., 0.);
     for (let k: u32 = 0; k < 16; k++) {
-      const w = T4[(best.x >> (2 * k)) & 3];
+      const w = T4[bits(best.x, 2 * k, 2)];
       const x = texel(org, k).rgb;
       sa = sa + (1. - w) * (1. - w);
       sb = sb + (1. - w) * w;
@@ -435,7 +422,7 @@ export function bc7(gid: builtin<"global_invocation_id">): void {
     let v0: vec4 = vec4(0., 0., 0., 0.);
     let v1: vec4 = vec4(0., 0., 0., 0.);
     for (let k: u32 = 0; k < 16; k++) {
-      const w = W7[(u32(best[k / 8]) >> (4 * (k % 8))) & 15] / 64.;
+      const w = W7[bits(u32(best[k / 8]), 4 * (k % 8), 4)] / 64.;
       const x = texel(org, k);
       sa = sa + (1. - w) * (1. - w);
       sb = sb + (1. - w) * w;
@@ -478,7 +465,7 @@ export function bc7(gid: builtin<"global_invocation_id">): void {
   w = putBits(w, 64, 1, e1.x & 1);
   w = putBits(w, 65, 3, idx.x & 7);
   for (let k: u32 = 1; k < 16; k++) {
-    w = putBits(w, 64 + 4 * k, 4, (idx[k / 8] >> (4 * (k % 8))) & 15);
+    w = putBits(w, 64 + 4 * k, 4, bits(idx[k / 8], 4 * (k % 8), 4));
   }
   const at = wordAt(gid, 4);
   out[at] = w.x;

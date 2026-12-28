@@ -43,12 +43,15 @@
 // The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
 // no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
-import { quatRotate, windOffset } from "./lib-common.shade.ts";
+import { windOffset } from "./lib-common.shade.ts";
 import { Part } from "./lib-plant.shade.ts";
+import { bits, byteOf, hasBit } from "./math/bits.shade.ts";
+import { shorts3 } from "./math/packed.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
 
 class Inst {
   p: vec4;   // xyz position, w scale
-  q: vec4;   // rotation quaternion
+  q: Quat;   // rotation
   m: vec4;   // x model index, y random 0..1, z tint, w unused
 }
 class Sel {
@@ -195,7 +198,7 @@ function windOf(d: u32, it: Inst, p: vec3, rad: f32): vec4 {
     return vec4(0.);
   }
   const high = bitcast<f32>(k.x);
-  const local = quatRotate(vec4(-it.q.xyz, it.q.w), p - it.p.xyz) / it.p.w;
+  const local = it.q.inverse().rotate(p - it.p.xyz) / it.p.w;
   const h = clamp(local.y * abs(high), 0., 1.);
   const r = clamp(length(local.xz) * bitcast<f32>(k.y), 0., 1.);
   const free = select(h ** 1.3 * (0.55 + 0.45 * r), h ** 1.6 * (0.5 + 0.5 * r), high < 0.);
@@ -232,8 +235,10 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const mode = u32(sel.mode.x);
   const rise = factor();
   const measure = work[4] == 1;
+  // (a value, as tq in chooseInst: the compiler makes `block` and what it calls once more for a rotation that stays in its buffer)
+  const q = Quat.of(it.q.xyzw);
   for (let c: u32 = lid; c < cm.z; c = c + 64) {
-    block(cm.y + c * BLOCK, cm.w >> 12, cm.w & 4095, ii, it.p.xyz, it.q, it.p.w, mode, 0, reachOf(j), rise, 1e30, measure);
+    block(cm.y + c * BLOCK, cm.w >> 12, cm.w & 4095, ii, it.p.xyz, q, it.p.w, mode, 0, reachOf(j), rise, 1e30, measure);
   }
 }
 
@@ -244,7 +249,7 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
 // place and 9 the number of its children's pages, 10 to 12 the middle, 13 the largest own error.
 // The block is left out when its bounds say so for every cluster: out of the view, all under a parent that is fine enough, or
 // all with an error that is too large and children to draw in their place (whose pages are then marked as wanted).
-function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: Quat, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
   const v = shut(b, tp, tq, s, mode, reach, rise, measure);
   if (v > 0.) {
     if (sel.opts.w > 0.5) {
@@ -265,8 +270,8 @@ function block(b: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, 
 }
 // what the bounds of a block say. 0: its clusters are to be looked at, -1: none is drawn, over 0: their children are drawn, and
 // this is the largest error (over the bound) that wants them
-function shut(b: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f32, measure: bool): f32 {
-  const c = tp + quatRotate(tq, vec3(bitcast<f32>(ctable[b + 10]), bitcast<f32>(ctable[b + 11]), bitcast<f32>(ctable[b + 12])) * s);
+function shut(b: u32, tp: vec3, tq: Quat, s: f32, mode: u32, reach: f32, rise: f32, measure: bool): f32 {
+  const c = tp + tq.rotate(vec3(bitcast<f32>(ctable[b + 10]), bitcast<f32>(ctable[b + 11]), bitcast<f32>(ctable[b + 12])) * s);
   const most = bitcast<f32>(ctable[b + 13]) * s;
   const rad = bitcast<f32>(ctable[b + 7]) * s + reach + most;
   for (let k = 0; k < 6; k++) {
@@ -296,13 +301,13 @@ function shut(b: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f
 }
 
 // whether the box of cluster e, grown by r, touches the view (a cascade: and throws a shadow into the picture)
-function inView(tp: vec3, tq: vec4, s: f32, e: u32, r: f32): bool {
+function inView(tp: vec3, tq: Quat, s: f32, e: u32, r: f32): bool {
   const bx = ((e >> 8) * 128 + (e & 255)) * 2;
-  const bc = tp + quatRotate(tq, cbox[bx].xyz * s);
+  const bc = tp + tq.rotate(cbox[bx].xyz * s);
   const bh = cbox[bx + 1].xyz * s;
-  const ax = quatRotate(tq, vec3(bh.x, 0., 0.));
-  const ay = quatRotate(tq, vec3(0., bh.y, 0.));
-  const az = quatRotate(tq, vec3(0., 0., bh.z));
+  const ax = tq.rotate(vec3(bh.x, 0., 0.));
+  const ay = tq.rotate(vec3(0., bh.y, 0.));
+  const az = tq.rotate(vec3(0., 0., bh.z));
   for (let k = 0; k < 6; k++) {
     const pl = sel.planes[k];
     if (dot(pl.xyz, bc) + pl.w < -(abs(dot(pl.xyz, ax)) + abs(dot(pl.xyz, ay)) + abs(dot(pl.xyz, az)) + r)) {
@@ -314,20 +319,20 @@ function inView(tp: vec3, tq: vec4, s: f32, e: u32, r: f32): bool {
 
 // The projected errors of the cluster at word r, over their bounds: x its parent's, y its own, z its own before the bound (pixels
 // over the bound tau). The transform is that of `consider`.
-function errorsOf(r: u32, w13: u32, tp: vec3, tq: vec4, s: f32, mode: u32, rise: f32): vec3 {
-  const vox = ((w13 >> 24) & 1) != 0;
-  const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
-  const voxFirst = ((w13 >> 24) & 4) != 0;     // a voxel cluster made from triangle or card members
+function errorsOf(r: u32, w13: u32, tp: vec3, tq: Quat, s: f32, mode: u32, rise: f32): vec3 {
+  const vox = hasBit(w13, 24);
+  const voxParent = hasBit(w13, 25);    // a triangle or card cluster whose parent group is voxels
+  const voxFirst = hasBit(w13, 26);     // a voxel cluster made from triangle or card members
   const pr = vec4(bitcast<f32>(pages[r + 5]), bitcast<f32>(pages[r + 6]), bitcast<f32>(pages[r + 7]), bitcast<f32>(pages[r + 8]));
   const pe = bitcast<f32>(pages[r + 9]);
   const ow = vec4(bitcast<f32>(pages[r]), bitcast<f32>(pages[r + 1]), bitcast<f32>(pages[r + 2]), bitcast<f32>(pages[r + 3]));
   const oe = bitcast<f32>(pages[r + 4]);
-  const oc = tp + quatRotate(tq, ow.xyz * s);
+  const oc = tp + tq.rotate(ow.xyz * s);
   // the projected errors of the parent and of the cluster itself; the modes change them (B3b part 2):
   // mesh: a voxel cluster is never drawn and always wants its children; a cluster under a voxel group never yields to it.
   // voxel: the voxel clusters made from triangles (or cards) are the leaves; every other voxel cluster wants its children;
   // a triangle or card cluster is drawn only as a root (a part with no voxel level).
-  let pp = project(tp + quatRotate(tq, pr.xyz * s), pr.w * s, pe * s);
+  let pp = project(tp + tq.rotate(pr.xyz * s), pr.w * s, pe * s);
   let po = project(oc, ow.w * s, oe * s);
   const poRaw = po;
   // a group of voxels has a bound of its own; its members (the parents' side) and the clusters made from it (their own side)
@@ -362,7 +367,7 @@ function voxelsOf(e: u32, r: u32, w13: u32): u32 {
 // part), 2 its brick draw (2 draws + part: a brick projects to at most two pixels), 3 the draw of one triangle a voxel, or the
 // compute raster (3 draws + part: voxels of at most sel.few.x pixels)
 function kindOf(w13: u32, po: f32): u32 {
-  const edgeErr = ((w13 >> 24) & 32) != 0;     // its error is one voxel edge, not a brick's four (the hero builder)
+  const edgeErr = hasBit(w13, 29);     // its error is one voxel edge, not a brick's four (the hero builder)
   return select(select(u32(1), u32(3), po * select(0.25, 1., edgeErr) * sel.mode.z <= sel.few.x), u32(2), po * select(1., 4., edgeErr) * sel.mode.z <= 2.);
 }
 // its list entries, of nv voxels: its runs of 64 voxels, its bricks (kind 2), or (kind 3 of the compute raster) its runs of 64 bricks
@@ -372,7 +377,7 @@ function entriesOf(w13: u32, nv: u32, po: f32): u32 {
 }
 // the list entries of a triangle or card cluster: 96 vertices each
 function chunksOf(w13: u32): u32 {
-  return (select(((w13 >> 8) & 255) * 3, (w13 & 255) * 6, ((w13 >> 24) & 8) != 0) + 3 * CHUNK - 1) / (3 * CHUNK);
+  return (select(bits(w13, 8, 8) * 3, (w13 & 255) * 6, hasBit(w13, 27)) + 3 * CHUNK - 1) / (3 * CHUNK);
 }
 // a cluster in the steps of the measure: drawn from the step at which its own error fits to the step at which its parent's does
 function step(po: f32, pp: f32, vox: bool, voxParent: bool, kids: bool, lim: f32, rise: f32, nb: u32): void {
@@ -388,7 +393,7 @@ function step(po: f32, pp: f32, vox: bool, voxParent: bool, kids: bool, lim: f32
   }
 }
 // The clusters of one part instance whose run `runs` does not hold, counted as `block` and `consider` would draw them
-function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+function tally(b: u32, base: u32, tp: vec3, tq: Quat, s: f32, mode: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
   if (shut(b, tp, tq, s, mode, reach, rise, measure) != 0.) {
     return;
   }
@@ -396,7 +401,7 @@ function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: 
     const e = ctable[ctable[b] + k];
     const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
     const w13 = pages[r + 13];
-    const vox = ((w13 >> 24) & 1) != 0;
+    const vox = hasBit(w13, 24);
     const er = errorsOf(r, w13, tp, tq, s, mode, rise);
     const kids = bitcast<f32>(pages[r + 4]) > 0. && usable[base + pages[r + 10]] != 0;
     if (er.x > 1. && !(mode == 1 && vox) && !(kids && er.y > 1. && !measure) && inView(tp, tq, s, e, reach)) {
@@ -405,7 +410,7 @@ function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: 
         nb = entriesOf(w13, voxelsOf(e, r, w13), er.z);
       }
       if (measure) {
-        step(er.y, er.x, vox, ((w13 >> 24) & 2) != 0, kids, lim, rise, nb);
+        step(er.y, er.x, vox, hasBit(w13, 25), kids, lim, rise, nb);
       } else {
         atomicAdd(nfound[9], 1);
         atomicAdd(nfound[8], nb);
@@ -415,15 +420,15 @@ function tally(b: u32, base: u32, tp: vec3, tq: vec4, s: f32, mode: u32, reach: 
 }
 
 // One cluster through the cut rule, for a plant (tag 0) or for a part instance of it (tag: the instance + 1). The
-// transform takes a point x of the cluster's frame to tp + quatRotate(tq, x * s). base: the global index of the asset's
+// transform takes a point x of the cluster's frame to tp + tq.rotate(x * s). base: the global index of the asset's
 // page 0; d0: the batch's first draw. rise: the factor of the error bound. lim: the error over the bound under which the whole
 // instance is not drawn. measure: only count (the redo's first pass).
-function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
+function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: Quat, s: f32, mode: u32, tag: u32, reach: f32, rise: f32, lim: f32, measure: bool): void {
   const r = (e >> 8) * 16384 + 4 + (e & 255) * 16;
   const w13 = pages[r + 13];
-  const vox = ((w13 >> 24) & 1) != 0;
-  const voxParent = ((w13 >> 24) & 2) != 0;    // a triangle or card cluster whose parent group is voxels
-  const instKids = ((w13 >> 24) & 16) != 0;    // an aggregate's first level: its children are part instances, always usable
+  const vox = hasBit(w13, 24);
+  const voxParent = hasBit(w13, 25);    // a triangle or card cluster whose parent group is voxels
+  const instKids = hasBit(w13, 28);    // an aggregate's first level: its children are part instances, always usable
   const oe = bitcast<f32>(pages[r + 4]);
   const child = base + select(pages[r + 10], u32(0), instKids);
   const er = errorsOf(r, w13, tp, tq, s, mode, rise);
@@ -449,11 +454,11 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   }
   // the view: the box of what the cluster holds (its error's sphere does not hold all of it)
   const bx = ((e >> 8) * 128 + (e & 255)) * 2;
-  const bc = tp + quatRotate(tq, cbox[bx].xyz * s);
+  const bc = tp + tq.rotate(cbox[bx].xyz * s);
   const bh = cbox[bx + 1].xyz * s;
-  const ax = quatRotate(tq, vec3(bh.x, 0., 0.));
-  const ay = quatRotate(tq, vec3(0., bh.y, 0.));
-  const az = quatRotate(tq, vec3(0., 0., bh.z));
+  const ax = tq.rotate(vec3(bh.x, 0., 0.));
+  const ay = tq.rotate(vec3(0., bh.y, 0.));
+  const az = tq.rotate(vec3(0., 0., bh.z));
   if (!inView(tp, tq, s, e, reach)) {
     return;
   }
@@ -467,7 +472,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
   }
   {
     const nb = select(chunksOf(w13), entriesOf(w13, nv, poRaw), vox);
-    const part = d0 + ((w13 >> 16) & 255);
+    const part = d0 + bits(w13, 16, 8);
     const d = part + select(u32(0), u32(sel.opts.z) * kindOf(w13, poRaw), vox);
     if (measure) {
       step(po, pp, vox, voxParent, kids, lim, rise, nb);
@@ -483,7 +488,7 @@ function consider(e: u32, base: u32, d0: u32, ii: u32, tp: vec3, tq: vec4, s: f3
       }
       return;
     }
-    emit(f, select((w13 >> 8) & 255, u32(0), vox), nv);
+    emit(f, select(bits(w13, 8, 8), u32(0), vox), nv);
   }
 }
 // the first step whose factor is at least x (measure: the factor in use is 1)
@@ -612,17 +617,17 @@ export function chooseLate(gid: builtin<"global_invocation_id">): void {
   const it = insts[f.x];
   const r = (f.y >> 8) * 16384 + 4 + (f.y & 255) * 16;
   const w13 = pages[r + 13];
-  const vox = ((w13 >> 24) & 1) != 0;
+  const vox = hasBit(w13, 24);
   const tag = f.w >> 8;
   const b = (max(tag, 1) - 1) * 4;
   const ip = select(vec4(0., 0., 0., 1.), pinst[b], tag > 0);
-  const iq = select(vec4(0., 0., 0., 1.), pinst[b + 1], tag > 0);
+  const iq = Quat.of(select(vec4(0., 0., 0., 1.), pinst[b + 1], tag > 0));
   const bx = ((f.y >> 8) * 128 + (f.y & 255)) * 2;
-  const c = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, cbox[bx].xyz * ip.w)) * it.p.w);
-  const tq = quatMul(it.q, iq);
+  const c = it.p.xyz + it.q.rotate((ip.xyz + iq.rotate(cbox[bx].xyz * ip.w)) * it.p.w);
+  const tq = it.q.times(iq);
   const bh = cbox[bx + 1].xyz * (ip.w * it.p.w);
   const wind = windOf(f.z % u32(sel.opts.z), it, c, length(bh));
-  if (behind(c + wind.xyz, quatRotate(tq, vec3(bh.x, 0., 0.)), quatRotate(tq, vec3(0., bh.y, 0.)), quatRotate(tq, vec3(0., 0., bh.z)), wind.w)) {
+  if (behind(c + wind.xyz, tq.rotate(vec3(bh.x, 0., 0.)), tq.rotate(vec3(0., bh.y, 0.)), tq.rotate(vec3(0., 0., bh.z)), wind.w)) {
     return;
   }
   let nv: u32 = 0;
@@ -631,11 +636,7 @@ export function chooseLate(gid: builtin<"global_invocation_id">): void {
     nv = (pages[lb + 1] >> 16) + countOneBits(pages[lb + 2]) + countOneBits(pages[lb + 3]);
   }
   atomicAdd(nfound[7], 1);
-  emit(f, select((w13 >> 8) & 255, u32(0), vox), nv);
-}
-
-function quatMul(a: vec4, b: vec4): vec4 {
-  return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+  emit(f, select(bits(w13, 8, 8), u32(0), vox), nv);
 }
 
 // engine-geo/2: the runs of part instances to look into, over the visible plants of the batches with an assembly: those in the
@@ -670,7 +671,7 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
     let open = true;
     if (run.x >= 0.) {
       // the cell's sphere holds its instances: out of the view, none of them is in it
-      const cc = it.p.xyz + quatRotate(it.q, cs.xyz * s);
+      const cc = it.p.xyz + it.q.rotate(cs.xyz * s);
       for (let p = 0; p < 6; p++) {
         const pl = sel.planes[p];
         if (dot(pl.xyz, cc) + pl.w < -cs.w * s) {
@@ -690,13 +691,14 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
         // no room: what the run would draw is counted (as in chooseInst)
         let lim: f32 = 1e30;
         if (run.x >= 0. && mode == 0) {
-          lim = project(it.p.xyz + quatRotate(it.q, cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
+          lim = project(it.p.xyz + it.q.rotate(cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
         }
         for (let i: u32 = u32(run.y); i < u32(run.y) + u32(run.z); i++) {
           const ip = pinst[i * 4];
           const lp = lpart[ci.z + u32(pinst[i * 4 + 3].y)];
+          const tq = it.q.times(Quat.of(pinst[i * 4 + 1]));
           for (let q: u32 = 0; q < lp.y; q++) {
-            tally(lp.x + q * BLOCK, cmodel[j].w >> 12, it.p.xyz + quatRotate(it.q, ip.xyz * s), quatMul(it.q, pinst[i * 4 + 1]), s * ip.w, mode, reachOf(j), rise, lim, work[4] == 1);
+            tally(lp.x + q * BLOCK, cmodel[j].w >> 12, it.p.xyz + it.q.rotate(ip.xyz * s), tq, s * ip.w, mode, reachOf(j), rise, lim, work[4] == 1);
           }
         }
       }
@@ -716,7 +718,7 @@ export function runArgs(): void {
 }
 
 // engine-geo/2: one (visible plant, part instance) pair of a batch with an assembly. The instance's model-space transform
-// (ip, iq, scale) goes after the plant's: x -> it.p.xyz + quatRotate(it.q, (ip + quatRotate(iq, x * scale)) * it.p.w).
+// (ip, iq, scale) goes after the plant's: x -> it.p.xyz + it.q.rotate((ip + iq.rotate(x * scale)) * it.p.w).
 @compute([64, 1, 1])
 export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const w = wid.x + wid.y * 65535;
@@ -743,7 +745,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   }
   if (run.x >= 0. && mode == 0) {
     // the run has a cell: its aggregate stands for it (choose) while the cell's error projects to the bound or less (openRuns)
-    lim = project(it.p.xyz + quatRotate(it.q, cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
+    lim = project(it.p.xyz + it.q.rotate(cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
   }
   if (lid == 0 && !measure) {
     atomicAdd(nfound[2], many);
@@ -752,8 +754,8 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   for (let i: u32 = first; i < first + many; i++) {
     const ip = pinst[i * 4];
     const lp = lpart[ci.z + u32(pinst[i * 4 + 3].y)];
-    const tp = it.p.xyz + quatRotate(it.q, ip.xyz * s);
-    const tq = quatMul(it.q, pinst[i * 4 + 1]);
+    const tp = it.p.xyz + it.q.rotate(ip.xyz * s);
+    const tq = it.q.times(Quat.of(pinst[i * 4 + 1]));
     for (; seq < lp.y; seq = seq + 64) {
       block(lp.x + seq * BLOCK, cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, i + 1, reachOf(j), rise, lim, measure);
     }
@@ -866,10 +868,10 @@ let wait: workgroup<array<atomic<u32>, 4>>;
 
 // vertex i of a triangle cluster in the world, as mesh.shade.ts vsCluster places it. d: its draw, vb: the first word of its
 // vertices. (A table of the vertices for the workgroup costs more than a vertex that three triangles compute three times.)
-function cornerOf(i: u32, vb: u32, d: u32, it: Inst, ip: vec4, iq: vec4): vec3 {
+function cornerOf(i: u32, vb: u32, d: u32, it: Inst, ip: vec4, iq: Quat): vec3 {
   const w0 = pages[vb + i * 3];
-  const local = parts[d].qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(pages[vb + i * 3 + 1] & 65535)) * parts[d].qstep.xyz;
-  const p = it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, local * ip.w)) * it.p.w);
+  const local = parts[d].qmin.xyz + shorts3(w0, pages[vb + i * 3 + 1]) * parts[d].qstep.xyz;
+  const p = it.p.xyz + it.q.rotate((ip.xyz + iq.rotate(local * ip.w)) * it.p.w);
   return p + windOf(d, it, p, 0.).xyz;
 }
 // a triangle in the world: 0 no sample of the picture can see it, 1 it is drawn, 2 it lies behind the pyramid's picture
@@ -941,7 +943,7 @@ export function trim(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
   const base = (f.y >> 8) * 16384;
   const r = base + 4 + (f.y & 255) * 16;
   const w13 = pages[r + 13];
-  let nt = (w13 >> 8) & 255;
+  let nt = bits(w13, 8, 8);
   if (t >= work[L - 2] || (again && (tris[m + 4] | tris[m + 5] | tris[m + 6] | tris[m + 7]) == 0)) {
     nt = 0;
   }
@@ -949,14 +951,14 @@ export function trim(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
   const d = f.z;
   const tag = f.w >> 8;
   const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
-  const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
+  const iq = Quat.of(select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0));
   const vb = base + pages[r + 11] / 4;
   for (let k: u32 = lid; k < nt; k = k + 64) {
-    if (!again || ((tris[m + 4 + k / 32] >> (k & 31)) & 1) != 0) {
+    if (!again || hasBit(tris[m + 4 + k / 32], k & 31)) {
       const ib = pages[r + 12] + k * 3;
-      const i0 = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
-      const i1 = (pages[base + (ib + 1) / 4] >> (((ib + 1) % 4) * 8)) & 255;
-      const i2 = (pages[base + (ib + 2) / 4] >> (((ib + 2) % 4) * 8)) & 255;
+      const i0 = byteOf(pages[base + ib / 4], ib);
+      const i1 = byteOf(pages[base + (ib + 1) / 4], ib + 1);
+      const i2 = byteOf(pages[base + (ib + 2) / 4], ib + 2);
       const how = seen(cornerOf(i0, vb, d, it, ip, iq), cornerOf(i1, vb, d, it, ip, iq), cornerOf(i2, vb, d, it, ip, iq), parts[d].info.y != 0);
       if (how == 1) {
         atomicOr(draw[k / 32], u32(1) << (k & 31));

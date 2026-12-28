@@ -3,24 +3,15 @@
 // Analytic detail: the octave between the stored texture and its source, rebuilt in the fragment shader from a gain map and a
 // small tile of unit variance (tools/bake_tex.py makes both). Three tile lookups on a triangle grid, each at a hashed offset,
 // blended so that the variance stays: no repetition shows, and nothing is stored at the source's size.
-
-export function fmix32(h0: u32): u32 {
-  let h = h0;
-  h = h ^ (h >> 16);
-  h = h * 0x85EBCA6B;
-  h = h ^ (h >> 13);
-  h = h * 0xC2B2AE35;
-  return h ^ (h >> 16);
-}
+import { murmurPair } from "./math/random.shade.ts";
 
 // Where grid vertex v reads the tile for source texel coordinate pc. cell: size of a grid cell in source texels.
 export function tileUV(pc: vec2, v: vec2, seed: u32, cell: f32, tile: f32, span: u32): vec2 {
   const ax = floor(cell * v.x);
   const ay = floor(cell * (v.y + 0.57735027 * v.x) / 1.15470054);
   const key = ((u32(i32(v.y)) & 0xFFFF) << 16) | (u32(i32(v.x)) & 0xFFFF);
-  const h1 = fmix32(key ^ (seed * 0x9E3779B1));
-  const h2 = fmix32(h1 ^ 0x68E31DA4);
-  const off = vec2(f32(h1 % span), f32(h2 % span));
+  const h = murmurPair(key, seed);
+  const off = vec2(f32(h.x % span), f32(h.y % span));
   return (pc - vec2(ax, ay) + cell + 1. + off) / tile;
 }
 

@@ -3,9 +3,12 @@
 // The ground of a scene: a grid with no vertex buffer (position from the vertex index), lifted by the scene's height samples
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
-import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, lightOut, shadeLight, shadowEnd, shadowTaps } from "./lib-common.shade.ts";
+import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
+import { valueNoise } from "./math/noise.shade.ts";
+import { randomAt } from "./math/random.shade.ts";
+import { Taps } from "./math/spline.shade.ts";
 
 class Ground {
   scale: vec4;   // metres one repeat of each of the four ground textures covers
@@ -78,7 +81,7 @@ function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
       s = s + 0.125 * textureSampleCompareLevel(shadowMap, shadowSmp, uv + a * q.x + b * q.y, layer, ref);
     }
   } else {
-    const t = shadowTaps(uv, frame.shadowInfo.w);
+    const t = Taps.bSpline(uv, frame.shadowInfo.w);
     s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
     s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
     s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
@@ -103,7 +106,7 @@ function groundAt(f: VOut): vec4 {
       const nz = ground.noise[k];
       const sl = ground.slope[k];
       let c = 0.;
-      if (nz.x != 0.) { c = max(c, smoothstep(nz.z, nz.w, vnoise(p * nz.x + nz.y))); }
+      if (nz.x != 0.) { c = max(c, smoothstep(nz.z, nz.w, valueNoise(p * nz.x + nz.y))); }
       if (sl.z > 0.5) { c = max(c, 1. - smoothstep(sl.x, sl.y, f.nrm.y)); }
       if (sl.w > 0.5) { c = max(c, mapW[i32(sl.w) - 1]); }
       w = w * (1. - c);
@@ -173,10 +176,10 @@ function groundAt(f: VOut): vec4 {
     nxy = nxy + wgt * ((n0 - na) * 2. + dn);
   }
   // large patches of lighter and darker ground, so the repeat of the textures does not show from above
-  const macro = 0.5 + 0.45 * vnoise(p * 0.13 + 5.) * vnoise(p * 0.031 + 9.);
+  const macro = 0.5 + 0.45 * valueNoise(p * 0.13 + 5.) * valueNoise(p * 0.031 + 9.);
   // moss: green where the ground stays damp, most under the crowns
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
-  const moss = select(0., smoothstep(ground.moss.z, ground.moss.w, vnoise(p * ground.moss.x + ground.moss.y)), ground.moss.x != 0.) * (0.35 + 0.5 * cover) * dot(w, ground.mossOn);
+  const moss = select(0., smoothstep(ground.moss.z, ground.moss.w, valueNoise(p * ground.moss.x + ground.moss.y)), ground.moss.x != 0.) * (0.35 + 0.5 * cover) * dot(w, ground.mossOn);
   const albedo = mix(col ** vec3(2.2), (col ** vec3(2.2)).ggg * vec3(0.55, 1.05, 0.28), moss) * macro;
 
   // tangent frame of a height field: x east, z south; the map's +y (up in the image) is north
@@ -233,7 +236,7 @@ function groundAt(f: VOut): vec4 {
   if (frame.opts.y > 15.5 && frame.opts.y < 16.5) {
     const ut = p / ground.scale[top];
     const cell = floor(ut);
-    const sh = vec2(hash21(cell), hash21(cell + vec2(17., 31.)));
+    const sh = vec2(randomAt(cell), randomAt(cell + vec2(17., 31.)));
     outc = textureSampleGrad(colorTex, smp, ut + sh, top, dpx / ground.scale[top], dpy / ground.scale[top]).rgb;
   }
   // the heaviest layer's texture as it is on the GPU (debug=17): finest resident level, laid flat on the screen, one

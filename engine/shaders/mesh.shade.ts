@@ -3,12 +3,18 @@
 // Every plant, rock and log of a scene: one instanced draw per (model, LOD, material). The instance list of the draw
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
-import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowEnd, shadowTaps, windMotion, vnoise } from "./lib-common.shade.ts";
+import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
-import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
+import { Inst, Part, VIS_TILE, VisSet, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 import { Weather } from "./lib-weather.shade.ts";
-
+import { bits, byteOf, cubePlace, hasBit, nthBit } from "./math/bits.shade.ts";
+import { valueNoise } from "./math/noise.shade.ts";
+import { Octahedral } from "./math/octahedral.shade.ts";
+import { bytes2, Rgb565, shorts2, shorts3, unorm } from "./math/packed.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
+import { randomAt, randomOf } from "./math/random.shade.ts";
+import { Taps } from "./math/spline.shade.ts";
 
 declare const frame: uniform<Frame>;
 declare const part: uniform<Part>;
@@ -78,7 +84,7 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
     free = hrel ** 1.3 * (0.55 + 0.45 * rad);
     occ = clamp(0.42 + 0.58 * clamp(rad * 1.25, 0., 1.) ** 0.8 + 0.15 * (hrel - 0.5), 0.3, 1.);
   }
-  let world = it.p.xyz + quatRotate(it.q, local * it.p.w);
+  let world = it.p.xyz + it.q.rotate(local * it.p.w);
   const swung = windOffset(world, free, it.m.y, flutter, frame.eye.w, sway) * frame.opts.z;
   let moved = vec2(0.);
   // (past 60 m the wind moves a leaf by about 0.03 pixels a frame)
@@ -87,7 +93,7 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
     moved = windMotion(frame.prevProj, world + swung, swung, windOffset(world, free, it.m.y, flutter, frame.was.x, sway) * frame.opts.z);
   }
   world = world + swung;
-  return { clip: frame.viewProj * vec4(world, 1.), world: vec4(world, moved.x), nrm: vec4(quatRotate(it.q, nLocal), moved.y), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
+  return { clip: frame.viewProj * vec4(world, 1.), world: vec4(world, moved.x), nrm: vec4(it.q.rotate(nLocal), moved.y), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
 }
 // How open the wood of a tree is to the light around (Part clo.xy, from the source mesh): much at the foot of the trunk,
 // little among the leaves. y: the height of the place in the world.
@@ -109,7 +115,7 @@ function place(it: Inst, local: vec3, nLocal: vec3, tile: vec4, rect: vec4, card
 export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
   const it = insts[visible[part.info.x + ii]];
   const local = part.qmin.xyz + vec3(v.pos.xyz) * part.qstep.xyz;
-  const n = octDecode((vec2(f32(v.pos.w & 255), f32(v.pos.w >> 8)) - 128.) / 127.);
+  const n = Octahedral.fromBytes(v.pos.w, 0);
   // the last part of the way to the far picture: the picture is there (vsImp), and the mesh goes (fs)
   const stay = 1. - select(0., smoothstep(0.91, 1., plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w), part.cyl.w > 0.);
   return place(it, local, n, vec4(part.uvo.xy + v.uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., stay));
@@ -139,8 +145,8 @@ function listed(i: u32): vec4u {
 function instP(e: vec4u): vec4 {
   return select(vec4(0., 0., 0., 1.), pinst[(max(e.z, 1) - 1) * 4], e.z > 0);
 }
-function instQ(e: vec4u): vec4 {
-  return select(vec4(0., 0., 0., 1.), pinst[(max(e.z, 1) - 1) * 4 + 1], e.z > 0);
+function instQ(e: vec4u): Quat {
+  return Quat.of(select(vec4(0., 0., 0., 1.), pinst[(max(e.z, 1) - 1) * 4 + 1], e.z > 0));
 }
 // debug=parts (27, a value the terrain's debug views leave plain): misc.x -1 marks a part instance's cluster (-2 its
 // voxels), misc.y the hue of its part (golden-ratio steps, so a few parts get far-apart hues); plants grey
@@ -196,7 +202,7 @@ export function vsCluster(vi: builtin<"vertex_index">, ii: builtin<"instance_ind
   const e = entryOf(l);
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
-  if (((pages[r + 13] >> 24) & 8) != 0) {
+  if (hasBit(pages[r + 13], 27)) {
     return packed(clusterCard(insts[e.x & 0xFFFFFF], e, base, r, vi + (l & 3) * 96));
   }
   return packed(clusterVertex(e, triangleOf(l, vi), vi % 3));
@@ -209,20 +215,20 @@ function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
   const r = base + 4 + (e.y & 255) * 16;
   const ip = instP(e);
   const iq = instQ(e);
-  const nt = (pages[r + 13] >> 8) & 255;
+  const nt = bits(pages[r + 13], 8, 8);
   const none = t0 >= nt;
   const t = select(t0, 0, none);
   const corner = select(k3, 0, none);
   const ib = pages[r + 12] + t * 3 + corner;
-  const idx = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
+  const idx = byteOf(pages[base + ib / 4], ib);
   const vw = base + (pages[r + 11] + idx * 12) / 4;
   const w0 = pages[vw];
   const w1 = pages[vw + 1];
   const w2 = pages[vw + 2];
-  const local = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
-  const n = octDecode((vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) - 128.) / 127.);
-  const uv = vec2(f32(w2 & 65535), f32(w2 >> 16)) / 65535.;
-  let o = place(it, ip.xyz + quatRotate(iq, local * ip.w), quatRotate(iq, n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + t)), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  const local = part.qmin.xyz + shorts3(w0, w1) * part.qstep.xyz;
+  const n = Octahedral.fromBytes(w1, 16);
+  const uv = shorts2(w2) / 65535.;
+  let o = place(it, ip.xyz + iq.rotate(local * ip.w), iq.rotate(n), vec4(part.uvo.xy + uv * part.uvo.zw, 0., randomOf(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + t)), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
   // the crown over a leaf, or the height of the wood
   if (part.clo.z > 0.) {
     o.misc = vec4(woodOpen(part, it, o.world.y), o.misc.yzw);
@@ -235,7 +241,7 @@ function clusterVertex(e: vec4u, t0: u32, k3: u32): VOut {
   } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
     const lv = f32(pages[r + 14] & 255);
     const key = select(select(e.y, e.y >> 8, frame.opts.y > 7.5), u32(lv), frame.opts.y > 8.5);
-    o.misc = vec4(-1., hashU(key), select(hashU(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-1., randomOf(key), select(randomOf(key * 31 + 7), lv / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -266,22 +272,22 @@ function clusterCard(it: Inst, e: vec4u, base: u32, r: u32, vi: u32): VOut {
   const w3 = pages[cw + 3];
   const w4 = pages[cw + 4];
   const w5 = pages[cw + 5];
-  const centre = part.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(w1 & 65535)) * part.qstep.xyz;
-  const hq = vec2(f32((w1 >> 16) & 255), f32(w1 >> 24)) / 255.;
+  const centre = part.qmin.xyz + shorts3(w0, w1) * part.qstep.xyz;
+  const hq = bytes2(w1, 16) / 255.;
   const half: vec2 = hq * hq * bitcast<f32>(pages[r + 12]);
   const su = select(-1., 1., k == 1 || k == 2);
   const sv = select(-1., 1., k >= 2);
   const tv = select(sv, -sv, (w3 >> 31) != 0);
-  const off = quatRotate(quatUnpack(w2), vec3(su * half.x, sv * half.y, 0.));
-  const nrm = octDecode((vec2(f32(w3 & 255), f32((w3 >> 8) & 255)) - 128.) / 127.);
-  const u0 = vec2(f32(w4 & 65535), f32(w4 >> 16)) / 65535.;
-  const u1 = vec2(f32(w5 & 65535), f32(w5 >> 16)) / 65535.;
+  const off = Quat.unpack(w2).rotate(vec3(su * half.x, sv * half.y, 0.));
+  const nrm = Octahedral.fromBytes(w3, 0);
+  const u0 = shorts2(w4) / 65535.;
+  const u1 = shorts2(w5) / 65535.;
   const uv = mix(u0, u1, vec2(su * 0.5 + 0.5, tv * 0.5 + 0.5));
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + select(off, vec3(0.), none)) * ip.w), quatRotate(iq, nrm), vec4(part.uvo.xy + uv * part.uvo.zw, 0., hashU(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + c)), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
+  let o = place(it, ip.xyz + iq.rotate((centre + select(off, vec3(0.), none)) * ip.w), iq.rotate(nrm), vec4(part.uvo.xy + uv * part.uvo.zw, 0., randomOf(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + c)), vec4(0., 0., 1., 1.), vec4(0., 0., 0., 1.));
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -1.);
   } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
-    o.misc = vec4(-1., hashU(r), select(hashU(r * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-1., randomOf(r), select(randomOf(r * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -314,7 +320,7 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   const it = insts[e.x & 0xFFFFFF];
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
-  const sh = (pages[r + 13] >> 8) & 255;
+  const sh = bits(pages[r + 13], 8, 8);
   const nb = pages[r + 13] & 255;
   const bricks = base + pages[r + 11] / 4;
   // the last brick whose first voxel is not after this one
@@ -346,32 +352,33 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   }
   const vw = pages[base + pages[r + 12] / 4 + select(u32(0), vk, on)];
   const edge = f32(u32(1) << sh);
-  const cq = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * edge;
-  const centre = part.qmin.xyz + cq * part.qstep.xyz;
+  const cq = shorts3(b0, b1) + (vec3(cubePlace(bit, 2)) + 0.5) * edge;
+  // (the type is written out here and in brickVertex: without it the compiler refuses the abs below, TS8003, for a value that came out of a word)
+  const centre: vec3 = part.qmin.xyz + cq * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
-  const inv = vec4(-it.q.xyz, it.q.w);
+  const inv = it.q.inverse();
   // the eye (or the sun) in the frame of the voxels: the plant's, then a part instance's (identity for none)
   const ip = instP(e);
   const iq = instQ(e);
-  const iinv = vec4(-iq.xyz, iq.w);
+  const iinv = iq.inverse();
   const shadowView = frame.camRight.w > 0.;
-  const eyeL = select(quatRotate(iinv, quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w - ip.xyz) / ip.w, centre + quatRotate(iinv, quatRotate(inv, frame.sun.xyz)) * (half * 10000.), shadowView);
+  const eyeL = select(iinv.rotate(inv.rotate(frame.eye.xyz - it.p.xyz) / it.p.w - ip.xyz) / ip.w, centre + iinv.rotate(inv.rotate(frame.sun.xyz)) * (half * 10000.), shadowView);
   const toE = normalize(eyeL - centre);
   const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
   const up = cross(toE, right);
   const few = plain || fewPixels(2. * half * ip.w * it.p.w, length(eyeL - centre) * ip.w * it.p.w);
   const R = half * select(select(1.75, 1.2247, few), 1., plain);
   const rel = select(vec3(0.), (right * at.x + up * at.y) * R + toE * half, on);
-  const n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
-  const rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+  const n = Octahedral.unpack(vw, 16, 6);
+  const rgb = Rgb565.unpack(vw);
   const cov = voxelCover(vw, voxelGain(pages[r + 14], toE));
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, hashU(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + vk)));
+  let o = place(it, ip.xyz + iq.rotate((centre + rel) * ip.w), iq.rotate(n), vec4(rgb, cov), vec4(rel, select(half, -half, few)), vec4(eyeL - centre, randomOf(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + vk)));
   o.misc = vec4(voxelOpen(part, it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
-    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-2., randomOf(e.y), select(randomOf(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -418,9 +425,9 @@ function voxelSun(e: vec4u, vk: u32, at: vec2): DepthOnly {
   const r = base + 4 + (e.y & 255) * 16;
   const it = insts[e.x & 0xFFFFFF];
   const iq = instQ(e);
-  const toSun = quatRotate(vec4(-iq.xyz, iq.w), quatRotate(vec4(-it.q.xyz, it.q.w), frame.sun.xyz));
+  const toSun = iq.inverse().rotate(it.q.inverse().rotate(frame.sun.xyz));
   const cov = voxelCover(pages[base + pages[r + 12] / 4 + vk], voxelGain(pages[r + 14], toSun));
-  if (cov < hashU(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + vk)) {
+  if (cov < randomOf(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + vk)) {
     return { clip: vec4(2., 2., 2., 1.) };
   }
   const o = voxelVertex(e, vk, at, true);
@@ -450,7 +457,7 @@ function brickVertex(vi: u32, ii: u32): VOut {
   const brick = e.x >> 24;
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
-  const sh = (pages[r + 13] >> 8) & 255;
+  const sh = bits(pages[r + 13], 8, 8);
   const bw = base + pages[r + 11] / 4 + brick * 4;
   const b0 = pages[bw];
   const b1 = pages[bw + 1];
@@ -462,21 +469,21 @@ function brickVertex(vi: u32, ii: u32): VOut {
   let n = vec3(0.);
   for (let i: u32 = 0; i < nv; i++) {
     const vw = pages[v0 + i];
-    const t = -log(1. - min(f32(vw >> 28) / 15., 0.967));
-    const vn = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+    const t = -log(1. - min(unorm(vw, 28, 4), 0.967));
+    const vn = Octahedral.unpack(vw, 16, 6);
     depth = depth + t;
-    rgb = rgb + t * vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+    rgb = rgb + t * Rgb565.unpack(vw);
     n = n + t * select(vn, -vn, dot(n, vn) < 0.);
   }
   rgb = rgb / max(depth, 0.0001);
   const edge = f32(u32(4) << sh);
-  const centre = part.qmin.xyz + (vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge) * part.qstep.xyz;
+  const centre: vec3 = part.qmin.xyz + (shorts3(b0, b1) + 0.5 * edge) * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
-  const inv = vec4(-it.q.xyz, it.q.w);
+  const inv = it.q.inverse();
   const ip = instP(e);
   const iq = instQ(e);
-  const iinv = vec4(-iq.xyz, iq.w);
-  const eyeL = select(quatRotate(iinv, quatRotate(inv, frame.eye.xyz - it.p.xyz) / it.p.w - ip.xyz) / ip.w, centre + quatRotate(iinv, quatRotate(inv, frame.sun.xyz)) * (half * 10000.), frame.camRight.w > 0.);
+  const iinv = iq.inverse();
+  const eyeL = select(iinv.rotate(inv.rotate(frame.eye.xyz - it.p.xyz) / it.p.w - ip.xyz) / ip.w, centre + iinv.rotate(inv.rotate(frame.sun.xyz)) * (half * 10000.), frame.camRight.w > 0.);
   const toE = normalize(eyeL - centre);
   const right = normalize(cross(select(vec3(0., 1., 0.), vec3(1., 0., 0.), abs(toE.y) > 0.9), toE));
   const up = cross(toE, right);
@@ -497,13 +504,13 @@ function brickVertex(vi: u32, ii: u32): VOut {
   const gain = voxelGain(pages[r + 14], toE);
   const cov = 1. - exp(-depth / 24. * select(gain, 1., gain == 0.));
   n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
-  let o = place(it, ip.xyz + quatRotate(iq, (centre + rel) * ip.w), quatRotate(iq, n), vec4(rgb, cov), vec4(rel, -half), vec4(eyeL - centre, hashU(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + brick)));
+  let o = place(it, ip.xyz + iq.rotate((centre + rel) * ip.w), iq.rotate(n), vec4(rgb, cov), vec4(rel, -half), vec4(eyeL - centre, randomOf(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + brick)));
   o.misc = vec4(voxelOpen(part, it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   o.clip = apart(o.clip, o.card.w);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
-    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-2., randomOf(e.y), select(randomOf(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return o;
 }
@@ -585,21 +592,6 @@ export function fsVoxel(f: VOut): VoxelOut {
   return { color: vec4(outc, 1.), moved: vec2(f.world.w, f.nrm.w), mask: mask };
 }
 
-function quatUnpack(w: u32): vec4 {
-  const v = (vec3(f32(w & 1023), f32((w >> 10) & 1023), f32((w >> 20) & 1023)) / 1023. - 0.5) * 1.41421356;
-  const big = sqrt(max(1. - dot(v, v), 0.));
-  const i = (w >> 30) & 3;
-  let q = vec4(v.x, v.y, v.z, big);
-  if (i == 0) {
-    q = vec4(big, v.x, v.y, v.z);
-  } else if (i == 1) {
-    q = vec4(v.x, big, v.y, v.z);
-  } else if (i == 2) {
-    q = vec4(v.x, v.y, big, v.z);
-  }
-  return q;
-}
-
 // A leaf card: four vertices from one record. The draw has no vertex buffer; the index buffer is 0 1 2, 0 2 3 for each card.
 // An LOD draws the first cards of the list. Through the range of an LOD the cards that the next LOD drops shrink to nothing
 // and the others grow, so that the area of the crown stays and the step to the next LOD shows nothing.
@@ -616,8 +608,8 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   const d = max(d0, frame.camFwd.w);
   const t = clamp((d - part.lod.x) * part.lod.y, 0., 1.);
   const area = select(part.csz.w * (1. - t), mix(part.csz.w, part.lod.w, t), f32(ci) < part.lod.z);
-  const c = part.clo.xyz + vec3(f32(rec.x & 0xFFFF), f32((rec.x >> 16) & 0xFFFF), f32(rec.y & 0xFFFF)) * part.csz.xyz;
-  const hq: vec2 = vec2(f32((rec.y >> 16) & 255), f32((rec.y >> 24) & 255)) / 255.;
+  const c = part.clo.xyz + shorts3(rec.x, rec.y) * part.csz.xyz;
+  const hq: vec2 = bytes2(rec.y, 16) / 255.;
   const half0: vec2 = hq * hq * part.clo.w;   // the type is written out: without it TypeShade 4746202 refuses max() of the components (TS8003)
   // A card that stands for many (area > 1) grows toward a square of that area and repeats its rectangle of the texture, so
   // that a leaf keeps a size near its own. A source that models every needle has cards of 1 cm by 7 cm: one of them scaled
@@ -632,9 +624,9 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   half = half * sqrt(1. - select(0., smoothstep(0.91, 1., d0 / part.cyl.w), part.cyl.w > 0. && frame.camRight.w <= 0.));
   // Every card goes from one copy of its rectangle to two, and on, at a size of its own: all the cards of a tree at one
   // distance would be a change of the whole crown in one step.
-  const rnd = hashU(ci + u32(it.m.y * 4095.) * 80021);
+  const rnd = randomOf(ci + u32(it.m.y * 4095.) * 80021);
   const reps: vec2 = max(round(half / (half0 * 1.6) + vec2(rnd - 0.5)), vec2(1.));
-  const r = cards[part.info.z + ((rec.w >> 16) & 0x7FFF)];
+  const r = cards[part.info.z + bits(rec.w, 16, 15)];
   const mean = (f32(r.x & 15) + 0.5) / 16.;
   // A shadow map where a texel holds many copies of the rectangle: the card is there as a whole or not at all (fsShadow).
   // A card that is not there ends here, at no size, and costs no fragments. `per`: rectangles per metre along the two sides;
@@ -643,11 +635,11 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   if (frame.camUp.w * sqrt(0.5 * dot(per, per)) > 0.7 && rnd >= mean) {
     half = vec2(0.);
   }
-  const local = c + quatRotate(quatUnpack(rec.z), vec3(su * half.x, sv * half.y, 0.));
-  const tv = select(sv, -sv, ((rec.w >> 31) & 1) == 1);
+  const local = c + Quat.unpack(rec.z).rotate(vec3(su * half.x, sv * half.y, 0.));
+  const tv = select(sv, -sv, hasBit(rec.w, 31));
   const r0 = vec2(f32(r.x & 0xFFF0), f32(r.y)) * part.uvo.zw;
   const r1 = vec2(r.zw) * part.uvo.zw;
-  const n = octDecode((vec2(f32(rec.w & 255), f32((rec.w >> 8) & 255)) - 128.) / 127.);
+  const n = Octahedral.fromBytes(rec.w, 0);
   const wide = (1. - own) * select(-1., 1., reps.x * reps.y > 1.5);
   return place(it, local, n, vec4((vec2(su, tv) * 0.5 + 0.5) * reps, mean, rnd), vec4(part.uvo.xy + r0, r1 - r0), vec4(su, sv, wide, 1.));
 }
@@ -665,9 +657,9 @@ function sunShadow(world: vec3, n: vec3, spline: bool): f32 {
   const ref = c.z - frame.fog.w;
   // (where a texel is under one and a half pixels wide its square does not show)
   const o = 0.6 / frame.shadowInfo.w;
-  let t: ShadowTaps = { p: vec4(uv - o, uv + o), w: vec4(0.25) };
+  let t: Taps = { p: vec4(uv - o, uv + o), w: vec4(0.25) };
   if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {
-    t = shadowTaps(uv, frame.shadowInfo.w);
+    t = Taps.bSpline(uv, frame.shadowInfo.w);
   }
   let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
   s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
@@ -691,7 +683,7 @@ function latticeOf(f: VOut): vec2 {
 // part of the result is the cell, the fraction is the place in the rectangle.
 function cellOf(f: VOut, tl: vec2): vec2 {
   const row = floor(tl.y);
-  const shift = select(0., hash21(vec2(row, f.misc.y * 91.)), row >= 1. && part.shape.w > 0.);
+  const shift = select(0., randomAt(vec2(row, f.misc.y * 91.)), row >= 1. && part.shape.w > 0.);
   return vec2(tl.x + shift, tl.y);
 }
 
@@ -709,8 +701,8 @@ function cardRnd(f: VOut, tl: vec2, foot: f32): f32 {
   const s0 = 2. ** l0;
   const seed = vec2(f.misc.y * 57. + f.tile.w * 31., f.misc.z * 113. + f.tile.w * 71.);
   const cells = tl * 2.;
-  const h0 = hash21(floor(cells / s0) + seed + l0 * 17.);
-  const h1 = hash21(floor(cells / (s0 * 2.)) + seed + (l0 + 1.) * 17.);
+  const h0 = randomAt(floor(cells / s0) + seed + l0 * 17.);
+  const h1 = randomAt(floor(cells / (s0 * 2.)) + seed + (l0 + 1.) * 17.);
   return mix(h0, h1, lvl - l0);
 }
 
@@ -886,7 +878,7 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
       discard;
       return vec4(0.);
     }
-  } else if (f.card.w <= rndNow(hash21(floor(f.clip.xy)), frame.jit.z)) {
+  } else if (f.card.w <= rndNow(randomAt(floor(f.clip.xy)), frame.jit.z)) {
     discard;   // a surface with no cut-out goes pixel by pixel
     return vec4(0.);
   }
@@ -961,7 +953,7 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
   // on it is turned its own way while a pixel still tells the copies apart.
   const wide = abs(f.card.z);
   const cell = floor(cellOf(f, tl)) + vec2(f.tile.w * 131., f.misc.y * 57.);
-  nxy = nxy + (vec2(hash21(cell), hash21(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
+  nxy = nxy + (vec2(randomAt(cell), randomAt(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
   const n = bumped(ng, dp1, dp2, du1, du2, nxy);
   const l = lightOf(albedo, n, ng, f.world.xyz, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x, look, select(0., part.lod.z, look));
   let outc = lightOut(l.rgb, frame.opts.y);
@@ -1022,15 +1014,12 @@ interface RockVar {
   misc: vec4;   // as VOut
   turn: location<4, vec4, { interpolate: "flat" }>;   // the model's space to the world
 }
-function quatMul(a: vec4, b: vec4): vec4 {
-  return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
-}
 @vertex
 export function vsRock(vi: builtin<"vertex_index">, ii: builtin<"instance_index">): RockVar {
   const l = clist[cstart[part.info.w] + ii];
   const e = entryOf(l);
   const o = clusterVertex(e, triangleOf(l, vi), vi % 3);
-  return { clip: o.clip, world: o.world.xyz, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: quatMul(insts[e.x & 0xFFFFFF].q, instQ(e)) };
+  return { clip: o.clip, world: o.world.xyz, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: insts[e.x & 0xFFFFFF].q.times(instQ(e)).xyzw };
 }
 
 /** the detail is read over this many pixels: at one, its smallest grains are pixels, and they read as salt and pepper */
@@ -1065,7 +1054,7 @@ function skinOf(c: RockVar, front: bool): Skin {
   const uv = fract(c.uv);
   const xy = min(vec2u(uv * f32(T)), vec2u(T - 1, T - 1));
   const word = rockTable[u32(part.csz.x) + (N * N - T * T) * 4 / 3 + xy.y * T + xy.x];
-  const have = (word >> 16) & 15;
+  const have = bits(word, 16, 4);
   let albedo = part.mix0.xyz;
   let n = ng;
   let occ = 1.;
@@ -1074,7 +1063,7 @@ function skinOf(c: RockVar, front: bool): Skin {
     const at = uv * side;
     const p = (at - min(floor(at), vec2(side - 1.))) * (512. / 528.) + 8. / 528.;
     // a tile that has just come starts as soft as what it takes over from
-    const k = side * (512. / 528.) * frame.jit.w * exp2(f32((word >> 28) & 3) * (1. - f32((word >> 20) & 255) / 255.));
+    const k = side * (512. / 528.) * frame.jit.w * exp2(f32(bits(word, 28, 2)) * (1. - unorm(word, 20, 8)));
     const slot = i32(word & 65535);
     const a = textureSampleGrad(rockA, smp, p, slot, du1 * k, du2 * k);
     const b = textureSampleGrad(rockB, smp, p, slot, du1 * k, du2 * k);
@@ -1097,7 +1086,7 @@ function skinOf(c: RockVar, front: bool): Skin {
       // the source's normal in the model's space, whatever level the mesh is at. Where the uvs of a coarse mesh have drifted to
       // another side of the rock it would light the wrong way: there the mesh's own normal stands
       const len = max(length(v), 0.0001);
-      const way = quatRotate(c.turn, v / len) * select(-1., 1., front);
+      const way = Quat.of(c.turn).rotate(v / len) * select(-1., 1., front);
       // (the shape of the whole piece is in the indirect light: what counts is what lies under the mean. And where a pixel spans normals
       // that disagree, over the edge of a chart or on a small stone, their mean is short without any occlusion: a fifth is the least)
       occ = max(min((len * 2. - 1.) * part.axis.z, 1.), 0.2);
@@ -1242,7 +1231,7 @@ export function vsRockAged(vi: builtin<"vertex_index">, ii: builtin<"instance_in
   }
   sum = max(sum, 1e-30);
   const sand = textureSampleLevel(sandTex, noiseSmp, p.xz * w.dust.w, i32(max(w.count.w - 1., 0.)), 6.).rgb ** vec3(2.2) * 0.64;
-  return { clip: o.clip, world: p, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: quatMul(insts[e.x & 0xFFFFFF].q, instQ(e)),
+  return { clip: o.clip, world: p, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: insts[e.x & 0xFFFFFF].q.times(instQ(e)).xyzw,
     land: vec4(p.y - land.x, land.yz, noise.a - 0.5), near: vec4(min(out, 2.), much / sum, (noise.r + noise.b - 1.) * 0.9), stain: color / sum, dust: vec4(sand, 0.) };
 }
 
@@ -1344,7 +1333,7 @@ function weathered(c: AgedVar, s: Skin): Skin {
     // the ground's own texture where the ground has it, so its colour goes on up the rock (terrain.shade.ts and sand.shade.ts: a ground, and its large patches)
     const bare = min(w.count.w, 1.);
     const sand = textureSampleGrad(sandTex, smp, p.xz * w.dust.w, i32(max(w.count.w - 1., 0.)), s.dp1.xz * w.dust.w, s.dp2.xz * w.dust.w).rgb ** vec3(2.2);
-    const patch = mix(0.5 + 0.45 * vnoise(p.xz * 0.13 + 5.) * vnoise(p.xz * 0.031 + 9.), 0.64 * (1. + 0.6 * big) * (1. + g * 1.4), bare);
+    const patch = mix(0.5 + 0.45 * valueNoise(p.xz * 0.13 + 5.) * valueNoise(p.xz * 0.031 + 9.), 0.64 * (1. + 0.6 * big) * (1. + g * 1.4), bare);
     albedo = mix(albedo, sand * patch, foot);
     // (bare ground is rough: there the rock's own relief goes on under the sand, with a grain)
     n = normalize(mix(n, tilted(normalize(vec3(-c.land.y, 1., -c.land.z)), slopeOf(grit) * 0.7 * bare), foot * mix(0.85, 0.5, bare)));
@@ -1456,9 +1445,9 @@ export function vsImp(vi: builtin<"vertex_index">, ii: builtin<"instance_index">
   const k = vi & 3;
   const su = select(-1., 1., k == 1 || k == 2);
   const sv = select(-1., 1., k >= 2);
-  const centre = it.p.xyz + quatRotate(it.q, part.clo.xyz * it.p.w);
+  const centre = it.p.xyz + it.q.rotate(part.clo.xyz * it.p.w);
   const toW = select(normalize(frame.eye.xyz - centre), frame.sun.xyz, frame.camRight.w > 0.);
-  const to = quatRotate(vec4(-it.q.xyz, it.q.w), toW);   // toward the viewer, in the model's frame
+  const to = it.q.inverse().rotate(toW);   // toward the viewer, in the model's frame
   const na = part.csz.z;
   let ai = floor(fract(atan2(to.x, to.z) / 6.2831853 + 1.) * na + 0.5);
   ai = select(ai, 0., ai >= na);
@@ -1475,7 +1464,7 @@ export function vsImp(vi: builtin<"vertex_index">, ii: builtin<"instance_index">
   // nrm: the tree's up, as long as the quad's half height (m); tile: the right of the pictures in the world (the same for
   // both rings), and the quad's half width (m); rect: which picture of a ring, how much of the high ring, and where on the
   // quad (-1..1); card.w: how much of the picture is there
-  return place(it, local, vec3(0., hy * it.p.w, 0.), vec4(quatRotate(it.q, vec3(cos(phi), 0., -sin(phi))), part.clo.w * it.p.w), vec4(ai, high, su, sv), vec4(0., 0., 0., come));
+  return place(it, local, vec3(0., hy * it.p.w, 0.), vec4(it.q.rotate(vec3(cos(phi), 0., -sin(phi))), part.clo.w * it.p.w), vec4(ai, high, su, sv), vec4(0., 0., 0., come));
 }
 
 // Where the fragment of a far tree is in the picture of a ring (ring: 0 low, 1 high). xy: the place in the texture;
@@ -1581,7 +1570,7 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
   const n0 = planes(textureSampleGrad(nraTex, smp, uv, du1 * (gs / size), du2 * (gs / size)), textureSampleGrad(roTex, smp, uv, du1 * (gs / size), du2 * (gs / size)));
   const aw = fwidth(c0.a);
   // the foot of the trunk is under the ground (frame.ground.w: how deep the model stands in it); the quad is not
-  if (f.world.y < frame.ground.w || (part.mat.x > 0. && cutout(c0.a, aw, f, tl, foot) <= hash21(floor(f.clip.xy) + vec2(f.tile.w * 91., 7.)))) {
+  if (f.world.y < frame.ground.w || (part.mat.x > 0. && cutout(c0.a, aw, f, tl, foot) <= randomAt(floor(f.clip.xy) + vec2(f.tile.w * 91., 7.)))) {
     discard;
   }
   let ng = normalize(f.nrm.xyz);
@@ -1596,7 +1585,7 @@ export function fsCapture(f: VOut, front: builtin<"front_facing">): Capture {
   const hc = floor(f.clip.xy) + vec2(f.tile.w * 131., f.misc.y * 57.);
   let n = bumped(ng, dp1, dp2, du1, du2, (n0.xy * 255. - 128.) / 127.5);
   if (wide > 0.) {
-    n = bumped(ng, dp1, dp2, du1, du2, (n0.xy * 255. - 128.) / 127.5 + (vec2(hash21(hc), hash21(hc + 19.)) - 0.5) * (2. * wide));
+    n = bumped(ng, dp1, dp2, du1, du2, (n0.xy * 255. - 128.) / 127.5 + (vec2(randomAt(hc), randomAt(hc + 19.)) - 0.5) * (2. * wide));
   }
   return { a: vec4(c0.rgb ** vec3(2.2), 1.), b: vec4(dot(n, frame.camRight.xyz) * 0.5 + 0.5, dot(n, frame.camUp.xyz) * 0.5 + 0.5, n0.w * f.misc.x, part.mat.y) };
 }
@@ -1652,7 +1641,7 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   const it = insts[e.x];
   const base = (e.y >> 8) * 16384;
   const r = base + 4 + (e.y & 255) * 16;
-  const sh = (pages[r + 13] >> 8) & 255;
+  const sh = bits(pages[r + 13], 8, 8);
   const bricks = base + pages[r + 11] / 4;
   const v0 = base + pages[r + 12] / 4;
   let q = vec3(0.);
@@ -1677,10 +1666,10 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
     const n0 = countOneBits(m0);
     const ix = vk - (b1 >> 16);
     const bit = select(32 + nthBit(pages[bricks + lo * 4 + 3], max(ix, n0) - n0), nthBit(m0, min(ix, n0)), ix < n0);
-    q = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + (vec3(f32(bit & 3), f32((bit >> 2) & 3), f32(bit >> 4)) + 0.5) * edge;
+    q = shorts3(b0, b1) + (vec3(cubePlace(bit, 2)) + 0.5) * edge;
     const vw = pages[v0 + vk];
-    rgb = vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
-    n = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+    rgb = Rgb565.unpack(vw);
+    n = Octahedral.unpack(vw, 16, 6);
   } else {
     // a brick: the mean of its voxels, weighted by their optical depth (vsBrick)
     const bw = bricks + vk * 4;
@@ -1690,31 +1679,31 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
     let sum = 0.;
     for (let i: u32 = 0; i < nv; i++) {
       const vw = pages[v0 + (b1 >> 16) + i];
-      const t = -log(1. - min(f32(vw >> 28) / 15., 0.967));
-      const vn = octDecode(vec2(f32((vw >> 16) & 63), f32((vw >> 22) & 63)) / 31.5 - 1.);
+      const t = -log(1. - min(unorm(vw, 28, 4), 0.967));
+      const vn = Octahedral.unpack(vw, 16, 6);
       sum = sum + t;
-      rgb = rgb + t * vec3(f32((vw >> 11) & 31) / 31., f32((vw >> 5) & 63) / 63., f32(vw & 31) / 31.);
+      rgb = rgb + t * Rgb565.unpack(vw);
       n = n + t * select(vn, -vn, dot(n, vn) < 0.);
     }
     rgb = rgb / max(sum, 0.0001);
     n = select(vec3(0., 1., 0.), normalize(n), dot(n, n) > 0.000001);
     edge = 4. * edge;
-    q = vec3(f32(b0 & 65535), f32(b0 >> 16), f32(b1 & 65535)) + 0.5 * edge;
+    q = shorts3(b0, b1) + 0.5 * edge;
   }
   const ip = instP(e);
   const iq = instQ(e);
   const qs = parts[d].qstep;
   const half = 0.5 * edge * qs.x * ip.w;
-  let local = ip.xyz + quatRotate(iq, (parts[d].qmin.xyz + q * qs.xyz) * ip.w);
+  let local = ip.xyz + iq.rotate((parts[d].qmin.xyz + q * qs.xyz) * ip.w);
   // the front of the cube, as the hardware draw's square
-  const eyeL = quatRotate(vec4(-it.q.xyz, it.q.w), frame.eye.xyz - it.p.xyz) / it.p.w;
+  const eyeL = it.q.inverse().rotate(frame.eye.xyz - it.p.xyz) / it.p.w;
   local = local + normalize(eyeL - local) * half;
-  let o = placeWith(it, parts[d].shape, qs.w, parts[d].mat.z, local, quatRotate(iq, n), vec4(rgb, 1.), vec4(0.), vec4(0.));
+  let o = placeWith(it, parts[d].shape, qs.w, parts[d].mat.z, local, iq.rotate(n), vec4(rgb, 1.), vec4(0.), vec4(0.));
   o.misc = vec4(voxelOpen(parts[d], it, o.world.y, rgb, o.misc.x), o.misc.yzw);
   if (frame.opts.y > 26.5 && frame.opts.y < 27.5) {
     o.misc = partsDebug(e, o.misc, -2.);
   } else if (frame.opts.y > 6.5 && frame.opts.y < 9.5) {
-    o.misc = vec4(-2., hashU(e.y), select(hashU(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
+    o.misc = vec4(-2., randomOf(e.y), select(randomOf(e.y * 31 + 7), f32(pages[r + 14] & 255) / 8., frame.opts.y > 8.5), o.misc.w);
   }
   return { color: vec4(voxelLit(o, voxelColour(parts[d], rgb), throughOf(parts[d].mat.y * voxelLeaf(parts[d], rgb), parts[d].look.w, parts[d].thru.xyz), parts[d].lod.xy, parts[d].lod.z), 1.), moved: vec2(o.world.w, o.nrm.w), depth: depth };
 }

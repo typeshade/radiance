@@ -5,10 +5,13 @@
 // This kernel stands it on the ground with the same terrainHeight() (the scene's height samples) the terrain's vertex shader and the CPU's groundAt use,
 // leans it with the slope, and writes the instance the culling kernel and the vertex shader read.
 import { terrainHeight, terrainNormal } from "./lib-common.shade.ts";
+import { bits } from "./math/bits.shade.ts";
+import { unorm } from "./math/packed.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
 
 class Inst {
   p: vec4;   // xyz position, w scale
-  q: vec4;   // rotation quaternion
+  q: Quat;   // rotation
   m: vec4;   // x model index, y random 0..1, z tint, w unused
 }
 class Model {
@@ -31,10 +34,6 @@ declare const models: storage<array<Model>>;
 declare const insts: storage<array<Inst>, "read_write">;
 declare const heightTex: texture_2d<f32>;       // the scene's height samples (metres)
 
-function quatMul(a: vec4, b: vec4): vec4 {
-  return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
-}
-
 @compute([64, 1, 1])
 export function place(gid: builtin<"global_invocation_id">): void {
   if (gid.x >= u32(placing.p.y)) {
@@ -43,19 +42,17 @@ export function place(gid: builtin<"global_invocation_id">): void {
   const i = gid.x + u32(placing.p.z);
   const a = packed[i * 2];
   const b = packed[i * 2 + 1];
-  const xz = (vec2(f32(a & 0x3FFF), f32((a >> 14) & 0x3FFF)) / 16383. - 0.5) * placing.p.x;
-  const tint = f32(a >> 28) / 15.;
+  const xz = (vec2(unorm(a, 0, 14), unorm(a, 14, 14)) - 0.5) * placing.p.x;
+  const tint = unorm(a, 28, 4);
   const mi = b & 0x3FF;
-  const yaw = f32((b >> 10) & 0xFF) / 256. * 6.2831853;
-  const size = f32((b >> 18) & 0x7F) / 127.;
-  const rnd = f32(b >> 25) / 127.;
+  const yaw = f32(bits(b, 10, 8)) / 256. * 6.2831853;
+  const size = unorm(b, 18, 7);
+  const rnd = unorm(b, 25, 7);
   const md = models[mi];
   const scale = mix(md.place.x, md.place.y, size);
   const up = normalize(mix(vec3(0., 1., 0.), terrainNormal(heightTex, xz, placing.p.x), md.place.z));
-  const turn = vec4(0., sin(yaw * 0.5), 0., cos(yaw * 0.5));
-  const lean = normalize(vec4(up.z, 0., -up.x, 1. + up.y));      // the rotation that takes +y to `up`
   const y = terrainHeight(heightTex, xz, placing.p.x) - md.place.w * scale;
   insts[i].p = vec4(xz.x, y, xz.y, scale);
-  insts[i].q = quatMul(lean, turn);
+  insts[i].q = Quat.fromUp(up).times(Quat.aboutY(yaw));
   insts[i].m = vec4(f32(mi), rnd, tint, 0.);
 }
