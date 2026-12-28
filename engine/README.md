@@ -65,7 +65,7 @@ Changes from stage A, with reasons:
 - metrics moved above units/resources/gpu in the map: it formats their numbers.
 - The app reads no native limit: `Gpu.limits` is the record of the limits the engine requested.
 - A unit holds handles (`gpu/handles.ts`) and gives its work to `gpu/work.ts`. `src/layers.test.ts` fails a type
-  or a call of WebGPU outside `gpu/`. Its list `OWED` names the files that still have them.
+  or a call of WebGPU outside `gpu/`.
 - Only `gpu/ext.ts` calls the WebGPU device to allocate (`createTexture`, `createBuffer`, `createSampler`,
   `requestDevice`); the native `GPUDevice` is no field of `Gpu` (a module-private map), and `EngineGpu` has no
   `device`. Only `gpu/device.ts` takes it (`nativeDevice`). `layers.test.ts` checks both by source scan.

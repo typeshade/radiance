@@ -1,7 +1,7 @@
 // The work a unit gives the GPU: compute passes, render passes, writes and copies, in the words of a unit and with the handles of handles.ts.
 // Each method makes the one call of WebGPU that it names, in the order it is asked for. The names of the bindings are those of the shader.
 import type { RasterOps } from './ext.ts';
-import type { Binding, Blend, Buf, Format, Resource, Tex, View } from './handles.ts';
+import type { Binding, Blend, Buf, Format, Resource, Smp, Tex, View } from './handles.ts';
 import type { PassClock } from './clock.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from './raster.ts';
 
@@ -11,6 +11,10 @@ export interface Part { readonly dimension?: '2d' | '2d-array' | '3d'; readonly 
 export const texOf = (t: { readonly texture: object }): Tex => t.texture as GPUTexture;
 export const viewOf = (t: Tex, p: Part = {}): View =>
   (t as GPUTexture).createView({ ...(p.dimension ? { dimension: p.dimension } : {}), ...(p.layer === undefined ? {} : { baseArrayLayer: p.layer, arrayLayerCount: 1 }), ...(p.level === undefined ? {} : { baseMipLevel: p.level, mipLevelCount: 1 }) });
+
+/** views and samplers by name, for a draw of TypeShade's Device, which takes the browser's own objects */
+type Own<T> = { readonly [K in keyof T]: T[K] extends View ? GPUTextureView : GPUSampler };
+export const deviceOwn = <T extends { readonly [K in keyof T]: View | Smp }>(v: T): Own<T> => v as unknown as Own<T>;
 
 /** a pipeline and the entries of its shader: it knows which names it reads. The browser makes it off the page's thread, and it is of use after `ready` */
 abstract class Step<P extends GPUComputePipeline | GPURenderPipeline> {
@@ -148,9 +152,9 @@ export class Commands {
     this.encoder.copyTextureToTexture({ texture: from as GPUTexture, mipLevel: level }, { texture: to as GPUTexture, mipLevel: level, origin: [0, 0, layer] }, [...size]);
   }
   copyTexture(from: Tex, to: Tex, size: readonly [number, number]): void { this.encoder.copyTextureToTexture({ texture: from as GPUTexture }, { texture: to as GPUTexture }, [...size]); }
-  /** rows of `bytesPerRow` bytes from `offset` of a buffer into a level of a texture */
-  fill(from: { readonly buffer: Buf; readonly offset: number; readonly bytesPerRow: number; readonly rowsPerImage: number }, to: Tex, level: number, size: readonly [number, number, number], layer?: number): void {
-    this.encoder.copyBufferToTexture({ ...from, buffer: from.buffer as GPUBuffer }, { texture: to as GPUTexture, mipLevel: level, ...(layer === undefined ? {} : { origin: [0, 0, layer] }) }, [...size]);
+  /** rows of `bytesPerRow` bytes from `offset` of a buffer into a level of a texture (undefined: its first) */
+  fill(from: { readonly buffer: Buf; readonly offset: number; readonly bytesPerRow: number; readonly rowsPerImage: number }, to: Tex, level: number | undefined, size: readonly [number, number, number], layer?: number): void {
+    this.encoder.copyBufferToTexture({ ...from, buffer: from.buffer as GPUBuffer }, { texture: to as GPUTexture, ...(level === undefined ? {} : { mipLevel: level }), ...(layer === undefined ? {} : { origin: [0, 0, layer] }) }, [...size]);
   }
   /** the clock's times of the passes since it began */
   time(clock: PassClock, work = 0): void { clock.end(this.encoder, work); }

@@ -25,7 +25,7 @@
 import type { EngineGpu, Layered } from '../gpu/device.ts';
 import { layerView } from '../gpu/ext.ts';
 import { levelLayout, textureBytes } from '../gpu/ledger.ts';
-import { BUF, type Bytes, type Format, type OldView, type View } from '../gpu/handles.ts';
+import { BUF, type Bytes, type Format, type View } from '../gpu/handles.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import { made as allMade, Shader, viewOf, type Commands, type ComputeWork, type Kernel } from '../gpu/work.ts';
 import type { Material } from '../store/catalog.ts';
@@ -144,7 +144,7 @@ export class TexturePair {
   }
 
   /** the colour, nra and ro views a mesh draw samples (MeshRaster.setTexture) */
-  views(): readonly [OldView, OldView, OldView] { const all = (x: Layered) => viewOf(x.texture) as OldView; return [all(this.color), all(this.nra), all(this.ro)]; }
+  views(): readonly [View, View, View] { const all = (x: Layered) => viewOf(x.texture); return [all(this.color), all(this.nra), all(this.ro)]; }
 
   /** the detail tile of the material (types.ts TileRec) and its strength image, when it has one */
   tile: { readonly tile: Layered; readonly gain: Layered } | null = null;
