@@ -427,8 +427,8 @@ function hash(x: u32): u32 {
   h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737;
   return (h >> 22) ^ h;
 }
-// the way from p (metres) toward d, through volume lv and the coarser one after it, until something stops it. Where the fine volume is not filled
-// yet the coarse one goes on
+// the way from p (metres) toward d, through volume lv and the coarser one after it, until something stops it. A block
+// that is not filled yet ends it: what it meets is unknown (DIM)
 function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
   const dd = select(d, vec3(0.00001), abs(d) < vec3(0.00001));
   let t = 0.;       // metres

@@ -44,7 +44,7 @@ The mean colour of a material is read in one place: the buffer `mats` of `src/un
 4. `relight` gives each voxel its light, one volume in a frame.
 5. `gather` and `spread` give each cell its light and one direction for each colour. The cells go into the textures.
 
-Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. After a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
+Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. In the 8 rounds after a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
 
 The scene's plants come and go in runs, as the camera moves (`placedRuns` in `src/units/meshes.ts`). The engine keeps the plants of each run. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
 
@@ -57,7 +57,9 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - A way that comes to a block that is not filled is unknown. It does not count as the sky. A cell of the coarse volume takes the mean of its known ways.
 - A cell of the fine volume with more than a tenth of its ways unknown says nothing. The coarse volume stands in for it.
 - A new placement fills only the blocks round the plants that came, went or moved.
-- New colours alone fill a block again and trace nothing.
+- The colour of a material comes with its opacity. Without it the material leaves no wall. When it comes, the blocks that were filled without it are filled again, and the ways round them are traced again.
+- The mean colour of a ground fills a block again and traces nothing.
+- When an empty block becomes known, every way is traced again after the last fill.
 
 ## The shade of what stands close by
 
