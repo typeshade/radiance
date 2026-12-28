@@ -2,14 +2,15 @@
 // Each method makes the one call of WebGPU that it names, in the order it is asked for. The names of the bindings are those of the shader.
 import type { RasterOps } from './ext.ts';
 import type { Binding, Blend, Buf, Format, Resource, Smp, Tex, View } from './handles.ts';
-import type { PassClock } from './clock.ts';
+import type { PassClock, PassTimes } from './clock.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from './raster.ts';
 
 /** which part of a texture a view shows: all of it when nothing is said */
 export interface Part { readonly dimension?: '2d' | '2d-array' | '3d'; readonly layer?: number; readonly level?: number }
 /** the texture of the Device's own Texture, and of a Layered (ext.ts) */
 export const texOf = (t: { readonly texture: object }): Tex => t.texture as GPUTexture;
-export const viewOf = (t: Tex, p: Part = {}): View =>
+const ALL: GPUTextureViewDescriptor = {};
+export const viewOf = (t: Tex, p?: Part): View => !p ? (t as GPUTexture).createView(ALL) :
   (t as GPUTexture).createView({ ...(p.dimension ? { dimension: p.dimension } : {}), ...(p.layer === undefined ? {} : { baseArrayLayer: p.layer, arrayLayerCount: 1 }), ...(p.level === undefined ? {} : { baseMipLevel: p.level, mipLevelCount: 1 }) });
 
 /** views and samplers by name, for a draw of TypeShade's Device, which takes the browser's own objects */
@@ -76,7 +77,9 @@ export class Shader {
 }
 
 export class ComputeWork {
-  constructor(private readonly pass: GPUComputePassEncoder) {}
+  constructor(private pass: GPUComputePassEncoder) {}
+  /** for this file: the same object, for another pass */
+  on(pass: GPUComputePassEncoder): this { this.pass = pass; return this; }
   use(k: Kernel): this { this.pass.setPipeline(k.pipe); return this; }
   /** what the next kernels read, and a run of them over so many groups */
   bind(b: Binding): this { this.pass.setBindGroup(0, b as GPUBindGroup); return this; }
@@ -96,7 +99,9 @@ export class ComputeWork {
 export type Recorded = GPURenderBundle;
 /** draws, into a pass or into a record of them */
 export class DrawWork<P extends GPURenderPassEncoder | GPURenderBundleEncoder = GPURenderPassEncoder | GPURenderBundleEncoder> {
-  constructor(protected readonly pass: P) {}
+  constructor(protected pass: P) {}
+  /** for this file: the same object, for another pass */
+  on(pass: P): this { this.pass = pass; return this; }
   use(d: Draw): this { this.pass.setPipeline(d.pipe); return this; }
   /** the draw in use: so many vertices, so many times */
   run(b: Binding, vertices: number, times?: number): this {
@@ -115,33 +120,59 @@ export class DrawWork<P extends GPURenderPassEncoder | GPURenderBundleEncoder = 
   runListBy(b: Binding, counts: Buf, at: number): this { this.pass.setBindGroup(0, b as GPUBindGroup); this.pass.drawIndexedIndirect(counts as GPUBuffer, at); return this; }
 }
 export class RenderWork extends DrawWork<GPURenderPassEncoder> {
+  readonly #record: Recorded[] = [];
   /** the number that a blend of kind `constant` takes */
-  mix(c: readonly [number, number, number, number]): this { this.pass.setBlendConstant([...c]); return this; }
-  replay(r: Recorded): this { this.pass.executeBundles([r]); return this; }
+  mix(c: readonly [number, number, number, number]): this { this.pass.setBlendConstant(c); return this; }
+  replay(r: Recorded): this { this.#record[0] = r; this.pass.executeBundles(this.#record); return this; }
   end(): void { this.pass.end(); }
 }
 
 /** a pass that a clock times: the clock and the kind of the work */
 export type Timed = readonly [clock: PassClock, kind: string];
 
-/** a list of work in the order the GPU does it */
+/** what a list of work says to the browser of its passes. Made once, and filled in for each pass: the browser reads it at the call (design record 0113, section 11, rule 4) */
+class Said {
+  readonly #compute = new Map<string | undefined, GPUComputePassDescriptor>(); readonly #timed = new Map<string | undefined, GPUComputePassDescriptor>();
+  readonly #over: GPURenderPassColorAttachment = { view: undefined as unknown as GPUTextureView, loadOp: 'load', storeOp: 'store' };
+  readonly #fresh: GPURenderPassColorAttachment = { view: undefined as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] };
+  readonly #draws = { load: { label: '', colorAttachments: [this.#over] } as GPURenderPassDescriptor, timed: { label: '', colorAttachments: [this.#over] } as GPURenderPassDescriptor, clear: { label: '', colorAttachments: [this.#fresh] } as GPURenderPassDescriptor };
+  readonly first: GPUComputePassDescriptor; readonly last: GPUComputePassDescriptor | null;
+  constructor(q: GPUQuerySet | null) {
+    this.first = q ? { timestampWrites: { querySet: q, beginningOfPassWriteIndex: 0 } } : {}; this.last = q ? { timestampWrites: { querySet: q, endOfPassWriteIndex: 1 } } : null;
+  }
+  compute(label: string | undefined, times: PassTimes | null): GPUComputePassDescriptor {
+    const by = times ? this.#timed : this.#compute; let d = by.get(label);
+    if (!d) by.set(label, d = label === undefined ? {} : { label });
+    if (times) d.timestampWrites = times;
+    return d;
+  }
+  over(label: string, picture: GPUTextureView, times: PassTimes | null): GPURenderPassDescriptor {
+    const d = times ? this.#draws.timed : this.#draws.load; d.label = label; this.#over.view = picture; if (times) d.timestampWrites = times;
+    return d;
+  }
+  fresh(label: string, picture: GPUTextureView): GPURenderPassDescriptor { const d = this.#draws.clear; d.label = label; this.#fresh.view = picture; return d; }
+}
+const timesOf = (t: Timed | undefined): PassTimes | null => t ? t[0].pass(t[1]) : null;
+
+/** A list of work in the order the GPU does it. One pass of it is open at a time, so what it gives for a pass is the object of the last one */
 export class Commands {
-  constructor(private readonly encoder: GPUCommandEncoder, private readonly ops: RasterOps) {}
-  compute(label?: string, timed?: Timed): ComputeWork { return new ComputeWork(this.encoder.beginComputePass({ ...(label === undefined ? {} : { label }), ...timed?.[0].pass(timed[1]) })); }
+  readonly #compute: ComputeWork; readonly #draws: RenderWork;
+  constructor(private encoder: GPUCommandEncoder, private readonly ops: RasterOps, private readonly said: Said) {
+    this.#compute = new ComputeWork(undefined as unknown as GPUComputePassEncoder); this.#draws = new RenderWork(undefined as unknown as GPURenderPassEncoder);
+  }
+  /** for this file: the same object, for another list */
+  on(encoder: GPUCommandEncoder): this { this.encoder = encoder; return this; }
+  compute(label?: string, timed?: Timed): ComputeWork { return this.#compute.on(this.encoder.beginComputePass(this.said.compute(label, timesOf(timed)))); }
   /** the first compute pass of a frame, which notes when it begins, where the adapter has a clock */
-  first(): ComputeWork { const q = this.ops.timestamps; return new ComputeWork(this.encoder.beginComputePass(q ? { timestampWrites: { querySet: q, beginningOfPassWriteIndex: 0 } } : {})); }
+  first(): ComputeWork { return this.#compute.on(this.encoder.beginComputePass(this.said.first)); }
   /** the end of the frame's work, for the clock: a pass of nothing */
-  last(): void { this.encoder.beginComputePass({ timestampWrites: { querySet: this.ops.timestamps!, endOfPassWriteIndex: 1 } }).end(); }
+  last(): void { this.encoder.beginComputePass(this.said.last!).end(); }
   /** both times (nanoseconds, 8 bytes each) into `raw`, and from there into `back` */
   times(raw: Buf, back: Buf): void { this.encoder.resolveQuerySet(this.ops.timestamps!, 0, 2, raw as GPUBuffer, 0); this.copy(raw, 0, back, 0, 16); }
   /** draws over a picture that is there */
-  over(label: string, picture: View, timed?: Timed): RenderWork {
-    return new RenderWork(this.encoder.beginRenderPass({ label, colorAttachments: [{ view: picture as GPUTextureView, loadOp: 'load', storeOp: 'store' }], ...timed?.[0].pass(timed[1]) }));
-  }
+  over(label: string, picture: View, timed?: Timed): RenderWork { return this.#draws.on(this.encoder.beginRenderPass(this.said.over(label, picture as GPUTextureView, timesOf(timed)))); }
   /** draws into a picture that starts black */
-  fresh(label: string, picture: View): RenderWork {
-    return new RenderWork(this.encoder.beginRenderPass({ label, colorAttachments: [{ view: picture as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] }));
-  }
+  fresh(label: string, picture: View): RenderWork { return this.#draws.on(this.encoder.beginRenderPass(this.said.fresh(label, picture as GPUTextureView))); }
   /** zeros into a buffer from `at`: into `size` bytes, or to its end */
   clear(b: Buf, size?: number, at = 0): void {
     const e = this.encoder, to = b as GPUBuffer; if (size !== undefined) e.clearBuffer(to, at, size); else if (at) e.clearBuffer(to, at); else e.clearBuffer(to);
@@ -161,15 +192,16 @@ export class Commands {
 }
 
 export class Work {
-  constructor(private readonly ops: RasterOps) {}
-  /** the frame's list (Frame.encoder) */
-  of(encoder: object): Commands { return new Commands(this.ops.nativeEncoder(encoder), this.ops); }
+  readonly #said: Said; #list: Commands | null = null; #open: RenderWork | null = null;
+  constructor(private readonly ops: RasterOps) { this.#said = new Said(ops.timestamps); }
+  /** The frame's list (Frame.encoder): one object for all frames, so nobody keeps it past its frame */
+  of(encoder: object): Commands { const e = this.ops.nativeEncoder(encoder); return this.#list ? this.#list.on(e) : (this.#list = new Commands(e, this.ops, this.#said)); }
   /** whether the adapter has a clock (Commands.first) */
   get clocked(): boolean { return !!this.ops.timestamps; }
   /** a list of its own, given to the GPU at once */
-  now(label: string, record: (c: Commands) => void): void { const e = this.ops.encoder(label); record(new Commands(e, this.ops)); this.ops.queue.submit([e.finish()]); }
+  now(label: string, record: (c: Commands) => void): void { const e = this.ops.encoder(label); record(new Commands(e, this.ops, this.#said)); this.ops.queue.submit([e.finish()]); }
   /** a render pass of the Device that is open (RenderPass.raw) */
-  within(pass: object): RenderWork { return new RenderWork(this.ops.nativePass(pass)); }
+  within(pass: object): RenderWork { const p = this.ops.nativePass(pass); return this.#open ? this.#open.on(p) : (this.#open = new RenderWork(p)); }
   /** draws recorded for passes with these targets */
   record(label: string, o: { readonly formats: readonly Format[]; readonly samples: number }, draw: (w: DrawWork) => void): Recorded {
     const e = this.ops.bundle({ label, colorFormats: [...o.formats], depthStencilFormat: 'depth32float', sampleCount: o.samples }); draw(new DrawWork(e)); return e.finish();

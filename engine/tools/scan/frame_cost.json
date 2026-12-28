@@ -27,10 +27,6 @@
     "made": 51,
     "loops": 1
   },
-  "src/gpu/clock.ts": {
-    "made": 12,
-    "loops": 2
-  },
   "src/gpu/ext.ts": {
     "made": 4,
     "loops": 0
@@ -40,7 +36,7 @@
     "loops": 7
   },
   "src/gpu/work.ts": {
-    "made": 48,
+    "made": 31,
     "loops": 0
   },
   "src/metrics/metrics.ts": {
