@@ -199,6 +199,14 @@ export interface RasterOps {
   /** a validation scope around work: the error message, or null */
   scoped(work: () => void): Promise<string | null>;
 }
+/** the pipelines asked for off the page's thread, and those of them that are made */
+const pipes = new WeakMap<Gpu, { made: number; asked: number }>();
+export const pipelinesOf = (g: Gpu): readonly [made: number, asked: number] => { const p = pipes.get(g); return [p?.made ?? 0, p?.asked ?? 0]; };
+/** p counted with them */
+export function counted<T>(g: Gpu, p: Promise<T>): Promise<T> {
+  let n = pipes.get(g); if (!n) pipes.set(g, n = { made: 0, asked: 0 });
+  const at = n; at.asked++; p.then(() => { at.made++; }, () => undefined); return p;
+}
 const rasterOf = new WeakMap<Gpu, RasterOps>();
 export function rasterOps(g: Gpu): RasterOps {
   const have = rasterOf.get(g); if (have) return have;
@@ -207,9 +215,9 @@ export function rasterOps(g: Gpu): RasterOps {
     queue: d.queue,
     module: (code, label) => d.createShaderModule({ code, label }),
     render: (x) => d.createRenderPipeline(x),
-    renderAsync: (x) => d.createRenderPipelineAsync(x),
+    renderAsync: (x) => counted(g, d.createRenderPipelineAsync(x)),
     compute: (x) => d.createComputePipeline(x),
-    computeAsync: (x) => d.createComputePipelineAsync(x),
+    computeAsync: (x) => counted(g, d.createComputePipelineAsync(x)),
     group: (x) => d.createBindGroup(x),
     encoder: (label) => d.createCommandEncoder({ label }),
     bundle: (x) => d.createRenderBundleEncoder(x),

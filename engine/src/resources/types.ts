@@ -24,7 +24,8 @@ export interface UnitSpec {
   readonly group?: string;
   /** the unit's step in its group: 1/div of the full size each way (smaller is finer) */
   readonly div?: number;
-  /** a unit that must be resident before this one is fetched (a cluster page's parent page); a parent
+  /** a unit that must be resident before this one is loaded (a cluster page's parent page). A unit without a pool is
+   *  not fetched before that either, a unit of a pool is fetched as soon as its parent is loading. A parent
    *  is not evicted while one of its children is resident or loading, and is wanted at least as much
    *  as its most wanted child */
   readonly parent?: string;
@@ -51,8 +52,9 @@ export class FetchError extends Error {
 }
 
 /** The bytes of a file. `reload`: ask past the browser's cache (after a failure). `signal`: aborted when
- *  no unit that waits on the file is wanted any more. Rejects with FetchError. */
-export type Fetcher = (url: string, o: { readonly timeoutMs: number; readonly reload: boolean; readonly signal: AbortSignal }) => Promise<Uint8Array>;
+ *  no unit that waits on the file is wanted any more. `progress`: told the bytes that have come so far, and all of
+ *  them where the answer says it (a fetcher may leave it out). Rejects with FetchError. */
+export type Fetcher = (url: string, o: { readonly timeoutMs: number; readonly reload: boolean; readonly signal: AbortSignal; readonly progress?: (bytes: number, all?: number) => void }) => Promise<Uint8Array>;
 
 export interface Clock {
   now(): number;
