@@ -1,7 +1,7 @@
 ---
 id: '0113'
 title: The renderer in engine/ is a set of features that one small core joins, and CI holds it
-status: accepted
+status: draft
 vision: [D4, D9, D12, D13, D16]
 touches:
   - engine/src/
@@ -24,7 +24,7 @@ compiler:
 
 | Field          | Record                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------- |
-| Identity       | Design record `0113`, `status: accepted`. The front matter holds the identity and the lifecycle.     |
+| Identity       | Design record `0113`, `status: draft`. The front matter holds the identity and the lifecycle.        |
 | Date           | Written 2026-12-28 by the repository's coding agent, at the owner's request.                         |
 | Baseline       | `typeshade/radiance` `main` `8becb38`.                                                               |
 | Compiler pin   | `0fa40296` in `engine/package.json`. The root's pin `6d6a979` does not change.                       |
@@ -46,7 +46,8 @@ holds its loading, its needs, its passes, its numbers and its end. `open()` join
 - The signature of `open()`, `OpenOptions`, `Engine` and `EngineStats` of `engine/src/engine/open.ts`.
 - The formats `engine-scene/1`, `engine-geo/1`, `engine-geo/2` and `engine-opening/1`, and each
   stored file.
-- The picture, the order of the passes, the order of the fetches and the budget rules.
+- The picture at rest, the order of the fetches and the budget rules. Section 8 changes the frames
+  in which the indirect light fills, and it adds passes. The light at rest stays the same.
 - The URL switches of the page.
 - `src/`, the framework of a game. A later record decides how the framework uses the renderer.
 
@@ -75,7 +76,7 @@ After, in `engine/src/features/sand/`:
 ```ts
 export const sand: FeatureMaker = (host) => ({
   name: 'sand',
-  plan: (frame) => { ... },
+  passes: () => [tiles],
   draws: { main: { after: ['meshes'], record: (pass, frame) => { ... } } },
   stats: () => ({ triangles }),
   dispose: () => { ... },
@@ -92,7 +93,6 @@ The contract is one file, `engine/src/core/feature.ts`:
 | `load`    | One run of a unit, which returns a handle                                        |
 | `unload`  | The end of a handle                                                              |
 | `needs`   | The score of each unit for a camera                                              |
-| `plan`    | The work of the CPU before a frame                                               |
 | `passes`  | Its own passes, as `PassDecl` of `frame/graph.ts`                                |
 | `draws`   | Its draws in a pass that it shares, with the names that it follows               |
 | `values`  | Its part of the frame's uniform values                                           |
@@ -101,6 +101,7 @@ The contract is one file, `engine/src/core/feature.ts`:
 | `stats`   | Its numbers                                                                      |
 | `dispose` | The end                                                                          |
 
+- There is no `plan`. No feature decides on the CPU, in a frame, what the GPU does (section 8).
 - Each member but `name` and `dispose` is optional.
 - The core gives each feature a `Host`: the GPU, the scene, the tier, the frame's shared targets and `held`,
   which holds a promise until the close.
@@ -178,6 +179,52 @@ This is a deviation from `CLAUDE.md`, and it stays open until the gaps close.
 - A step that moves code leaves each golden file and each program's WGSL as they are. A step that
   must change one says why on its pull request.
 
+### 8. No `plan` on the CPU
+
+`GiLight.plan()` of `src/units/gi.ts` runs before each frame. It places each plant again on the CPU,
+with the arithmetic of `shaders/place.shade.ts`. It chooses the clusters of each block and writes a
+list of jobs. The GPU already holds each input: the instances, the part instances, the pages, the
+boxes of the clusters, the table of the usable pages and the heights.
+
+After, kernels do that work, and the CPU writes the camera, the sun and two version numbers:
+
+| Today, on the CPU                                     | After, on the GPU                                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| The volumes follow the eye                            | `follow`, one thread, keeps the place of each block in a buffer                   |
+| The plants stand in columns of the ground             | `reach` tests the ball of each instance against the blocks                        |
+| A list of what came and went marks the blocks to fill | `mark` sums a hash of the clusters of each block. A changed sum marks the block   |
+| A sort of the blocks, by weight and by distance       | `choose` takes the first blocks, within the work that the frame allows            |
+| The jobs of a block                                   | `list` writes them, and `splat`, `resolve` and `trace` start by indirect dispatch |
+| The round of the light                                | `choose` also keeps the count of the rounds                                       |
+
+- `reach` and `mark` run only when a version number or the place of a volume changed.
+- A block does not go back to coarser clusters when a page leaves. `mark` keeps the error of the
+  clusters that a block holds.
+- The CPU reads back a few counters, as the clusters do today. `atRest`, `stats` and the pace use
+  them, and they are some frames late.
+- `Sand.plan()` becomes a kernel that culls the tiles of the ground and writes indirect draws.
+- The choice of what to fetch stays on the CPU, because the network is there. `planTiles` and the
+  scores of the pages then run in a worker (section 9).
+- The code of `GiLight.plan()` leaves the engine. A test keeps it as the reference: for one scene,
+  the kernels and the reference give each block the same clusters.
+
+Not proven: the time of the kernels on a GPU, and the number of storage buffers on a phone. The step
+starts with a trial on the largest scene. If the light then costs more GPU time than today, the step
+stops, and the agent reports the numbers to the owner.
+
+### 9. Workers and shared memory
+
+- The decode of a page, the choice of what to fetch and the work on an index run in workers.
+- The data of these jobs is in flat typed arrays, with no object for each item. So one job reads
+  shared memory or a copy with the same code.
+- With `crossOriginIsolated`, the arrays are in a `SharedArrayBuffer`. Without it, the engine
+  transfers a buffer. Both paths have the same tests.
+- A page that wants shared memory sends the headers COOP and COEP. A file of another origin must
+  then allow it. No page of this repository sends them today.
+- Shared memory in a WebView is not measured (M4 of `docs/vision.md`). So no feature needs it.
+- A job stays in TypeScript. It moves to Rust, as WebAssembly, only when a measurement on the
+  owner's desktop or a phone shows that it holds up a frame or the load, and Rust then helps.
+
 ## Why
 
 The baseline, on 2026-12-28, in a cloud container with no GPU and no scene store:
@@ -204,6 +251,11 @@ Alternatives:
   measured on this code, and a new one owes each of them again.
 - **Split `open()` into files that share one context object.** Rejected. Each file still reads
   and writes the state of all the others.
+- **Write the engine again in Rust.** The owner raised it on 2026-12-28. The agent advises against
+  it. The GPU does most of the work of a frame, and the shaders stay as they are. In a browser each
+  GPU call of Rust still goes through JavaScript. It is the better choice for a game with no WebView.
+- **Move `plan` to a worker.** Rejected. It keeps two copies of the placement and a list that is a
+  frame late.
 - **Join `engine/` with `src/` in the same work.** Left to a later record. It changes the
   contracts of a game.
 
@@ -216,30 +268,38 @@ Alternatives:
 
 ## Implementation, in steps
 
-Each step is one pull request. Steps 3 to 8 change no golden file.
+Each step is one pull request. Steps 3, 4 and 7 to 10 change no golden file. Steps 5 and 6 change
+what the GPU does, and each says on its pull request which calls changed.
 
 1. **The checks.** The CI job, and the format of `engine/` in a commit of its own that changes no
    token. Proof: the job is green, and the WGSL of each program is the same.
 2. **The frame record.** The stand-in, the scene and the golden files, for a scene with each
    feature on and for one with each feature off. Proof: a changed count, binding or order fails.
 3. **The GPU layer.** Section 5. Proof: the scan, with no file left out.
-4. **The features.** `core/feature.ts`, and each feature moves. Proof: `open()` names no feature
-   but in one list.
-5. **The rest of `open()`.** Section 3. Proof: a test for each module.
-6. **The manager and the contract.** Section 6. Proof: the tests of today pass with no change but
+4. **The features.** `core/feature.ts`, and each feature moves. The two `plan` functions stay
+   private to their features until steps 5 and 6. Proof: `open()` names no feature but in one list.
+5. **The light with no `plan`.** Section 8, with the trial first. Proof: the reference test, and the
+   light at rest on the owner's desktop.
+6. **The sand with no `plan`.** Section 8. Proof: a test of the tiles against today's function.
+7. **The rest of `open()`.** Section 3. Proof: a test for each module.
+8. **The manager and the contract.** Section 6. Proof: the tests of today pass with no change but
    their imports.
-7. **The shaders.** Section 6. Proof: the WGSL, compared with that of step 6.
-8. **The file limit and the documents.** The list of the files above the limit is empty.
-9. **The measurement on the owner's desktop.** The same views before step 1 and after step 8.
+9. **The shaders.** Section 6. Proof: the WGSL, compared with that of step 8.
+10. **The workers.** Section 9. Proof: the same tests with shared memory and with a copy.
+11. **The file limit and the documents.** The list of the files above the limit is empty.
+12. **The measurement on the owner's desktop.** The same views before step 1 and after step 11.
 
-Step 9 compares, at 1920 x 1080 on one device:
+Step 12 compares, at 1920 x 1080 on one device:
 
-- The picture. `tools/parity.cjs` and `tools/picdiff.py`: the difference is at most that of two
-  runs of the baseline.
-- The time. The median time of a frame is at most 3 % above the baseline.
-- The memory and the network. The GPU bytes, the requests and the fetched bytes are equal.
+- The picture at rest. `tools/parity.cjs` and `tools/picdiff.py`: the difference is at most that of
+  two runs of the baseline.
+- The time. The median time of a frame is at most 3 % above the baseline. The longest frame of a
+  walk with `gi=1` is shorter than that of the baseline.
+- The memory and the network. The requests and the fetched bytes are equal. The pull request of
+  step 5 names the GPU bytes that its buffers add.
 
-The work before step 1: #148, #149 and #150 merge or close, and the work on the owner's desktop
+The work before step 1: #148, #149 and #150 merge or close. #148 repairs `plan` until step 5, and
+its test is the start of the reference. Also, the work on the owner's desktop
 (`engine/src/units/standing.ts`) and the branch `engine` are on `main` or are given up.
 
 ## Decisions for the owner
@@ -248,9 +308,15 @@ The work before step 1: #148, #149 and #150 merge or close, and the work on the 
 2. **The work in progress comes first.** Accepted on 2026-12-28.
 3. **The frame time may rise by at most 3 %.** Accepted on 2026-12-28. The features add calls between modules. The
    agent expects no change that a clock can see. That is an inference.
+4. **No `plan` on the CPU** (section 8). The owner asked for it on 2026-12-28: "구조적으로 지금 있는
+   plan 함수도 아예 없애버릴 수 있는 방법으로". The design of section 8 waits for the owner.
+5. **Workers and shared memory** (section 9). The owner asked for shared memory on 2026-12-28. The
+   design of section 9 waits for the owner.
+6. **The engine stays in TypeScript.** Rust is for a job that a measurement names. It waits for the
+   owner.
 
 ## Record
 
-- **Approval.** The owner accepted this record and its three decisions on 2026-12-28, in the
-  conversation: "승인".
+- **Approval.** The owner accepted sections 1 to 7 and decisions 1 to 3 on 2026-12-28: "승인". The
+  record is a draft again, because sections 8 and 9 came after that.
 - **Validation.** Does not yet apply.
