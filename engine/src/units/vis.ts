@@ -7,6 +7,7 @@
 import type { EngineGpu } from '../gpu/device.ts';
 import type { GiViews } from './gi.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import type { Resource, View } from '../gpu/handles.ts';
 
 const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
 /** the camera's near and far planes (frame/uniforms.ts), for the depth of a key */
@@ -22,7 +23,7 @@ export const visBytes = (w: number, h: number, samples: number, sun = 0): number
 export const visTileBytes = (w: number, h: number): number => Math.ceil(w / TILE) * Math.ceil(h / TILE) * 4 + 4;
 
 /** the buffers of the camera's cut (clusters.ts) and of the plants (meshes.ts) the programs read */
-export interface VisInputs { readonly frame: GPUBuffer; readonly insts: GPUBuffer; readonly pinst: GPUBuffer; readonly pages: GPUBuffer; readonly found: GPUBuffer; readonly list: GPUBuffer; readonly work: GPUBuffer; readonly dstart: GPUBuffer; readonly dargs: GPUBuffer; readonly disp: GPUBuffer; readonly cbox: GPUBuffer; readonly hzb: GPUTextureView }
+export interface VisInputs { readonly frame: GPUBuffer; readonly insts: GPUBuffer; readonly pinst: GPUBuffer; readonly pages: GPUBuffer; readonly found: GPUBuffer; readonly list: GPUBuffer; readonly work: GPUBuffer; readonly dstart: GPUBuffer; readonly dargs: GPUBuffer; readonly disp: GPUBuffer; readonly cbox: GPUBuffer; readonly hzb: View }
 /** the depth pyramid that hides bricks: its picture's world -> clip and its size (null: none, no brick is tested) */
 export interface VisOcc { readonly vp: ArrayLike<number>; readonly size: readonly [number, number] | null }
 export interface VisLight extends GiViews { readonly smpTile: GPUSampler; readonly shadowMap: GPUTextureView; readonly shadowSmp: GPUSampler; readonly coverTex: GPUTextureView; }
@@ -97,7 +98,7 @@ export class VisRaster {
   drawSun(e: GPURenderPassEncoder, c: 0 | 1): void { e.setPipeline(this.#pipes!.sun); e.setBindGroup(0, this.#sunBg[c]!.draw); e.draw(3); }
   #sunGroups(c: 0 | 1): SunGroups {
     const P = this.#pipes!, I = this.#sunIn[c]!, b = (buffer: GPUBuffer) => ({ buffer }), g = this.#prog, va = b(this.#sunArgs[c]!), vis = b(this.#vis!);
-    const r: Record<string, GPUBindingResource> = { frame: b(I.frame), vset: b(this.#sunSet[c]!), occ: b(this.#occBuf[2]!), parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
+    const r: Record<string, Resource | GPUBindingResource> = { frame: b(I.frame), vset: b(this.#sunSet[c]!), occ: b(this.#occBuf[2]!), parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
       vargsOut: va, vargs: va, xfOut: b(this.#xf), xf: b(this.#xf), sunMap: vis, sunDepth: vis };
     return { args: g.group(P.args, ['args'], r), setup: g.group(P.setupSun, ['setupSun'], r), voxels: g.group(P.voxelsSun, ['voxelsSun'], r), draw: g.group(P.sun, ['vsSun', 'fsSun'], r) };
   }
@@ -126,7 +127,7 @@ export class VisRaster {
   }
   #groups(I: VisInputs, k: number, vis: GPUBuffer): Groups {
     const P = this.#pipes!, b = (buffer: GPUBuffer) => ({ buffer }), g = this.#prog, L = this.#light!, va = b(this.#vargs[k]!), set = b(this.#setBuf[k]!);
-    const r: Record<string, GPUBindingResource> = { frame: b(I.frame), vset: set, parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), lists: b(I.list), occ: b(this.#occBuf[k]!), hzb: I.hzb, work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
+    const r: Record<string, Resource | GPUBindingResource> = { frame: b(I.frame), vset: set, parts: b(this.parts), insts: b(I.insts), pinst: b(I.pinst), pages: b(I.pages), found: b(I.found), list: b(I.list), lists: b(I.list), occ: b(this.#occBuf[k]!), hzb: I.hzb, work: b(I.work), dstart: b(I.dstart), dargs: b(I.dargs),
       vargsOut: va, vargs: va, xfOut: b(this.#xf), xf: b(this.#xf), vis: b(vis), cbox: b(I.cbox), tile: b(this.#tiles[k]!) };
     return { args: g.group(P.args, ['args'], r), setup: g.group(P.setup, ['setup'], r),
       voxels: g.group(P.voxels, ['voxels'], r), bricks: g.group(P.bricks, ['bricks'], r),

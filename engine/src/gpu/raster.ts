@@ -3,6 +3,7 @@
 // pack's WGSL, and bind groups by binding name. Each pipeline uses the layout WebGPU derives from its entries
 // ('auto'), so a bind group names only what that pipeline's entries reach (the pack's `entries[].bindings`).
 import type { RasterOps } from './ext.ts';
+import type { Resource } from './handles.ts';
 
 interface FieldLayout { readonly kind: string; readonly type?: string; readonly size?: number; readonly length?: number; readonly stride?: number; readonly element?: FieldLayout; readonly columns?: number; readonly rows?: number; readonly columnStride?: number }
 export interface StructLayout { readonly kind: 'struct'; readonly size: number; readonly fields: readonly { readonly name: string; readonly offset: number; readonly layout: FieldLayout }[] }
@@ -47,13 +48,13 @@ export class RasterProgram {
     return [...s];
   }
   /** a bind group of a pipeline (auto layout, group 0) from resources by name: only the names `entries` reach */
-  group(pipe: GPURenderPipeline | GPUComputePipeline, entries: readonly string[], res: Readonly<Record<string, GPUBindingResource>>, label = ''): GPUBindGroup {
+  group(pipe: GPURenderPipeline | GPUComputePipeline, entries: readonly string[], res: Readonly<Record<string, Resource | GPUBindingResource>>, label = ''): GPUBindGroup {
     // (hundreds of groups are made at a time: what the entries reach and the pipeline's layout are looked up once)
     const key = entries.join(); let want = this.#reach.get(key); if (!want) this.#reach.set(key, want = this.namesOf(...entries).map((n) => [n, this.pack.bindings.find((x) => x.name === n)!.binding]));
     let layout = this.#layouts.get(pipe); if (!layout) this.#layouts.set(pipe, layout = pipe.getBindGroupLayout(0));
     return this.ops.group({ label, layout, entries: want.map(([n, binding]) => {
       const r = res[n]; if (r === undefined) throw new Error(`bind group ${label}: no resource for ${n}`);
-      return { binding, resource: r };
+      return { binding, resource: r as GPUBindingResource };
     }) });
   }
   readonly #reach = new Map<string, (readonly [name: string, binding: number])[]>();

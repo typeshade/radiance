@@ -10,6 +10,7 @@ import { Allocator } from './allocator.ts';
 export { Allocator, OutOfMemory } from './allocator.ts';
 import { allocScoped, anisoSampler, screenSampler, shadowSampler, tileSampler, volumeSampler, fieldSampler, canvasSize, layeredTexture, nativeDevice, rasterOps, rawBuffer, rawTexture, readbackBuffer, type Gpu, type Layered, type RasterOps, closeGpu } from './ext.ts';
 import type { ProgramBindings } from './program-types.ts';
+import { Work } from './work.ts';
 
 export type { Layered } from './ext.ts';
 
@@ -31,6 +32,8 @@ export interface EngineGpu<N extends keyof ProgramBindings = keyof ProgramBindin
   frame(): Frame;
   /** gap G12: the plant raster's native commands (pipelines, bind groups, encoders); it allocates nothing */
   readonly raster: RasterOps;
+  /** the same commands for a unit that holds handles only (gpu/work.ts) */
+  readonly work: Work;
   /** a native buffer of the plant raster, entered in the ledger (`counted`: the bytes entered; a pool enters 0 and its ranges) */
   buffer(size: number, usage: number, category: Category, owner: string, label?: string, counted?: number): GPUBuffer;
   /** a native texture of the plant raster, entered in the ledger with its bytes */
@@ -87,7 +90,7 @@ export async function openEngineGpu<N extends keyof ProgramBindings>(gpu: Gpu, p
     nativeSampler(kind) { samplers++; return kind === 'tile' ? tileSampler(gpu) : kind === 'volume' ? volumeSampler(gpu) : kind === 'field' ? fieldSampler(gpu) : kind === 'screen' ? screenSampler(gpu) : shadowSampler(gpu); },
     readback(size, owner) { const b = scoped(() => readbackBuffer(gpu, size)); return alloc.add(b, size, 'readback', owner, 'read-back', destroyOf); },
     frame: () => device.frame(),
-    raster: rasterOps(gpu),
+    raster: rasterOps(gpu), work: new Work(rasterOps(gpu)),
     buffer(size, usage, category, owner, label = '', counted = Math.max(Math.ceil(size / 4) * 4, 16)) { const b = scoped(() => rawBuffer(gpu, size, usage, label)); return alloc.add(b, counted, category, owner, label, destroyOf); },
     rawTexture(d, bytes, category, owner) { const x = scoped(() => rawTexture(gpu, d)); return alloc.add(x, bytes, category, owner, String(d.label ?? ''), destroyOf); },
     range(bytes, category, owner, label = '', onFree = () => {}) { return alloc.add({ range: label }, bytes, category, owner, label, onFree); },
