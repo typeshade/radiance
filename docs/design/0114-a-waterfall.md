@@ -1,7 +1,7 @@
 ---
 id: '0114'
 title: A scene has a waterfall whose water falls, breaks on the scanned rock, makes mist and wets the rock, on the GPU
-status: draft
+status: accepted
 vision: [D8, D9, D12, D13, D16, U3, U4]
 touches:
   - engine/src/features/water/
@@ -21,7 +21,7 @@ compiler:
 
 | Field          | Record                                                                                                           |
 | -------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Identity       | Design record `0114`, `status: draft`. The front matter holds the identity and the lifecycle.                    |
+| Identity       | Design record `0114`, `status: accepted`. The front matter holds the identity and the lifecycle.                 |
 | Date           | Written 2026-12-28 by a coding agent, at the owner's request.                                                    |
 | Baseline       | `typeshade/radiance` `main` `c8601e4`.                                                                           |
 | Compiler pin   | `0fa40296` in `engine/package.json`. This record does not move it.                                               |
@@ -260,8 +260,8 @@ desktop stays usable.
 The owner accepted all five on 2026-12-28.
 
 1. **The order.** The code waits for step 4 of record 0113, because a feature that goes into today's
-   `open()` moves twice. Accepted. The session of record 0113 then answered that the bed must wait for
-   its step 5. The water on the real rock comes later for that reason. This part is open.
+   `open()` moves twice. The water comes first, on a test bed. The bed of the real rock waits for
+   step 5 of record 0113, which changes the code that it shares. Accepted in this form.
 2. **The budget of 4 ms** on the RTX 2080 at 1920 x 1080. Accepted. It is a target and not a
    measurement.
 3. **The water is a picture only.** No game reads it. A game that needs the water, for example to
@@ -275,7 +275,8 @@ The owner accepted all five on 2026-12-28.
 ## Record
 
 - **Approval.** The owner accepted the five decisions on 2026-12-28: "네 다섯 가지 모두 추천대로 해주세요".
-  The record stays a draft until the owner accepts the open part of decision 1.
+  The answers of record 0113 then changed the order of the steps. The owner accepted the new order and
+  the merge on the same day: "네 바뀐 순서로 승인합니다, CI 통과하면 병합해주세요".
 - **Coordination.** The owner asked on 2026-12-28 that this work and the work on record 0113 go
   together. The session that implements 0113 answered four questions on that day. Its answers on the
   shared volume code, the mist, the wet rock and the golden scene are in sections 1, 4, 5 and 6, and in
