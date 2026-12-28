@@ -1,7 +1,7 @@
 ---
 id: '0113'
 title: The renderer in engine/ is a set of features that one small core joins, and CI holds it
-status: draft
+status: accepted
 vision: [D4, D9, D12, D13, D16]
 touches:
   - engine/src/
@@ -24,7 +24,7 @@ compiler:
 
 | Field          | Record                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------- |
-| Identity       | Design record `0113`, `status: draft`. The front matter holds the identity and the lifecycle.        |
+| Identity       | Design record `0113`, `status: accepted`. The front matter holds the identity and the lifecycle.     |
 | Date           | Written 2026-12-28 by the repository's coding agent, at the owner's request.                         |
 | Baseline       | `typeshade/radiance` `main` `8becb38`.                                                               |
 | Compiler pin   | `0fa40296` in `engine/package.json`. The root's pin `6d6a979` does not change.                       |
@@ -46,8 +46,8 @@ holds its loading, its needs, its passes, its numbers and its end. `open()` join
 - The signature of `open()`, `OpenOptions`, `Engine` and `EngineStats` of `engine/src/engine/open.ts`.
 - The formats `engine-scene/1`, `engine-geo/1`, `engine-geo/2` and `engine-opening/1`, and each
   stored file.
-- The picture at rest, the order of the fetches and the budget rules. Section 8 changes the frames
-  in which the indirect light fills, and it adds passes. The light at rest stays the same.
+- The picture at rest, the order of the fetches and the budget rules. Sections 8 and 10
+  are the exceptions: they change the indirect light and the far shadows, and they add passes.
 - The URL switches of the page.
 - `src/`, the framework of a game. A later record decides how the framework uses the renderer.
 
@@ -225,6 +225,35 @@ stops, and the agent reports the numbers to the owner.
 - A job stays in TypeScript. It moves to Rust, as WebAssembly, only when a measurement on the
   owner's desktop or a phone shows that it holds up a frame or the load, and Rust then helps.
 
+### 10. The indirect light without a grid, and far shadows that move smoothly
+
+The owner reported on 2026-12-28 that the light of the forest shows a grid and lacks detail, and that
+the shadows on the ground move in steps.
+
+**The grid.** A cell looks along 32 ways, and the mean with its neighbours weighs the cell itself the
+most. The error of a cell stays at its place in the world, so the picture shows the cells. A
+calculation in Python over a simple canopy with holes gave this error of the light on the ground:
+
+| Ways of a cell | Cells of 0.5 m | Cells of 2 m |
+| -------------- | -------------- | ------------ |
+| 32, as today   | 11 to 12 %     | 12 %         |
+| 128            | 5 to 6 %       | 6 %          |
+| 256            | 4 to 4.5 %     | 4 %          |
+
+- A cell takes other ways in each round of the light and keeps the mean. At rest it has at least 128.
+- The draws read the cells through a smoother filter than the linear one, whose slope breaks at each
+  cell.
+- A light smaller than a cell comes from the depth of the picture. It holds the direction of what is
+  open, not only its share.
+- Proof: the same calculation on the shader's own code, with an error of at most 6 %. Then the views
+  of the forest on the owner's desktop, against more ways than the engine can afford.
+
+**The far shadows.** Past 30 m a shadow map is drawn in every fourth frame, and its texel is 18.6 cm.
+
+- A third map covers the ground between 30 m and about 80 m, with a finer texel.
+- The far maps are drawn in every second frame. A phone keeps two maps and the turns of today.
+- The step measures the time and the memory first. The near map is a fix of its own, before step 1.
+
 ## Why
 
 The baseline, on 2026-12-28, in a cloud container with no GPU and no scene store:
@@ -268,7 +297,7 @@ Alternatives:
 
 ## Implementation, in steps
 
-Each step is one pull request. Steps 3, 4 and 7 to 10 change no golden file. Steps 5 and 6 change
+Each step is one pull request. Steps 3, 4 and 8 to 11 change no golden file. Steps 5 to 7 change
 what the GPU does, and each says on its pull request which calls changed.
 
 1. **The checks.** The CI job, and the format of `engine/` in a commit of its own that changes no
@@ -279,26 +308,30 @@ what the GPU does, and each says on its pull request which calls changed.
 4. **The features.** `core/feature.ts`, and each feature moves. The two `plan` functions stay
    private to their features until steps 5 and 6. Proof: `open()` names no feature but in one list.
 5. **The light with no `plan`.** Section 8, with the trial first. Proof: the reference test, and the
-   light at rest on the owner's desktop.
+   light at rest on the owner's desktop. The grid and the detail of section 10 are a second pull
+   request of this step, after the first one shows the light of today.
 6. **The sand with no `plan`.** Section 8. Proof: a test of the tiles against today's function.
-7. **The rest of `open()`.** Section 3. Proof: a test for each module.
-8. **The manager and the contract.** Section 6. Proof: the tests of today pass with no change but
+7. **The far shadows.** Section 10. Proof: a test of the turns and of the edges between the maps, and
+   the time on the owner's desktop.
+8. **The rest of `open()`.** Section 3. Proof: a test for each module.
+9. **The manager and the contract.** Section 6. Proof: the tests of today pass with no change but
    their imports.
-9. **The shaders.** Section 6. Proof: the WGSL, compared with that of step 8.
-10. **The workers.** Section 9. Proof: the same tests with shared memory and with a copy.
-11. **The file limit and the documents.** The list of the files above the limit is empty.
-12. **The measurement on the owner's desktop.** The same views before step 1 and after step 11.
+10. **The shaders.** Section 6. Proof: the WGSL, compared with that of step 9.
+11. **The workers.** Section 9. Proof: the same tests with shared memory and with a copy.
+12. **The file limit and the documents.** The list of the files above the limit is empty.
+13. **The measurement on the owner's desktop.** The same views before step 1 and after step 12.
 
-Step 12 compares, at 1920 x 1080 on one device:
+Step 13 compares, at 1920 x 1080 on one device:
 
 - The picture at rest. `tools/parity.cjs` and `tools/picdiff.py`: the difference is at most that of
-  two runs of the baseline.
-- The time. The median time of a frame is at most 3 % above the baseline. The longest frame of a
+  two runs of the baseline, but for the indirect light and the far shadows, which section 10 changes.
+- The time. The median time of a frame is at most 3 % above the baseline. The baseline holds the fix of
+  the near shadow map, which is drawn in every frame. Section 10 names its own time on its pull requests. The longest frame of a
   walk with `gi=1` is shorter than that of the baseline.
 - The memory and the network. The requests and the fetched bytes are equal. The pull request of
   step 5 names the GPU bytes that its buffers add.
 
-The work before step 1: #148, #149 and #150 merge or close. #148 repairs `plan` until step 5, and
+The work before step 1: #148, #149 and #150 merge or close. #148 fixes `plan` until step 5, and
 its test is the start of the reference. Also, the work on the owner's desktop
 (`engine/src/units/standing.ts`) and the branch `engine` are on `main` or are given up.
 
@@ -309,14 +342,17 @@ its test is the start of the reference. Also, the work on the owner's desktop
 3. **The frame time may rise by at most 3 %.** Accepted on 2026-12-28. The features add calls between modules. The
    agent expects no change that a clock can see. That is an inference.
 4. **No `plan` on the CPU** (section 8). The owner asked for it on 2026-12-28: "구조적으로 지금 있는
-   plan 함수도 아예 없애버릴 수 있는 방법으로". The design of section 8 waits for the owner.
-5. **Workers and shared memory** (section 9). The owner asked for shared memory on 2026-12-28. The
-   design of section 9 waits for the owner.
-6. **The engine stays in TypeScript.** Rust is for a job that a measurement names. It waits for the
-   owner.
+   plan 함수도 아예 없애버릴 수 있는 방법으로". Accepted on 2026-12-28.
+5. **Workers and shared memory** (section 9). The owner asked for shared memory on 2026-12-28. Accepted
+   on 2026-12-28.
+6. **The engine stays in TypeScript.** Rust is for a job that a measurement names. Accepted on
+   2026-12-28.
+7. **The grid, the detail and the far shadows are in this work** (section 10). Accepted on 2026-12-28.
+8. **The near shadow map and the lines in the cave are fixes of their own**, before step 1. Accepted
+   on 2026-12-28.
 
 ## Record
 
-- **Approval.** The owner accepted sections 1 to 7 and decisions 1 to 3 on 2026-12-28: "승인". The
-  record is a draft again, because sections 8 and 9 came after that.
+- **Approval.** The owner accepted sections 1 to 7 on 2026-12-28: "승인". On the same day the owner
+  accepted sections 8 to 10 and the merge of this record: "네".
 - **Validation.** Does not yet apply.
