@@ -17,7 +17,9 @@ import type { GiViews } from './gi.ts';
 import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';
-import { RasterProgram, StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
+import { BUF, type Binding, type Buf, type Format, type OldBuf, type OldView, type Resource, type Smp, type View } from '../gpu/handles.ts';
+import { StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
+import { made as allMade, Shader, type Draw as DrawStep, type DrawWork, type Kernel, type Points } from '../gpu/work.ts';
 import type { Tables, Lod, Cards, Material } from '../store/catalog.ts';
 import type { Scene } from '../store/types.ts';
 import { LIMITS } from '../store/contract.ts';
@@ -40,7 +42,6 @@ export function meshFileFaults(man: Pick<Tables, 'files' | 'pieces'>, f: number,
   return null;
 }
 
-const B = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } as const;
 /** the catalog's look of a material and its detail tile (store/types.ts LookRec, TileRec) as the part record has them */
 export function lookValues(pv: StructData, i: number, m: Material): void {
   const L = m.look, T = m.tile, V = L?.voxels, u = (c: readonly number[]) => c.map((v) => v / 255);
@@ -94,14 +95,14 @@ export class MeshRaster {
   readonly placed: number[];
   readonly vpool: ChunkPool;
   readonly ipool: ChunkPool;
-  readonly inst: { pool: SlotPool; insts: GPUBuffer; packed: GPUBuffer };
+  readonly inst: { pool: SlotPool; insts: OldBuf; packed: Buf };
   readonly stats = { tris: [0, 0, 0], draws: [0, 0, 0], instances: [0, 0, 0], frame: -1 };
   /** GPU time of each frame from the culling's start to the end of the frame (timestamp-query), last 300; empty without the feature */
   readonly gpuMs: number[] = [];
   /** timestamp read-backs so far (gpuMs keeps the last 300) */
   gpuCount = 0;
-  #qbuf: GPUBuffer | null = null;
-  #tback: GPUBuffer[] = [];
+  #qbuf: Buf | null = null;
+  #tback: Buf[] = [];
   #tbusy = [false, false];
   #tat = 0;
   #tpending = -1;
@@ -110,53 +111,51 @@ export class MeshRaster {
   #pv: StructData;
   #fv: StructData;
   #vv: StructData;
-  #modelsBuf: GPUBuffer;
-  #partBuf: GPUBuffer;
-  #cards: GPUBuffer;
-  #quad: GPUBuffer;
-  #frame: GPUBuffer[];
-  #view: GPUBuffer[];
-  #sets: { needs: GPUBuffer; counts: GPUBuffer; visible: GPUBuffer; args: GPUBuffer; bg?: GPUBindGroup; bgF?: GPUBindGroup }[];
-  #needBack: GPUBuffer[];
+  #modelsBuf: Buf;
+  #partBuf: Buf;
+  #cards: Buf;
+  #quad: Buf;
+  #frame: Buf[];
+  #view: Buf[];
+  #sets: { needs: Buf; counts: Buf; visible: Buf; args: Buf; bg?: Binding; bgF?: Binding }[];
+  #needBack: Buf[];
   #needBusy = [false, false];
   #needAt = 0;
-  #back: GPUBuffer;
+  #back: Buf;
   #reading = false;
   #args0: Uint32Array;
-  #batchBaseBuf!: GPUBuffer;
-  #partBatchBuf!: GPUBuffer;
-  #mesh: RasterProgram;
-  #cull: RasterProgram;
-  #place: RasterProgram;
+  #batchBaseBuf!: Buf;
+  #partBatchBuf!: Buf;
+  #mesh: Shader;
   /** the sets of instances that are here (units/gi.ts reads their places), and a count of their changes */
   readonly placedRuns = new Set<InstanceRun>();
   placedVersion = 0;
   /** the scene's height samples (the placement kernel stands instances on them); set before the first putInstances */
-  heightView: GPUTextureView | null = null;
-  #p!: Record<'opaque' | 'double' | 'leaf' | 'card' | 'shadow' | 'shadowLeaf' | 'shadowCard', GPURenderPipeline>;
-  #cullPipe!: GPUComputePipeline;
-  #finishPipe!: GPUComputePipeline;
+  heightView: View | null = null;
+  #p!: Record<'opaque' | 'double' | 'leaf' | 'card' | 'shadow' | 'shadowLeaf' | 'shadowCard', DrawStep>;
+  #cull: Kernel | null = null;
+  #finish: Kernel | null = null;
   /** B2.1: the culling and draw pipelines compile asynchronously (Dawn compiles them in parallel, off the queue that
    *  carries the first units' uploads). Settles when all nine are made; no frame is drawn before (open.ts awaits it). */
   readonly ready: Promise<void>;
   /** the pipelines are made (B3 item 0c: frames before that draw the terrain and the sky only) */
   #live = false;
-  #placePipe: GPUComputePipeline;
+  #place: Kernel;
   /** B3: the LODs of the models drawn from cluster pages (their pieces in a shared file are not put in the pools) */
   readonly #clusteredLods = new Set<Lod>();
   /** B3: bumped when the culling's buffers change (the cluster raster binds them too) */
   version = 0;
-  #bgMain: (GPUBindGroup | null)[] = [];
-  #bgShadow: (GPUBindGroup | null)[][] = [[], []];
+  #bgMain: (Binding | null)[] = [];
+  #bgShadow: (Binding | null)[][] = [[], []];
   #stale = true;
   #modelsDirty = true;
   #frameNo = 0;
   /** per material: the colour, nra and ro views the draws sample (the pair shown now: units/ground.ts TexturePair) */
-  readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView; gain: GPUTextureView; tile: GPUTextureView }>();
+  readonly tex = new Map<number, { color: OldView; nra: View; ro: View; gain: View; tile: View }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
-    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView; /** the volumes of the indirect light (units/gi.ts) */ gi: GiViews }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
-    const ops = eg.raster, models = man.models; this.NM = models.length;
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly Format[]; samples: number; shared: { gain: View; tile: View; shadow: View; cover: View; smp: Smp; smpTile: Smp; shadowSmp: Smp; hzb: View; /** the volumes of the indirect light (units/gi.ts) */ gi: GiViews }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
+    const ops = eg.raster, work = eg.work, models = man.models; this.NM = models.length;
     for (const mi of o.clustered ?? []) for (const p of models[mi]!.parts) for (const l of p.lods) if (l) this.#clusteredLods.add(l);
     // ---- tables: batches (model x LOD) and draws (model x LOD x part: a mesh, leaf cards or both)
     let slots = 0;
@@ -180,48 +179,46 @@ export class MeshRaster {
     this.needs = { frame: -1, lod: [new Int8Array(this.NM).fill(99), new Int8Array(this.NM).fill(99)], dn: [new Float32Array(this.NM).fill(Infinity), new Float32Array(this.NM).fill(Infinity)], x: new Float32Array(this.NM).fill(Infinity), drawn: new Int8Array(this.NM).fill(99), xd: new Float32Array(this.NM).fill(Infinity), cas: new Int8Array(this.NM), axis: new Float32Array(this.NM).fill(Infinity) };
 
     // ---- programs and pipelines
-    this.#mesh = new RasterProgram(ops, packs.mesh, 'mesh'); this.#cull = new RasterProgram(ops, packs.cull, 'cull'); this.#place = new RasterProgram(ops, packs.place, 'place');
-    this.#placePipe = this.#place.compute('place');   // synchronous: the first units' instances are placed before the first frame
-    const vlayout: GPUVertexBufferLayout[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
-    const M = this.#mesh.module, S = o.samples;
-    const main = (cull: GPUCullMode, cover: boolean, card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: cover && S > 1 ? 'fsCover' : 'fs', targets: o.formats.map((format) => ({ format })) },
-      primitive: { topology: 'triangle-list', cullMode: cull, frontFace: 'ccw' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: S } });
+    const look = this.#mesh = new Shader(ops, packs.mesh, 'mesh'), culls = new Shader(ops, packs.cull, 'cull');
+    this.#place = new Shader(ops, packs.place, 'place').kernelNow('place');   // synchronous: the first units' instances are placed before the first frame
+    const points: Points[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
+    const S = o.samples, from = (card: boolean) => card ? { vertex: 'vsCard' } : { vertex: 'vs', points };
+    const main = (cull: 'none' | 'back', cover: boolean, card: boolean) => look.draw({ ...from(card), fragment: cover && S > 1 ? 'fsCover' : 'fs', targets: o.formats.map((format) => ({ format })), reads: [from(card).vertex, 'fs'], cull, front: 'ccw', depth: 'less', samples: S });
     // shadow casters: depth only, but with a fragment stage and no colour target (WebKit; see the top)
-    const shadow = (card: boolean) => ops.renderAsync({ layout: 'auto', vertex: { module: M, entryPoint: card ? 'vsCard' : 'vs', buffers: card ? [] : vlayout }, fragment: { module: M, entryPoint: 'fsShadow', targets: [] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
-    const cc = (e: string) => ops.computeAsync({ layout: 'auto', compute: { module: this.#cull.module, entryPoint: e } });
-    const all = [main('back', false, false), main('none', false, false), main('none', true, false), main('none', true, true), shadow(false), shadow(false), shadow(true)] as const;
-    this.ready = Promise.all([Promise.all(all), cc('cull'), cc('finish')]).then(([[opaque, double, leaf, card, sh, shLeaf, shCard], cull, finish]) => {
-      this.#p = { opaque, double, leaf, card, shadow: sh, shadowLeaf: shLeaf, shadowCard: shCard }; this.#cullPipe = cull; this.#finishPipe = finish;
+    const shadow = (card: boolean) => look.draw({ ...from(card), fragment: 'fsShadow', targets: [], cull: 'none', depth: 'less', bias: [2, 2.5] });
+    const D = { opaque: main('back', false, false), double: main('none', false, false), leaf: main('none', true, false), card: main('none', true, true), shadow: shadow(false), shadowLeaf: shadow(false), shadowCard: shadow(true) };
+    const cull = culls.kernel('cull'), finish = culls.kernel('finish');
+    this.ready = allMade(...Object.values(D), cull, finish).then(() => {
+      this.#p = D; this.#cull = cull; this.#finish = finish;
       this.#bindSets(); this.#stale = true; this.#live = true;
     });
 
     // ---- buffers: the model table, parts, frames, views, cards, the quad list
     const elem = (pack: RasterPack, name: string) => (pack.bindings.find((b) => b.name === name)!.layout as unknown as { element: StructLayout }).element;
     const Lm = elem(packs.cull, 'models'); this.#mv = new StructData(Lm, this.NM);
-    this.#modelsBuf = eg.buffer(Lm.size * this.NM, B.STORAGE | B.COPY_DST, 'culling', 'meshes', 'models');
+    this.#modelsBuf = eg.buffer(Lm.size * this.NM, BUF.STORAGE | BUF.COPY_DST, 'culling', 'meshes', 'models');
     const Lp = structOf(packs.mesh, 'part'); this.#stride = Math.ceil(Lp.size / 256) * 256; this.#pv = new StructData(Lp, Math.max(ND, 1), this.#stride);
-    this.#fillParts(); this.#partBuf = eg.buffer(this.#stride * Math.max(ND, 1), B.UNIFORM | B.COPY_DST, 'culling', 'meshes', 'parts'); ops.queue.writeBuffer(this.#partBuf, 0, this.#pv.bytes);
-    this.#fv = new StructData(structOf(packs.mesh, 'frame')); this.#vv = new StructData(structOf(packs.cull, 'view'));
-    this.#frame = [0, 1, 2].map((s) => eg.buffer(this.#fv.layout.size, B.UNIFORM | B.COPY_DST, 'culling', 'meshes', 'frame ' + s));
-    this.#view = [0, 1, 2].map((s) => eg.buffer(this.#vv.layout.size, B.UNIFORM | B.COPY_DST, 'culling', 'meshes', 'view ' + s));
-    this.#cards = eg.buffer(Math.max(man.cards.rows, 1) * 16, B.STORAGE | B.COPY_DST, 'geometry', 'meshes', 'leaf cards');
+    this.#fillParts(); this.#partBuf = eg.buffer(this.#stride * Math.max(ND, 1), BUF.UNIFORM | BUF.COPY_DST, 'culling', 'meshes', 'parts'); eg.work.write(this.#partBuf, 0, this.#pv.bytes);
+    this.#fv = look.values('frame'); this.#vv = culls.values('view');
+    this.#frame = [0, 1, 2].map((s) => eg.buffer(this.#fv.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'culling', 'meshes', 'frame ' + s));
+    this.#view = [0, 1, 2].map((s) => eg.buffer(this.#vv.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'culling', 'meshes', 'view ' + s));
+    this.#cards = eg.buffer(Math.max(man.cards.rows, 1) * 16, BUF.STORAGE | BUF.COPY_DST, 'geometry', 'meshes', 'leaf cards');
     const quad = new Uint32Array(Math.max(man.cards.most, 1) * 6); for (let i = 0; i < quad.length / 6; i++) quad.set([4 * i, 4 * i + 1, 4 * i + 2, 4 * i, 4 * i + 2, 4 * i + 3], 6 * i);
-    this.#quad = eg.buffer(quad.byteLength, B.INDEX | B.COPY_DST, 'geometry', 'meshes', 'card quads'); ops.queue.writeBuffer(this.#quad, 0, quad);
+    this.#quad = eg.buffer(quad.byteLength, BUF.INDEX | BUF.COPY_DST, 'geometry', 'meshes', 'card quads'); eg.work.write(this.#quad, 0, quad);
     // ---- pools: geometry (vertices 12 B, indices 4 B) in page pools, instances (48 B placed, 8 B packed a slot) in a slot pool.
     // A chunk is at least the largest LOD of the store (a range never spans chunks).
     const ps = o.pools ?? POOL_SIZES['desktop']!, grow = o.canGrow;
     let bigV = 0, bigI = 0; for (const pcs of man.pieces) for (const pc of pcs) if ('lod' in pc) { bigV = Math.max(bigV, pc.lod.nv * 12); bigI = Math.max(bigI, pc.lod.ni * 4); }
     const chunk = (want: number, big: number) => Math.max(want, Math.ceil((big + 16) / PAGE) * PAGE);
     const pageHost = { ledger: eg.ledger, buffer: eg.buffer.bind(eg), range: eg.range.bind(eg), free: eg.free.bind(eg), ...(grow ? { canGrow: grow } : {}) };
-    this.vpool = new ChunkPool(pageHost, 'vertices', chunk(ps.vertexChunk, bigV), B.VERTEX | B.COPY_DST, 'geometry', 12);
-    this.ipool = new ChunkPool(pageHost, 'indices', chunk(ps.indexChunk, bigI), B.INDEX | B.COPY_DST, 'geometry', 4);
-    const instBuf = (slots: number, which: 'instances' | 'packed') => eg.buffer(Math.max(slots, 1) * (which === 'instances' ? INST : WORDS), B.STORAGE | B.COPY_DST | B.COPY_SRC, 'instances', 'pool:instances', which, 0);
+    this.vpool = new ChunkPool(pageHost, 'vertices', chunk(ps.vertexChunk, bigV), BUF.VERTEX | BUF.COPY_DST, 'geometry', 12);
+    this.ipool = new ChunkPool(pageHost, 'indices', chunk(ps.indexChunk, bigI), BUF.INDEX | BUF.COPY_DST, 'geometry', 4);
+    const instBuf = (slots: number, which: 'instances' | 'packed') => eg.buffer(Math.max(slots, 1) * (which === 'instances' ? INST : WORDS), BUF.STORAGE | BUF.COPY_DST | BUF.COPY_SRC, 'instances', 'pool:instances', which, 0);
     this.inst = { pool: undefined as unknown as SlotPool, insts: instBuf(0, 'instances'), packed: instBuf(0, 'packed') };
     this.inst.pool = new SlotPool({ ledger: eg.ledger, range: eg.range.bind(eg), free: eg.free.bind(eg), ...(grow ? { canGrow: grow } : {}),
       resize: (slots, keep) => {
-        const ops = eg.raster, a = instBuf(slots, 'instances'), b = instBuf(slots, 'packed');
-        if (keep > 0) { const enc = ops.encoder('resize instances'); enc.copyBufferToBuffer(this.inst.insts, 0, a, 0, keep * INST); enc.copyBufferToBuffer(this.inst.packed, 0, b, 0, keep * WORDS); ops.queue.submit([enc.finish()]); }
+        const a = instBuf(slots, 'instances'), b = instBuf(slots, 'packed');
+        if (keep > 0) work.now('resize instances', (c) => { c.copy(this.inst.insts, 0, a, 0, keep * INST); c.copy(this.inst.packed, 0, b, 0, keep * WORDS); });
         eg.free(this.inst.insts); eg.free(this.inst.packed);   // submitted: the old buffers go when the GPU is done with them
         this.inst.insts = a; this.inst.packed = b; this.#bindSets(); this.#stale = true;
       } }, 'instances', ps.instanceStep, INST + WORDS, 'instances');
@@ -229,33 +226,33 @@ export class MeshRaster {
     this.#args0 = new Uint32Array(Math.max(ND, 1) * 5); this.draws.forEach((d, i) => { if (d.card) this.#args0[i * 5] = 6 * (d.card.counts[d.k] ?? 0); });
     const nb = this.batchBase.length;
     this.#sets = [0, 1, 2].map((s) => {
-      const args = eg.buffer(this.#args0.byteLength, B.STORAGE | B.INDIRECT | B.COPY_DST | B.COPY_SRC, 'culling', 'meshes', 'args ' + s); ops.queue.writeBuffer(args, 0, this.#args0);
-      return { needs: eg.buffer(this.NM * NW * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'meshes', 'needs ' + s), counts: eg.buffer((nb + 1) * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'culling', 'meshes', 'counts ' + s), visible: eg.buffer(Math.max(slots, 1) * 4, B.STORAGE, 'culling', 'meshes', 'visible ' + s), args };
+      const args = eg.buffer(this.#args0.byteLength, BUF.STORAGE | BUF.INDIRECT | BUF.COPY_DST | BUF.COPY_SRC, 'culling', 'meshes', 'args ' + s); eg.work.write(args, 0, this.#args0);
+      return { needs: eg.buffer(this.NM * NW * 4, BUF.STORAGE | BUF.COPY_DST | BUF.COPY_SRC, 'culling', 'meshes', 'needs ' + s), counts: eg.buffer((nb + 1) * 4, BUF.STORAGE | BUF.COPY_DST | BUF.COPY_SRC, 'culling', 'meshes', 'counts ' + s), visible: eg.buffer(Math.max(slots, 1) * 4, BUF.STORAGE, 'culling', 'meshes', 'visible ' + s), args };
     });
-    this.#partBatchBuf = eg.buffer(Math.max(ND, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'meshes', 'part batch'); ops.queue.writeBuffer(this.#partBatchBuf, 0, new Uint32Array(this.draws.length ? this.draws.map((d) => d.b) : [0]));
-    this.#batchBaseBuf = eg.buffer(Math.max(nb, 1) * 4, B.STORAGE | B.COPY_DST, 'culling', 'meshes', 'batch base'); ops.queue.writeBuffer(this.#batchBaseBuf, 0, new Uint32Array(this.batchBase.length ? this.batchBase : [0]));
-    this.#needBack = [0, 1].map((k) => eg.buffer(3 * this.NM * NW * 4, B.COPY_DST | B.MAP_READ, 'readback', 'meshes', 'needs back ' + k));
-    this.#back = eg.buffer(this.#args0.byteLength * 3 + 16, B.COPY_DST | B.MAP_READ, 'readback', 'meshes', 'counts back');
+    this.#partBatchBuf = eg.buffer(Math.max(ND, 1) * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'meshes', 'part batch'); eg.work.write(this.#partBatchBuf, 0, new Uint32Array(this.draws.length ? this.draws.map((d) => d.b) : [0]));
+    this.#batchBaseBuf = eg.buffer(Math.max(nb, 1) * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'meshes', 'batch base'); eg.work.write(this.#batchBaseBuf, 0, new Uint32Array(this.batchBase.length ? this.batchBase : [0]));
+    this.#needBack = [0, 1].map((k) => eg.buffer(3 * this.NM * NW * 4, BUF.COPY_DST | BUF.MAP_READ, 'readback', 'meshes', 'needs back ' + k));
+    this.#back = eg.buffer(this.#args0.byteLength * 3 + 16, BUF.COPY_DST | BUF.MAP_READ, 'readback', 'meshes', 'counts back');
     this.#bindSets();
-    if (ops.timestamps) { this.#qbuf = eg.buffer(16, 0x200 | B.COPY_SRC, 'readback', 'meshes', 'timestamps'); this.#tback = [0, 1].map((k) => eg.buffer(16, B.COPY_DST | B.MAP_READ, 'readback', 'meshes', 'timestamps back ' + k)); }
+    if (work.clocked) { this.#qbuf = eg.buffer(16, BUF.QUERY_RESOLVE | BUF.COPY_SRC, 'readback', 'meshes', 'timestamps'); this.#tback = [0, 1].map((k) => eg.buffer(16, BUF.COPY_DST | BUF.MAP_READ, 'readback', 'meshes', 'timestamps back ' + k)); }
     this.#fillModels();
   }
 
   /** the end of the frame's GPU work: an empty pass that writes the second timestamp, and its copy for reading */
   endFrame(encoder: object): void {
-    const ops = this.eg.raster, ts = ops.timestamps; this.#tpending = -1; if (!ts || !this.#qbuf) return;
-    const enc = ops.nativeEncoder(encoder), p = enc.beginComputePass({ timestampWrites: { querySet: ts, endOfPassWriteIndex: 1 } }); p.end();
+    this.#tpending = -1; if (!this.#qbuf) return;
+    const work = this.eg.work.of(encoder); work.last();
     const k = this.#tat; if (this.#tbusy[k]) return;
-    enc.resolveQuerySet(ts, 0, 2, this.#qbuf, 0); enc.copyBufferToBuffer(this.#qbuf, 0, this.#tback[k]!, 0, 16); this.#tpending = k; this.#tat ^= 1;
+    work.times(this.#qbuf, this.#tback[k]!); this.#tpending = k; this.#tat ^= 1;
   }
 
   /** the culling's bind groups (again when the instance buffer is resized); each 'auto' layout is its own */
   #bindSets(): void {
     this.version++;   // (who else binds the instance buffer binds again, whether or not the pipelines are here)
-    if (!this.#sets || !this.#cullPipe) return;   // before `ready`: bound when the pipelines come
+    const cull = this.#cull, finish = this.#finish; if (!this.#sets || !cull || !finish) return;   // before `ready`: bound when the pipelines come
     this.#sets.forEach((st, s) => {
-      const r: Record<string, GPUBindingResource> = { view: { buffer: this.#view[s]! }, insts: { buffer: this.inst.insts }, models: { buffer: this.#modelsBuf }, batchBase: { buffer: this.#batchBaseBuf }, counts: { buffer: st.counts }, visible: { buffer: st.visible }, partBatch: { buffer: this.#partBatchBuf }, args: { buffer: st.args }, hzb: this.o.shared.hzb, needs: { buffer: st.needs } };
-      st.bg = this.#cull.group(this.#cullPipe, ['cull'], r, 'cull ' + s); st.bgF = this.#cull.group(this.#finishPipe, ['finish'], r, 'finish ' + s);
+      const r: Record<string, Resource> = { view: { buffer: this.#view[s]! }, insts: { buffer: this.inst.insts }, models: { buffer: this.#modelsBuf }, batchBase: { buffer: this.#batchBaseBuf }, counts: { buffer: st.counts }, visible: { buffer: st.visible }, partBatch: { buffer: this.#partBatchBuf }, args: { buffer: st.args }, hzb: this.o.shared.hzb, needs: { buffer: st.needs } };
+      st.bg = cull.bind(r, 'cull ' + s); st.bgF = finish.bind(r, 'finish ' + s);
     });
   }
 
@@ -272,7 +269,7 @@ export class MeshRaster {
       // cluster cut (units/clusters.ts) chooses the detail; its LOD draws have no data and draw nothing
       if (this.o.clustered?.has(mi)) { mv.put('lodA', [1e9, 1e9, 1e9, 1e9], mi); mv.put('lodB', [1e9, P.far, P.shadow, P.thin], mi); mv.put('info', [this.modelFirst[mi]!, 1, 0, 0], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, 0], mi); }
     });
-    this.eg.raster.queue.writeBuffer(this.#modelsBuf, 0, mv.bytes); this.#modelsDirty = false;
+    this.eg.work.write(this.#modelsBuf, 0, mv.bytes); this.#modelsDirty = false;
   }
 
   // ---- parts (mesh.shade.ts Part), main.js fillParts without far pictures
@@ -301,8 +298,8 @@ export class MeshRaster {
   }
   /** B3: what the cluster raster binds of the culling: per view set its plant counts and lists, the batches' first
    *  slots, the instances, the frame uniforms, the mesh program, and each model's batch */
-  get cullOut(): { sets: readonly { counts: GPUBuffer; visible: GPUBuffer }[]; batchBase: GPUBuffer; insts: GPUBuffer; frame: readonly GPUBuffer[]; program: RasterProgram; partLayout: StructLayout } {
-    return { sets: this.#sets, batchBase: this.#batchBaseBuf, insts: this.inst.insts, frame: this.#frame, program: this.#mesh, partLayout: this.#pv.layout };
+  get cullOut(): { sets: readonly { counts: Buf; visible: Buf }[]; batchBase: Buf; insts: Buf; frame: readonly Buf[]; look: Shader; partLayout: StructLayout } {
+    return { sets: this.#sets, batchBase: this.#batchBaseBuf, insts: this.inst.insts, frame: this.#frame, look: this.#mesh, partLayout: this.#pv.layout };
   }
 
   /** the finest LOD of a model whose files and every coarser LOD's are here */
@@ -316,7 +313,7 @@ export class MeshRaster {
   /** decode the pieces of a store file (meshes, card rectangles, card records) into pool ranges and the cards buffer; the run's handle */
   putMeshFile(f: number, data: Uint8Array, owner: string): MeshRun {
     const bad = meshFileFaults(this.man, f, data); if (bad) throw new Error(bad);
-    const q = this.eg.raster.queue, run: MeshRun = { f, ranges: [], lods: [] }, cut = (o: readonly [number, number]) => data.subarray(o[0], o[0] + o[1]);
+    const run: MeshRun = { f, ranges: [], lods: [] }, cut = (o: readonly [number, number]) => data.subarray(o[0], o[0] + o[1]);
     try {
       for (const pc of this.man.pieces[f]!) {
         if ('lod' in pc) {
@@ -328,14 +325,14 @@ export class MeshRaster {
             if (l.nv) MeshoptDecoder.decodeVertexBuffer(vb, l.nv, 12, cut(l.v));
             if (l.ni) MeshoptDecoder.decodeIndexBuffer(ib, l.ni, 4, cut(l.i));
           } catch (e) { throw new Error(`${this.man.files[f]!.p}: a LOD's streams (${l.v[1]} B vertices, ${l.i[1]} B indices) do not decode to the ${l.nv} vertices and ${l.ni} indices the catalog names: ${(e as Error).message}`); }
-          q.writeBuffer(v.buffer, v.at, vb); q.writeBuffer(ix.buffer, ix.at, ib);
+          this.eg.work.write(v.buffer, v.at, vb); this.eg.work.write(ix.buffer, ix.at, ib);
           this.#lodAt.set(l, [ix.at / 4, v.at / 12, v.buffer, ix.buffer]); run.lods.push(l);
         } else if ('pal' in pc) {
           const c = pc.pal, pal = new Uint16Array(c.npal * 4); MeshoptDecoder.decodeVertexBuffer(new Uint8Array(pal.buffer), c.npal, 8, cut(c.pal.o));
-          q.writeBuffer(this.#cards, c.base * 16, new Uint32Array(pal));
+          this.eg.work.write(this.#cards, c.base * 16, new Uint32Array(pal));
         } else {
           const c = pc.cards, t = pc.tier, rows = new Uint8Array(t.n * 16); MeshoptDecoder.decodeVertexBuffer(rows, t.n, 16, cut(t.o));
-          q.writeBuffer(this.#cards, (c.base + c.npal + t.at) * 16, rows);
+          this.eg.work.write(this.#cards, (c.base + c.npal + t.at) * 16, rows);
         }
       }
     } catch (e) { for (const r of run.ranges) this.vpool.has(r) ? this.vpool.free(r) : this.ipool.free(r); throw e; }
@@ -345,12 +342,12 @@ export class MeshRaster {
     return run;
   }
   /** a LOD here: its first index and base vertex inside its chunks, and the chunks' buffers */
-  #lodAt = new Map<Lod, [number, number, GPUBuffer, GPUBuffer]>();
+  #lodAt = new Map<Lod, [number, number, Buf, Buf]>();
   /** per draw: the vertex and index chunk its LOD is in (null: not here, its count is 0) */
-  #drawBufs: ([GPUBuffer, GPUBuffer] | null)[] = [];
+  #drawBufs: ([Buf, Buf] | null)[] = [];
   #writeArgs(l: Lod): void {
-    const at = this.#lodAt.get(l), q = this.eg.raster.queue;
-    this.draws.forEach((d, i) => { if (d.lod !== l) return; this.#drawBufs[i] = at ? [at[2], at[3]] : null; const w = new Uint32Array([at ? l.ni : 0, 0, at ? at[0] : 0, at ? at[1] : 0]); for (const s of this.#sets) q.writeBuffer(s.args, i * 20 + 0, w.subarray(0, 1)), q.writeBuffer(s.args, i * 20 + 8, w.subarray(2, 4)); });
+    const at = this.#lodAt.get(l);
+    this.draws.forEach((d, i) => { if (d.lod !== l) return; this.#drawBufs[i] = at ? [at[2], at[3]] : null; const w = new Uint32Array([at ? l.ni : 0, 0, at ? at[0] : 0, at ? at[1] : 0]); for (const s of this.#sets) this.eg.work.write(s.args, i * 20 + 0, w.subarray(0, 1)), this.eg.work.write(s.args, i * 20 + 8, w.subarray(2, 4)); });
   }
   dropMeshFile(run: MeshRun): void {
     this.fileHere[run.f] = 0;
@@ -370,13 +367,10 @@ export class MeshRaster {
     // a full pool throws PoolFull (not out-of-memory): the manager evicts by its normal rule and the unit tries again
     const range = this.inst.pool.alloc(n, owner), at = range.at;
     for (const [m, c] of adds) this.placed[m]! += c;
-    const ops = this.eg.raster, q = ops.queue;
-    q.writeBuffer(this.inst.packed, at * WORDS, words);
-    const placing = new Float32Array([this.scene.size, n, at, 0]), pb = this.eg.buffer(16, B.UNIFORM | B.COPY_DST, 'work', owner + ':placing', 'placing');
-    q.writeBuffer(pb, 0, placing);
-    const enc = ops.encoder('place'), p = enc.beginComputePass(); p.setPipeline(this.#placePipe);
-    p.setBindGroup(0, this.#place.group(this.#placePipe, ['place'], { placing: { buffer: pb }, packed: { buffer: this.inst.packed }, models: { buffer: this.#modelsBuf }, insts: { buffer: this.inst.insts }, heightTex: this.heightView! }, 'place'));
-    p.dispatchWorkgroups(Math.ceil(n / 64)); p.end(); q.submit([enc.finish()]);
+    this.eg.work.write(this.inst.packed, at * WORDS, words);
+    const placing = new Float32Array([this.scene.size, n, at, 0]), pb = this.eg.buffer(16, BUF.UNIFORM | BUF.COPY_DST, 'work', owner + ':placing', 'placing');
+    this.eg.work.write(pb, 0, placing);
+    const P = this.#place; this.eg.work.now('place', (c) => c.compute().use(P).run(P.bind({ placing: { buffer: pb }, packed: { buffer: this.inst.packed }, models: { buffer: this.#modelsBuf }, insts: { buffer: this.inst.insts }, heightTex: this.heightView! }, 'place'), Math.ceil(n / 64)).end());
     this.eg.free(pb);   // the work is submitted: the buffer goes when the GPU is done with it
     const run: InstanceRun = { first: at, count: n, range, perModel: adds, words }; this.placedRuns.add(run); this.placedVersion++;
     return run;
@@ -384,19 +378,18 @@ export class MeshRaster {
   /** let go of a set of instances: its slots are cleared (no size: the culling kernel passes them by) and the range returns to the pool */
   dropInstances(r: InstanceRun): void {
     this.placedRuns.delete(r); this.placedVersion++;
-    const ops = this.eg.raster, enc = ops.encoder('clear instances');
-    enc.clearBuffer(this.inst.insts, r.first * INST, r.count * INST); ops.queue.submit([enc.finish()]);
+    this.eg.work.now('clear instances', (c) => c.clear(this.inst.insts, r.count * INST, r.first * INST));
     for (const [m, c] of r.perModel) this.placed[m]! -= c;
     this.inst.pool.free(r.range);
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: GPUTextureView, nra: GPUTextureView, ro: GPUTextureView, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#retex.add(mat); this.texAt.set(mat, ++this.texVersion); }
+  setTexture(mat: number, color: OldView, nra: View, ro: View, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#retex.add(mat); this.texAt.set(mat, ++this.texVersion); }
   /** per material: the texVersion its textures came with. A picture that lands binds the draws of its own material again, not the scene's */
   readonly texAt = new Map<number, number>(); readonly #retex = new Set<number>();
   /** B3: bumped when a material's textures change (the cluster raster's bind groups follow) */
   texVersion = 0;
-  get cards(): GPUBuffer { return this.#cards; }
+  get cards(): Buf { return this.#cards; }
 
   #bind(): void {
     const sh = this.o.shared, man = this.man, all = this.#stale;
@@ -405,39 +398,37 @@ export class MeshRaster {
       const t = this.tex.get(d.mat); if (!t) { this.#bgMain[i] = null; this.#bgShadow[0]![i] = null; this.#bgShadow[1]![i] = null; return; }
       const m = man.materials[d.mat]!, pipe = this.#pipeOf(d), sp = d.card ? this.#p.shadowCard : m.alpha ? this.#p.shadowLeaf : this.#p.shadow;
       const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
-      const vsE = d.card ? 'vsCard' : 'vs';
-      this.#bgMain[i] = this.#mesh.group(pipe, [vsE, 'fs'], { frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover, ...sh.gi }, 'draw ' + i);
-      for (const c of [0, 1]) this.#bgShadow[c]![i] = this.#mesh.group(sp, [vsE, 'fsShadow'], { frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
+      this.#bgMain[i] = pipe.bind({ frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover, ...sh.gi }, 'draw ' + i);
+      for (const c of [0, 1]) this.#bgShadow[c]![i] = sp.bind({ frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
     });
     this.#stale = false; this.#retex.clear();
   }
-  #pipeOf(d: Draw): GPURenderPipeline { const m = this.man.materials[d.mat]!; return d.card ? this.#p.card : m.alpha ? this.#p.leaf : m.double ? this.#p.double : this.#p.opaque; }
+  #pipeOf(d: Draw): DrawStep { const m = this.man.materials[d.mat]!; return d.card ? this.#p.card : m.alpha ? this.#p.leaf : m.double ? this.#p.double : this.#p.opaque; }
 
   /** the culling of the three views, before the passes: uniforms, the kernel, and the copy of what the view needs */
   cull(encoder: object, f: FrameIn, view: ViewOpts): void {
     if (!this.#live) return;
-    const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder);
+    const work = this.eg.work.of(encoder);
     if (this.#modelsDirty) this.#fillModels();
     if (this.#stale || this.#retex.size) this.#bind();
     const fv = this.#fv, vv = this.#vv;
-    f.sets.forEach((set, s) => { for (const [k, v] of Object.entries(set)) fv.put(k, v); q.writeBuffer(this.#frame[s]!, 0, fv.bytes); });
+    f.sets.forEach((set, s) => { for (const [k, v] of Object.entries(set)) fv.put(k, v); this.eg.work.write(this.#frame[s]!, 0, fv.bytes); });
     const N = this.inst.pool.high;
     [f.planes, f.cascades[0]!, f.cascades[1]!].forEach((pl, s) => {
       pl.forEach((p, i) => vv.put('planes', p, 0, i)); (s ? pl : f.needPlanes).forEach((p, i) => vv.put('need', p, 0, i));
       vv.put('lead', [f.lead * f.lodScale, 0, 0, 0]); vv.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.lodScale]); vv.put('opts', [s ? (s > 1 ? f.wider : 1) : 0, N, s ? view.sshift : 0, f.floor[s]!]);
       vv.put('prev', f.vp); vv.put('cam', s ? f.wide[s - 1]! : f.vp); vv.put('sweep', [-f.sunDir[0]!, -f.sunDir[1]!, -f.sunDir[2]!, this.scene.height.min]);
       vv.put('occ', s ? [view.socc > 0 ? 1 : 0, 0, 0, 5 * (f.sets[s]!['camUp']![3] ?? 0)] : [0, 0, 0, 0]);
-      q.writeBuffer(this.#view[s]!, 0, vv.bytes);
+      this.eg.work.write(this.#view[s]!, 0, vv.bytes);
     });
     // a cascade that is not drawn this frame keeps its counts and its needs
     const run = [0, 1, 2].filter((s) => !s || f.redraw[s - 1]), nsets = view.shadows ? 3 : 1, ND = this.draws.length;
-    for (const s of view.shadows ? run : [0, 1, 2]) { const st = this.#sets[s]!; enc.clearBuffer(st.counts); enc.clearBuffer(st.needs); }
-    const ts = ops.timestamps, cp = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts, beginningOfPassWriteIndex: 0 } } : {});
-    if (N > 0) for (const s of run) { cp.setBindGroup(0, this.#sets[s]!.bg!); cp.setPipeline(this.#cullPipe); cp.dispatchWorkgroups(Math.ceil(N / 64)); cp.setBindGroup(0, this.#sets[s]!.bgF!); cp.setPipeline(this.#finishPipe); cp.dispatchWorkgroups(Math.max(Math.ceil(ND / 64), 1)); }
-    else for (const s of run) { cp.setBindGroup(0, this.#sets[s]!.bgF!); cp.setPipeline(this.#finishPipe); cp.dispatchWorkgroups(Math.max(Math.ceil(ND / 64), 1)); }
+    for (const s of view.shadows ? run : [0, 1, 2]) { const st = this.#sets[s]!; work.clear(st.counts); work.clear(st.needs); }
+    const cp = work.first(), finish = (s: number) => cp.bind(this.#sets[s]!.bgF!).use(this.#finish!).over(Math.max(Math.ceil(ND / 64), 1));
+    for (const s of run) { if (N > 0) cp.bind(this.#sets[s]!.bg!).use(this.#cull!).over(Math.ceil(N / 64)); finish(s); }
     cp.end();
     const nk = this.#needBusy[this.#needAt] ? -1 : this.#needAt, NB = this.NM * NW * 4;
-    if (nk >= 0) { for (let s = 0; s < 3; s++) { if (s < nsets) enc.copyBufferToBuffer(this.#sets[s]!.needs, 0, this.#needBack[nk]!, s * NB, NB); } if (nsets < 3) enc.clearBuffer(this.#needBack[nk]!, nsets * NB); this.#needAt ^= 1; this.#pendingNeed = nk; }
+    if (nk >= 0) { for (let s = 0; s < 3; s++) { if (s < nsets) work.copy(this.#sets[s]!.needs, 0, this.#needBack[nk]!, s * NB, NB); } if (nsets < 3) work.clear(this.#needBack[nk]!, undefined, nsets * NB); this.#needAt ^= 1; this.#pendingNeed = nk; }
     else this.#pendingNeed = -1;
   }
   #pendingNeed = -1;
@@ -445,7 +436,7 @@ export class MeshRaster {
   /** the shadow casters of cascade c, into a depth pass (RenderPass.raw) */
   drawShadow(pass: object, c: 0 | 1): void {
     if (!this.#live) return;
-    const e = this.eg.raster.nativePass(pass), args = this.#sets[c + 1]!.args;
+    const e = this.eg.work.within(pass), args = this.#sets[c + 1]!.args;
     const run = this.#runner(e, args, (i) => this.#bgShadow[c]![i]);
     const m = (d: Draw) => this.man.materials[d.mat]!;
     run(this.#p.shadow, (d) => !d.card && !m(d).alpha); run(this.#p.shadowLeaf, (d) => !d.card && m(d).alpha);
@@ -453,22 +444,22 @@ export class MeshRaster {
   }
   /** the indirect draws of a pipeline: a mesh draw binds its LOD's vertex and index chunks (skipped while its LOD
    *  is not here: its count is 0), a card draw the quad list; buffers are set only when they change */
-  #runner(e: GPURenderPassEncoder, args: GPUBuffer, bgOf: (i: number) => GPUBindGroup | null | undefined): (pipe: GPURenderPipeline, test: (d: Draw) => boolean) => void {
-    let vb: GPUBuffer | null = null, ib: GPUBuffer | null = null;
+  #runner(e: DrawWork, args: Buf, bgOf: (i: number) => Binding | null | undefined): (pipe: DrawStep, test: (d: Draw) => boolean) => void {
+    let vb: Buf | null = null, ib: Buf | null = null;
     return (pipe, test) => {
-      e.setPipeline(pipe);
+      e.use(pipe);
       this.draws.forEach((d, i) => {
         const bg = bgOf(i); if (!bg || !test(d)) return;
-        if (d.card) { if (ib !== this.#quad) { e.setIndexBuffer(this.#quad, 'uint32'); ib = this.#quad; } }
-        else { const bb = this.#drawBufs[i]; if (!bb) return; if (vb !== bb[0]) { e.setVertexBuffer(0, bb[0]); vb = bb[0]; } if (ib !== bb[1]) { e.setIndexBuffer(bb[1], 'uint32'); ib = bb[1]; } }
-        e.setBindGroup(0, bg); e.drawIndexedIndirect(args, i * 20);
+        if (d.card) { if (ib !== this.#quad) { e.list(this.#quad); ib = this.#quad; } }
+        else { const bb = this.#drawBufs[i]; if (!bb) return; if (vb !== bb[0]) { e.points(bb[0]); vb = bb[0]; } if (ib !== bb[1]) { e.list(bb[1]); ib = bb[1]; } }
+        e.runListBy(bg, args, i * 20);
       });
     };
   }
   /** the camera's draws: `which` 'opaque' (opaque and double-sided meshes) before the terrain, 'cutout' (leaves, leaf cards) after it */
   drawMain(pass: object, which: 'opaque' | 'cutout'): void {
     if (!this.#live) return;
-    const e = this.eg.raster.nativePass(pass), args = this.#sets[0]!.args, m = (d: Draw) => this.man.materials[d.mat]!;
+    const e = this.eg.work.within(pass), args = this.#sets[0]!.args, m = (d: Draw) => this.man.materials[d.mat]!;
     const run = this.#runner(e, args, (i) => this.#bgMain[i]);
     if (which === 'opaque') { run(this.#p.opaque, (d) => !d.card && !m(d).alpha && !m(d).double); run(this.#p.double, (d) => !d.card && !m(d).alpha && m(d).double); return; }
     run(this.#p.leaf, (d) => !d.card && m(d).alpha);
@@ -479,25 +470,23 @@ export class MeshRaster {
     const nk = this.#pendingNeed;
     if (nk >= 0) this.#readNeeds(nk, frame);
     const tk = this.#tpending; this.#tpending = -1;
-    if (tk >= 0) { this.#tbusy[tk] = true; const b = this.#tback[tk]!; b.mapAsync(1).then(() => { const v = new BigUint64Array(b.getMappedRange()); const ms = Number(v[1]! - v[0]!) / 1e6; b.unmap(); this.#tbusy[tk] = false; if (ms > 0 && ms < 1000) { this.gpuCount++; this.gpuMs.push(ms); if (this.gpuMs.length > 300) this.gpuMs.shift(); } }, () => { this.#tbusy[tk] = false; }); }
+    if (tk >= 0) { this.#tbusy[tk] = true; let ms = 0; this.eg.work.read(this.#tback[tk]!, (bytes) => { const v = new BigUint64Array(bytes); ms = Number(v[1]! - v[0]!) / 1e6; }).then(() => { this.#tbusy[tk] = false; if (ms > 0 && ms < 1000) { this.gpuCount++; this.gpuMs.push(ms); if (this.gpuMs.length > 300) this.gpuMs.shift(); } }, () => { this.#tbusy[tk] = false; }); }
     this.#frameNo = frame;
     if (read && !this.#reading) {
-      const ops = this.eg.raster, enc = ops.encoder('read counts'), ab = this.#args0.byteLength;
-      if (ops.timestamps) { /* resolved by the frame (gpuTime) */ }
-      for (let s = 0; s < 3; s++) enc.copyBufferToBuffer(this.#sets[s]!.args, 0, this.#back, s * ab, ab);
-      ops.queue.submit([enc.finish()]); this.#reading = true;
-      this.#back.mapAsync(1).then(() => {
-        const a = new Uint32Array(this.#back.getMappedRange(0, ab * 3)), st = { tris: [0, 0, 0], draws: [0, 0, 0], instances: [0, 0, 0], frame };
+      const ab = this.#args0.byteLength;
+      this.eg.work.now('read counts', (c) => { for (let s = 0; s < 3; s++) c.copy(this.#sets[s]!.args, 0, this.#back, s * ab, ab); }); this.#reading = true;
+      this.eg.work.read(this.#back, (bytes) => {
+        const a = new Uint32Array(bytes), st = { tris: [0, 0, 0], draws: [0, 0, 0], instances: [0, 0, 0], frame };
         for (let s = 0; s < 3; s++) for (let i = 0; i < this.draws.length; i++) { const n = a[(s * this.draws.length + i) * 5 + 1]!; if (n) { st.tris[s]! += n * a[(s * this.draws.length + i) * 5]! / 3; st.draws[s]!++; if (this.draws[i]!.first) st.instances[s]! += n; } }
-        Object.assign(this.stats, st); this.#back.unmap(); this.#reading = false;
-      }, () => { this.#reading = false; });
+        Object.assign(this.stats, st);
+      }).then(() => { this.#reading = false; }, () => { this.#reading = false; });
     }
   }
   #readNeeds(k: number, frame: number): void {
     this.#needBusy[k] = true; const b = this.#needBack[k]!, ns = this.needs, NM = this.NM;
     const bitsF = new Float32Array(1), bitsU = new Uint32Array(bitsF.buffer), distOf = (w: number) => { if (!w) return Infinity; bitsU[0] = ~w >>> 0; return bitsF[0]!; };
-    b.mapAsync(1).then(() => {
-      const w = new Uint32Array(b.getMappedRange());
+    this.eg.work.read(b, (bytes) => {
+      const w = new Uint32Array(bytes);
       for (let mi = 0; mi < NM; mi++) {
         const o = mi * NW, l0 = w[o]!;
         ns.lod[0][mi] = l0 ? 8 - l0 : 99; ns.dn[0][mi] = distOf(w[o + 1]!); ns.x[mi] = distOf(w[o + 2]!);
@@ -506,8 +495,8 @@ export class MeshRaster {
         for (let s = 1; s < 3; s++) { const q = s * NM * NW + o; if (w[q]) { ls = Math.min(ls, 8 - w[q]!); if (!cs) cs = s; } ds = Math.min(ds, distOf(w[q + 1]!)); }
         ns.lod[1][mi] = ls; ns.dn[1][mi] = ds; ns.cas[mi] = cs;
       }
-      b.unmap(); this.#needBusy[k] = false; ns.frame = frame;
-    }, () => { this.#needBusy[k] = false; });
+      ns.frame = frame;
+    }).then(() => { this.#needBusy[k] = false; }, () => { this.#needBusy[k] = false; });
   }
   /** triangles of the frame's draws (camera, cascade 0, cascade 1), as last read back */
   get frameNo(): number { return this.#frameNo; }

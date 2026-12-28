@@ -30,6 +30,6 @@ declare global {
 }
 
 /** what a buffer is used for */
-export const BUF = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 } as const;
+export const BUF = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 } as const;
 /** what a texture is used for */
 export const TEX = { COPY_SRC: 1, COPY_DST: 2, READ: 4, STORAGE: 8, TARGET: 16 } as const;
