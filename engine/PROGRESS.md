@@ -1446,3 +1446,27 @@ Where the start goes. The forest of the public demo (its files, from a local ser
 The cost. The same forest at 60 ms and 100 Mbit/s, the pages in turn, five runs without the box and six with it, means: first frame 4.37 and 4.28 s, third frame 5.43 and 5.38 s, settled 9.06 and 9.10 s. A write of the box takes 0.3 ms at the median and 3.6 ms at most, five times a second. The box asks for no file. The page's code grows by about 8 kB (704,840 B in all chunks).
 
 Seen as they are: the first seconds, the downloads, the pipelines, streaming, the end, and a lost device (the software GPU gives up during the pipelines of the unchanged build). Made by hand: a device destroyed after the start, a browser without WebGPU, a missing height file, a missing `main.js`. The picture behind the box is black in all of them. Not run: a real GPU, Safari.
+
+## Stage: the colour from high up (2026-12-25)
+
+The report: in the forest, a camera that flies up in the map mode and looks far sees other colours. No GPU ran for this stage. The rules of the shaders were copied to the CPU and run over a made-up forest with the size, the sun, the air and the number of trees of `forest_air`. The horizon of that picture has the same cream band as the capture of the engine from `aerial`. The figures are CIE Lab differences of the shown colour, with one exposure.
+
+| cause | where | difference | state |
+| --- | --- | --- | --- |
+| the small plants end 40 to 78 m off, and the bare ground stays | ground of a clearing | 11 | open |
+| the haze under the horizon goes on past the map in the light of the scene's air (cream), and the sky paints its horizon blue grey | haze under the horizon, eye 50 to 300 m high | 19, now 9 | done |
+| the far shadow map goes with the eye, so it leaves the ground | crowns in the shade, eye 230 m high | 14, now 6 | done |
+| the volumes of `gi=1` end 32 m under the eye | ground in the shade, crowns in the shade | 8, 5 | open |
+| the haze past 100 m has the light over the crowns | ground in the shade 300 m off | 9 | open |
+| the metered exposure follows the picture | the whole picture | 0.3 to 0.9 stops | as intended |
+
+**Changes.**
+
+- The air past the edge of the map is lit as the sky paints its horizon (`hazeFar`; `air.shade.ts`).
+- The far shadow map of a camera high up lies on the ground under it and grows with the height (`farMap`; `uniforms.ts`). Up to 10 m over the ground it is as before.
+- The shade cover takes over at the edge of that map, not at a distance from the eye (`shadowEnd`).
+
+**Open points.**
+
+- The GPU time is not measured. The far map holds all trees of the forest from 83 m up. At `aerial` that is 100 % of them in place of 37 %. The map is drawn in every fourth frame.
+- The pictures of the engine at `aerial`, `ridge` and `glade`, and a flight from the ground to 300 m, are not checked on a GPU.
