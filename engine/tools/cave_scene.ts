@@ -31,6 +31,9 @@ type V3 = [number, number, number];
 /** the colours (sRGB) of the ground without a picture, pale sand, and of the walls that keep the light out: 0.42 and 0.36 of the light */
 export const SAND: V3 = [174, 172, 168], ROCK: V3 = [167, 159, 153];
 
+/** the height of the view (radians) of a camera that a layout gives by its width, in a 16:9 picture */
+export const heightOf = (degrees: number): number => 2 * Math.atan(Math.tan(degrees * Math.PI / 360) * 9 / 16);
+
 /** v turned by the quaternion q (x, y, z, w) */
 export function turned(q: readonly number[], v: readonly number[]): V3 {
   const [x, y, z, w] = q as [number, number, number, number], [a, b, c] = v as V3, tx = 2 * (y * c - z * b), ty = 2 * (z * a - x * c), tz = 2 * (x * b - y * a);
@@ -97,7 +100,7 @@ export function terrainOf(s: Layout['sand'], h: Uint16Array): { n: number; size:
 
 type Open = { [K in keyof SceneDoc]?: unknown } & Readonly<Record<string, unknown>>;
 /** A new scene document with the look of an old one. The layout gives the terrain, the pieces, their places, the direction of the sun and the
- *  views. Whatever else the old document holds stays: the page slots and the error (`geometry`), the texture tiles with their tint and
+ *  views; a view that the old document has too keeps its field of view. Whatever else the old document holds stays: the page slots and the error (`geometry`), the texture tiles with their tint and
  *  detail, the sky, the sun's colour, the exposure and each field that this tool does not know. `asked`: what an option names, which wins.
  *  `bare`: the pieces of the scene that the old tint does not name. */
 export function kept(fresh: SceneDoc, old: SceneDoc | null, asked: { readonly slots?: number; readonly textures?: { readonly index: string; readonly slots: number }; /** from the new document's folder to the old one's */ readonly up?: string } = {}): { doc: SceneDoc; bare: string[] } {
@@ -106,6 +109,7 @@ export function kept(fresh: SceneDoc, old: SceneDoc | null, asked: { readonly sl
   const textures = t && { ...t, ...(t.tint ? { tint: only(t.tint) } : {}), ...(t.detail ? { detail: { ...t.detail, assets: only(t.detail.assets) } } : {}) };
   const doc = { ...(old as Open | null), ...fresh, terrain: { ...old?.terrain, ...fresh.terrain }, sky: { ...fresh.sky, ...old?.sky }, sun: { ...fresh.sun, ...old?.sun, dir: fresh.sun.dir }, geometry: { ...fresh.geometry, ...old?.geometry, index: fresh.geometry!.index, ...(asked.slots ? { slots: asked.slots } : {}) }, ...(textures ? { textures } : {}) } as SceneDoc;
   if (old && old.firstView in doc.views) (doc as { firstView: string }).firstView = old.firstView;
+  (doc as { views: SceneDoc['views'] }).views = Object.fromEntries(Object.entries(fresh.views).map(([k, v]) => { const fov = old?.views[k]?.fov ?? v.fov; return [k, fov === undefined ? v : { ...v, fov }]; }));
   return { doc, bare: textures?.tint ? [...ids].filter((k) => !(k in textures.tint!) && k !== 'walls') : [] };
 }
 
@@ -156,7 +160,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const index = indexText({ format: GEO_FORMAT, assets }, read); writeFileSync(out + '/geo.json', index); writeFileSync(out + '/catalog.json', JSON.stringify({ format: STORE_FORMAT, assets: used }));
 
   const meshes = Object.keys(assets), params = { cls: 'rock', smin: 1, smax: 1, lean: 0, sink: 0, far: 3000, shadow: 3000, thin: 1, sway: 0, flutter: 0, through: 0, cover: 0 };
-  const views = Object.fromEntries(Object.entries(L.cameras).map(([k, c]) => { const n = Math.hypot(...c.direction), [x, y, z] = c.direction.map((v) => v / n) as V3; return [k, { pos: c.position, yaw: Math.atan2(x, -z), pitch: Math.asin(y) }]; }));
+  const views = Object.fromEntries(Object.entries(L.cameras).map(([k, c]) => { const n = Math.hypot(...c.direction), [x, y, z] = c.direction.map((v) => v / n) as V3; return [k, { pos: c.position, yaw: Math.atan2(x, -z), pitch: Math.asin(y), fov: heightOf(c.fov_x_deg) }]; }));
   const at = process.argv.find((x) => x.startsWith('--like='))?.slice(7).replace(/\\/g, '/') ?? `${out}/${name}.scene.json`, old = existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) as SceneDoc : null;
   if (!old && process.argv.some((x) => x.startsWith('--like='))) throw new Error(`no scene document ${at}`);
   const fresh: SceneDoc = {
