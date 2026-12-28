@@ -7,6 +7,7 @@ import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, ligh
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
+import { DISC, FLOOR, HIGH0, HIGH1, LOW, REACH } from "./lib-sun.shade.ts";
 import { Weather } from "./lib-weather.shade.ts";
 
 
@@ -22,6 +23,9 @@ declare const gainTex: texture_2d_array<f32>;
 declare const tileTex: texture_2d_array<f32>;
 declare const smpTile: sampler;               // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
+declare const shadowTexels: texture_2d_array<f32>;   // the same map, its depths as numbers
+declare const softTex: texture_2d_array<f32>;        // the shadow of what stands well over the ground, on the ground (sunmask.shade.ts spread): its strength and the radius of its blur, by the near map before and this one
+declare const floorTex: texture_2d<f32>;             // the depth of the ground in the near map (sunmask.shade.ts floorOf)
 declare const shadowSmp: sampler_comparison;
 // the volumes of the indirect light (lib-gi.shade.ts); 1 x 1 x 1 without it
 declare const giA: texture_3d<f32>;
@@ -654,7 +658,10 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
 
 // Share of the sun that reaches the point: two cascades, four comparison taps each. spline: near the eye they go
 // through a cubic B-spline, so a texel does not show as a square.
-function sunShadow(world: vec3, n: vec3, spline: bool): f32 {
+// The near map, near the ground (docs/sunmask.md): up to LOW over it (up the ray) the shadow of the crowns is the ground's own soft one, in both
+// states in time, and only what stands low is asked of the map. Higher up the map is read over the disc that the sun has there: by eight taps on a
+// surface, by the four on a leaf.
+function sunShadow(world: vec3, n: vec3, spline: bool, leaf: bool): f32 {
   const away = distance(world, frame.eye.xyz);
   const far = away > frame.shadowInfo.x;
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
@@ -663,16 +670,56 @@ function sunShadow(world: vec3, n: vec3, spline: bool): f32 {
   const uv = c.xy * vec2(0.5, -0.5) + 0.5;
   const layer: i32 = select(0, 1, far);
   const ref = c.z - frame.fog.w;
-  // (where a texel is under one and a half pixels wide its square does not show)
-  const o = 0.6 / frame.shadowInfo.w;
+  const px = 1. / frame.shadowInfo.w;
+  let low = false;
+  let soft = vec4(0.);
+  let ground = 0.;
+  let r = 0.6;    // (texels)
+  if (!far && frame.sunMix.y > 0.5) {
+    ground = textureLoad(floorTex, vec2i(clamp(uv, vec2(0.), vec2(0.999)) * FLOOR), 0).x;
+    const up = (ground - c.z) * (0.06 / frame.fog.w);
+    if (up < 8.) {
+      soft = textureSampleLevel(softTex, smpTile, uv, i32(frame.sunMix.z), 0.);
+      low = up < LOW;
+      if (!low) {
+        r = max((soft.y * f32(REACH) * 2. - up * DISC / texel) * (1. - smoothstep(5., 8., up)), 0.6);
+      }
+    }
+  }
+  if (r > 1. && !leaf) {
+    let s = 0.;
+    for (let k: i32 = 0; k < 8; k++) {
+      const a = f32(k) * 2.3999632;
+      s = s + textureSampleCompareLevel(shadowMap, shadowSmp, uv + vec2(cos(a), sin(a)) * (r * px * sqrt((f32(k) + 0.5) / 8.)), layer, ref);
+    }
+    return mix(1., s * 0.125, frame.sun.w);
+  }
+  const o = min(r, 2.) * px;
   let t: ShadowTaps = { p: vec4(uv - o, uv + o), w: vec4(0.25) };
-  if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {
+  // (where a texel is under one and a half pixels wide its square does not show)
+  if (spline && r < 1. && away * abs(frame.camUp.w) * 1.5 < texel) {
     t = shadowTaps(uv, frame.shadowInfo.w);
   }
   let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
   s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
   s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
   s = s + t.w.w * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zw, layer, ref);
+  if (low) {
+    let shade = 1. - s;
+    if (shade > 0. && soft.z > 0.002) {
+      // the part of it that stands low
+      const i = vec2i(floor(uv * frame.shadowInfo.w - 0.5));
+      const d = vec4(textureLoad(shadowTexels, i, 0, 0).x, textureLoad(shadowTexels, i + vec2i(1, 0), 0, 0).x, textureLoad(shadowTexels, i + vec2i(0, 1), 0, 0).x, textureLoad(shadowTexels, i + vec2i(1, 1), 0, 0).x);
+      const on = select(vec4(0.), vec4(1.), d < vec4(ref));
+      shade = shade * dot(on, 1. - smoothstep(vec4(HIGH0), vec4(HIGH1), (ground - d) * (0.06 / frame.fog.w))) / max(dot(on, vec4(1.)), 1.);
+    }
+    let high = soft.z;
+    if (frame.sunMix.x < 1.) {
+      high = mix(textureSampleLevel(softTex, smpTile, (frame.sunWas * wp).xy * vec2(0.5, -0.5) + 0.5, 1 - i32(frame.sunMix.z), 0.).z, high, frame.sunMix.x);
+    }
+    // (a stem stands in both parts: their sum may miss a few hundredths of the sun, and its shaded foot would show them)
+    s = 1. - min((shade + high) * 1.05, 1.);
+  }
   const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
   return mix(1., select(1., s, inside), frame.sun.w);
 }
@@ -780,7 +827,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   // the crowns above hide the sky, and beyond the shadow maps they stand in for the shadow
   const cover = textureSampleLevel(coverTex, smpTile, world.xz / frame.ground.x + 0.5, 0.).r * under;
   const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  const lit = mix(1., sunShadow(world, ng, spline), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
+  const lit = mix(1., sunShadow(world, ng, spline, thr.x + thr.y + thr.z > 0.), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
   // (its wood passes no light: thr is 0, and the formulas of a leaf are those of any surface)
   const thin = spline || shine > 0.;
@@ -831,6 +878,9 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
     return vec4(logCoded(mix(amb, g.rgb, g.w)), lit);
   }
   const rgb = albedo * (frame.sunCol.rgb * ((dif + through) * lit) + amb) + frame.sunCol.rgb * (spec * lit) + shone;
+  if (frame.opts.y > 33.5) {
+    return vec4(lit, 1., 0., lit);   // 34 (sun)
+  }
   if (frame.opts.y > 30.5) {
     // 31: the light that the draws write; 32: what each unit of the indirect light adds to it
     const f = frame.expo.z * (0.5 + 0.5 * cover);

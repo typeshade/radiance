@@ -33,6 +33,9 @@ export class Frame {
   giMid1: vec4;       // xyz: the middle of the coarse volume
   nearProj: mat4;     // world -> clip of the picture that nearTex was made from (contact.shade.ts)
   near: vec4;         // x, y: the texels of nearTex, z: how strong it is, w: 1 when it is there
+  // the sun on the ground, worked out in the plane of the near shadow map (docs/sunmask.md)
+  sunWas: mat4;       // world -> clip of the near map before this one
+  sunMix: vec4;       // x: the share of the new mask in the picture, y: 1 when there is a mask, z: the layer of sunTex that holds the new one
 }
 
 // How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the

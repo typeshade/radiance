@@ -29,6 +29,7 @@ export function hooks(q: URLSearchParams): Hooks {
       app['setSun'] = (dir: readonly [number, number, number], color?: readonly [number, number, number, number]) => { e.setSun(dir, color); };
       app['setTrim'] = (on: boolean) => { e.setTrim(on); };
       app['setShadowTurns'] = (on: boolean) => { e.setShadowTurns(on); };
+      app['setSunMask'] = (on: boolean, tune?: Parameters<Engine['setSunMask']>[1]) => { e.setSunMask(on, tune); };
       app['setOcclusion'] = (on: boolean | 'auto') => { e.setOcclusion(on); };
       app['setFov'] = (fov: number) => { cam.fov = fov; };
       app['setView'] = (name: string) => { if (!e.views[name]) return false; setView(name); app['view'] = name; return true; };

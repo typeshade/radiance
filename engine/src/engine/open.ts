@@ -37,6 +37,7 @@ import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { GiLight, giTextures } from '../units/gi.ts';
 import { Contact } from '../units/contact.ts';
+import { SunMask, sunTextures } from '../units/sunmask.ts';
 import { lookOf, Sand, type SandLook } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
 import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
@@ -156,6 +157,8 @@ export interface EngineStats {
   /** the weather over the rocks (units/weather.ts): the bytes of its textures, and whether its painting has come */
   readonly weather: { readonly bytes: number; readonly painted: boolean } | null;
   readonly air: { readonly on: boolean; readonly bytes: number; readonly ms: Readonly<Record<string, number[]>> } | null;
+  /** the mask of the sun on the ground (docs/sunmask.md): GPU bytes, ms of each time it was made */
+  readonly sun: { readonly on: boolean; readonly bytes: number; readonly ms: Readonly<Record<string, number[]>> };
   readonly error: string | null;
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
@@ -186,6 +189,8 @@ export interface Engine {
   setOcclusion(on: boolean | 'auto'): void;
   /** the shadow maps drawn in turn (the default), or both in every frame (an A/B) */
   setShadowTurns(on: boolean): void;
+  /** the sun on the ground from its mask (docs/sunmask.md) or by plain reads of the shadow map (an A/B), and the mask's numbers (units/sunmask.ts SunMask tune) */
+  setSunMask(on: boolean, tune?: Partial<SunMask['tune']>): void;
   /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune, units/contact.ts Contact tune) */
   setGi(on: boolean, tune?: Partial<GiLight['tune'] & Contact['tune']>): void;
   /** the light in the air on or off, in an engine opened with it, and its medium. The rest is for measurements: the shape of its volumes, `numbers` 1 (its light
@@ -399,7 +404,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   rm.pump();
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'sunmask' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
   const prep = await prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
   ledgerNow = () => eg.ledger.total;
@@ -432,10 +437,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
 
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
-  const giOn = (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
+  const giOn = (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn), sunTex = sunTextures(eg, SHN, arrayView(shadowTex.texture));
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
-    shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: giTex.views }, clustered: new Set(clustered.keys()) });
+    shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: { ...giTex.views, ...sunTex.views.mesh } }, clustered: new Set(clustered.keys()) });
   tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null, o.render?.weather !== 0 ? doc.weather?.relief : undefined) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
@@ -591,6 +596,8 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
   const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: eg.raster.nativeTexture(HT.texture).createView(), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
+  const sunMask = new SunMask(eg, raw.sunmask, sunTex, { shadow: arrayView(shadowTex.texture), height: eg.raster.nativeTexture(HT.texture).createView(), size: scene.size });
+  sunMask.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
   const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), height: eg.raster.nativeTexture(HT.texture).createView(), gi: { giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
@@ -616,7 +623,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
   let gridBuf: ReturnType<typeof eg.array> | null = null; const gridOf = () => (gridBuf ??= eg.array(gidx, 'terrain', 'grid', 'ground index list')); if (!sandOn) gridOf();
-  const sand = sandOn ? new Sand(eg, raw.sand, { samples: S, formats, moved: smooth === 'taa', size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
+  const sand = sandOn ? new Sand(eg, raw.sand, { samples: S, formats, moved: smooth === 'taa', size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views, ...sunTex.views.ground }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
   if (sand) await sand.ready;
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
   const four = <T>(f: (i: number) => T, none: T): T[] => [0, 1, 2, 3].map((i) => (i < gm.length ? f(i) : none));
@@ -632,22 +639,24 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
   const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
-  type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; size: readonly [number, number]; look: { exposure: number; toe: number; debug: boolean; now: number } };
+  type Ctx = { camera: Camera; redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; size: readonly [number, number]; look: { exposure: number; toe: number; debug: boolean; now: number } };
   const sceneColor = (t: (name: string) => Texture, load: boolean) => [{ target: t('light'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 1] as const }), store: 'store' as const }, ...(smooth === 'taa' ? [{ target: t('moved'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 0] as const }), store: 'store' as const }] : [])];
   const native = (t: Texture) => eg.raster.nativeTexture(t.texture), SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
   const askTiles = (enc: object, vp: Float32Array, px: readonly [number, number], texel: number, early = false) => { const s = clusters?.askSet(); if (s && !(early && s.trim)) tiles?.ask(enc, s, vp, px, texel); };
   const PASSES: PassDecl<Ctx, Texture>[] = [
     { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, native(t('depth')), c.vp, post.cut); post.end(eg.raster.nativeEncoder(c.frame.encoder), { light: native(t('light')), depth: smooth === 'taa' ? native(t('depth')) : null, depthWas: smooth === 'taa' ? native(t('depth@prev')) : null, moved: smooth === 'taa' ? native(t('moved')) : null }, canvasView(gpu), c.look); } },
     { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) { if (!c.redraw[l]) continue; clusters?.sun(c.frame.encoder, l); c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } } },
+    // the sun on the ground, each time the near map is new
+    { name: 'sunmask', kind: 'render', reads: ['shadowMap'], writes: ['sunMask'], optional: true, record: (c) => { if (c.redraw[0] && R.shadows) sunMask.record(c.frame.encoder, { cam: c.camera, vp: c.values['shadow0'] as number[], reach: CascadeTurns.reach(opts)[0], ground: groundAt(HM, scene, cam.pos[0], cam.pos[2]) }); } },
     { name: 'gi', kind: 'compute', reads: ['shadowMap'], writes: ['gi'], optional: true, record: (c) => { gi?.record(c.frame.encoder, { vp: c.values['shadow1'] as number[], on: R.shadows > 0, bias: 0.1 / (2 * ZD) }); } },
-    { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
+    { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'sunMask', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
       const ground = shownGround();
       clusters?.raster(c.frame.encoder);
       c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' || giOn || airOn ? 'store' : 'discard' } }, (p) => {
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
         if (sand?.on) sand.draw(p.raw, c.values, { color: eg.raster.nativeTexture(ground.color.texture), nra: eg.raster.nativeTexture(ground.nra.texture), ro: eg.raster.nativeTexture(ground.ro.texture) }, heightView!);
-        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridOf() });
+        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, ...sunTex.views.ground, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridOf() });
         mesh.drawMain(p.raw, 'cutout'); clusters?.draw(p.raw, 0, 'cutout');
         p.draw(pSky, { frame: c.values }, { count: 3 });
       });
@@ -717,7 +726,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
-    const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
+    const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }), ...sunMask.begin(redraw[0]!, turn.near) };
     const fog = [air?.lit ? 0 : doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)];   // (the air's own passes put it on)
     const s0 = fv.sets[0]!, values = { ...s0, ...giV, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog };
     const sets = fv.sets.map((s) => ({ ...s, ...giV, fog }));
@@ -727,14 +736,14 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
-    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
+    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * ((globalThis as any).__tau?.[0] ?? 4), TAU * ((globalThis as any).__tau?.[1] ?? 8)], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
-    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, size: [W, Hh], look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
+    passOrder = runFrame(PASSES, { camera, redraw, frame, values, vp: fv.vp, size: [W, Hh], look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
     if (tiles) { askTiles(frame.encoder, fv.vp, [W, Hh], s0['jit']![3]!); tiles.collect(frame.encoder); }
     mesh.endFrame(frame.encoder);
     if (grab) grab(frame.encoder);
     const drawn = frame.submit();   // (submitted when it returns: the reads below are of this frame)
-    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); tiles?.afterSubmit(); gi?.clock.read(); contact?.clock.read(); air?.clock.read();
+    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); tiles?.afterSubmit(); gi?.clock.read(); contact?.clock.read(); air?.clock.read(); sunMask.clock.read();
     eg.sync();
     await drawn;
   };
@@ -814,6 +823,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     },
     setTrim(on) { touched = frameNo; if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
+    setSunMask(on, tune) { touched = frameNo; sunMask.on = on; Object.assign(sunMask.tune, tune); },
     setOcclusion(on) { touched = frameNo; if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
@@ -821,7 +831,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
-        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, sun: { on: sunMask.on, bytes: sunTex.bytes, ms: Object.fromEntries(Object.entries(sunMask.clock.ms).map(([k, v]) => [k, [...v]])) }, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
         clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
     },
     wanted() { return [...sent]; }, early,

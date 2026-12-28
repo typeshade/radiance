@@ -6,6 +6,7 @@
 import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, lightOut, shadeLight, shadowTaps } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
+import { groundShade } from "./lib-sun.shade.ts";
 
 class Ground {
   scale: vec4;   // metres one repeat of each of the four ground textures covers
@@ -40,6 +41,7 @@ declare const giG: texture_3d<f32>;
 declare const giB: texture_3d<f32>;
 declare const nearTex: texture_2d<f32>;       // what stands close by each point of the last picture (contact.shade.ts)
 declare const giSmp: sampler;                 // trilinear, repeat
+declare const sunTex: texture_2d_array<f32>;  // the sun that the ground does not get, by the near map before and this one (sunmask.shade.ts)
 declare const coverTex: texture_2d<f32>;      // how much of the sky the crowns above a place hide, over the whole map
 declare const heightTex: texture_2d<f32>;     // the scene's height samples, metres (lib-common terrainHeight)
 declare const mixTex: texture_2d<f32>;        // the scene's weight map (1 x 1 when it has none), texels at the height samples' places
@@ -61,12 +63,15 @@ export function vs(vi: builtin<"vertex_index">): VOut {
 
 function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
   const far = distance(world, frame.eye.xyz) > frame.shadowInfo.x;
+  if (!far && frame.sunMix.y > 0.5) {
+    return 1. - frame.sun.w * groundShade(sunTex, smp, world, dx, dy, frame.shadow0, frame.sunWas, frame.sunMix);
+  }
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
-  const wp = vec4(world + n * (texel * 1.8), 1.);
+  const wp = vec4(world + n * (texel * 1.8 * frame.sunMix.w), 1.);
   const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
   const uv = c.xy * vec2(0.5, -0.5) + 0.5;
   const layer: i32 = select(0, 1, far);
-  const ref = c.z - frame.fog.w;
+  const ref = c.z - select(frame.fog.w * 1.6667, frame.fog.w, frame.sunMix.w > 0.5);
   // Far slopes seen from low: a pixel spans many texels one way, and a few reads in its middle leave dots along a shadow's
   // edge. Eight reads over what the pixel spans (a, b: its sides in the map).
   const a = select((frame.shadow0 * vec4(dx, 0.)).xy, (frame.shadow1 * vec4(dx, 0.)).xy, far) * vec2(0.5, -0.5);
@@ -259,6 +264,8 @@ function groundAt(f: VOut): vec4 {
     const hi = floor(v * 255.) / 255.;
     outc = vec3(hi, fract(v * 255.), hi);
   }
+  // the share of the sun (debug=sun, 34): in red, with blue on the ground and green on everything else (mesh.shade.ts lightOf)
+  if (frame.opts.y > 33.5) { outc = vec3(lit, 0., 1.); }
   return vec4(outc, 1.);
 }
 

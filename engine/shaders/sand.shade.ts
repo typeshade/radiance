@@ -11,6 +11,7 @@
 import { Frame, applyFog, hash21, lightOut, shadeLight, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
 import { fmix32, triGrid } from "./lib-detail.shade.ts";
 import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
+import { groundShade } from "./lib-sun.shade.ts";
 
 class Sand {
   share: vec4;   // how strong: ripples, crust, gravel, grain
@@ -33,6 +34,7 @@ declare const roTex: texture_2d_array<f32>;      // their roughness, height (BC5
 declare const smp: sampler;                      // anisotropic, repeat
 declare const smpTile: sampler;                  // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
+declare const sunTex: texture_2d_array<f32>;         // the sun that the ground does not get (sunmask.shade.ts)
 declare const shadowSmp: sampler_comparison;
 declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
@@ -243,8 +245,11 @@ interface VOut {
   tone: vec4;    // noise of four sizes, for the colour
 }
 /** the sun's shadow map, as terrain.shade.ts reads it */
-function sunShadow(world: vec3, n: vec3): f32 {
+function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
   const far = distance(world, frame.eye.xyz) > frame.shadowInfo.x;
+  if (!far && frame.sunMix.y > 0.5) {
+    return 1. - frame.sun.w * groundShade(sunTex, smp, world, dx, dy, frame.shadow0, frame.sunWas, frame.sunMix);
+  }
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
   const wp = vec4(world + n * (texel * 1.8), 1.);
   const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
@@ -580,7 +585,7 @@ function groundAt(f: VOut): vec4 {
   const n = normalize(vec3(ng.x / ng.y - slope.x, 1., ng.z / ng.y - slope.y));
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
   const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, away));
+  let lit = sunShadow(f.world, ng, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, away));
   // the ground itself turned away from the sun: no crest on it is lit from behind. Then the relief's own shadow, two places toward the sun
   const up = max(dot(L, ng), 0.);
   lit = lit * smoothstep(0., 0.12, up);
@@ -635,6 +640,7 @@ function groundAt(f: VOut): vec4 {
   if (frame.opts.y > 3.5 && frame.opts.y < 4.5) { outc = vec3(crust, grav, rip); }
   if (frame.opts.y > 8.5 && frame.opts.y < 9.5) { outc = albedo ** vec3(1. / 2.2); }
   if (frame.opts.y > 27.5 && frame.opts.y < 31.5) { outc = select(vec3(0.), logCoded(select(rgb, amb, frame.opts.y < 30.5)), frame.opts.y > 29.5); }
+  if (frame.opts.y > 33.5) { outc = vec3(lit, 0., 1.); }
   return vec4(outc, 1.);
 }
 @fragment

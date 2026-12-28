@@ -14,6 +14,7 @@
 //   so a tree is drawn with its meshes up to its draw distance.
 // Pure names: nothing here knows a scene; models, materials and files come from the store's tables.
 import type { GiViews } from './gi.ts';
+import type { SunViews } from './sunmask.ts';
 import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';
@@ -155,7 +156,7 @@ export class MeshRaster {
   readonly tex = new Map<number, { color: GPUTextureView; nra: GPUTextureView; ro: GPUTextureView; gain: GPUTextureView; tile: GPUTextureView }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
-    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView; /** the volumes of the indirect light (units/gi.ts) */ gi: GiViews }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
+    readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly GPUTextureFormat[]; samples: number; shared: { gain: GPUTextureView; tile: GPUTextureView; shadow: GPUTextureView; cover: GPUTextureView; smp: GPUSampler; smpTile: GPUSampler; shadowSmp: GPUSampler; hzb: GPUTextureView; /** the volumes of the indirect light (units/gi.ts) and the soft shadow on the ground (units/sunmask.ts) */ gi: GiViews & SunViews['mesh'] }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
     const ops = eg.raster, models = man.models; this.NM = models.length;
     for (const mi of o.clustered ?? []) for (const p of models[mi]!.parts) for (const l of p.lods) if (l) this.#clusteredLods.add(l);
     // ---- tables: batches (model x LOD) and draws (model x LOD x part: a mesh, leaf cards or both)
