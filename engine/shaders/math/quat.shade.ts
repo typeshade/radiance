@@ -47,6 +47,7 @@ export class Quat {
   }
   /** the turn back */
   inverse(): Quat {
-    return Quat.of(vec4(-this.xyzw.xyz, this.xyzw.w));
+    const q = this.xyzw;
+    return Quat.of(vec4(-q.xyz, q.w));
   }
 }

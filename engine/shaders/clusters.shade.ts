@@ -198,7 +198,8 @@ function windOf(d: u32, it: Inst, p: vec3, rad: f32): vec4 {
     return vec4(0.);
   }
   const high = bitcast<f32>(k.x);
-  const local = it.q.inverse().rotate(p - it.p.xyz) / it.p.w;
+  const back = Quat.of(it.q.xyzw).inverse();
+  const local = back.rotate(p - it.p.xyz) / it.p.w;
   const h = clamp(local.y * abs(high), 0., 1.);
   const r = clamp(length(local.xz) * bitcast<f32>(k.y), 0., 1.);
   const free = select(h ** 1.3 * (0.55 + 0.45 * r), h ** 1.6 * (0.5 + 0.5 * r), high < 0.);
@@ -623,8 +624,9 @@ export function chooseLate(gid: builtin<"global_invocation_id">): void {
   const ip = select(vec4(0., 0., 0., 1.), pinst[b], tag > 0);
   const iq = Quat.of(select(vec4(0., 0., 0., 1.), pinst[b + 1], tag > 0));
   const bx = ((f.y >> 8) * 128 + (f.y & 255)) * 2;
-  const c = it.p.xyz + it.q.rotate((ip.xyz + iq.rotate(cbox[bx].xyz * ip.w)) * it.p.w);
-  const tq = it.q.times(iq);
+  const pq = Quat.of(it.q.xyzw);
+  const c = it.p.xyz + pq.rotate((ip.xyz + iq.rotate(cbox[bx].xyz * ip.w)) * it.p.w);
+  const tq = pq.times(iq);
   const bh = cbox[bx + 1].xyz * (ip.w * it.p.w);
   const wind = windOf(f.z % u32(sel.opts.z), it, c, length(bh));
   if (behind(c + wind.xyz, tq.rotate(vec3(bh.x, 0., 0.)), tq.rotate(vec3(0., bh.y, 0.)), tq.rotate(vec3(0., 0., bh.z)), wind.w)) {
@@ -661,6 +663,7 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
   }
   const ii = visible[batchBase[cmodel[j].x] + (w - work[8 + j])];
   const it = insts[ii];
+  const pq = Quat.of(it.q.xyzw);
   const s = it.p.w;
   const mode = u32(sel.mode.x);
   const rise = factor();
@@ -671,7 +674,7 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
     let open = true;
     if (run.x >= 0.) {
       // the cell's sphere holds its instances: out of the view, none of them is in it
-      const cc = it.p.xyz + it.q.rotate(cs.xyz * s);
+      const cc = it.p.xyz + pq.rotate(cs.xyz * s);
       for (let p = 0; p < 6; p++) {
         const pl = sel.planes[p];
         if (dot(pl.xyz, cc) + pl.w < -cs.w * s) {
@@ -691,14 +694,15 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
         // no room: what the run would draw is counted (as in chooseInst)
         let lim: f32 = 1e30;
         if (run.x >= 0. && mode == 0) {
-          lim = project(it.p.xyz + it.q.rotate(cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
+          lim = project(it.p.xyz + pq.rotate(cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
         }
         for (let i: u32 = u32(run.y); i < u32(run.y) + u32(run.z); i++) {
           const ip = pinst[i * 4];
           const lp = lpart[ci.z + u32(pinst[i * 4 + 3].y)];
-          const tq = it.q.times(Quat.of(pinst[i * 4 + 1]));
+          const iq = Quat.of(pinst[i * 4 + 1]);
+          const tq = pq.times(iq);
           for (let q: u32 = 0; q < lp.y; q++) {
-            tally(lp.x + q * BLOCK, cmodel[j].w >> 12, it.p.xyz + it.q.rotate(ip.xyz * s), tq, s * ip.w, mode, reachOf(j), rise, lim, work[4] == 1);
+            tally(lp.x + q * BLOCK, cmodel[j].w >> 12, it.p.xyz + pq.rotate(ip.xyz * s), tq, s * ip.w, mode, reachOf(j), rise, lim, work[4] == 1);
           }
         }
       }
@@ -731,6 +735,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const cm = cmodel[j];
   const ii = runs[2 + 2 * w];
   const it = insts[ii];
+  const pq = Quat.of(it.q.xyzw);
   const s = it.p.w;
   const cs = pinst[ci.x + k * 2];
   const run = pinst[ci.x + k * 2 + 1];
@@ -745,7 +750,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   }
   if (run.x >= 0. && mode == 0) {
     // the run has a cell: its aggregate stands for it (choose) while the cell's error projects to the bound or less (openRuns)
-    lim = project(it.p.xyz + it.q.rotate(cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
+    lim = project(it.p.xyz + pq.rotate(cs.xyz * s), cs.w * s, run.x * s) * sel.few.y / rise;
   }
   if (lid == 0 && !measure) {
     atomicAdd(nfound[2], many);
@@ -754,8 +759,9 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   for (let i: u32 = first; i < first + many; i++) {
     const ip = pinst[i * 4];
     const lp = lpart[ci.z + u32(pinst[i * 4 + 3].y)];
-    const tp = it.p.xyz + it.q.rotate(ip.xyz * s);
-    const tq = it.q.times(Quat.of(pinst[i * 4 + 1]));
+    const tp = it.p.xyz + pq.rotate(ip.xyz * s);
+    const iq = Quat.of(pinst[i * 4 + 1]);
+    const tq = pq.times(iq);
     for (; seq < lp.y; seq = seq + 64) {
       block(lp.x + seq * BLOCK, cm.w >> 12, cm.w & 4095, ii, tp, tq, s * ip.w, mode, i + 1, reachOf(j), rise, lim, measure);
     }
@@ -871,7 +877,8 @@ let wait: workgroup<array<atomic<u32>, 4>>;
 function cornerOf(i: u32, vb: u32, d: u32, it: Inst, ip: vec4, iq: Quat): vec3 {
   const w0 = pages[vb + i * 3];
   const local = parts[d].qmin.xyz + shorts3(w0, pages[vb + i * 3 + 1]) * parts[d].qstep.xyz;
-  const p = it.p.xyz + it.q.rotate((ip.xyz + iq.rotate(local * ip.w)) * it.p.w);
+  const q = Quat.of(it.q.xyzw);
+  const p = it.p.xyz + q.rotate((ip.xyz + iq.rotate(local * ip.w)) * it.p.w);
   return p + windOf(d, it, p, 0.).xyz;
 }
 // a triangle in the world: 0 no sample of the picture can see it, 1 it is drawn, 2 it lies behind the pyramid's picture

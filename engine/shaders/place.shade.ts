@@ -44,7 +44,7 @@ export function place(gid: builtin<"global_invocation_id">): void {
   const b = packed[i * 2 + 1];
   const xz = (vec2(unorm(a, 0, 14), unorm(a, 14, 14)) - 0.5) * placing.p.x;
   const tint = unorm(a, 28, 4);
-  const mi = b & 0x3FF;
+  const mi = bits(b, 0, 10);
   const yaw = f32(bits(b, 10, 8)) / 256. * 6.2831853;
   const size = unorm(b, 18, 7);
   const rnd = unorm(b, 25, 7);

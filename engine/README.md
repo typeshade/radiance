@@ -37,7 +37,7 @@ store     src/store      contract.ts (the scene contract), catalog and scene tab
 Shaders: `engine/shaders/*.shade.ts`. `bun run programs` compiles them.
 
 `engine/shaders/math/` is the lowest layer of the shaders (design record 0113, section 12). It knows numbers only,
-and it imports nothing but its own files and TypeShade. `src/layers.test.ts` checks that.
+it imports nothing but its own files and TypeShade, and it declares no binding. `src/layers.test.ts` checks that.
 
 | File                  | What it holds                                                                                |
 | --------------------- | -------------------------------------------------------------------------------------------- |
@@ -52,8 +52,9 @@ and it imports nothing but its own files and TypeShade. `src/layers.test.ts` che
 `src/units/shader-math.test.ts` runs each function on the CPU (`tools/shader_cpu.ts`). Two rules for a caller:
 
 - Two hashes give two different sets of numbers, so a change from one to the other changes the picture.
-- A function with a `Quat` parameter gets a copy in the WGSL for each kind of memory that its calls pass. Pass a value
-  in all of them: `const q = Quat.of(it.q.xyzw)`. The cut (`clusters.shade.ts`) grew by a third without this.
+- A function or a method of a `Quat` gets a copy in the WGSL for each kind of memory that its calls pass. Read the
+  rotation once, give it a name, and use the name in all calls: `const q = Quat.of(it.q.xyzw)`. An expression without a
+  name is one more kind. The cut (`clusters.shade.ts`) grew by a third without this.
 
 `src/engine/names.test.ts` fails if any engine layer (all but src/app, tests excluded) names an asset or model
 of the forest's catalog, or the words forest, glade, aerial.

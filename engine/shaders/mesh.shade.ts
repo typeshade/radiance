@@ -84,7 +84,8 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
     free = hrel ** 1.3 * (0.55 + 0.45 * rad);
     occ = clamp(0.42 + 0.58 * clamp(rad * 1.25, 0., 1.) ** 0.8 + 0.15 * (hrel - 0.5), 0.3, 1.);
   }
-  let world = it.p.xyz + it.q.rotate(local * it.p.w);
+  const q = Quat.of(it.q.xyzw);
+  let world = it.p.xyz + q.rotate(local * it.p.w);
   const swung = windOffset(world, free, it.m.y, flutter, frame.eye.w, sway) * frame.opts.z;
   let moved = vec2(0.);
   // (past 60 m the wind moves a leaf by about 0.03 pixels a frame)
@@ -93,7 +94,7 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
     moved = windMotion(frame.prevProj, world + swung, swung, windOffset(world, free, it.m.y, flutter, frame.was.x, sway) * frame.opts.z);
   }
   world = world + swung;
-  return { clip: frame.viewProj * vec4(world, 1.), world: vec4(world, moved.x), nrm: vec4(it.q.rotate(nLocal), moved.y), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
+  return { clip: frame.viewProj * vec4(world, 1.), world: vec4(world, moved.x), nrm: vec4(q.rotate(nLocal), moved.y), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
 }
 // How open the wood of a tree is to the light around (Part clo.xy, from the source mesh): much at the foot of the trunk,
 // little among the leaves. y: the height of the place in the world.
@@ -117,7 +118,8 @@ export function vs(v: VIn, ii: builtin<"instance_index">): VOut {
   const local = part.qmin.xyz + vec3(v.pos.xyz) * part.qstep.xyz;
   const n = Octahedral.fromBytes(v.pos.w, 0);
   // the last part of the way to the far picture: the picture is there (vsImp), and the mesh goes (fs)
-  const stay = 1. - select(0., smoothstep(0.91, 1., plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w), part.cyl.w > 0.);
+  const q = Quat.of(it.q.xyzw);
+  const stay = 1. - select(0., smoothstep(0.91, 1., plantDistance(it.p, q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w), part.cyl.w > 0.);
   return place(it, local, n, vec4(part.uvo.xy + v.uv * part.uvo.zw, 0., 0.), vec4(0., 0., 1., 1.), vec4(0., 0., 0., stay));
 }
 
@@ -353,10 +355,11 @@ function voxelVertex(e: vec4u, vk: u32, at: vec2, plain: bool): VOut {
   const vw = pages[base + pages[r + 12] / 4 + select(u32(0), vk, on)];
   const edge = f32(u32(1) << sh);
   const cq = shorts3(b0, b1) + (vec3(cubePlace(bit, 2)) + 0.5) * edge;
-  // (the type is written out here and in brickVertex: without it the compiler refuses the abs below, TS8003, for a value that came out of a word)
+  // (the type is written out here and in brickVertex: without it the compiler refuses the abs below, TS8003, for a value that came out of a word: typeshade/typeshade#3113)
   const centre: vec3 = part.qmin.xyz + cq * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
-  const inv = it.q.inverse();
+  const q = Quat.of(it.q.xyzw);
+  const inv = q.inverse();
   // the eye (or the sun) in the frame of the voxels: the plant's, then a part instance's (identity for none)
   const ip = instP(e);
   const iq = instQ(e);
@@ -425,7 +428,8 @@ function voxelSun(e: vec4u, vk: u32, at: vec2): DepthOnly {
   const r = base + 4 + (e.y & 255) * 16;
   const it = insts[e.x & 0xFFFFFF];
   const iq = instQ(e);
-  const toSun = iq.inverse().rotate(it.q.inverse().rotate(frame.sun.xyz));
+  const q = Quat.of(it.q.xyzw);
+  const toSun = iq.inverse().rotate(q.inverse().rotate(frame.sun.xyz));
   const cov = voxelCover(pages[base + pages[r + 12] / 4 + vk], voxelGain(pages[r + 14], toSun));
   if (cov < randomOf(seedOf(it.p.xyz, pages[r], pages[r + 1], e.z) + vk)) {
     return { clip: vec4(2., 2., 2., 1.) };
@@ -477,9 +481,11 @@ function brickVertex(vi: u32, ii: u32): VOut {
   }
   rgb = rgb / max(depth, 0.0001);
   const edge = f32(u32(4) << sh);
+  // (the written type: typeshade/typeshade#3113, as in voxelVertex)
   const centre: vec3 = part.qmin.xyz + (shorts3(b0, b1) + 0.5 * edge) * part.qstep.xyz;
   const half = 0.5 * edge * part.qstep.x;
-  const inv = it.q.inverse();
+  const q = Quat.of(it.q.xyzw);
+  const inv = q.inverse();
   const ip = instP(e);
   const iq = instQ(e);
   const iinv = iq.inverse();
@@ -604,7 +610,8 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   const su = select(-1., 1., k == 1 || k == 2);
   const sv = select(-1., 1., k >= 2);
   // the distance the culling kernel chose the LOD with
-  const d0 = plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w;
+  const q = Quat.of(it.q.xyzw);
+  const d0 = plantDistance(it.p, q, part.cyl, frame.eye.xyz) * frame.opts.w;
   const d = max(d0, frame.camFwd.w);
   const t = clamp((d - part.lod.x) * part.lod.y, 0., 1.);
   const area = select(part.csz.w * (1. - t), mix(part.csz.w, part.lod.w, t), f32(ci) < part.lod.z);
@@ -1019,7 +1026,7 @@ export function vsRock(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   const l = clist[cstart[part.info.w] + ii];
   const e = entryOf(l);
   const o = clusterVertex(e, triangleOf(l, vi), vi % 3);
-  return { clip: o.clip, world: o.world.xyz, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: insts[e.x & 0xFFFFFF].q.times(instQ(e)).xyzw };
+  return { clip: o.clip, world: o.world.xyz, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: Quat.of(insts[e.x & 0xFFFFFF].q.xyzw).times(instQ(e)).xyzw };
 }
 
 /** the detail is read over this many pixels: at one, its smallest grains are pixels, and they read as salt and pepper */
@@ -1064,7 +1071,7 @@ function skinOf(c: RockVar, front: bool): Skin {
     const p = (at - min(floor(at), vec2(side - 1.))) * (512. / 528.) + 8. / 528.;
     // a tile that has just come starts as soft as what it takes over from
     const k = side * (512. / 528.) * frame.jit.w * exp2(f32(bits(word, 28, 2)) * (1. - unorm(word, 20, 8)));
-    const slot = i32(word & 65535);
+    const slot = i32(bits(word, 0, 16));
     const a = textureSampleGrad(rockA, smp, p, slot, du1 * k, du2 * k);
     const b = textureSampleGrad(rockB, smp, p, slot, du1 * k, du2 * k);
     // the scene's tint: the saturation, then a gain that keeps black and white (store/tiles.ts tinted)
@@ -1086,7 +1093,8 @@ function skinOf(c: RockVar, front: bool): Skin {
       // the source's normal in the model's space, whatever level the mesh is at. Where the uvs of a coarse mesh have drifted to
       // another side of the rock it would light the wrong way: there the mesh's own normal stands
       const len = max(length(v), 0.0001);
-      const way = Quat.of(c.turn).rotate(v / len) * select(-1., 1., front);
+      const turn = Quat.of(c.turn);
+      const way = turn.rotate(v / len) * select(-1., 1., front);
       // (the shape of the whole piece is in the indirect light: what counts is what lies under the mean. And where a pixel spans normals
       // that disagree, over the edge of a chart or on a small stone, their mean is short without any occlusion: a fifth is the least)
       occ = max(min((len * 2. - 1.) * part.axis.z, 1.), 0.2);
@@ -1105,7 +1113,7 @@ function skinOf(c: RockVar, front: bool): Skin {
   const px = max(length(dp1), length(dp2)) * part.axis.y * 512.;
   const strength = part.axis.x * (1. - smoothstep(1.5, 5., px));
   if (strength > 0.01) {
-    const slot = i32(rockTable[0] & 65535);
+    const slot = i32(bits(rockTable[0], 0, 16));
     let side = max(abs(ng) - 0.25, vec3(0.)) ** vec3(2.);
     side = side / (side.x + side.y + side.z);
     let gain = 0.;
@@ -1231,7 +1239,7 @@ export function vsRockAged(vi: builtin<"vertex_index">, ii: builtin<"instance_in
   }
   sum = max(sum, 1e-30);
   const sand = textureSampleLevel(sandTex, noiseSmp, p.xz * w.dust.w, i32(max(w.count.w - 1., 0.)), 6.).rgb ** vec3(2.2) * 0.64;
-  return { clip: o.clip, world: p, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: insts[e.x & 0xFFFFFF].q.times(instQ(e)).xyzw,
+  return { clip: o.clip, world: p, nrm: o.nrm.xyz, uv: o.tile.xy, misc: o.misc, turn: Quat.of(insts[e.x & 0xFFFFFF].q.xyzw).times(instQ(e)).xyzw,
     land: vec4(p.y - land.x, land.yz, noise.a - 0.5), near: vec4(min(out, 2.), much / sum, (noise.r + noise.b - 1.) * 0.9), stain: color / sum, dust: vec4(sand, 0.) };
 }
 
@@ -1445,9 +1453,10 @@ export function vsImp(vi: builtin<"vertex_index">, ii: builtin<"instance_index">
   const k = vi & 3;
   const su = select(-1., 1., k == 1 || k == 2);
   const sv = select(-1., 1., k >= 2);
-  const centre = it.p.xyz + it.q.rotate(part.clo.xyz * it.p.w);
+  const q = Quat.of(it.q.xyzw);
+  const centre = it.p.xyz + q.rotate(part.clo.xyz * it.p.w);
   const toW = select(normalize(frame.eye.xyz - centre), frame.sun.xyz, frame.camRight.w > 0.);
-  const to = it.q.inverse().rotate(toW);   // toward the viewer, in the model's frame
+  const to = q.inverse().rotate(toW);   // toward the viewer, in the model's frame
   const na = part.csz.z;
   let ai = floor(fract(atan2(to.x, to.z) / 6.2831853 + 1.) * na + 0.5);
   ai = select(ai, 0., ai >= na);
@@ -1460,11 +1469,11 @@ export function vsImp(vi: builtin<"vertex_index">, ii: builtin<"instance_index">
   const hy = max(part.csz.x, part.csz.y);
   const local = part.clo.xyz + right * (su * part.clo.w) + up * (sv * hy);
   // the picture comes in over the first part of the way on which the tree is drawn both ways (cull.shade.ts)
-  const come = smoothstep(0.85, 0.94, plantDistance(it.p, it.q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w);
+  const come = smoothstep(0.85, 0.94, plantDistance(it.p, q, part.cyl, frame.eye.xyz) * frame.opts.w / part.cyl.w);
   // nrm: the tree's up, as long as the quad's half height (m); tile: the right of the pictures in the world (the same for
   // both rings), and the quad's half width (m); rect: which picture of a ring, how much of the high ring, and where on the
   // quad (-1..1); card.w: how much of the picture is there
-  return place(it, local, vec3(0., hy * it.p.w, 0.), vec4(it.q.rotate(vec3(cos(phi), 0., -sin(phi))), part.clo.w * it.p.w), vec4(ai, high, su, sv), vec4(0., 0., 0., come));
+  return place(it, local, vec3(0., hy * it.p.w, 0.), vec4(q.rotate(vec3(cos(phi), 0., -sin(phi))), part.clo.w * it.p.w), vec4(ai, high, su, sv), vec4(0., 0., 0., come));
 }
 
 // Where the fragment of a far tree is in the picture of a ring (ring: 0 low, 1 high). xy: the place in the texture;
@@ -1696,7 +1705,8 @@ export function fsResolve(v: FullOut, si: builtin<"sample_index">): ResolveOut {
   const half = 0.5 * edge * qs.x * ip.w;
   let local = ip.xyz + iq.rotate((parts[d].qmin.xyz + q * qs.xyz) * ip.w);
   // the front of the cube, as the hardware draw's square
-  const eyeL = it.q.inverse().rotate(frame.eye.xyz - it.p.xyz) / it.p.w;
+  const back = Quat.of(it.q.xyzw).inverse();
+  const eyeL = back.rotate(frame.eye.xyz - it.p.xyz) / it.p.w;
   local = local + normalize(eyeL - local) * half;
   let o = placeWith(it, parts[d].shape, qs.w, parts[d].mat.z, local, iq.rotate(n), vec4(rgb, 1.), vec4(0.), vec4(0.));
   o.misc = vec4(voxelOpen(parts[d], it, o.world.y, rgb, o.misc.x), o.misc.yzw);

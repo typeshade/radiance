@@ -180,7 +180,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   for (let k: u32 = 0; k < n; k++) {
     let c: u32 = 0;
     for (let i = 0; i < 16; i++) {
-      c = c + ((select(m[i].x, m[i].y, k > 31) >> (k & 31)) & 1);
+      c = c + bits(select(m[i].x, m[i].y, k > 31), k & 31, 1);
     }
     const lost1 = textureSampleLevel(wideR, lin, uv, k, 0.).a;
     f = f + f32(c) / 16. * (lost1 - lost);
