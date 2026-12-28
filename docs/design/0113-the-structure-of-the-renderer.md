@@ -494,11 +494,11 @@ its test is the start of the reference. Also, the work on the owner's desktop
    on 2026-12-28.
 9. **The three rules of section 11**, and the fix of the start before step 3. Accepted on
    2026-12-28.
-10. **The structure of the shaders** (section 12), and the proof of step 10 that follows from it. Open.
+10. **The structure of the shaders** (section 12), and the proof of step 10 that follows from it. Accepted on 2026-12-29.
 
 ## Record
 
 - **Approval.** The owner accepted sections 1 to 7 on 2026-12-28: "승인". On the same day the owner
   accepted sections 8 to 10 and the merge of this record: "네". Later that day the owner accepted
-  section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요".
+  section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요". On 2026-12-29 the owner accepted section 12 and its merge: "네".
 - **Validation.** Does not yet apply.
