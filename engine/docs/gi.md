@@ -46,6 +46,8 @@ The mean colour of a material is read in one place: the buffer `mats` of `src/un
 
 Steps 4 and 5 are a round of 4 frames. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
 
+The scene's plants come and go in runs, as the camera moves (`placedRuns` in `src/units/meshes.ts`). The engine keeps the plants of each run. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
+
 A frame fills or traces, never both. How much it does follows the measured time of the last frames (`Pace`). While blocks wait, every third frame at the latest belongs to the light alone.
 
 ## The shade of what stands close by
