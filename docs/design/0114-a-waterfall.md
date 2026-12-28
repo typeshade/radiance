@@ -239,21 +239,24 @@ desktop stays usable.
 
 ## Decisions for the owner
 
-1. **The order.** The code waits for step 4 of record 0113. Recommended, because a feature that goes
-   into today's `open()` moves twice.
-2. **The budget of 4 ms** on the RTX 2080 at 1920 x 1080. Recommended.
-3. **The water is a picture only.** No game reads it. Recommended. A game that needs the water, for
-   example to push a body, needs another record.
-4. **The desktop comes first.** D16 says that the first game is for a phone. The phone row of section 7
-   is a proposal with no measurement. Recommended: the desktop first, and a phone before the record
-   is `implemented`.
-5. **Which scene.** The cave has the rock, the beams and the weather. Recommended: the cave. A public
-   page with it needs a check of the licences of its scans first.
+The owner accepted all five on 2026-12-28.
+
+1. **The order.** The code waits for step 4 of record 0113, because a feature that goes into today's
+   `open()` moves twice. Accepted.
+2. **The budget of 4 ms** on the RTX 2080 at 1920 x 1080. Accepted. It is a target and not a
+   measurement.
+3. **The water is a picture only.** No game reads it. A game that needs the water, for example to
+   push a body, needs another record. Accepted.
+4. **The desktop comes first**, and a phone runs it before the record is `implemented`. D16 says that
+   the first game is for a phone. The phone row of section 7 is a proposal with no measurement.
+   Accepted.
+5. **The scene is the cave.** It has the rock, the beams and the weather. A public page with it needs
+   a check of the licences of its scans first. Accepted.
 
 ## Record
 
-- **Approval.** Does not yet apply. The owner asked for this record on 2026-12-28: "네 폭포 설계 기록이랑
-  texture_storage_3d 이슈 진행해주세요". That is a request to write it, not its approval.
+- **Approval.** The owner accepted the five decisions on 2026-12-28: "네 다섯 가지 모두 추천대로 해주세요".
+  The record stays a draft until the answers under "Coordination" are in it.
 - **Coordination.** The owner asked on 2026-12-28 that this work and the work on record 0113 go
   together. The questions on the shared volume code, the mist, the wet rock and the golden scene are
   with the session that implements 0113. Its answers amend this draft.
