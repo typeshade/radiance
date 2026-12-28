@@ -19,15 +19,15 @@ compiler:
 
 **Document control**
 
-| Field          | Record                                                                                                       |
-| -------------- | ------------------------------------------------------------------------------------------------------------ |
-| Identity       | Design record `0114`, `status: draft`. The front matter holds the identity and the lifecycle.                |
-| Date           | Written 2026-12-28 by a coding agent, at the owner's request.                                                |
-| Baseline       | `typeshade/radiance` `main` `c8601e4`.                                                                       |
-| Compiler pin   | `0fa40296` in `engine/package.json`. This record does not move it.                                           |
-| Depends on     | Record 0113, step 4 (`core/feature.ts` and `features/`). No code of this record starts before it.            |
-| Pull request   | The pull request that adds this file.                                                                        |
-| What is a fact | The state of `main`, and the arithmetic in "Why". No step is implemented. No GPU ran, and no time is proven. |
+| Field          | Record                                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Identity       | Design record `0114`, `status: draft`. The front matter holds the identity and the lifecycle.                    |
+| Date           | Written 2026-12-28 by a coding agent, at the owner's request.                                                    |
+| Baseline       | `typeshade/radiance` `main` `c8601e4`.                                                                           |
+| Compiler pin   | `0fa40296` in `engine/package.json`. This record does not move it.                                               |
+| Depends on     | Record 0113. Step 1 here waits for its step 4 (`core/feature.ts`). Step 2 here waits for its step 5 (the light). |
+| Pull request   | The pull request that adds this file.                                                                            |
+| What is a fact | The state of `main`, and the arithmetic in "Why". No step is implemented. No GPU ran, and no time is proven.     |
 
 ## What changes
 
@@ -59,8 +59,9 @@ snow use the same particles and the same bed.
 - The author gives what a person can measure at a real waterfall. The author gives no particle
   count and no size of a drop on the screen.
 - `checkScene` refuses a negative flow, a lip of no length and a lip outside the box.
-- A scene without `waterfalls` makes no unit, no pass and no buffer. Its golden files and the WGSL
-  of the existing programs do not change.
+- A scene without `waterfalls` makes no unit, no pass and no buffer. Its golden files do not change.
+  The entries that it runs keep their WGSL and their bindings. The entries that read the water are
+  new ones beside them, as `fsRockAged` is beside `fsRock`. Only a scene with water picks them.
 
 ### 2. The water is a feature
 
@@ -92,7 +93,9 @@ The record is 32 bytes. The kernels of a step are:
 1. `emit` gives free slots to the new parcels of this step: `flow * dt / volume` of them.
 2. `move` adds gravity and the drag of the air, and then moves the parcel.
 3. `hit` reads the bed (section 4). A parcel that meets rock loses speed along the normal, keeps a
-   part of its speed along the rock and can break into smaller parcels.
+   part of its speed along the rock and can break into smaller parcels. The kernel walks the way of
+   the step in parts of at most half a voxel. At 14.0 m/s a step is 0.117 m, which is more than a
+   voxel, so a test at the end of the step alone lets water through a thin wall.
 4. `sort` counts the living parcels and writes the indirect arguments.
 
 - The step is fixed at 1/120 s. A slow frame runs at most four steps, and the water then slows.
@@ -116,9 +119,20 @@ The bed is a volume of signed distance to the rock, one for each waterfall, fixe
 - The volumes of the indirect light cannot be the bed. They follow the eye, and a voxel is 0.25 m.
   The water would change its way when the camera moves.
 
-The code that fills the volumes is in `gi.shade.ts` today. It moves to a `lib-*.shade.ts` module
-that both features use, with a contract in `core/`. Record 0113 owns that file, so the two records
-agree on the step that moves it.
+The code that fills the volumes is in `gi.shade.ts` today. Step 5 of record 0113 changes its input.
+That step also moves the shared part to a `lib-*.shade.ts` module, as the session of record 0113
+proposes. The contract for the resident clusters is `ClusterTable` in `core/`.
+
+`splat` writes the area, the mean normal and the mean place of the rock in each voxel. It does not
+say which voxels are inside the rock. So the sign of the distance comes from the plane of the nearest
+voxel that has rock. This has two limits:
+
+- Two sides of a thin wall in one voxel cancel their normals. Such a voxel is solid with no
+  direction, and a parcel goes back the way it came.
+- Far from the surface, inside the rock, the sign has no proof. The walk of `hit` stops a parcel at
+  the surface, so no parcel needs it there.
+
+This is a reading of the code and not a test. Step 2 proves it on the cave.
 
 ### 5. The mist goes into the air
 
@@ -127,8 +141,8 @@ density in the air, and it needs no light of its own.
 
 - The feature keeps a grid of mist over the box. The volume of the dead parcels goes into it, with
   integer atomics. The grid moves with a simple wind, spreads and fades.
-- A contract in `core/`, `AirDensity`, gives the air a texture and its box. The pass `fill` of the
-  air adds it to the medium.
+- A contract in `core/`, `AirDensity`, gives the air a texture and its box. A second entry beside
+  `fill` adds it to the medium.
 - The four `bodies` of `sky.air` do not change. They stand still and are smooth, so they cannot
   carry the mist.
 - A scene with a waterfall and no `sky.air` gets the medium with a `density` of 0.
@@ -141,6 +155,8 @@ density in the air, and it needs no light of its own.
   water with much air in it, so its brightness follows the number of the parcels in a pixel.
 - The rock gets wet where parcels hit it. The bed holds a wetness that a hit raises and that dries
   slowly. The material of the rock reads it: a darker colour and a smoother surface.
+- The material stays in the mesh program. The weather keeps its own damp. The water gives the wetness
+  through a contract in `core/`, and no feature writes into the buffer of another one.
 
 ### 7. The tiers
 
@@ -208,17 +224,19 @@ closes, the bed and the mist are buffers that the engine copies into 3D textures
   - A parcel with no drag falls 10 m in 1.43 s, within one step.
   - No parcel ends a step inside the rock of a test bed.
   - The frame record of 0113 gets a scene with a waterfall. The golden files of the other scenes do
-    not change.
+    not change. The frame record leaves out the shader code, so a second test compares the WGSL of
+    the entries that a scene without water runs.
 
 ## Implementation, in steps
 
-Each step is one pull request. Step 1 waits for step 4 of record 0113.
+Each step is one pull request.
 
-1. **The bed.** The shared code that fills a volume, and the distance. Proof: a slice of the bed
-   against the triangles, with an error of at most one voxel. The indirect light's golden files do
-   not change.
-2. **The water falls and breaks.** The field of the scene, the particles and plain streaks. Proof:
-   the tests of volume, time and rock, and a picture of a fall that parts around a stone.
+1. **The water falls and breaks**, after step 4 of record 0113. The field of the scene, the particles
+   and plain streaks, on a test bed that a function gives. Proof: the tests of volume, time and rock,
+   and a picture of a fall that parts around a stone.
+2. **The bed**, after step 5 of record 0113. The distance to the scanned rock, from the shared code
+   that fills a volume. Proof: a slice of the bed against the triangles, with an error of at most one
+   voxel, and no parcel through the rock of the cave. The indirect light's golden files do not change.
 3. **The mist.** The grid and the contract with the air. Proof: the volume test with the mist, and a
    picture with a beam of the sun in the mist.
 4. **The look of the water.** The light in the streaks and the foam. Proof: a sheet of pictures
@@ -242,7 +260,8 @@ desktop stays usable.
 The owner accepted all five on 2026-12-28.
 
 1. **The order.** The code waits for step 4 of record 0113, because a feature that goes into today's
-   `open()` moves twice. Accepted.
+   `open()` moves twice. Accepted. The session of record 0113 then answered that the bed must wait for
+   its step 5. The water on the real rock comes later for that reason. This part is open.
 2. **The budget of 4 ms** on the RTX 2080 at 1920 x 1080. Accepted. It is a target and not a
    measurement.
 3. **The water is a picture only.** No game reads it. A game that needs the water, for example to
@@ -256,8 +275,9 @@ The owner accepted all five on 2026-12-28.
 ## Record
 
 - **Approval.** The owner accepted the five decisions on 2026-12-28: "네 다섯 가지 모두 추천대로 해주세요".
-  The record stays a draft until the answers under "Coordination" are in it.
+  The record stays a draft until the owner accepts the open part of decision 1.
 - **Coordination.** The owner asked on 2026-12-28 that this work and the work on record 0113 go
-  together. The questions on the shared volume code, the mist, the wet rock and the golden scene are
-  with the session that implements 0113. Its answers amend this draft.
+  together. The session that implements 0113 answered four questions on that day. Its answers on the
+  shared volume code, the mist, the wet rock and the golden scene are in sections 1, 4, 5 and 6, and in
+  the steps.
 - **Validation.** Does not yet apply.
