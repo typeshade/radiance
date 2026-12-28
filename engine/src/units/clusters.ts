@@ -17,6 +17,7 @@ import type { EngineGpu } from '../gpu/device.ts';
 import { PagePool, PAGE, type PageRange } from '../gpu/pool.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
 import type { Resource } from '../gpu/handles.ts';
+import { Shader, viewOf } from '../gpu/work.ts';
 import type { Tables } from '../store/catalog.ts';
 import type { MeshRaster } from './meshes.ts';
 import { depthOf, VisRaster, type VisOcc } from './vis.ts';
@@ -231,7 +232,7 @@ export class ClusterRaster {
     // the part values one after another, for the compute passes (info.y there: 1 for a two-sided part)
     const tight = new StructData(out.partLayout, ND), pn = out.partLayout.size;
     for (let i = 0; i < ND; i++) { new Uint8Array(tight.bytes).set(new Uint8Array(this.#pv.bytes, i * this.#stride, pn), i * pn); tight.put('info', [0, this.draws[i]?.double || this.draws[i]?.alpha ? 1 : 0, 0, 0], i); }
-    this.#tight = tight.bytes; if (packs.vis) this.vis = new VisRaster(eg, packs.vis, out.program, tight.bytes, this.draws.length, this.#cap[0]!, o);
+    this.#tight = tight.bytes; if (packs.vis) this.vis = new VisRaster(eg, packs.vis, new Shader(eg.raster, out.program), tight.bytes, this.draws.length, this.#cap[0]!, o);
     if (packs.hzb) this.pyramid = new DepthPyramid(eg, packs.hzb, o.samples, o.formats.length > 1);
     this.#sel = new StructData(structOf(packs.clusters, 'sel'));
     // the camera's, the two cascades', and the camera's second phase
@@ -394,7 +395,7 @@ export class ClusterRaster {
         const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
         const rocks = this.o.tiles;
         if (!s && d.tiles && rocks && this.o.aged && !this.weather) return null;
-        if (!s && d.tiles && rocks) return out.program.group(this.#pipeOf(d), [this.#rockVs, this.#rockFs], { ...(this.o.aged ? this.weather!.views : {}), ...common, ctris, smp: sh.smp, rockA: rocks.a.createView({ dimension: '2d-array' }), rockB: rocks.b.createView({ dimension: '2d-array' }), rockTable: { buffer: rocks.table }, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'rock draw ' + i);
+        if (!s && d.tiles && rocks) return out.program.group(this.#pipeOf(d), [this.#rockVs, this.#rockFs], { ...(this.o.aged ? this.weather!.views : {}), ...common, ctris, smp: sh.smp, rockA: viewOf(rocks.a, { dimension: '2d-array' }), rockB: viewOf(rocks.b, { dimension: '2d-array' }), rockTable: { buffer: rocks.table }, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'rock draw ' + i);
         if (s) return out.program.group(P.shadow, ['vsCluster', 'fsClusterShadow'], { ...common, ctris, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
         return out.program.group(this.#pipeOf(d), ['vsCluster', d.alpha ? (this.o.samples > 1 ? 'fsCutLit' : 'fsCut') : d.look ? 'fsClusterLook' : 'fsCluster'], { ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover, ...sh.gi }, 'cluster draw ' + i);
       });

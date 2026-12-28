@@ -60,8 +60,8 @@ export class Air {
     const cc = (entry: string) => shader.kernel(entry, 'air ' + entry);
     // the light of the air, and the light that is there times what the air lets through
     const blend: Blend = { color: { srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
-    this.#make = (fragment) => shader.draw({ label: 'air ' + fragment, vertex: 'vs', fragment, format, blend, samples }, [fragment]);
-    const mote = shader.draw({ label: 'air motes', vertex: this.#moteVs, fragment: 'mote', format, blend, samples }, [this.#moteVs]);
+    this.#make = (fragment) => shader.draw({ label: 'air ' + fragment, vertex: 'vs', fragment, targets: [{ format, blend }], samples, reads: [fragment] });
+    const mote = shader.draw({ label: 'air motes', vertex: this.#moteVs, fragment: 'mote', targets: [{ format, blend }], samples, reads: [this.#moteVs] });
     const comp = { deepen: cc(samples > 1 ? 'deepen' : 'deepenOne'), fill: cc('fill'), march: cc('march'), gather: cc('gather') }, draws = this.#draws.map((e) => [e, this.#make(e)] as const);
     this.ready = made(comp.deepen, comp.fill, comp.march, comp.gather, mote, ...draws.map(([, d]) => d)).then(() => { this.#comp = comp; this.#motes = mote; for (const [e, d] of draws) this.#draw.set(e, d); });
   }
