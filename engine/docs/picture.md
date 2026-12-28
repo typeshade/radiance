@@ -30,6 +30,8 @@ The temporal filter reads the last result where each point was.
 - The camera's part of the motion comes from the depth. Only the wind's part is written by the draws, into `moved` (4 bytes a
   pixel). Past 60 m the draws write none.
 - A point that a nearer thing hid in the last frame starts anew. The test needs the last frame's depth.
+- A point that lay one or two pixels beside such a thing keeps its old colour, but closer to the colours round the pixel (`beside`, 1 standard
+  deviation, no `calm`). The pixels of an edge hold a mix of both sides. Without this rule a walk left thin lines along the edges of near rocks.
 - The old colour is held to the colours round the pixel (3 standard deviations).
 - Where nothing near a pixel moves, the old colour may lie a quarter of the range further off (`calm`). A leaf thinner than a pixel is
   in some frames and not in others, and without this it came and went. A walk of the camera and the wind's motion end it. A turn does not.
@@ -75,6 +77,14 @@ So a green leaf keeps its green, and a blue sky stays blue.
 
 The Khronos curve also takes up to 0.04 off every colour, for the light that a glossy surface throws back. The engine left that out
 on 2026-12-24. Our shade holds no such light, so the curve showed 0.01 as 0.0006. The colours are 1.2 times as strong in its place.
+
+## The far shadow map
+
+Two shadow maps follow the camera (`src/frame/uniforms.ts`, `cascades.ts`). The near one goes 32 m round the eye. The far one goes 190 m round the eye while the camera is near the ground.
+
+A camera that rises leaves the ground, but the shadows stay on it. So from 10 m up the middle of the far map stays near the ground (`farMap`). From 30 m up the map grows by 1.5 m for each metre, in steps of a quarter of a doubling, up to 340 m. Over a scene of 425 m or less the grown map stands still and has the whole scene. Its texel is then 0.33 m in place of 0.19 m on the forest of 420 m. The shadow distances of the plants grow by the same factor.
+
+Past the map the shade cover of the crowns stands in for the shadow. It takes over by the edge of the map itself (`shadowEnd` in `lib-common.shade.ts`), not by the distance to the eye.
 
 ## Switches
 

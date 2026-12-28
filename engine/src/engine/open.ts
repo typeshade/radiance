@@ -45,10 +45,8 @@ import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
-import { basis, mul, perspective, planesOf, viewMatrix } from '../scene/math.ts';
-import { modelAt, standOf } from '../scene/stand.ts';
-import type { Stand } from '../resources/look-ahead.ts';
-import { CascadeTurns } from '../frame/cascades.ts';
+import { basis, planesOf } from '../scene/math.ts';
+import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -127,7 +125,6 @@ export interface OpenOptions {
     /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default 'auto': where
      *  enough of them hide to pay for the test */
     readonly occlusion?: boolean | 'auto';
-    /** ask for the cluster pages that the camera is on its way to before the picture needs them (default true) */ readonly ahead?: boolean;
     /** test the camera's triangles one by one before they are drawn (default: on, the phone tier off: 4.7 MB) */
     readonly trim?: boolean };
 }
@@ -485,7 +482,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, ahead: o.geometry?.ahead === false || o.geometry?.mode === 'voxel' ? null : { vtau: voxelBound(tier, o.geometry?.vtau) }, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged: !!tiles && !!doc.weather && o.render?.weather !== 0 }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged: !!tiles && !!doc.weather && o.render?.weather !== 0 }) : null;
   if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
@@ -711,7 +708,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, native(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
   const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi', 'contact']), ...(air ? [] : ['air'])]);
-  const turns = new CascadeTurns();
+  const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
@@ -734,19 +731,6 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // the needs, as changes: the scores sent last, and the ones of now (CPU rules for the terrain and the
   // instance squares, the culling kernel's word for meshes, images and their detail records)
   const sent = new Map<string, number>(opening);
-  /** the plants of the clustered models, for the look ahead: a run is read at most STANDS plants a time, so that a large one costs no frame */
-  const STANDS = 3000, shapeOf = new Map(clusters?.models.map((M, k) => [M.mi, k])), standing = new Map<object, { at: number; list: [number, Stand][] }>();
-  const lookOn = (c: Camera): void => {
-    const L = clusters?.ahead; if (!L) return;
-    for (const r of [...L.runs]) if (!mesh.placedRuns.has(r as InstanceRun)) L.leave(r); for (const r of standing.keys()) if (!mesh.placedRuns.has(r as InstanceRun)) standing.delete(r);
-    let room = STANDS; const placed = new Set(L.runs);
-    for (const r of mesh.placedRuns) {
-      if (room <= 0) break; if (placed.has(r)) continue; let S = standing.get(r); if (!S) standing.set(r, S = { at: 0, list: [] });
-      for (; S.at < r.count && room > 0; S.at++, room--) { const k = shapeOf.get(modelAt(r.words, S.at)); if (k !== undefined) S.list.push([k, standOf(r.words, S.at, scene, HM)]); }
-      if (S.at >= r.count) { L.place(r, S.list); standing.delete(r); }
-    }
-    L.look(c, performance.now(), c.height / (2 * Math.tan(c.fov / 2)) / (TAU * ceiling.factor), (e) => planesOf(mul(perspective(c.fov, c.aspect, 0.15, 3000), viewMatrix(e.pos, basis(e.yaw, e.pitch)))), rm.stats().loadMs ?? -1);
-  };
   // a jump to a view that the opening list knows (a button, a key): its units are asked for at once, not level by level
   let listed = opening, lastEye: readonly number[] = cam.pos.slice();
   const jumped = () => {
@@ -759,7 +743,6 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
-    lookOn(c);
     clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now, clusters?.stats.pages);
     jumped();
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
@@ -783,7 +766,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir, still: settled && frameNo - touched > 1 });
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
-    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
+    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
@@ -793,7 +776,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const viewPl = planesOf(fv.still);
     const np = lead.metres > 0 || lead.angle > 0 ? needPlanes(camera, lead) : viewPl;
     const frame = eg.frame();
-    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
+    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, wider: Math.max(fv.far.half / opts.shadowFar, 1), lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
     clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU * ceiling.factor, TAU * 4 * ceiling.factor, TAU * 8 * ceiling.factor], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
@@ -823,7 +806,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const t = performance.now(); track(t);
     firstCheck(); farLanded();
     // streamed needs go out once every first unit is in (as before B3: the first units have the fetch slots to themselves)
-    if (firstAll && (t - lastPump > 250 || ((clusters?.fresh || tiles?.fresh) && t - lastPump > 30) || (clusters?.ahead && (lead.metres > 0 || lead.angle > 0) && t - lastPump > 50))) {
+    if (firstAll && (t - lastPump > 250 || ((clusters?.fresh || tiles?.fresh) && t - lastPump > 30))) {
       lastPump = t; pumpNeeds();
       const ms = rm.stats(); if (ms.highBytes < Infinity) eg.ledger.raise(ms.highBytes + ms.externalBytes);
     }

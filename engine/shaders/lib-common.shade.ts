@@ -200,6 +200,19 @@ export function skyColor(dir: vec3, sun: vec3): vec3 {
   return c;
 }
 
+// The light of the haze a long way off in the direction dir. The sky has it at its horizon, the plain fog fades to it, and the air past the edge of
+// the map holds it (air.shade.ts): so a far place, the haze behind it and the sky meet in one colour, whatever the camera's height.
+export function hazeFar(dir: vec3, sun: vec3): vec3 {
+  return mix(vec3(0.55, 0.66, 0.74), vec3(1., 0.88, 0.66), max(dot(dir, sun), 0.) ** 6. * 0.7);
+}
+
+// How far the place is toward the edge of the far shadow map: 0 where the map tells its shadow, 1 past the map. The shade cover takes over there.
+// It goes by the map's own square, not by the way to the eye: the map of an eye high up lies on the ground under it (src/frame/uniforms.ts farMap).
+export function shadowEnd(shadow1: mat4, world: vec3): f32 {
+  const c = shadow1 * vec4(world, 1.);
+  return max(smoothstep(0.9, 0.99, max(abs(c.x), abs(c.y))), smoothstep(0.97, 1., c.z));
+}
+
 // Height fog: thick near the ground, lit by the sun where the view looks toward it. shade: how far under the crowns the way
 // from the eye to the point is (0 the open .. 1 closed crowns). The callers do not walk that way: they give the eye's
 // adaptation to the shade (frame.expo.z, so it follows the adapt option and takes the eye's half second) times a half to
@@ -215,8 +228,7 @@ export function applyFog(col: vec3, world: vec3, eye: vec3, sun: vec3, fog: vec4
   const kk = select(k, 1e-4, abs(k) < 1e-4);
   const od = fog.x * exp(-fog.y * h0) * (1. - exp(-kk * dist)) / kk;
   const t = 1. - exp(-max(od, 0.));
-  const s = max(dot(dir, sun), 0.);
-  const fc = mix(vec3(0.55, 0.66, 0.74), vec3(1., 0.88, 0.66), s ** 6. * 0.7) * mix(vec3(1., 1., 1.), vec3(0.26, 0.28, 0.18), shade);
+  const fc = hazeFar(dir, sun) * mix(vec3(1., 1., 1.), vec3(0.26, 0.28, 0.18), shade);
   return mix(col, fc, t);
 }
 
