@@ -27,6 +27,14 @@ export function openingWants(o: OpeningDoc | null, view: string, size: readonly 
   return out.sort((a, b) => b[1] - a[1]);
 }
 
+/** how long an open waits for its list (ms) once all else is ready for the first files: a hint is not worth more */
+export const LIST_WAIT = 800;
+/** the list if it comes in time, else null */
+export function inTime<T>(list: Promise<T | null>, ms = LIST_WAIT): Promise<T | null> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([list, new Promise<null>((ok) => { t = setTimeout(() => ok(null), ms); })]).finally(() => clearTimeout(t));
+}
+
 /** Files on their way before the unit that reads them is asked for: at most `par` at once, in the order given. `take` gives the
  *  file to its reader, once, and from then on the reader's signal stops it. A file not begun yet is left to the reader. */
 export class Ahead {
@@ -53,8 +61,10 @@ export class Ahead {
   }
   /** files on their way */
   get open(): number { return this.#open; }
-  /** begin no more. What nobody has taken after `grace` ms is let go of, and stops when it is still on its way */
+  /** begin no more. What nobody has taken after `grace` ms is let go of, and stops when it is still on its way. The first
+   *  `grace` counts: a later call does not move it, and one with no `grace` lets go at once */
   close(grace = 0): void {
+    if (this.#closed && grace > 0) return;
     this.#closed = true; this.#queue.length = 0;
     const drop = (): void => { for (const f of this.#at.values()) if (!f.done) f.ctl.abort(); this.#at.clear(); };
     if (grace > 0) setTimeout(drop, grace); else drop();

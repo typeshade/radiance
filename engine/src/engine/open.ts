@@ -13,7 +13,7 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, FileRec, ViewRec } from '../store/types.ts';
-import { Ahead, openingWants, readOpening } from './opening.ts';
+import { Ahead, inTime, openingWants, readOpening } from './opening.ts';
 import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
@@ -423,7 +423,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   }
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
-  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, lists = await openingP, sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
+  const openingView = o.view !== undefined && Object.hasOwn(doc.views, o.view) ? o.view : doc.firstView, lists = await inTime(openingP), sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
   let openedAt = doc.views[openingView]!.pos;
   const listOf = (view: string) => openingWants(lists, view, sizeNow()).filter(([id]) => ix.has(id)), opening = listOf(openingView), openingUntil = { at: opening.length ? Infinity : 0 };
   if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url, signal) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal })); }
@@ -741,6 +741,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const at = Object.entries(doc.views).find(([, v]) => Math.hypot(...v.pos.map((x, a) => x - cam.pos[a]!)) < 0.01 && Math.abs(v.yaw - cam.yaw) + Math.abs(v.pitch - cam.pitch) < 0.01); const l = at ? listOf(at[0]) : [];
     if (l.length) { listed = l; openedAt = at![1].pos; openingUntil.at = performance.now() + 3000; }
   };
+  const leftOpening = () => Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3;
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
@@ -751,7 +752,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
     if (openingUntil.at) {
       if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
-      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(500); }   // (the cut's own wants may still take some of them)
+      if (performance.now() > openingUntil.at || leftOpening()) { openingUntil.at = 0; ahead?.close(500); }   // (the cut's own wants may still take some of them)
       else for (const [id, s] of listed) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
     }
     const ids: number[] = [], scores: number[] = [];
@@ -857,7 +858,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
     groundAt: (x, z) => groundAt(HM, scene, x, z), size: scene.size,
-    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); },
+    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); if (leftOpening()) ahead?.close(500); },   // (also before the first needs go out)
     setTime(t) { heldTime = t; },
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
