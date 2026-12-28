@@ -291,6 +291,7 @@ its commits, and those commits stay reachable.
 | `docs/design/0110-*.md` | Design record 0110: a build the owner opens on a phone                                             |
 | `docs/design/0111-*.md` | Design record 0111: layers drawn from tables                                                       |
 | `docs/design/0112-*.md` | Design record 0112: a save of a run                                                                |
+| `docs/design/0113-*.md` | Design record 0113: the structure of the renderer                                                  |
 | `examples/factory/`     | The reference game, and what was hard to write in it                                               |
 | `examples/dungeon/`     | The second reference game, a roguelike, and what was hard in it                                    |
 | `src/`                  | The engine: the runtime `Engine`, the project reader, the simulation inside it, the world of nodes |
@@ -314,6 +315,7 @@ its commits, and those commits stay reachable.
 `bun run harness` is a second run, for the checks that need a browser with a GPU (design record
 0103). It builds the reference game's page, opens it in headless Chromium with WebGPU, and holds
 the cells the GPU computed to the CPU tier. CI runs it in the job `harness (headless WebGPU)`.
+The checks of `engine/` run in the job `engine (typecheck + test + programs)`.
 
 `bun install` runs `tshc sync`, which writes the host view of each `.shade.ts`.
 

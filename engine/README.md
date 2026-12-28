@@ -70,7 +70,8 @@ typescript 7.0.2 under the name `typescript7` for the type check, @webgpu/types 
   `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to those
   sources. When `engine/node_modules/typeshade` is absent the check prints "engine check NOT RUN" and the
   reason and exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the
-  runtime from the same folder (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
+  runtime from the same folder (a Bun plugin). No test loads the runtime. CI runs the type check, the tests and the
+  programs in the job `engine (typecheck + test + programs)`.
 - Outputs: `engine/out/` (git-ignored): `site/` (shipped build, store, scene documents, `programs.json`),
   `site_test/` (test build), `report/` (measurements). `PLAYWRIGHT_CORE` names playwright-core for the browser
   tools (default `D:/poc/vtex/node_modules/playwright-core`).
@@ -534,6 +535,11 @@ grounds (the store holds one terrain). `settled` stays false while the orbit cam
 - `layers.test.ts`: every import form (static and type imports, re-exports, side-effect imports, single or double
   quotes, dynamic `import()`, `require()`), resolved to its folder, in every file test files included; the one
   adapter; no `as never`.
+- `engine/frame-record.test.ts` (design record 0113, step 2): the engine opens two small scenes on a stand-in for the
+  device, and each GPU call of the first 15 frames is held to `tools/frame-record/golden/`. One scene has each feature
+  on, the other has each feature off. It reads the programs, so run `bun run programs` first. Without them it runs no
+  comparison here, and it fails in CI. When a change of the calls is meant, run `bun run bake:frame-record` and say
+  why on the pull request.
 - `gpu/bindings.check.ts`: binding names and value kinds checked at compile time (`bun run check`).
 
 ## Picture: ground streaks (B1, 2026-12-16)
