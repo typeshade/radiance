@@ -256,7 +256,7 @@ calculation in Python over a simple canopy with holes gave this error of the lig
 
 ### 11. The cost of a frame follows the change
 
-Proposed on 2026-12-28. The owner asked for a solution in the structure, not a faster loop, and noted
+Accepted on 2026-12-28. The owner asked for a solution in the structure, not a faster loop, and noted
 that other fields have solved the general form of these problems: "업계에서 해결된 방법들은 많아요.
 특히 게임이 아니더라도요 문제 자체를 일반화하면". Three faults on the owner's desktop have a general
 form that is known elsewhere:
@@ -389,10 +389,12 @@ its test is the start of the reference. Also, the work on the owner's desktop
 7. **The grid, the detail and the far shadows are in this work** (section 10). Accepted on 2026-12-28.
 8. **The near shadow map and the lines in the cave are fixes of their own**, before step 1. Accepted
    on 2026-12-28.
-9. **The three rules of section 11**, and the fix of the start before step 3. Proposed on 2026-12-28.
+9. **The three rules of section 11**, and the fix of the start before step 3. Accepted on
+   2026-12-28.
 
 ## Record
 
 - **Approval.** The owner accepted sections 1 to 7 on 2026-12-28: "승인". On the same day the owner
-  accepted sections 8 to 10 and the merge of this record: "네".
+  accepted sections 8 to 10 and the merge of this record: "네". Later that day the owner accepted
+  section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요".
 - **Validation.** Does not yet apply.
