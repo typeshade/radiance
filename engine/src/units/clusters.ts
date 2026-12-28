@@ -90,6 +90,9 @@ const COUNTS = 40, COUNTS_ALL = (16 + 2 * 128 + 2) * 4;
  *  most CALM_STEP metres and CALM_TURN (of a unit vector) a frame, with the same pages, for CALM frames, and a read-back out of
  *  those frames that shows under half of the room in use and no raised bound. Any other frame runs it. */
 const CALM = 10, CALM_STEP = 0.15, CALM_TURN = 0.01;
+/** the kinds of bind group a draw has: its colour, its depth before the colour, and its voxels, bricks and few-voxel clusters */
+enum DrawKind { colour, depth, voxel, brick, few }
+const DRAW_KINDS = 5, VIEWS = 4;
 /** B3b: the cut's modes (`geo=`): auto (mesh clusters near, voxels far), mesh (no voxel drawn), voxel (the finest voxel
  *  level at any distance) */
 export const GEO_MODES = { auto: 0, mesh: 1, voxel: 2 } as const;
@@ -137,8 +140,8 @@ export class ClusterRaster {
   #stride: number;
   #partBuf: Buf;
   #selBuf: Buf[];
-  #sets: { work: Buf; disp: Buf; found: Buf; nfound: Buf; runs: Buf; dcount: Buf; dstart: Buf; dargs: Buf; list: Buf; bg?: Record<string, Binding>; draw: (Binding | null)[]; pre: (Binding | null)[]; vdraw: (Binding | null)[]; bdraw: (Binding | null)[]; fdraw: (Binding | null)[] }[];
-  #late: { dcount: Buf; dstart: Buf; dargs: Buf; bg?: Record<string, Binding>; draw: (Binding | null)[]; pre: (Binding | null)[]; vdraw: (Binding | null)[]; bdraw: (Binding | null)[]; fdraw: (Binding | null)[] } | null = null;
+  #sets: { work: Buf; disp: Buf; found: Buf; nfound: Buf; runs: Buf; dcount: Buf; dstart: Buf; dargs: Buf; list: Buf; bg?: Record<string, Binding> }[];
+  #late: { dcount: Buf; dstart: Buf; dargs: Buf; bg?: Record<string, Binding> } | null = null;
   #pinst: Buf; #cinst: Buf; #lpart: Buf;
   /** per asset: its first entry in lpart (one entry an asset part) */
   #lbase: number[] = []; #lparts = 0;
@@ -246,9 +249,9 @@ export class ClusterRaster {
       dcount: eg.buffer(ND * 16, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'draw counts ' + s),
       dstart: eg.buffer(ND * 16, BUF.STORAGE, 'culling', 'clusters', 'draw starts ' + s),
       dargs: eg.buffer(ND * 64, BUF.STORAGE | BUF.INDIRECT | BUF.COPY_SRC, 'culling', 'clusters', 'draw args ' + s),
-      list: eg.buffer(this.#lcap[s]! * 4, BUF.STORAGE, 'culling', 'clusters', 'cluster list ' + s), draw: [], pre: [], vdraw: [], bdraw: [], fdraw: [] }));
+      list: eg.buffer(this.#lcap[s]! * 4, BUF.STORAGE, 'culling', 'clusters', 'cluster list ' + s) }));
     // the camera's second phase: its own draw records; it goes on in the first's found, list, work and dispatch
-    if (packs.hzb) this.#late = { dcount: eg.buffer(ND * 16, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'late draw counts'), dstart: eg.buffer(ND * 16, BUF.STORAGE, 'culling', 'clusters', 'late draw starts'), dargs: eg.buffer(ND * 64, BUF.STORAGE | BUF.INDIRECT, 'culling', 'clusters', 'late draw args'), draw: [], pre: [], vdraw: [], bdraw: [], fdraw: [] };
+    if (packs.hzb) this.#late = { dcount: eg.buffer(ND * 16, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'late draw counts'), dstart: eg.buffer(ND * 16, BUF.STORAGE, 'culling', 'clusters', 'late draw starts'), dargs: eg.buffer(ND * 64, BUF.STORAGE | BUF.INDIRECT, 'culling', 'clusters', 'late draw args') };
     // the triangles of the camera's clusters one by one (trim): room for the clusters of half of found
     const trim = !!o.trim && !!this.vis;
     this.#tris = eg.buffer(trim ? (this.#cap[0]! >> 1) * 36 : 36, BUF.STORAGE, 'culling', 'clusters', 'triangle masks'); this.#trims = trim;
@@ -369,69 +372,65 @@ export class ClusterRaster {
     this.#tableDirty = false; this.#tables++;
   }
 
+  /** what the kernels are bound with, and the things a draw can read (`#things`). A draw is bound when it is first recorded: most parts of a
+   *  scene have no cluster here. So a buffer that is made again costs the draws that show, not the scene's */
   #bind(): void {
     const out = this.mesh.cullOut, sh = this.mesh.o.shared, pool = this.pool.chunks[0]?.buf;
     if (!pool) return;
     // only pictures landed since the last time: the draws of their materials alone are bound again
-    const was = this.#texVersion, few = !this.#stale && this.#bound === this.mesh.version && this.#aged === (this.weather?.version ?? -1), kept = (d: { mat: number }): boolean => few && !((this.mesh.texAt.get(d.mat) ?? 0) > was);
-    this.#texVersion = this.mesh.texVersion;
-    if (few && this.draws.every(kept)) return;
-    this.#bundles.clear();
-    const views = this.#late ? [0, 1, 2, 3] : [0, 1, 2], hzb = this.pyramid?.view ?? sh.hzb;
+    const was = this.#texVersion, few = !this.#stale && this.#bound === this.mesh.version && this.#aged === (this.weather?.version ?? -1);
+    this.#texVersion = this.mesh.texVersion; let bound = 0, landed = false;
+    for (const d of this.draws) { if (this.mesh.tex.has(d.mat)) bound++; if ((this.mesh.texAt.get(d.mat) ?? 0) > was) landed = true; }
+    this.stats.bound = bound;
+    if (few && !landed) return;
+    this.#bundles.clear(); if (few) return;
+    const kinds = VIEWS * DRAW_KINDS * this.draws.length; if (this.#madeWith.length !== kinds) { this.#madeWith = new Int32Array(kinds); this.#drawBinds.length = kinds; }
+    this.#madeWith.fill(-1); this.#drawBinds.fill(null);
+    const views = this.#late ? [0, 1, 2, 3] : [0, 1, 2], hzb = this.pyramid?.view ?? sh.hzb, rocks = this.o.tiles;
     views.forEach((at) => {
       const s = at === 3 ? 0 : at, st = at === 3 ? { ...this.#sets[0]!, ...this.#late! } : this.#sets[s]!, into = at === 3 ? this.#late! : this.#sets[s]!;
       const r: Record<string, Resource> = { sel: { buffer: this.#selBuf[at]! }, hzb, insts: { buffer: out.insts }, counts: { buffer: out.sets[s]!.counts }, visible: { buffer: out.sets[s]!.visible }, batchBase: { buffer: out.batchBase },
         cmodel: { buffer: this.#cmodel }, cbox: { buffer: this.#cbox }, ctable: { buffer: this.#ctable }, usable: { buffer: this.#usableBuf }, pages: { buffer: pool }, work: { buffer: st.work }, disp: { buffer: st.disp }, found: { buffer: st.found }, nfound: { buffer: st.nfound },
         dcount: { buffer: st.dcount }, dstart: { buffer: st.dstart }, dargs: { buffer: st.dargs }, list: { buffer: st.list }, want: { buffer: this.#want },
         runs: { buffer: st.runs }, runsOut: { buffer: st.runs }, pinst: { buffer: this.#pinst }, cinst: { buffer: this.#cinst }, lpart: { buffer: this.#lpart }, tris: { buffer: this.#tris }, ...(this.vis ? { parts: { buffer: this.vis.parts } } : {}) };
-      const P = this.#pipes; if (!few) into.bg = at === 3 ? { chooseLate: P.chooseLate.bind(r), sums: P.sums.bind(r), sort: P.sort.bind(r), scatter: P.scatter.bind(r) } : { prep: P.prep.bind(r), choose: P.choose.bind(r), chooseInst: P.chooseInst.bind(r), openRuns: P.openRuns.bind(r), runArgs: P.runArgs.bind(r), judge: P.judge.bind(r), pick: P.pick.bind(r), sums: P.sums.bind(r), sort: P.sort.bind(r), scatter: P.scatter.bind(r) };
-      if (!few && !s && this.#trims) for (const e of ['trimArgs', 'trim', 'trimList'] as const) into.bg![e] = P[e].bind(r);
-      const pinst = { buffer: this.#pinst }, ctris = { buffer: this.#tris };
-      into.draw = this.draws.map((d, i) => {
-        if (kept(d)) return into.draw[i]!;
-        const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
-        const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
-        const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        const rocks = this.o.tiles;
-        if (!s && d.tiles && rocks && this.o.aged && !this.weather) return null;
-        if (!s && d.tiles && rocks) return this.#pipeOf(d).bind({ ...(this.o.aged ? this.weather!.views : {}), ...common, ctris, smp: sh.smp, rockA: viewOf(rocks.a, { dimension: '2d-array' }), rockB: viewOf(rocks.b, { dimension: '2d-array' }), rockTable: { buffer: rocks.table }, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'rock draw ' + i);
-        if (s) return P.shadow.bind({ ...common, ctris, colorTex: t.color, smp: sh.smp }, 'cluster shadow ' + i);
-        return this.#pipeOf(d).bind({ ...common, ctris, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.mesh.cards }, coverTex: sh.cover, ...sh.gi }, 'cluster draw ' + i);
-      });
-      into.pre = this.draws.map((d, i) => {
-        if (kept(d)) return into.pre[i]!;
-        if (d.tiles && !s && this.weather) return this.#rockDepthOf(d).bind({ frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris }, 'rock depth ' + i);
-        const t = d.mat >= 0 && d.alpha && !s && this.o.samples > 1 ? this.mesh.tex.get(d.mat) : undefined; if (!t) return null;
-        return P.leafDepth.bind({ frame: { buffer: out.frame[s]! }, part: { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size }, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst, ctris, colorTex: t.color, smp: sh.smp, cards: { buffer: this.mesh.cards } }, 'cluster depth ' + i);
-      });
-      if (few) return;   // (the voxels and bricks have no pictures)
-      into.vdraw = this.draws.map((d, i) => {
-        if (d.mat < 0) return null;
-        const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
-        const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        if (s) return P.voxelShadow.bind(common, 'voxel shadow ' + i);
-        return P.voxel.bind({ ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'voxel draw ' + i);
-      });
-      into.bdraw = this.draws.map((d, i) => {
-        if (d.mat < 0) return null;
-        const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
-        const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        if (s) return P.brickShadow.bind(common, 'brick shadow ' + i);
-        return P.brick.bind({ ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'brick draw ' + i);
-      });
-      into.fdraw = this.draws.map((d, i) => {
-        if (d.mat < 0) return null;
-        const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
-        const common = { frame: { buffer: out.frame[s]! }, part, insts: { buffer: out.insts }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, pages: { buffer: pool }, pinst };
-        if (s) return P.fewShadow.bind(common, 'few shadow ' + i);
-        return P.few.bind({ ...common, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi }, 'few draw ' + i);
-      });
+      const P = this.#pipes; into.bg = at === 3 ? { chooseLate: P.chooseLate.bind(r), sums: P.sums.bind(r), sort: P.sort.bind(r), scatter: P.scatter.bind(r) } : { prep: P.prep.bind(r), choose: P.choose.bind(r), chooseInst: P.chooseInst.bind(r), openRuns: P.openRuns.bind(r), runArgs: P.runArgs.bind(r), judge: P.judge.bind(r), pick: P.pick.bind(r), sums: P.sums.bind(r), sort: P.sort.bind(r), scatter: P.scatter.bind(r) };
+      if (!s && this.#trims) for (const e of ['trimArgs', 'trim', 'trimList'] as const) into.bg![e] = P[e].bind(r);
+      this.#things[at] = { ...(this.o.aged && this.weather ? this.weather.views : {}), ...r, frame: { buffer: out.frame[s]! }, clist: { buffer: st.list }, cfound: { buffer: st.found }, cstart: { buffer: st.dstart }, ctris: { buffer: this.#tris }, cards: { buffer: this.mesh.cards },
+        smp: sh.smp, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi, ...(rocks ? { rockA: viewOf(rocks.a, { dimension: '2d-array' }), rockB: viewOf(rocks.b, { dimension: '2d-array' }), rockTable: { buffer: rocks.table } } : {}) };
     });
     const s0 = this.#sets[0]!;
-    if (!few) this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi },
+    this.vis?.bind([s0, this.#late && { ...s0, ...this.#late }].map((x) => x && ({ frame: out.frame[0]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp, cbox: this.#cbox, hzb })), { smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, coverTex: sh.cover, ...sh.gi },
       [1, 2].map((s) => { const x = this.#sets[s]!; return { frame: out.frame[s]!, insts: out.insts, pinst: this.#pinst, pages: pool, found: x.found, list: x.list, work: x.work, dstart: x.dstart, dargs: x.dargs, disp: x.disp }; }));
-    this.stats.bound = this.#sets[0]!.draw.filter((x) => !!x).length;
     this.#bound = this.mesh.version; this.#aged = this.weather?.version ?? -1; this.#stale = false;
+  }
+  /** by view set (3: the camera's second phase): the things its kernels and draws read, by name. A draw puts its own part and pictures in */
+  readonly #things: Record<string, Resource>[] = [];
+  /** the bind groups of the draws, by view set, kind and draw, each with the version of the pictures it was made with (-1: not made since the last `#bind`) */
+  readonly #drawBinds: (Binding | null)[] = []; #madeWith = new Int32Array(0);
+  #bindingOf(kind: DrawKind, at: number, i: number): Binding | null {
+    const k = (at * DRAW_KINDS + kind) * this.draws.length + i, pictures = kind <= DrawKind.depth ? this.mesh.texAt.get(this.draws[i]!.mat) ?? 0 : 0;
+    if (this.#madeWith[k] !== pictures) { this.#drawBinds[k] = this.#bindDraw(kind, at, i); this.#madeWith[k] = pictures; }
+    return this.#drawBinds[k]!;
+  }
+  /** null: it cannot be drawn yet */
+  #bindDraw(kind: DrawKind, at: number, i: number): Binding | null {
+    const d = this.draws[i]!, P = this.#pipes, r = this.#things[at]!, shadow = at === 1 || at === 2, t = this.mesh.tex.get(d.mat); if (d.mat < 0) return null;
+    r['part'] = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
+    if (t) { r['colorTex'] = t.color; r['nraTex'] = t.nra; r['roTex'] = t.ro; r['gainTex'] = t.gain; r['tileTex'] = t.tile; }
+    switch (kind) {
+      case DrawKind.voxel: return shadow ? P.voxelShadow.bind(r, 'voxel shadow ' + i) : P.voxel.bind(r, 'voxel draw ' + i);
+      case DrawKind.brick: return shadow ? P.brickShadow.bind(r, 'brick shadow ' + i) : P.brick.bind(r, 'brick draw ' + i);
+      case DrawKind.few: return shadow ? P.fewShadow.bind(r, 'few shadow ' + i) : P.few.bind(r, 'few draw ' + i);
+      case DrawKind.depth:
+        if (shadow) return null;
+        if (d.tiles && this.weather) return this.#rockDepthOf(d).bind(r, 'rock depth ' + i);
+        return t && d.alpha && this.o.samples > 1 ? P.leafDepth.bind(r, 'cluster depth ' + i) : null;
+      case DrawKind.colour:
+        if (!t) return null;
+        if (shadow) return P.shadow.bind(r, 'cluster shadow ' + i);
+        if (!d.tiles || !this.o.tiles) return this.#pipeOf(d).bind(r, 'cluster draw ' + i);
+        return this.o.aged && !this.weather ? null : this.#pipeOf(d).bind(r, 'rock draw ' + i);
+    }
   }
   #texVersion = -1;
   /** with `aged`: the weather over the rocks, which are not drawn before it is set. The version that is bound */
@@ -609,48 +608,42 @@ export class ClusterRaster {
   /** the clusters of view set s (0 camera, 1 and 2 the cascades) into a pass: opaque, or cut-out (alpha-tested) */
   draw(pass: object, s: number, which: 'opaque' | 'cutout' | 'shadow', phase: 0 | 1 = 0): void {
     if (!this.#live || this.#stale) return;
-    const into = this.eg.work.within(pass), st = phase ? this.#late! : this.#sets[s]!;
+    const into = this.eg.work.within(pass), st = phase ? this.#late! : this.#sets[s]!, at = phase ? 3 : s;
     if (which === 'shadow' && this.#sunRaster) this.vis!.drawSun(pass, s === 1 ? 0 : 1);
-    if (!this.bundled) { this.#record(into, st, which); return; }
+    if (!this.bundled) { this.#record(into, st.dargs, at, which); return; }
     // the draws are the same from frame to frame (their counts are on the GPU): recorded once, then run by name
     const key = `${s} ${which} ${phase} ${this.#sunRaster} ${!!this.vis?.live}`; let made = this.#bundles.get(key);
     if (!made) {
       const sun = which === 'shadow';
-      this.#bundles.set(key, made = this.eg.work.record('clusters ' + key, { formats: sun ? [] : this.o.formats, samples: sun ? 1 : this.o.samples }, (w) => this.#record(w, st, which)));
+      this.#bundles.set(key, made = this.eg.work.record('clusters ' + key, { formats: sun ? [] : this.o.formats, samples: sun ? 1 : this.o.samples }, (w) => this.#record(w, st.dargs, at, which)));
     }
     into.replay(made);
   }
   /** the recorded draws, by view set, kind and phase, of the bind groups and of the resident clusters' parts (`has`) of now */
   readonly #bundles = new Map<string, Recorded>();
-  #record(w: DrawWork, st: { readonly dargs: Buf } & Readonly<Record<'draw' | 'pre' | 'vdraw' | 'bdraw' | 'fdraw', readonly (Binding | null)[]>>, which: 'opaque' | 'cutout' | 'shadow'): void {
+  #record(w: DrawWork, dargs: Buf, at: number, which: 'opaque' | 'cutout' | 'shadow'): void {
+    const draws = this.draws, has = this.#has, ND = draws.length, P = this.#pipes;
     // the depth of the cut-out parts before every colour but the voxels'
-    if (which === 'opaque') this.draws.forEach((d, i) => {
-      const bg = st.pre[i]; if (!bg || !(this.#has[i]! & 1)) return;
-      w.use(d.tiles ? this.#rockDepthOf(d) : this.#pipes.leafDepth).runBy(bg, st.dargs, i * 16);
-    });
-    this.draws.forEach((d, i) => {
-      const bg = st.draw[i]; if (!bg || !(this.#has[i]! & 1)) return;
-      if (which === 'opaque' && d.alpha) return;
-      if (which === 'cutout' && !d.alpha) return;
-      w.use(which === 'shadow' ? this.#pipes.shadow : this.#pipeOf(d)).runBy(bg, st.dargs, i * 16);
-    });
+    if (which === 'opaque') for (let i = 0; i < ND; i++) {
+      const bg = has[i]! & 1 ? this.#bindingOf(DrawKind.depth, at, i) : null; if (!bg) continue;
+      w.use(draws[i]!.tiles ? this.#rockDepthOf(draws[i]!) : P.leafDepth).runBy(bg, dargs, i * 16);
+    }
+    for (let i = 0; i < ND; i++) {
+      const d = draws[i]!; if (!(has[i]! & 1) || (which === 'opaque' && d.alpha) || (which === 'cutout' && !d.alpha)) continue;
+      const bg = this.#bindingOf(DrawKind.colour, at, i); if (bg) w.use(which === 'shadow' ? P.shadow : this.#pipeOf(d)).runBy(bg, dargs, i * 16);
+    }
     // the voxel draws (one indirect draw a part: its bricks), with the cut-out parts and in the shadow maps
     if (which === 'opaque') return;
-    const ND = this.draws.length;
-    if (which !== 'shadow') this.draws.forEach((_d, i) => {   // (a cascade's voxels are all in the draws below)
-      const bg = st.vdraw[i]; if (!bg || !(this.#has[i]! & 2)) return;
-      w.use(this.#pipes.voxel).runBy(bg, st.dargs, (ND + i) * 16);
-    });
+    if (which !== 'shadow') this.#recordVoxels(w, P.voxel, DrawKind.voxel, dargs, at);   // (a cascade's voxels are all in the draws below)
     if (which === 'cutout' && this.vis?.live) return;   // the bricks and the voxels of a pixel are in the visibility buffer
-    this.draws.forEach((_d, i) => {
-      const bg = st.bdraw[i]; if (!bg || !(this.#has[i]! & 2)) return;
-      w.use(which === 'shadow' ? this.#pipes.brickShadow : this.#pipes.brick).runBy(bg, st.dargs, (2 * ND + i) * 16);
-    });
+    this.#recordVoxels(w, which === 'shadow' ? P.brickShadow : P.brick, DrawKind.brick, dargs, at);
     if (which === 'shadow' && this.#sunRaster) return;
-    this.draws.forEach((_d, i) => {
-      const bg = st.fdraw[i]; if (!bg || !(this.#has[i]! & 2)) return;
-      w.use(which === 'shadow' ? this.#pipes.fewShadow : this.#pipes.few).runBy(bg, st.dargs, (3 * ND + i) * 16);
-    });
+    this.#recordVoxels(w, which === 'shadow' ? P.fewShadow : P.few, DrawKind.few, dargs, at);
+  }
+  /** one indirect draw a part that has voxels here. The draw records of the kinds follow each other in `dargs` */
+  #recordVoxels(w: DrawWork, pipe: Draw, kind: DrawKind.voxel | DrawKind.brick | DrawKind.few, dargs: Buf, at: number): void {
+    const ND = this.draws.length, first = (kind - DrawKind.voxel + 1) * ND;
+    for (let i = 0; i < ND; i++) { const bg = this.#has[i]! & 2 ? this.#bindingOf(kind, at, i) : null; if (bg) w.use(pipe).runBy(bg, dargs, (first + i) * 16); }
   }
 
   /** the pages to hold (scores > 0). The cut writes a want for each page it uses or misses (the largest projected error
