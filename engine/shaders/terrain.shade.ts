@@ -3,7 +3,7 @@
 // The ground of a scene: a grid with no vertex buffer (position from the vertex index), lifted by the scene's height samples
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
-import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, lightOut, shadeLight, shadowTaps } from "./lib-common.shade.ts";
+import { Frame, terrainHeight, terrainNormal, vnoise, hash21, applyFog, lightOut, shadeLight, shadowEnd, shadowTaps } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 
@@ -189,8 +189,7 @@ function groundAt(f: VOut): vec4 {
   const L = frame.sun.xyz;
   const V = normalize(frame.eye.xyz - f.world);
   const ndl = max(dot(n, L), 0.);
-  const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  const lit = sunShadow(f.world, ng, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, distance(f.world, frame.eye.xyz)));
+  const lit = sunShadow(f.world, ng, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
   const rough = max(nra.z, 0.08);
   const h = normalize(L + V);
   const a2 = rough * rough * rough * rough;

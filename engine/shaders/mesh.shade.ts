@@ -3,7 +3,7 @@
 // Every plant, rock and log of a scene: one instanced draw per (model, LOD, material). The instance list of the draw
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
-import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowTaps, windMotion, vnoise } from "./lib-common.shade.ts";
+import { Frame, quatRotate, plantDistance, octDecode, windOffset, applyFog, lightOut, hash21, shadeLight, ShadowTaps, rndNow, shadeThin, shadowEnd, shadowTaps, windMotion, vnoise } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, hashU, nthBit, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
@@ -779,8 +779,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   const ndl = dot(n, L);
   // the crowns above hide the sky, and beyond the shadow maps they stand in for the shadow
   const cover = textureSampleLevel(coverTex, smpTile, world.xz / frame.ground.x + 0.5, 0.).r * under;
-  const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  const lit = mix(1., sunShadow(world, ng, spline), geo) * own * (1. - 0.85 * cover * max(smoothstep(0.75 * rfar, 0.98 * rfar, length(toEye)), 1. - geo));
+  const lit = mix(1., sunShadow(world, ng, spline), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
   // (its wood passes no light: thr is 0, and the formulas of a leaf are those of any surface)
   const thin = spline || shine > 0.;
