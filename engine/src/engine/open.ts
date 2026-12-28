@@ -48,7 +48,7 @@ import { makeCover, CN } from '../scene/cover.ts';
 import { basis, mul, perspective, planesOf, viewMatrix } from '../scene/math.ts';
 import { modelAt, standOf } from '../scene/stand.ts';
 import type { Stand } from '../resources/look-ahead.ts';
-import { CascadeTurns } from '../frame/cascades.ts';
+import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, type Gpu } from '../gpu/ext.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
@@ -698,7 +698,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, native(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
   const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi', 'contact']), ...(air ? [] : ['air'])]);
-  const turns = new CascadeTurns();
+  const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };

@@ -1,6 +1,7 @@
 // The turns of the shadow cascades. A cascade's map stays from frame to frame, with the matrix it was drawn with, and the
-// cascades are drawn again in turn: the near one every second frame, the far one every fourth. What moves in a map (the
-// wind, the sun) is then at most that many frames old, and a frame draws one map at most.
+// cascades are drawn again in turn: the near one every frame, for a shadow by the eye that waits a frame moves in steps beside
+// the leaves that throw it, and the far one every fourth. A phone draws the near one every second frame (PHONE_TURNS). What moves in a map (the
+// wind, the sun) is then at most that many frames old.
 // A map holds only the casters whose shadow may fall into the camera's picture, made a little wider (ANGLE, BACK). A camera
 // that leaves that picture, a jump, or another lens draws both maps at once: no shadow is missing in any frame. So does a
 // sun that jumps: a map whose sun is more than SUNNED away from the sun of now is drawn again.
@@ -17,7 +18,10 @@ const TURNED = 0.09, MOVED = 0.5;
  *  turns that far in 10 frames of 60 a second, so it draws no map before its turn (the far map's is every 4th frame). */
 export const SUNNED = 0.1 * Math.PI / 180;
 /** the frames from one turn of a cascade to the next, and which of them */
-export const TURNS: readonly (readonly [number, number])[] = [[2, 0], [4, 1]];
+export type Turns = readonly (readonly [number, number])[];
+export const TURNS: Turns = [[1, 0], [4, 1]];
+/** those of a phone: a frame draws one map at most */
+export const PHONE_TURNS: Turns = [[2, 0], [4, 1]];
 
 type Map = { readonly vp: Float32Array; readonly pos: readonly number[]; readonly f: readonly number[]; readonly u: readonly number[]; readonly sun: readonly number[]; readonly lens: string };
 
@@ -26,6 +30,7 @@ export class CascadeTurns {
   #maps: (Map | null)[] = [null, null];
   /** every: draw every cascade every frame (an A/B) */
   every = false;
+  constructor(readonly turns: Turns = TURNS) {}
   /** by cascade, how far from the eye (m) a receiver may be that takes its shadow from the cascade's map. The near one: up to
    *  the split (with the margin of its map). The far one: every point inside its map, for the shaders (sunShadow) ask only
    *  that. The map is a square of shadowFar a side of the eye across the sunlight, and ZD deep along it: its corner. */
@@ -39,7 +44,7 @@ export class CascadeTurns {
   step(cam: Camera, now: readonly Float32Array[], sun: readonly number[]): { readonly redraw: readonly boolean[]; readonly maps: readonly Float32Array[] } {
     const { f, u } = basis(cam.yaw, cam.pitch), lens = `${cam.fov} ${cam.aspect} ${cam.height}`, n = this.#n++, c = Math.cos(TURNED);
     const redraw = now.map((_, k) => {
-      const m = this.#maps[k], T = TURNS[k]!;
+      const m = this.#maps[k], T = this.turns[k]!;
       return this.every || !m || n % T[0] === T[1] || m.lens !== lens || Math.hypot(...m.pos.map((x, i) => x - cam.pos[i]!)) > MOVED || dot(m.f, f) < c || dot(m.u, u) < c
         || Math.hypot(...m.sun.map((x, i) => x - sun[i]!)) > SUNNED;   // (the chord: a cosine this near to 1 has too few digits)
     });
