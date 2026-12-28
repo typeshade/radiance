@@ -1,0 +1,130 @@
+{
+  "src/engine/loading.ts": {
+    "made": 22,
+    "loops": 6
+  },
+  "src/engine/open.ts": {
+    "made": 157,
+    "loops": 14
+  },
+  "src/engine/opening.ts": {
+    "made": 6,
+    "loops": 3
+  },
+  "src/frame/cascades.ts": {
+    "made": 18,
+    "loops": 5
+  },
+  "src/frame/graph.ts": {
+    "made": 52,
+    "loops": 22
+  },
+  "src/frame/refused.ts": {
+    "made": 2,
+    "loops": 0
+  },
+  "src/frame/uniforms.ts": {
+    "made": 51,
+    "loops": 1
+  },
+  "src/gpu/clock.ts": {
+    "made": 12,
+    "loops": 2
+  },
+  "src/gpu/ext.ts": {
+    "made": 4,
+    "loops": 0
+  },
+  "src/gpu/raster.ts": {
+    "made": 14,
+    "loops": 7
+  },
+  "src/gpu/work.ts": {
+    "made": 48,
+    "loops": 0
+  },
+  "src/metrics/metrics.ts": {
+    "made": 2,
+    "loops": 0
+  },
+  "src/resources/manager.ts": {
+    "made": 66,
+    "loops": 64
+  },
+  "src/resources/slots.ts": {
+    "made": 5,
+    "loops": 12
+  },
+  "src/scene/cover.ts": {
+    "made": 7,
+    "loops": 3
+  },
+  "src/scene/math.ts": {
+    "made": 19,
+    "loops": 1
+  },
+  "src/store/ground.ts": {
+    "made": 0,
+    "loops": 1
+  },
+  "src/store/plants.ts": {
+    "made": 5,
+    "loops": 0
+  },
+  "src/store/tiles.ts": {
+    "made": 8,
+    "loops": 7
+  },
+  "src/units/air.ts": {
+    "made": 43,
+    "loops": 5
+  },
+  "src/units/blocks.ts": {
+    "made": 29,
+    "loops": 22
+  },
+  "src/units/clusters.ts": {
+    "made": 223,
+    "loops": 52
+  },
+  "src/units/contact.ts": {
+    "made": 15,
+    "loops": 0
+  },
+  "src/units/gi.ts": {
+    "made": 162,
+    "loops": 62
+  },
+  "src/units/meshes.ts": {
+    "made": 77,
+    "loops": 11
+  },
+  "src/units/need.ts": {
+    "made": 41,
+    "loops": 36
+  },
+  "src/units/post.ts": {
+    "made": 98,
+    "loops": 8
+  },
+  "src/units/pyramid.ts": {
+    "made": 20,
+    "loops": 3
+  },
+  "src/units/sand.ts": {
+    "made": 24,
+    "loops": 8
+  },
+  "src/units/tiles.ts": {
+    "made": 29,
+    "loops": 12
+  },
+  "src/units/vis.ts": {
+    "made": 23,
+    "loops": 1
+  },
+  "src/units/weather.ts": {
+    "made": 4,
+    "loops": 0
+  }
+}

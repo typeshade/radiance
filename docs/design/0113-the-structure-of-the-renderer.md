@@ -282,7 +282,7 @@ A trace of the cave on the same computer adds to the second fault. The main thre
 start. The shader `sand bake` ends last, and the first picture comes 0.12 to 0.16 s after it, in five
 runs of five. So a start with fewer files in a row still waits for that shader.
 
-So three rules hold for each feature:
+So these rules hold for each feature. The owner accepted the first three on 2026-12-28 and the fourth on 2026-12-29:
 
 1. **The CPU work of a frame follows what changed.** It does not follow the number of plants, pages or
    blocks of the scene. What must read all of them runs on the GPU. The data that comes or goes is
@@ -292,17 +292,29 @@ So three rules hold for each feature:
    holds up only the draw that uses it.
 3. **A job that lands data has a budget.** It runs in a worker, or in parts of at most 2 ms on the
    main thread. The next part waits for the next frame.
+4. **The code of a frame makes nothing and has no loop over the scene.** It makes no object, array or
+   function: the start makes them, and each frame uses them again. A loop has a number of turns that the
+   code names, such as the two shadow maps. WebGPU itself makes an encoder and its passes in each frame, so
+   `gpu/` is the one place for those. The start of the engine and the build of a scene are outside this rule.
+
+The owner asked for rule 4: "애초에 엔진 런타임에서 new 는 막아야하지 않을까요 그리고 루프도요". A CPU profile on the
+owner's desktop supports it. In 20 frames of more than 50 ms during a sudden zoom, 22 % of the time went to the
+places of new plants, whose function `turn()` makes a new array in each call. The collection of garbage took 6 %.
 
 Tests hold the rules, so that a new feature cannot break them:
 
 - Rule 1: the frame record runs a scene with N plants and with 10 N plants. It counts the reads of the
   plant data on the CPU in a frame with no change. Both counts are zero.
 - Rule 2: a stand-in network and pipelines that never finish. Each first file is asked for.
+- Rule 4: `engine/tools/scan/frame_cost.ts` starts at the frame and follows the calls. It counts the places that
+  make something, and the loops whose number of turns the code does not name. `frame_cost.json` holds the
+  counts of each file. A move between files can change a file's count, but the sums only go down. The scan does not follow a call through an interface.
 - Rule 3: the landing of the largest file of the test scene. No part does more than its share of the work,
   counted in items and not in time, so that a slow computer does not fail it.
 
 Rule 1 lands with steps 5 and 6. Rule 2 is a fix of its own, before step 3. Rule 3 starts with the
-landing of the plants, and the rest comes with step 11.
+landing of the plants, and the rest comes with step 11. Rule 4 starts with the scan. Each step that moves or
+rewrites a feature lowers its counts, and step 12 ends with none outside `gpu/`.
 
 ### 12. The shaders are TypeShade
 
@@ -499,6 +511,7 @@ its test is the start of the reference. Also, the work on the owner's desktop
 9. **The three rules of section 11**, and the fix of the start before step 3. Accepted on
    2026-12-28.
 10. **The structure of the shaders** (section 12), and the proof of step 10 that follows from it. Accepted on 2026-12-29.
+11. **Rule 4 of section 11**: the code of a frame makes nothing and has no loop over the scene. Accepted on 2026-12-29: "네".
 
 ## Record
 
