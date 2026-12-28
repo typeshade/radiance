@@ -1,7 +1,9 @@
 // What a frame of the indirect light asks of the GPU (gi.ts plan, record), on a stand-in for the device: which blocks are filled, and with what.
 import { expect, test } from 'bun:test';
 import type { EngineGpu } from '../gpu/device.ts';
+import type { RasterOps } from '../gpu/ext.ts';
 import type { RasterPack } from '../gpu/raster.ts';
+import { Work } from '../gpu/work.ts';
 import type { Scene } from '../store/types.ts';
 import type { ClusterRaster } from './clusters.ts';
 import { GiLight, type GiTextures } from './gi.ts';
@@ -68,7 +70,7 @@ async function light(w: ReturnType<typeof world>) {
   };
   const queue = { writeBuffer(b: Buf, _at: number, data: Uint32Array | Int32Array, _from = 0, n = data.length) { if (b.label === 'gi jobs') { jobs = Uint32Array.from(data.subarray(0, n)); jobN = n / 4; } if (b.label === 'gi blocks') blocks = Int32Array.from(data); } };
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue, querySet: () => null, nativeEncoder: () => enc };
-  const eg = { raster, buffer: (_n: number, _use: number, _a: string, _b: string, label: string): Buf => ({ label }) } as unknown as EngineGpu<'texprep'>;
+  const eg = { raster, work: new Work(raster as unknown as RasterOps), buffer: (_n: number, _use: number, _a: string, _b: string, label: string): Buf => ({ label }) } as unknown as EngineGpu<'texprep'>;
   const field = (name: string, i: number, count = 1, type = 'f32') => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type } } : { kind: 'vector', type: 'f32' } });
   const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), field('known', 15, 4, 'u32'), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
   const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;

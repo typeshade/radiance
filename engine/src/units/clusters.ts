@@ -15,7 +15,7 @@
 // Pure names: nothing here knows a scene or a store's assets.
 import type { EngineGpu } from '../gpu/device.ts';
 import { PagePool, PAGE, type PageRange } from '../gpu/pool.ts';
-import { BUF, type Binding, type Buf, type Format, type OldBuf, type Resource, type Tex } from '../gpu/handles.ts';
+import { BUF, type Binding, type Buf, type Format, type Resource, type Tex } from '../gpu/handles.ts';
 import { StructData, type RasterPack } from '../gpu/raster.ts';
 import { made as allMade, Shader, viewOf, type Commands, type ComputeWork, type Draw, type DrawDesc, type DrawWork, type Kernel, type Recorded } from '../gpu/work.ts';
 import type { Tables } from '../store/catalog.ts';
@@ -139,7 +139,7 @@ export class ClusterRaster {
   #selBuf: Buf[];
   #sets: { work: Buf; disp: Buf; found: Buf; nfound: Buf; runs: Buf; dcount: Buf; dstart: Buf; dargs: Buf; list: Buf; bg?: Record<string, Binding>; draw: (Binding | null)[]; pre: (Binding | null)[]; vdraw: (Binding | null)[]; bdraw: (Binding | null)[]; fdraw: (Binding | null)[] }[];
   #late: { dcount: Buf; dstart: Buf; dargs: Buf; bg?: Record<string, Binding>; draw: (Binding | null)[]; pre: (Binding | null)[]; vdraw: (Binding | null)[]; bdraw: (Binding | null)[]; fdraw: (Binding | null)[] } | null = null;
-  #pinst: OldBuf; #cinst: Buf; #lpart: Buf;
+  #pinst: Buf; #cinst: Buf; #lpart: Buf;
   /** per asset: its first entry in lpart (one entry an asset part) */
   #lbase: number[] = []; #lparts = 0;
   #cmodel: Buf; #cbox: Buf; #ctable: Buf; #ctableN = 0; #usableBuf: Buf; #want: Buf; #wantBack: Buf[]; #wantBusy = [false, false]; #wantAt = 0; #wantPending = -1;
@@ -176,7 +176,7 @@ export class ClusterRaster {
   #bound = -1;
   #stale = true;
   /** the part instances of all assembly models (packInstances; ModelOf.asm says which are a model's), for the passes that stand them up themselves (units/gi.ts) */
-  readonly partInst: { readonly data: Float32Array; readonly buf: OldBuf };
+  readonly partInst: { readonly data: Float32Array; readonly buf: Buf };
   readonly #tris: Buf; readonly #trims: boolean;
   /** the camera's triangles one by one (trim), where the tier has the room for it */
   trim = true;
@@ -317,8 +317,8 @@ export class ClusterRaster {
     this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.#tableDirty = true;
   }
   /** the part values of the draws (lib-plant.shade.ts Part), one after another */
-  #tight: ArrayBuffer; #partValues: OldBuf | null = null;
-  get partValues(): OldBuf {
+  #tight: ArrayBuffer; #partValues: Buf | null = null;
+  get partValues(): Buf {
     if (this.vis) return this.vis.parts;
     if (!this.#partValues) { this.#partValues = this.eg.buffer(this.#tight.byteLength, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'part values'); this.eg.work.write(this.#partValues, 0, this.#tight); }
     return this.#partValues;

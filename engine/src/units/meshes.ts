@@ -17,7 +17,7 @@ import type { GiViews } from './gi.ts';
 import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';
-import { BUF, type Binding, type Buf, type Format, type OldBuf, type OldView, type Resource, type Smp, type View } from '../gpu/handles.ts';
+import { BUF, type Binding, type Buf, type Format, type Resource, type Smp, type View } from '../gpu/handles.ts';
 import { StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
 import { made as allMade, Shader, type Draw as DrawStep, type DrawWork, type Kernel, type Points } from '../gpu/work.ts';
 import type { Tables, Lod, Cards, Material } from '../store/catalog.ts';
@@ -95,7 +95,7 @@ export class MeshRaster {
   readonly placed: number[];
   readonly vpool: ChunkPool;
   readonly ipool: ChunkPool;
-  readonly inst: { pool: SlotPool; insts: OldBuf; packed: Buf };
+  readonly inst: { pool: SlotPool; insts: Buf; packed: Buf };
   readonly stats = { tris: [0, 0, 0], draws: [0, 0, 0], instances: [0, 0, 0], frame: -1 };
   /** GPU time of each frame from the culling's start to the end of the frame (timestamp-query), last 300; empty without the feature */
   readonly gpuMs: number[] = [];
@@ -151,7 +151,7 @@ export class MeshRaster {
   #modelsDirty = true;
   #frameNo = 0;
   /** per material: the colour, nra and ro views the draws sample (the pair shown now: units/ground.ts TexturePair) */
-  readonly tex = new Map<number, { color: OldView; nra: View; ro: View; gain: View; tile: View }>();
+  readonly tex = new Map<number, { color: View; nra: View; ro: View; gain: View; tile: View }>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, readonly gpu: Gpu, packs: { mesh: RasterPack; cull: RasterPack; place: RasterPack }, readonly man: Tables, readonly scene: Scene, readonly info: readonly ModelInfo[],
     readonly o: { /** the colour targets of the camera's passes (units/post.ts) */ formats: readonly Format[]; samples: number; shared: { gain: View; tile: View; shadow: View; cover: View; smp: Smp; smpTile: Smp; shadowSmp: Smp; hzb: View; /** the volumes of the indirect light (units/gi.ts) */ gi: GiViews }; view: ViewOpts; pools?: PoolSizes; canGrow?: (bytes: number) => boolean; lodQ?: number; clustered?: ReadonlySet<number> }) {
@@ -384,7 +384,7 @@ export class MeshRaster {
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: OldView, nra: View, ro: View, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#retex.add(mat); this.texAt.set(mat, ++this.texVersion); }
+  setTexture(mat: number, color: View, nra: View, ro: View, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#retex.add(mat); this.texAt.set(mat, ++this.texVersion); }
   /** per material: the texVersion its textures came with. A picture that lands binds the draws of its own material again, not the scene's */
   readonly texAt = new Map<number, number>(); readonly #retex = new Set<number>();
   /** B3: bumped when a material's textures change (the cluster raster's bind groups follow) */

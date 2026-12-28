@@ -6,7 +6,7 @@
 // texel, and one full triangle copies it into the cascade's depth (sun, drawSun).
 import type { EngineGpu } from '../gpu/device.ts';
 import type { GiViews } from './gi.ts';
-import { BUF, type Binding, type Buf, type Format, type OldBuf, type Resource, type Smp, type View } from '../gpu/handles.ts';
+import { BUF, type Binding, type Buf, type Format, type Resource, type Smp, type View } from '../gpu/handles.ts';
 import type { RasterPack, StructData } from '../gpu/raster.ts';
 import { made, Shader, type Draw, type Kernel } from '../gpu/work.ts';
 
@@ -36,7 +36,7 @@ type Groups = { args: Binding; setup: Binding; voxels: Binding; bricks: Binding;
 export class VisRaster {
   readonly ready: Promise<void>;
   #pipes: { args: Kernel; setup: Kernel; voxels: Kernel; bricks: Kernel; resolve: Draw; setupSun: Kernel; voxelsSun: Kernel; sun: Draw } | null = null;
-  #set: StructData; #setBuf: Buf[]; #occ: StructData; #occBuf: Buf[]; /** the cut's part values */ readonly parts: OldBuf; #vargs: Buf[]; #xf: Buf;
+  #set: StructData; #setBuf: Buf[]; #occ: StructData; #occBuf: Buf[]; /** the cut's part values */ readonly parts: Buf; #vargs: Buf[]; #xf: Buf;
   /** per phase: the picture's tiles that its clusters reach (a word each) */
   #tiles: Buf[] = [];
   #vis: Buf | null = null; #bytes = 0; #size: readonly [number, number] = [0, 0];

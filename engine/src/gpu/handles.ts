@@ -8,9 +8,6 @@ export type Buf = Handle<'buffer'>;
 export type Tex = Handle<'texture'>;
 export type View = Handle<'view'>;
 export type Smp = Handle<'sampler'>;
-/** a buffer and a view that a file outside gpu/ still reads as the browser's own. They go with the last of those files (src/layers.test.ts OWED) */
-export type OldBuf = GPUBuffer;
-export type OldView = GPUTextureView;
 /** what a kernel or a draw is given by the names of its bindings */
 export type Binding = Handle<'binding'>;
 /** a buffer, or `size` bytes of it from `offset` */

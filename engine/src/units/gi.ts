@@ -9,15 +9,16 @@
 // - The light goes round in rounds of STEPS steps, each round a bounce more. ROUNDS of them follow every change (the sun, a fill, a trace), then
 //   nothing runs: a scene at rest costs the reads alone.
 import type { EngineGpu } from '../gpu/device.ts';
-import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import { PassClock } from '../gpu/clock.ts';
+import { BUF, TEX, type Binding, type Buf, type Resource, type Smp, type Tex, type View } from '../gpu/handles.ts';
+import type { RasterPack, StructData } from '../gpu/raster.ts';
+import { made, Shader, viewOf, type Commands, type ComputeWork, type Kernel } from '../gpu/work.ts';
 import { groundAt, groundGrad } from '../store/plants.ts';
 import type { Scene } from '../store/types.ts';
 import type { ClusterRaster } from './clusters.ts';
 import type { InstanceRun, MeshRaster } from './meshes.ts';
-import { PassClock } from './clock.ts';
 import { NEAR } from './contact.ts';
 
-const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128 } as const;
 /** blocks of a volume a side, voxels of a block a side, blocks of a volume */
 const NB = [8, 4, 8] as const, SIDE = 16, BLOCKS = 256;
 /** blocks filled, or traced, in a frame at most (the buffers' size), the clusters splatted in a frame at most */
@@ -29,16 +30,16 @@ const STEPS = 4, ROUNDS = 8, RUN = 256, REC = 16, ACC = 44 /* bytes a voxel of t
 const CELLS = [64, 32, 64] as const;
 
 /** what the draws bind for it (mesh.shade.ts, terrain.shade.ts): the cells' light and the ways of its three colours, and what stands close by (units/contact.ts) */
-export interface GiViews { readonly giA: GPUTextureView; readonly giR: GPUTextureView; readonly giG: GPUTextureView; readonly giB: GPUTextureView; readonly giSmp: GPUSampler; readonly nearTex: GPUTextureView }
-export interface GiTextures { readonly tex: readonly GPUTexture[]; readonly near: GPUTexture; readonly views: GiViews }
+export interface GiViews { readonly giA: View; readonly giR: View; readonly giG: View; readonly giB: View; readonly giSmp: Smp; readonly nearTex: View }
+export interface GiTextures { readonly tex: readonly Tex[]; readonly near: Tex; readonly views: GiViews }
 /** along z a volume is its cells between a copy of the last and one of the first (lib-gi.shade.ts placeIn) */
 const LAYERS = CELLS[2] + 2;
 /** the textures of both volumes' cells (off: a texel) */
 export function giTextures(eg: EngineGpu<'texprep'>, on: boolean): GiTextures {
   const size: [number, number, number] = on ? [CELLS[0], CELLS[1], 2 * LAYERS] : [1, 1, 1], n = size[0] * size[1] * size[2] * 4, wide = on ? NEAR : [1, 1];
-  const tex = (['rgb9e5ufloat', 'rgba8snorm', 'rgba8snorm', 'rgba8snorm'] as const).map((format, i) => eg.rawTexture({ size, format, dimension: '3d', usage: 4 | 2 /* TEXTURE_BINDING, COPY_DST */, label: 'gi cells ' + i }, n, 'images', 'gi'));
-  const near = eg.rawTexture({ size: [...wide], format: 'r32float', usage: 4 | 8 /* TEXTURE_BINDING, STORAGE_BINDING */, label: 'contact' }, wide[0]! * wide[1]! * 4, 'images', 'gi'), v = tex.map((t) => t.createView());
-  return { tex, near, views: { giA: v[0]!, giR: v[1]!, giG: v[2]!, giB: v[3]!, giSmp: eg.nativeSampler('volume'), nearTex: near.createView() } };
+  const tex = (['rgb9e5ufloat', 'rgba8snorm', 'rgba8snorm', 'rgba8snorm'] as const).map((format, i) => eg.rawTexture({ size, format, dimension: '3d', usage: TEX.READ | TEX.COPY_DST, label: 'gi cells ' + i }, n, 'images', 'gi'));
+  const near = eg.rawTexture({ size: [...wide], format: 'r32float', usage: TEX.READ | TEX.STORAGE, label: 'contact' }, wide[0]! * wide[1]! * 4, 'images', 'gi'), v = tex.map((t) => viewOf(t));
+  return { tex, near, views: { giA: v[0]!, giR: v[1]!, giG: v[2]!, giB: v[3]!, giSmp: eg.nativeSampler('volume'), nearTex: viewOf(near) } };
 }
 
 /** the lowest block of a volume whose middle follows the eye e (in blocks): it moves when the eye is `slack` off the middle */
@@ -70,17 +71,17 @@ export interface GiFrame { readonly eye: readonly number[]; /** a unit vector to
 /** the far shadow map: world -> clip, whether there is one, and its depth bias */
 export interface GiMap { readonly vp: ArrayLike<number>; readonly on: boolean; readonly bias: number }
 export interface GiOptions {
-  readonly scene: Scene; readonly heights: Uint16Array; readonly height: GPUTextureView;
+  readonly scene: Scene; readonly heights: Uint16Array; readonly height: View;
   /** the grounds' colour images, and their number */
-  readonly ground: () => { readonly view: GPUTextureView; readonly n: number };
-  readonly shadow: GPUTextureView; readonly shadowSmp: GPUSampler; readonly smp: GPUSampler;
+  readonly ground: () => { readonly view: View; readonly n: number };
+  readonly shadow: View; readonly shadowSmp: Smp; readonly smp: Smp;
   /** metres a voxel of the fine volume, and how many times larger the coarse one's are */
   readonly voxel: number; readonly ratio: number;
   /** metres a texel of the far shadow map */
   readonly texel: number;
 }
 
-type Pipes = Record<'mean' | 'splat' | 'ground' | 'resolve' | 'trace' | 'relight' | 'gather' | 'spread', GPUComputePipeline>;
+type Pipes = Record<'mean' | 'splat' | 'ground' | 'resolve' | 'trace' | 'relight' | 'gather' | 'spread', Kernel>;
 /** metres a side of a column of the ground, and its number */
 const BIN = 16, axes = [0, 1, 2] as const, column = (X: number, Z: number): number => (X + 4096) * 8192 + Z + 4096;
 
@@ -104,13 +105,13 @@ export class GiLight {
   readonly #pace = [new Pace(), new Pace()] as const; #last = 1; #wait = 0;
   /** off: how far off a surface the light is read (cells). back: the share of the last round's light that the voxels take (1; 0: one bounce, a test). tight: how much less a cell takes of the cells round it */
   readonly tune = { off: 0.6, back: 0.92, tight: 0.8 };
-  #prog: RasterProgram; #live = false;
+  #live = false;
   #pipes!: Pipes;
   #vols: readonly [Volume, Volume];
-  #u: StructData; #uBuf: GPUBuffer; #runBuf: GPUBuffer; #meanRun: GPUBuffer; #jobs: GPUBuffer; #blocks: GPUBuffer; #acc: GPUBuffer; #mats: GPUBuffer;
-  #vol: GPUBuffer; #lamp: GPUBuffer; #full: GPUBuffer; #rays: GPUBuffer; #cells: GPUBuffer; #raw: GPUBuffer; #texels: GPUBuffer; #parts: GPUBuffer;
+  #u: StructData; #uBuf: Buf; #runBuf: Buf; #meanRun: Buf; #jobs: Buf; #blocks: Buf; #acc: Buf; #mats: Buf;
+  #vol: Buf; #lamp: Buf; #full: Buf; #rays: Buf; #cells: Buf; #raw: Buf; #texels: Buf; #parts: Buf;
   #jobWords = new Uint32Array(JOBS * 4); #blockWords = new Int32Array((FILL + TRACE) * 4); /** a bit for each block that was filled */ readonly #known = new Uint32Array(2 * BLOCKS / 32);
-  #bg: Record<string, GPUBindGroup> | null = null; #bound = '';
+  #bg: Record<string, Binding> | null = null; #bound = '';
   #meant = new Set<string>();
   /** by clustered model: the part instances that no aggregate stands for (their cell has no error) */
   readonly #loose: readonly (readonly { readonly tag: number; readonly of: number; readonly at: Float32Array }[])[];
@@ -125,21 +126,20 @@ export class GiLight {
   readonly #runs = new Map<InstanceRun, Plant[]>(); readonly #bins = new Map<number, Plant[]>(); readonly #balls = new Map<number, Ball>();
 
   constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly mesh: MeshRaster, readonly clusters: ClusterRaster | null, readonly tex: GiTextures, readonly o: GiOptions) {
-    const ops = eg.raster, buf = (n: number, use: number, label: string) => { this.stats.bytes += n; return eg.buffer(n, use, 'images', 'gi', label); }, S = B.STORAGE | B.COPY_DST;
-    this.#prog = new RasterProgram(ops, pack, 'gi');
+    const shader = new Shader(eg.raster, pack, 'gi'), buf = (n: number, use: number, label: string) => { this.stats.bytes += n; return eg.buffer(n, use, 'images', 'gi', label); }, S = BUF.STORAGE | BUF.COPY_DST;
     const volume = (vs: number): Volume => ({ vs, org: null, seen: new Uint8Array(BLOCKS), fill: new Uint8Array(BLOCKS), trace: new Uint8Array(BLOCKS), has: new Uint8Array(BLOCKS), open: new Uint8Array(BLOCKS), pale: new Uint8Array(BLOCKS), at: new Int32Array(BLOCKS * 3).fill(1 << 30), shown: [0, 0, 0] });
     this.#vols = [volume(o.voxel), volume(o.voxel * o.ratio)];
-    this.#u = new StructData(structOf(pack, 'u')); this.#uBuf = buf(this.#u.layout.size, B.UNIFORM | B.COPY_DST, 'gi values');
+    this.#u = shader.values('u'); this.#uBuf = buf(this.#u.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'gi values');
     // the runs: volume 0, volume 1, and the first block to trace
     this.#coloured = new Uint8Array(this.#draws); const ND = this.#draws, NG = o.ground().n, runs = new Uint32Array(3 * RUN / 4); runs[RUN / 4] = 1; runs[2 * RUN / 4] = FILL;
-    this.#runBuf = buf(3 * RUN, B.UNIFORM | B.COPY_DST, 'gi runs'); ops.queue.writeBuffer(this.#runBuf, 0, runs);
-    this.#meanRun = buf((ND + NG) * RUN, B.UNIFORM | B.COPY_DST, 'gi mean runs');
+    this.#runBuf = buf(3 * RUN, BUF.UNIFORM | BUF.COPY_DST, 'gi runs'); eg.work.write(this.#runBuf, 0, runs);
+    this.#meanRun = buf((ND + NG) * RUN, BUF.UNIFORM | BUF.COPY_DST, 'gi mean runs');
     this.#jobs = buf(JOBS * 16, S, 'gi jobs'); this.#blocks = buf((FILL + TRACE) * 16, S, 'gi blocks'); this.#acc = buf(FILL * 4096 * ACC, S, 'gi splats');
     this.#mats = buf((ND + NG) * 16, S, 'gi materials');
     const V = 2 * BLOCKS;
     this.#vol = buf(V * 4096 * 4, S, 'gi voxels'); this.#lamp = buf(V * 4096 * 4, S, 'gi voxel light'); this.#full = buf(V * 64 * 8, S, 'gi bricks');
     this.#rays = buf(V * 512 * 32 * 3, S, 'gi ways'); this.#cells = buf(V * 512 * 4, S, 'gi cells'); this.#raw = buf(V * 512 * 16, S, 'gi cell light');
-    this.#texels = buf(BLOCKS * 512 * 4 * 4, S | B.COPY_SRC, 'gi texels');
+    this.#texels = buf(BLOCKS * 512 * 4 * 4, S | BUF.COPY_SRC, 'gi texels');
     this.stats.bytes += 4 * CELLS[0] * CELLS[1] * 2 * LAYERS * 4 + 2 * NEAR[0] * NEAR[1] * 4;
     // the part values of the draws, one after another: the cut's own, else a record that no job reads
     this.#parts = clusters?.partValues ?? buf(1024, S, 'gi parts');
@@ -153,7 +153,7 @@ export class GiLight {
       return l;
     });
     const names = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread'] as const;
-    this.ready = Promise.all(names.map((e) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } }))).then((p) => { this.#pipes = Object.fromEntries(names.map((n, i) => [n, p[i]!])) as Pipes; this.#live = true; });
+    const P = Object.fromEntries(names.map((n) => [n, shader.kernel(n)])) as Pipes; this.ready = made(...Object.values(P)).then(() => { this.#pipes = P; this.#live = true; });
     this.clock = new PassClock(eg, 6, 'gi'); this.clock.seen = (ms, work) => this.#pace[work < 0 ? 1 : 0].seen(ms, Math.abs(work));
   }
   /** the records of `parts` (the grounds' colours lie after as many) */
@@ -370,31 +370,31 @@ export class GiLight {
 
   #bind(): void {
     const pool = this.clusters?.pool.chunks[0]?.buf, key = `${this.mesh.version} ${pool ? 1 : 0}`; if (this.#bg && this.#bound === key) return; this.#bound = key;
-    const b = (buffer: GPUBuffer) => ({ buffer }), run = (k: number) => ({ buffer: this.#runBuf, offset: k * RUN, size: 16 }), v = this.tex.views, P = this.#pipes;
-    const r: Record<string, GPUBindingResource> = { u: b(this.#uBuf), insts: b(this.mesh.inst.insts), parts: b(this.#parts), pages: b(pool ?? this.#mats), jobs: b(this.#jobs), pinst: b(this.clusters?.partInst.buf ?? this.#mats), blocks: b(this.#blocks), acc: b(this.#acc), matsR: b(this.#mats), volW: b(this.#vol), vol: b(this.#vol), lampW: b(this.#lamp), lamp: b(this.#lamp), fullW: b(this.#full), full: b(this.#full), raysW: b(this.#rays), rays: b(this.#rays), cellW: b(this.#cells), cells: b(this.#cells), rawW: b(this.#raw), raw: b(this.#raw), texels: b(this.#texels),
+    const b = (buffer: Buf) => ({ buffer }), run = (k: number) => ({ buffer: this.#runBuf, offset: k * RUN, size: 16 }), v = this.tex.views, P = this.#pipes;
+    const r: Record<string, Resource> = { u: b(this.#uBuf), insts: b(this.mesh.inst.insts), parts: b(this.#parts), pages: b(pool ?? this.#mats), jobs: b(this.#jobs), pinst: b(this.clusters?.partInst.buf ?? this.#mats), blocks: b(this.#blocks), acc: b(this.#acc), matsR: b(this.#mats), volW: b(this.#vol), vol: b(this.#vol), lampW: b(this.#lamp), lamp: b(this.#lamp), fullW: b(this.#full), full: b(this.#full), raysW: b(this.#rays), rays: b(this.#rays), cellW: b(this.#cells), cells: b(this.#cells), rawW: b(this.#raw), raw: b(this.#raw), texels: b(this.#texels),
       giA: v.giA, giR: v.giR, giG: v.giG, giB: v.giB, giSmp: v.giSmp, heightTex: this.o.height, shadowMap: this.o.shadow, shadowSmp: this.o.shadowSmp };
-    const g = (e: keyof Pipes, k: number) => this.#prog.group(P[e], [e], { ...r, run: run(k) }, 'gi ' + e);
+    const g = (e: keyof Pipes, k: number) => P[e].bind({ ...r, run: run(k) }, 'gi ' + e);
     this.#bg = { splat: g('splat', 0), ground: g('ground', 0), resolve: g('resolve', 0), trace: g('trace', 2), relight0: g('relight', 0), relight1: g('relight', 1), gather0: g('gather', 0), gather1: g('gather', 1), spread0: g('spread', 0), spread1: g('spread', 1) };
   }
   /** the mean colours of the materials and grounds whose images have come */
-  #means(enc: GPUCommandEncoder): void {
-    const G = this.o.ground(), todo: { key: string; at: number; color: GPUTextureView | null; layer: number }[] = [], any = [...this.mesh.tex.values()][0]?.color; if (!any) return;
+  #means(work: Commands): void {
+    const G = this.o.ground(), todo: { key: string; at: number; color: View | null; layer: number }[] = [], any = [...this.mesh.tex.values()][0]?.color; if (!any) return;
     this.clusters?.draws.forEach((d, i) => { const t = d.mat >= 0 ? this.mesh.tex.get(d.mat) : undefined; if (t) todo.push({ key: 'draw ' + i, at: i, color: t.color, layer: 0 }); });
     for (let i = 0; i < G.n; i++) todo.push({ key: 'ground ' + i, at: this.#draws + i, color: null, layer: i });
     // the rocks with texture tiles name their mean colour, with the scene's tint on it (units/tiles.ts)
     let come = false;
-    this.clusters?.draws.forEach((d, i) => { const m = d.tiles && !this.#meant.has('draw ' + i) ? this.clusters!.rockMean(i) : null; if (m) { come = true; this.#meant.add('draw ' + i); this.#coloured[i] = 1; this.eg.raster.queue.writeBuffer(this.#mats, i * 16, new Float32Array([m[0]!, m[1]!, m[2]!, 1])); } });
-    const now = todo.filter((t) => !this.#meant.has(t.key)); if (now.length) this.#mean(enc, now, any, G.view);
+    this.clusters?.draws.forEach((d, i) => { const m = d.tiles && !this.#meant.has('draw ' + i) ? this.clusters!.rockMean(i) : null; if (m) { come = true; this.#meant.add('draw ' + i); this.#coloured[i] = 1; this.eg.work.write(this.#mats, i * 16, new Float32Array([m[0]!, m[1]!, m[2]!, 1])); } });
+    const now = todo.filter((t) => !this.#meant.has(t.key)); if (now.length) this.#mean(work, now, any, G.view);
     // the blocks that were filled before a colour came. A draw's mean holds its opacity too, and without it the draw left no wall: what the ways meet
     // changes with it. A ground's mean is a colour alone
     const drawn = come || now.some((t) => t.color), ground = now.some((t) => !t.color);
     if (drawn || ground) for (const V of this.#vols) for (let at = 0; at < BLOCKS; at++) if (drawn && V.pale[at]) V.fill[at] = 2; else if (ground && V.has[at] && !V.fill[at]) V.fill[at] = 1;
   }
-  #mean(enc: GPUCommandEncoder, now: readonly { key: string; at: number; color: GPUTextureView | null; layer: number }[], any: GPUTextureView, ground: GPUTextureView): void {
-    const cp = enc.beginComputePass({ label: 'gi means' }), P = this.#pipes.mean; cp.setPipeline(P);
+  #mean(work: Commands, now: readonly { key: string; at: number; color: View | null; layer: number }[], any: View, ground: View): void {
+    const P = this.#pipes.mean, cp = work.compute('gi means').use(P);
     for (const t of now) {
-      this.#meant.add(t.key); if (t.color) this.#coloured[t.at] = 1; this.eg.raster.queue.writeBuffer(this.#meanRun, t.at * RUN, new Uint32Array([t.at, t.color ? 0 : 1, t.layer, 0]));
-      cp.setBindGroup(0, this.#prog.group(P, ['mean'], { run: { buffer: this.#meanRun, offset: t.at * RUN, size: 16 }, mats: { buffer: this.#mats }, colorTex: t.color ?? any, groundTex: ground, smp: this.o.smp }, 'gi mean')); cp.dispatchWorkgroups(1);
+      this.#meant.add(t.key); if (t.color) this.#coloured[t.at] = 1; this.eg.work.write(this.#meanRun, t.at * RUN, new Uint32Array([t.at, t.color ? 0 : 1, t.layer, 0]));
+      cp.bind(P.bind({ run: { buffer: this.#meanRun, offset: t.at * RUN, size: 16 }, mats: { buffer: this.#mats }, colorTex: t.color ?? any, groundTex: ground, smp: this.o.smp }, 'gi mean')).over(1);
     }
     cp.end();
   }
@@ -402,19 +402,19 @@ export class GiLight {
   /** the frame's work, after the shadow maps and before the draws that read the light */
   record(encoder: object, map: GiMap): void {
     const p = this.#plan; this.clock.begin(); if (!p || (!p.clear.length && !p.fills && !p.traces && !p.steps)) return;
-    const ops = this.eg.raster, q = ops.queue, enc = ops.nativeEncoder(encoder), U = this.#u, P = this.#pipes, f = p.f, v = this.values;
-    this.#means(enc); this.#bind(); const bg = this.#bg!;
+    const work = this.eg.work.of(encoder), U = this.#u, P = this.#pipes, f = p.f, v = this.values;
+    this.#means(work); this.#bind(); const bg = this.#bg!;
     this.#vols.forEach((V, i) => U.put('lo', [...V.org!.map((x) => x * SIDE), V.vs], 0, i));
     U.put('gi', [1, v.gi[1]!, v.gi[2]!, this.tune.off]); U.put('mid0', v.giMid0); U.put('mid1', v.giMid1); U.put('sun', [...f.sun, 0]); U.put('sunCol', f.sunCol.slice(0, 4)); U.put('sky', [...f.sky, 0]);
     U.put('shadow', map.vp); U.put('map', [this.o.texel, map.bias, map.on ? 1 : 0, this.stats.unseen ? 1 : 0]); U.put('land', [this.o.scene.size, this.o.ground().n, this.tune.back, this.tune.tight]);
     this.#known.fill(0); this.#vols.forEach((V, v) => V.seen.forEach((s, at) => { if (s) this.#known[v * 8 + (at >> 5)]! |= 1 << (at & 31); })); for (let i = 0; i < 4; i++) U.put('known', this.#known.subarray(i * 4, i * 4 + 4), 0, i);
-    q.writeBuffer(this.#uBuf, 0, U.bytes);
-    if (p.jobs) q.writeBuffer(this.#jobs, 0, this.#jobWords, 0, p.jobs * 4);
-    if (p.fills || p.traces) q.writeBuffer(this.#blocks, 0, this.#blockWords);
-    for (const at of p.clear) { enc.clearBuffer(this.#vol, at * 16384, 16384); enc.clearBuffer(this.#lamp, at * 16384, 16384); enc.clearBuffer(this.#full, at * 512, 512); enc.clearBuffer(this.#cells, at * 2048, 2048); }
-    const timed = (kind: string): GPUComputePassEncoder => enc.beginComputePass({ label: 'gi ' + kind, ...this.clock.pass(kind) });
-    const go = (cp: GPUComputePassEncoder, e: keyof Pipes, group: string, x: number, y = 1, z = 1): void => { cp.setPipeline(P[e]); cp.setBindGroup(0, bg[group]!); cp.dispatchWorkgroups(x, y, z); };
-    if (p.fills) { enc.clearBuffer(this.#acc, 0, p.fills * 4096 * ACC); const cp = timed('fill'); if (p.jobs) go(cp, 'splat', 'splat', p.jobs); go(cp, 'ground', 'ground', 2, 2, p.fills); go(cp, 'resolve', 'resolve', 64, p.fills); cp.end(); }
+    this.eg.work.write(this.#uBuf, 0, U.bytes);
+    if (p.jobs) this.eg.work.write(this.#jobs, 0, this.#jobWords, p.jobs * 4);
+    if (p.fills || p.traces) this.eg.work.write(this.#blocks, 0, this.#blockWords);
+    for (const at of p.clear) { work.clear(this.#vol, 16384, at * 16384); work.clear(this.#lamp, 16384, at * 16384); work.clear(this.#full, 512, at * 512); work.clear(this.#cells, 2048, at * 2048); }
+    const timed = (kind: string): ComputeWork => work.compute('gi ' + kind, [this.clock, kind]);
+    const go = (cp: ComputeWork, e: keyof Pipes, group: string, x: number, y = 1, z = 1): void => { cp.use(P[e]).run(bg[group]!, x, y, z); };
+    if (p.fills) { work.clear(this.#acc, p.fills * 4096 * ACC); const cp = timed('fill'); if (p.jobs) go(cp, 'splat', 'splat', p.jobs); go(cp, 'ground', 'ground', 2, 2, p.fills); go(cp, 'resolve', 'resolve', 64, p.fills); cp.end(); }
     if (p.traces) { const cp = timed('trace'); go(cp, 'trace', 'trace', 8, p.traces); cp.end(); }
     const on = (step: number): boolean => step >= p.step && step < p.step + p.steps;
     for (const k of [0, 1]) if (on(k)) { const cp = timed('light'); go(cp, 'relight', 'relight' + k, 32, 16, 32); cp.end(); }
@@ -422,9 +422,9 @@ export class GiLight {
     if (on(3)) for (const k of [0, 1]) {
       const cp = timed('light'); go(cp, 'spread', 'spread' + k, 2048); cp.end();
       // each texture: the volume's cells, before them the last layer again and after them the first
-      const layer = CELLS[0] * CELLS[1] * 4, copy = (i: number, from: number, to: number, n: number): void => enc.copyBufferToTexture({ buffer: this.#texels, offset: (i * CELLS[2] + from) * layer, bytesPerRow: CELLS[0] * 4, rowsPerImage: CELLS[1] }, { texture: this.tex.tex[i]!, origin: [0, 0, k * LAYERS + to] }, [CELLS[0], CELLS[1], n]);
+      const layer = CELLS[0] * CELLS[1] * 4, copy = (i: number, from: number, to: number, n: number): void => work.fill({ buffer: this.#texels, offset: (i * CELLS[2] + from) * layer, bytesPerRow: CELLS[0] * 4, rowsPerImage: CELLS[1] }, this.tex.tex[i]!, undefined, [CELLS[0], CELLS[1], n], k * LAYERS + to);
       for (let i = 0; i < 4; i++) { copy(i, 0, 1, CELLS[2]); copy(i, CELLS[2] - 1, 0, 1); copy(i, 0, LAYERS - 1, 1); }
     }
-    this.clock.end(enc, p.work);
+    work.time(this.clock, p.work);
   }
 }

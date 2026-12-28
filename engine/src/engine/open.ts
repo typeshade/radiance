@@ -51,9 +51,8 @@ import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pi
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
-import type { OldView } from '../gpu/handles.ts';
 import type { RasterPack } from '../gpu/raster.ts';
-import { texOf, viewOf } from '../gpu/work.ts';
+import { deviceOwn, texOf, viewOf } from '../gpu/work.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
 import { Governor } from '../frame/ceiling.ts';
 import { Adapt, farHalf, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
@@ -167,7 +166,7 @@ export interface EngineStats {
   readonly textures: { readonly bc: boolean; /** the formats of the images and tiles on the GPU */ readonly format: 'bc' | 'etc2' | 'rgba8'; readonly encoder: EncodeStats | null };
   readonly passes: readonly string[];
   /** the indirect light that follows the sun (units/gi.ts): its blocks filled and traced since the start and still to do, its rounds, GPU bytes and ms (null: not opened with it) */
-  readonly gi: (GiLight['stats'] & { /** GPU ms of the frames that did each kind of work (units/clock.ts) */ readonly ms: Readonly<Record<string, number[]>>; readonly atRest: boolean }) | null;
+  readonly gi: (GiLight['stats'] & { /** GPU ms of the frames that did each kind of work (gpu/clock.ts) */ readonly ms: Readonly<Record<string, number[]>>; readonly atRest: boolean }) | null;
   /** the light in the air (units/air.ts): whether it is on, the GPU bytes of its volumes and the GPU ms of each of its passes (null: not opened with it) */
   /** the weather over the rocks (units/weather.ts): the bytes of its textures, and whether its painting has come */
   readonly weather: { readonly bytes: number; readonly painted: boolean } | null;
@@ -636,7 +635,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   let weatherIn = false, artIn = false;
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: viewOf(texOf(HT)) as OldView, ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
@@ -695,7 +694,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
         if (sand?.on) sand.draw(p.raw, c.values, { color: texOf(ground.color), nra: texOf(ground.nra), ro: texOf(ground.ro) }, heightView!);
-        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridOf() });
+        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...deviceOwn(giTex.views) }, { count: gidx.length, indices: gridOf() });
         mesh.drawMain(p.raw, 'cutout'); clusters?.draw(p.raw, 0, 'cutout');
         p.draw(pSky, { frame: c.values }, { count: 3 });
       });
