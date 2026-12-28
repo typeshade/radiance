@@ -215,7 +215,7 @@ export class ClusterRaster {
     const cap0 = o.capacity ?? 1 << 18; this.#cap = [cap0, cap0 >> 1, cap0 >> 1]; this.#lcap = [cap0 * 8 - 8192, cap0 * 2, cap0 * 2];   // (32 KB less: the room of the wind records in cmodel)
     const pageHost = { ledger: eg.ledger, buffer: eg.buffer.bind(eg), range: eg.range.bind(eg), free: eg.free.bind(eg), ...(o.canGrow ? { canGrow: o.canGrow } : {}) };
     this.pool = new PagePool(pageHost, 'pages', o.slots * PAGE, BUF.STORAGE | BUF.COPY_DST, 'geometry', 4, { maxChunks: 1, sub: 0 });
-    const cut = new Shader(eg.raster, packs.clusters, 'clusters'), out = mesh.cullOut, look = new Shader(eg.raster, out.program);
+    const cut = new Shader(eg.raster, packs.clusters, 'clusters'), out = mesh.cullOut, look = out.look;
     this.#pv = new StructData(out.partLayout, ND, (this.#stride = Math.ceil(out.partLayout.size / 256) * 256));
     this.draws.forEach((d, i) => {
       const M = this.models.find((x) => x.mi === d.mi)!, A = this.assets[M.asset]!, P = A.parts[d.ap]!;

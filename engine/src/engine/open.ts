@@ -51,7 +51,9 @@ import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pi
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
+import type { OldView } from '../gpu/handles.ts';
 import type { RasterPack } from '../gpu/raster.ts';
+import { texOf, viewOf } from '../gpu/work.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
 import { Governor } from '../frame/ceiling.ts';
 import { Adapt, farHalf, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
@@ -486,7 +488,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const giOn = !low && (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
-    shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: giTex.views }, clustered: new Set(clustered.keys()) });
+    shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: viewOf(hzbDummy), gi: giTex.views }, clustered: new Set(clustered.keys()) });
   tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null, o.render?.weather !== 0 ? doc.weather?.relief : undefined) : null; tiles?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
@@ -537,7 +539,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
       const k = (scene.height.max - scene.height.min) / 65535, m = new Float32Array(n * n);
       for (let i = 0; i < n * n; i++) m[i] = h[i]! * k + scene.height.min;
       const t = eg.texture({ size: [n, n], format: 'r32float' }, 'terrain', u.id); t.write(new Uint8Array(m.buffer));
-      heights = h; heightTex = t; mesh.heightView = eg.raster.nativeTexture(t.texture).createView(); heightLanded(); return null;
+      heights = h; heightTex = t; mesh.heightView = viewOf(texOf(t)); heightLanded(); return null;
     }
     if (u.id === 'first:mix' && MIX) {
       const n = MIX.n, c = MIX.channels, src = bytes[0]!, px = new Uint8Array(n * n * MIXC);
@@ -634,18 +636,18 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   let weatherIn = false, artIn = false;
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: eg.raster.nativeTexture(HT.texture).createView(), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: viewOf(texOf(HT)) as OldView, ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
-  const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), height: eg.raster.nativeTexture(HT.texture).createView(), gi: { giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
+  const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), height: viewOf(texOf(HT)), gi: { giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
   air?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   gi?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   if (log && gi) log.light = () => { const s = gi.stats, d = s.fills + s.traces; return [d, d + s.left[0]! + s.left[1]!]; };
   contact?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
 
   // ---- the weather over the rocks; its painting comes when it comes
-  const weather = clusters?.o.aged ? new Weather(eg, raw.weather, raw.mesh, doc.weather!, man.ground[0]!.metres, scene.size, { bare: sandOn ? man.ground.filter((g) => g.tall).length > 1 ? 2 : 1 : 0, land: eg.raster.nativeTexture(HT.texture).createView(), sand: () => eg.raster.nativeTexture(shownGround().color.texture) }) : null;
+  const weather = clusters?.o.aged ? new Weather(eg, raw.weather, raw.mesh, doc.weather!, man.ground[0]!.metres, scene.size, { bare: sandOn ? man.ground.filter((g) => g.tall).length > 1 ? 2 : 1 : 0, land: viewOf(texOf(HT)), sand: () => texOf(shownGround().color) }) : null;
   if (weather) {
     clusters!.weather = weather; weather.ready.then(() => { weatherIn = true; }, (e: unknown) => { broke(e, 'shaders'); });
     if (art) void held(artP!.then(async (b) => { checkStored(b, art); const m = await bitmapOf(b); await weather.ready; if (closed) m.close(); else await weather.paint(m); }).catch((e: unknown) => { console.warn(`weather.painting: ${String((e as Error)?.message ?? e)}`); }).finally(() => { artIn = true; }));
@@ -662,7 +664,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
   let gridBuf: ReturnType<typeof eg.array> | null = null; const gridOf = () => (gridBuf ??= eg.array(gidx, 'terrain', 'grid', 'ground index list')); if (!sandOn) gridOf();
-  const sand = sandPipes ? new Sand(eg, sandPipes, { size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
+  const sand = sandPipes ? new Sand(eg, sandPipes, { size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && viewOf(texOf(HT));
   if (sand) await sand.ready;
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
   const four = <T>(f: (i: number) => T, none: T): T[] => [0, 1, 2, 3].map((i) => (i < gm.length ? f(i) : none));
@@ -680,10 +682,10 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, maxPixels);
   type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; size: readonly [number, number]; look: { exposure: number; toe: number; debug: boolean; now: number } };
   const sceneColor = (t: (name: string) => Texture, load: boolean) => [{ target: t('light'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 1] as const }), store: 'store' as const }, ...(smooth === 'taa' ? [{ target: t('moved'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 0] as const }), store: 'store' as const }] : [])];
-  const native = (t: Texture) => eg.raster.nativeTexture(t.texture), SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
+  const SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
   const askTiles = (enc: object, vp: Float32Array, px: readonly [number, number], texel: number, early = false) => { const s = clusters?.askSet(); if (s && !(early && s.trim)) tiles?.ask(enc, s, vp, px, texel); };
   const PASSES: PassDecl<Ctx, Texture>[] = [
-    { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, native(t('depth')), c.vp, post.cut); post.end(c.frame.encoder, { light: native(t('light')), depth: smooth === 'taa' ? native(t('depth')) : null, depthWas: smooth === 'taa' ? native(t('depth@prev')) : null, moved: smooth === 'taa' ? native(t('moved')) : null }, canvasView(gpu), c.look); } },
+    { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, texOf(t('depth')), c.vp, post.cut); post.end(c.frame.encoder, { light: texOf(t('light')), depth: smooth === 'taa' ? texOf(t('depth')) : null, depthWas: smooth === 'taa' ? texOf(t('depth@prev')) : null, moved: smooth === 'taa' ? texOf(t('moved')) : null }, canvasView(gpu), c.look); } },
     { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) { if (!c.redraw[l]) continue; clusters?.sun(c.frame.encoder, l); c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } } },
     { name: 'gi', kind: 'compute', reads: ['shadowMap'], writes: ['gi'], optional: true, record: (c) => { gi?.record(c.frame.encoder, { vp: c.values['shadow1'] as number[], on: R.shadows > 0, bias: 0.1 / (2 * ZD) }); } },
     { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
@@ -692,7 +694,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
       c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' || giOn || airOn ? 'store' : 'discard' } }, (p) => {
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
-        if (sand?.on) sand.draw(p.raw, c.values, { color: eg.raster.nativeTexture(ground.color.texture), nra: eg.raster.nativeTexture(ground.nra.texture), ro: eg.raster.nativeTexture(ground.ro.texture) }, heightView!);
+        if (sand?.on) sand.draw(p.raw, c.values, { color: texOf(ground.color), nra: texOf(ground.nra), ro: texOf(ground.ro) }, heightView!);
         else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...giTex.views }, { count: gidx.length, indices: gridOf() });
         mesh.drawMain(p.raw, 'cutout'); clusters?.draw(p.raw, 0, 'cutout');
         p.draw(pSky, { frame: c.values }, { count: 3 });
@@ -703,12 +705,12 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     { name: 'late', kind: 'render', reads: ['depth'], writes: SCENE, optional: true, record: (c, t) => {
       if (!clusters?.twoPhase) return;
       askTiles(c.frame.encoder, c.vp, c.size, (c.values['jit'] as number[])[3]!, true);   // (the first phase's clusters, where no triangle is tested alone)
-      clusters.late(c.frame.encoder, eg.raster.nativeTexture(t('depth').texture), c.vp);
+      clusters.late(c.frame.encoder, texOf(t('depth')), c.vp);
       c.frame.pass({ color: sceneColor(t, true), depth: { target: t('depth'), load: 'load', store: smooth === 'taa' || giOn || airOn ? 'store' : 'discard' } }, (p) => { clusters.resolve(p.raw, 1); clusters.draw(p.raw, 0, 'opaque', 1); clusters.draw(p.raw, 0, 'cutout', 1); });
     } },
-    { name: 'air', kind: 'render', reads: ['light', 'depth', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: ['light'], optional: true, record: (c, t) => { air?.record(c.frame.encoder, { values: c.values, size: c.size, time: (c.values['eye'] as number[])[3]!, depth: native(t('depth')), light: native(t('light')) }); } },
+    { name: 'air', kind: 'render', reads: ['light', 'depth', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: ['light'], optional: true, record: (c, t) => { air?.record(c.frame.encoder, { values: c.values, size: c.size, time: (c.values['eye'] as number[])[3]!, depth: texOf(t('depth')), light: texOf(t('light')) }); } },
     // what stands close by each point of this picture, for the draws of the next one
-    { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, native(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
+    { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, texOf(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
   const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi', 'contact']), ...(air ? [] : ['air'])]);
   const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);

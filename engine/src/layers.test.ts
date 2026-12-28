@@ -69,7 +69,7 @@ test('no binding cast: draws and pipelines are typed by the generated program ty
 });
 
 /** the files outside gpu/ that still name an object of WebGPU. The list only gets shorter (design record 0113, step 3) */
-const OWED: readonly string[] = ['engine/open.ts', 'units/gi.ts', 'units/meshes.ts'];
+const OWED: readonly string[] = ['units/gi.ts'];
 /** the source without its comments and texts, where the name of a type or a call can stand */
 const codeOf = (src: string): string => src.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*/g, '').replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''");
 const TOUCHES = /\bGPU[A-Z]\w*|\.(?:nativeEncoder|nativePass|nativeTexture|createView|setPipeline|setBindGroup|setIndexBuffer|setVertexBuffer|dispatchWorkgroups\w*|begin(?:Compute|Render)Pass|copy\w+To\w+|clearBuffer|write(?:Buffer|Texture)|executeBundles|mapAsync|getMappedRange|resolveQuerySet|onSubmittedWorkDone|destroy)\(|queue\.submit\(/;
