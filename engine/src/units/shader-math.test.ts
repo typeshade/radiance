@@ -12,6 +12,7 @@ import { eased, eased5 } from "./noise.shade.ts";
 export function level(f: f32): f32 { return eased(f); }
 export function smooth(f: f32): f32 { return eased5(f); }
 export function level3(f: vec3): vec3 { return eased(f); }
+export function smooth3(f: vec3): vec3 { return eased5(f); }
 export function smooth2(f: vec2): vec2 { return eased5(f); }`);
 type Lib = ReturnType<typeof shaderFns>;
 const num = (l: Lib | undefined, f: string, ...a: unknown[]): number => l![f]!(...a) as number;
@@ -75,7 +76,7 @@ test('bits: the places of a cube are counted along x, then y, then z', () => {
 });
 
 test('packed: a fraction has 0 and 1 at its ends and even steps', () => {
-  for (const n of [4, 5, 7, 8, 14]) for (let v = 0; v < 2 ** n; v += 1 + (n > 8 ? 37 : 0)) expect(num(packed, 'unorm', v * 2 ** 9, 9, n)).toBeCloseTo(v / (2 ** n - 1), 12);
+  for (const n of [4, 5, 7, 8, 14]) for (let v = 0; v < 2 ** n; v += 1 + (n > 8 ? 37 : 0)) expect(num(packed, 'unorm', v * 2 ** 9, 9, n)).toBe(v / (2 ** n - 1));
   expect(num(packed, 'unorm', 0xf0000000, 28, 4)).toBe(1);
 });
 test('packed: the halves and the bytes of words', () => {
@@ -89,6 +90,7 @@ test('packed: the halves and the bytes of words', () => {
 test('packed: Rgb565 has red above green above blue, and each of its words comes back', () => {
   expect(vec(packed, 'Rgb565_unpack', 0xf800)).toEqual([1, 0, 0]); expect(vec(packed, 'Rgb565_unpack', 0x07e0)).toEqual([0, 1, 0]); expect(vec(packed, 'Rgb565_unpack', 0x001f)).toEqual([0, 0, 1]);
   for (let w = 0; w < 65536; w++) if (num(packed, 'Rgb565_pack', packed!['Rgb565_unpack']!(w)) !== w) throw new Error(`word ${w}`);
+  for (let g = 0; g < 64; g++) expect(vec(packed, 'Rgb565_unpack', ((g >> 1) << 11) + (g << 5) + (g & 31))).toEqual([(g >> 1) / 31, g / 63, (g & 31) / 31]);
   expect(vec(packed, 'Rgb565_unpack', 0xabcd07e0)).toEqual([0, 1, 0]);   // (what lies above the colour is not read)
 });
 test('packed: Rgb9e5 is the format of WebGPU, holds a light to a 512th of its strongest colour, and does not run over', () => {
@@ -97,8 +99,9 @@ test('packed: Rgb9e5 is the format of WebGPU, holds a light to a 512th of its st
   for (let i = 0; i < 3000; i++) {
     const w = word(), scale = 2 ** ((w >>> 27) - 15 - 9);
     expect(vec(packed, 'Rgb9e5_unpack', w)).toEqual([w & 511, (w >>> 9) & 511, (w >>> 18) & 511].map((m) => m * scale));
-    const c = [part(), part(), part()].map((x) => x * 2 ** (next() % 28 - 13)), top = Math.max(...c), back = vec(packed, 'Rgb9e5_unpack', packed!['Rgb9e5_pack']!(c));
-    near(back, c, top / 511 + 2 ** -24);
+    const c = [part(), part(), part()].map((x) => x * 2 ** (next() % 38 - 22)), top = Math.max(...c), back = vec(packed, 'Rgb9e5_unpack', packed!['Rgb9e5_pack']!(c));
+    // (half a step of 1/512 of the strongest colour, or of the lowest exponent. gi keeps its weak lights in this format)
+    if (top >= 1e-7) near(back, c, Math.max(top / 511, 2 ** -25)); else expect(back).toEqual([0, 0, 0]);
   }
   near(vec(packed, 'Rgb9e5_unpack', packed!['Rgb9e5_pack']!([1e9, -5, 511.9])), [59968, 0, 512], 64);
   expect(vec(packed, 'Rgb9e5_unpack', packed!['Rgb9e5_pack']!([511.9, 0, 3]))).toEqual([512, 0, 4]);   // (512 has no room in 9 bits: the exponent goes up by one)
@@ -235,15 +238,15 @@ test('spline: four filtered reads at the taps are the cubic B-spline over sixtee
 
 test('each function gives what the shaders had at commit 738348b, before they shared it', () => {
   const was = JSON.parse(readFileSync('src/units/shader-math.values.json', 'utf8')) as Record<string, [unknown[], unknown][]>;
-  const all = Object.assign({}, bit, noise, oct, packed, quat, random, spline) as Lib;
+  const { level3, smooth3 } = ease, all = Object.assign({ level3, smooth3 }, bit, noise, oct, packed, quat, random, spline) as Lib;
   const flat = (x: unknown): number[] => typeof x === 'number' ? [x] : Object.values(x as object).flatMap(flat);
   for (const [f, rows] of Object.entries(was)) for (const [args, out] of rows) {
     const now = flat(all[f]!(...args)), then = flat(out);
-    // (whole numbers to the bit, the others to what sin and log2 differ by from one machine to the next)
-    expect(now.length).toBe(then.length);
-    now.forEach((x, i) => { if (Number.isInteger(then[i])) expect(x).toBe(then[i]!); else expect(Math.abs(x - then[i]!)).toBeLessThanOrEqual(Math.abs(then[i]!) * 1e-12); });
+    // To the last bit: another order of the float operations is another number for some of the rows. (+ 0: a zero has no sign in the
+    // table.) sin and cos may differ in the last bit from one machine to the next, and only aboutY has them.
+    if (f === 'Quat_aboutY') near(now, then, 1e-15); else expect([f, args, now.map((x) => x + 0)]).toEqual([f, args, then]);
   }
   // each function of the folder is in the table, but the ones that a test above holds alone
   const own = Object.keys(all).filter((f) => !(f in was)).sort();
-  expect(own).toEqual(['Quat_inverse', 'Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform']);
+  expect(own).toEqual(['Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform']);
 });
