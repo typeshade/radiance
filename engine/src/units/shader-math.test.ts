@@ -101,6 +101,7 @@ test('packed: Rgb9e5 is the format of WebGPU, holds a light to a 512th of its st
     near(back, c, top / 511 + 2 ** -24);
   }
   near(vec(packed, 'Rgb9e5_unpack', packed!['Rgb9e5_pack']!([1e9, -5, 511.9])), [59968, 0, 512], 64);
+  expect(vec(packed, 'Rgb9e5_unpack', packed!['Rgb9e5_pack']!([511.9, 0, 3]))).toEqual([512, 0, 4]);   // (512 has no room in 9 bits: the exponent goes up by one)
 });
 
 test('octahedral: the axes, the folded corner, and each direction comes back', () => {
