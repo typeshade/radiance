@@ -92,15 +92,16 @@ export class Encoder {
   hold(bytes: number): void { this.#scratch += bytes; this.stats.scratchPeak = Math.max(this.stats.scratchPeak, this.#scratch); }
 }
 
-export async function prepPipelines(eg: EngineGpu<'texprep'>, blocks?: { readonly pack: RasterPack; readonly kind: Blocks | null; readonly measure?: boolean; readonly nra?: NraCodec }) {
+export function prepPipelines(eg: EngineGpu<'texprep'>, blocks?: { readonly pack: RasterPack; readonly kind: Blocks | null; readonly measure?: boolean; readonly nra?: NraCodec }) {
   const p = eg.programs.texprep;
-  // the three compile in parallel (B2.1 item 2: one after another they cost the opening about three compiles)
-  const [unpack, mipColor, mipNra, box] = await Promise.all([p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
-    p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'box', targets: ['rgba8unorm'] })]);
-  return { unpack, mipColor, mipNra, box, enc: blocks?.kind ? new Encoder(eg, blocks.pack, !!blocks.measure, 2, blocks.nra ?? NRA_CODEC, blocks.kind) : null };
+  // nothing waits here: an image waits for them when it is put (`made`), and all the other pipelines are asked for meanwhile
+  const made = Promise.all([p.render({ vertex: 'vs', fragment: 'unpack', targets: ['rgba8unorm'] }),
+    p.render({ vertex: 'vs', fragment: 'mipColor', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'mipNra', targets: ['rgba8unorm'] }), p.render({ vertex: 'vs', fragment: 'box', targets: ['rgba8unorm'] })]).then(([unpack, mipColor, mipNra, box]) => ({ unpack, mipColor, mipNra, box }));
+  made.catch(() => undefined);   // (told by the image that waits for them)
+  return { made, enc: blocks?.kind ? new Encoder(eg, blocks.pack, !!blocks.measure, 2, blocks.nra ?? NRA_CODEC, blocks.kind) : null };
 }
-export type Prep = Awaited<ReturnType<typeof prepPipelines>>;
-type Draw = Prep['unpack'];
+export type Prep = ReturnType<typeof prepPipelines>;
+type Draw = Awaited<Prep['made']>['unpack'];
 
 /** the formats of a pair: rgba8, or the block formats when the encoder is on. ro: the roughness, occlusion array's
  *  format, or null when `nra` holds all four planes (the pair then has a 1 x 1 stand-in) */
@@ -148,7 +149,7 @@ export class TexturePair {
   tile: { readonly tile: Layered; readonly gain: Layered } | null = null;
   /** the two images of the tile's file, and the tile's mips (plain means: its values lie round 128, so they end in nothing) */
   async putTile(prep: Prep, m: Material, rec: TileRec, [tb, gb]: Bitmaps): Promise<void> {
-    const eg = this.eg, T = rec.size;
+    const eg = this.eg, T = rec.size, { box } = await prep.made;
     if (tb.width !== T || tb.height !== T || gb.width !== 128 || gb.height !== 128) throw new Error(`detail tile size of ${m.name}`);
     const levels = Math.log2(T) + 1;
     const tile = eg.layered({ size: [T, T, 1], format: 'rgba8unorm', mipLevelCount: levels }, 'images', this.owner, 'tile');
@@ -156,7 +157,7 @@ export class TexturePair {
     this.tile = { tile, gain };
     tile.putBitmap(tb, 0); gain.putBitmap(gb, 0); tb.close(); gb.close();
     const f = eg.frame();
-    for (let l = 1; l < levels; l++) f.pass({ color: [{ target: layerView(tile.texture, { layer: 0, level: l }), load: 'clear' }] }, (p) => p.draw(prep.box, { prep: { p: [0, 2, 0, 0] }, src: layerView(tile.texture, { layer: 0, level: l - 1 }) }, { count: 3 }));
+    for (let l = 1; l < levels; l++) f.pass({ color: [{ target: layerView(tile.texture, { layer: 0, level: l }), load: 'clear' }] }, (p) => p.draw(box, { prep: { p: [0, 2, 0, 0] }, src: layerView(tile.texture, { layer: 0, level: l - 1 }) }, { count: 3 }));
     await f.submit();
   }
 
@@ -165,7 +166,7 @@ export class TexturePair {
 
   /** the two images of a material into layer `layer`, and the mip chains. gains: the opacity gain of each level */
   async put(prep: Prep, m: Material, layer: number, [cb, nb]: Bitmaps, gains?: readonly number[]): Promise<void> {
-    const S = this.size;
+    const S = this.size; await prep.made;
     if (cb.width !== S || cb.height !== S || nb.width !== 2 * S || nb.height !== S * 1.5) throw new Error(`texture size of ${m.name}`);
     if (m.alpha && this.compressed && !this.alpha) throw new Error(`${m.name} is alpha-tested: its pair needs a format with alpha`);
     if (!this.compressed || !prep.enc) return this.#build(prep, layer, cb, nb, gains, this.color, this.nra, layer);
@@ -192,16 +193,16 @@ export class TexturePair {
 
   /** texprep: colour into `color` layer `at`, the planes unpacked into `nra`, and both mip chains */
   async #build(prep: Prep, _layer: number, cb: ImageBitmap, nb: ImageBitmap, gains: readonly number[] | undefined, color: Layered, nra: Layered, at: number, after?: (e: GPUCommandEncoder) => void): Promise<void> {
-    const S = this.size, eg = this.eg, tmp = eg.layered({ size: [2 * S, S * 1.5, 1], format: 'rgba8unorm', mipLevelCount: 1 }, 'work', this.owner, 'packed normal');
+    const S = this.size, eg = this.eg, { unpack, mipColor, mipNra } = await prep.made, tmp = eg.layered({ size: [2 * S, S * 1.5, 1], format: 'rgba8unorm', mipLevelCount: 1 }, 'work', this.owner, 'packed normal');
     try {
       color.putBitmap(cb, at); tmp.putBitmap(nb, 0); cb.close(); nb.close();
       const f = eg.frame();
       const run = (pipe: Draw, src: GPUTextureView, dst: GPUTextureView, s: number, gain: number) =>
         f.pass({ color: [{ target: dst, load: 'clear' }] }, (p) => p.draw(pipe, { prep: { p: [0, s, Math.round(gain * 4096), 0] }, src }, { count: 3 }));
-      run(prep.unpack, layerView(tmp.texture), layerView(nra.texture, { layer: at }), S, 1);
+      run(unpack, layerView(tmp.texture), layerView(nra.texture, { layer: at }), S, 1);
       for (let l = 1; l < color.texture.mipLevelCount; l++) {
-        run(prep.mipColor, layerView(color.texture, { layer: at, level: l - 1 }), layerView(color.texture, { layer: at, level: l }), 0, gains ? gains[Math.min(l - 1, gains.length - 1)]! : 1);
-        run(prep.mipNra, layerView(nra.texture, { layer: at, level: l - 1 }), layerView(nra.texture, { layer: at, level: l }), 0, 1);
+        run(mipColor, layerView(color.texture, { layer: at, level: l - 1 }), layerView(color.texture, { layer: at, level: l }), 0, gains ? gains[Math.min(l - 1, gains.length - 1)]! : 1);
+        run(mipNra, layerView(nra.texture, { layer: at, level: l - 1 }), layerView(nra.texture, { layer: at, level: l }), 0, 1);
       }
       if (after) after(eg.raster.nativeEncoder(f.encoder));
       await f.submit();

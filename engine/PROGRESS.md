@@ -1460,3 +1460,29 @@ The report: in the forest, a camera that flies up in the map mode and looks far 
 
 - The GPU time is not measured. The far map holds all trees of the forest from 83 m up. At `aerial` that is 100 % of them in place of 37 %. The map is drawn in every fourth frame.
 - The pictures of the engine at `aerial`, `ridge` and `glade`, and a flight from the ground to 300 m, are not checked on a GPU.
+
+## 2026-12-28: a start waits for the pipelines once
+
+The start of a scene stood in line for its pipelines up to three times. It waited for the four that prepare the ground's pictures, and only then asked for all the others. The bare ground's own three came last, after the terrain and the sky were done. The painting on the rocks was asked for only after the ground was in. Record 0113, section 11, says that nothing waits like this.
+
+**Changes.**
+
+- `prepPipelines` does not wait. A picture waits for them when it is put (`ground.ts`).
+- The pipelines of the sky, the terrain and the bare ground are asked for before those of the meshes (`sandPipelines`; `open.ts`).
+- The painting's file is asked for behind the files of the opening view.
+- `start-order.test.ts` holds this. It counts how often a start waits for pipelines, and the answer must be one.
+
+**Measured** on the stand-in with no GPU, one run each. The files are those of the cave, and each takes 40 ms or more. Each pipeline takes 2 s:
+
+| | Before | Now |
+| --- | --- | --- |
+| Waits for pipelines, small scene with each feature on | 3 | 1 |
+| Waits for pipelines, small scene with each feature off | 2 | 1 |
+| The cave opens after | 6.9 s | 3.3 s |
+
+The first 15 frames of both small scenes make the same GPU calls as before. Only the order of the calls before the first frame differs.
+
+**Open points.**
+
+- The time on a real GPU is not measured. There the pipelines take 0.1 to 2.8 s each, so the gain is smaller than on the stand-in.
+- On the owner's desktop many files end at the same moment after a stretch with no bytes. The stand-in does not show this, and the cause is not known.
