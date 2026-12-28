@@ -16,6 +16,8 @@ compiler:
   - typeshade/typeshade#632
   - typeshade/typeshade#639
   - typeshade/typeshade#1263
+  - typeshade/typeshade#3113
+  - typeshade/typeshade#3287
 ---
 
 # 0113. The structure of the renderer
@@ -298,6 +300,79 @@ Tests hold the rules, so that a new feature cannot break them:
 Rule 1 lands with steps 5 and 6. Rule 2 is a fix of its own, before step 3. Rule 3 starts with the
 landing of the plants, and the rest comes with step 11.
 
+### 12. The shaders are TypeShade
+
+The owner said on 2026-12-24 that the shaders do not use the strengths of TypeShade, that no class
+has a method, a static function or a parent, and that the code should be generic: "너무 목적성이라던가
+눈에 띄는 코드들이랑 반복되는것도 많고 구조적으로 만들 수 있는 알고리즘이라던가 그런게 부족하네요".
+
+A count over `engine/shaders/` at `a68a2c1`, without the generated files:
+
+| Fact                                                         | Value           |
+| ------------------------------------------------------------ | --------------- |
+| Classes, and those with a method                             | 35, and 0       |
+| Uses of `this`, `static`, `constructor`, `new` and `extends` | 0               |
+| Generic functions, enums, `for-of`, `map` and `reduce`       | 0               |
+| Copies of `sunShadow`, each a little different               | 3               |
+| Places that take bits out of a word by hand                  | 127 in 11 files |
+| Loops over the cells round a place, written out              | 19 in 9 files   |
+| Places that read the debug number `frame.opts.y`             | 160 in 7 files  |
+| Test files that run a function of a shader on the CPU        | 1               |
+
+After, the modules of `engine/shaders/` lie in four layers. A module imports from its own layer and
+from those below it. `src/layers.test.ts` holds this too. From the lowest:
+
+| Layer        | What it holds                                                             | What it knows  |
+| ------------ | ------------------------------------------------------------------------- | -------------- |
+| `math/`      | A rotation, packed words, random numbers, the octahedral normal, a spline | Numbers        |
+| `algorithm/` | A filter round a place, a mean, a reduction, a main axis, a ray march     | Its parameters |
+| `render/`    | The frame, the sun's shadow, the indirect light, the air, a surface       | The renderer   |
+| `scene/`     | The sand, the rock, the leaf, the ground, and their named numbers         | This content   |
+
+Before, in three files:
+
+```ts
+const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
+let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
+```
+
+After, in the class of a surface, which each kind of surface extends:
+
+```ts
+export abstract class Surface {
+  protected abstract sunShare(spot: SunSpot): f32;
+
+  shade(): vec3 {
+    const spot = SunSpot.at(this.world, this.normal);
+    const sun = spot.lit(this.sunShare(spot)) * this.facing;
+    return this.albedo * (frame.sunCol.xyz * sun + Surface.AMBIENT);
+  }
+}
+```
+
+The rules:
+
+- A step that more than one surface takes is a method of `Surface`. A surface writes only what differs.
+- An algorithm takes what it reads and how it weighs as parameters: `filterAround(radius, own, read, weigh)`.
+- Code goes down to `algorithm/` when two places use it. Code with one use stays where it is.
+- The bindings of a group are declared once, with `export declare const`.
+- A field of `Frame` has a name that says what it is. One name does not stand for four numbers with
+  different meanings. The bytes of the buffer do not change.
+- The debug pictures are an `enum`. One module makes them.
+- Each function of `math/` and `algorithm/` has a test that runs the shader's own code on the CPU.
+
+This section changes the WGSL, so step 10 has another proof than the steps that only move code. A
+program keeps its name, its entries and its bindings, and so each golden file stays as it is.
+
+Trials compile at the pin `0fa40296`: a parent class with an abstract method, `super`, `static`, a
+getter, a generic function over an interface, and the filter for a number and for a colour. A trial
+with the shadow of the sand alone has 2,618 characters of WGSL, against 2,644. **The picture and the
+GPU time of real programs are not measured.**
+
+Two faults of the compiler have a workaround: a generic function cannot build a generic class from
+its own type parameter (typeshade/typeshade#3287), and some callbacks need written types
+(typeshade/typeshade#3113).
+
 ## Why
 
 The baseline, on 2026-12-28, in a cloud container with no GPU and no scene store:
@@ -360,7 +435,11 @@ what the GPU does, and each says on its pull request which calls changed.
 8. **The rest of `open()`.** Section 3. Proof: a test for each module.
 9. **The manager and the contract.** Section 6. Proof: the tests of today pass with no change but
    their imports.
-10. **The shaders.** Section 6. Proof: the WGSL, compared with that of step 9.
+10. **The shaders.** Sections 6 and 12, in pull requests of their own: `math/`, then `algorithm/`, then
+    `render/` with the ground, then the sand, then the meshes, then the rest. Proof of each: the golden
+    files, the tests on the CPU, the picture at rest, and a GPU time within the limit of step 13. The
+    ground comes first, because it is the shortest. If it fails, the step stops, and the agent reports
+    the numbers to the owner.
 11. **The workers.** Section 9. Proof: the same tests with shared memory and with a copy.
 12. **The file limit and the documents.** The list of the files above the limit is empty.
 13. **The measurement on the owner's desktop.** The same views before step 1 and after step 12.
@@ -396,6 +475,7 @@ its test is the start of the reference. Also, the work on the owner's desktop
    on 2026-12-28.
 9. **The three rules of section 11**, and the fix of the start before step 3. Accepted on
    2026-12-28.
+10. **The structure of the shaders** (section 12), and the proof of step 10 that follows from it. Open.
 
 ## Record
 
