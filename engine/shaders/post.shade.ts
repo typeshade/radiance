@@ -20,7 +20,7 @@ class Post {
   hide: vec4;    // x: a point was hidden in the last picture when what stood there moves this many pixels less or more in a frame than the point does, y: the weight of this frame beside such a surface,
                  // z: how sharp the current frame is read where there is no history, w: 1 nothing in the picture has moved for a while: the history is not held to the colours of now
   calm: vec4;    // x: how far a colour of the history may be from the colours of now at least, where nothing near moves, y: the motion (pixels a frame) at which that ends (post.ts),
-                 // z: how much a pixel with little history takes from its neighbours on the screen
+                 // z: how much a pixel with little history takes from its neighbours on the screen, w: taa.y beside a place that a nearer thing left
   look: vec4;    // x: the share of the bloom in the picture, y: the strength of the colours (1: as they are; 0: the first tone curve, a test), z: the toe of that one, w: 1 the coded picture goes to the screen (a test)
   fine: vec4;    // x: the strength of the sharpening, y: 1 a picture that is enlarged (else a large number), z: how sharp the history is read
                  // (0.5: Catmull-Rom), w: more weight of this frame where the history is read half a pixel off its grid
@@ -127,6 +127,28 @@ function heldOf(a: f32): f32 {
   return exp2(floor(a * 3. + 0.5));
 }
 
+// Was the point in sight in the last picture? 2: no. The history there is of another surface when that picture's depth is nearer than the
+// point was, and that surface goes another way over the screen than the point: a stem close by uncovers the ground behind it. Where
+// both go the same way (a still camera, plants far away) nothing is uncovered. 1: it was, but such a surface lay next to it. 0: neither.
+// first: the lowest of the four texels round the place where the point was, hi: the last texel, was: that place and its depth (clip space),
+// size: screen pixels a unit of it, least: pixels
+export function leftBy(last: texture_2d<f32>, first: vec2<i32>, hi: vec2<i32>, back: mat4, ndc: vec2, was: vec3, size: vec2, least: f32): f32 {
+  let left: f32 = 0.;
+  for (let j = -1; j < 3; j++) {
+    for (let i = -1; i < 3; i++) {
+      const z = textureLoad(last, clamp(first + vec2i(i, j), vec2i(0, 0), hi), 0).x;
+      if (1. - z > 1.05 * (1. - was.z)) {
+        const o = back * vec4(ndc, z, 1.);
+        const away = (o.xy / o.w - was.xy) * size;
+        if (dot(away, away) > least * least) {
+          left = max(left, select(1., 2., i >= 0 && i < 2 && j >= 0 && j < 2));
+        }
+      }
+    }
+  }
+  return left;
+}
+
 @fragment
 export function blend(p: builtin<"position">): vec4 {
   const uv = p.xy * post.size.zw;
@@ -191,24 +213,11 @@ export function blend(p: builtin<"position">): vec4 {
   const step = (was.xy / was.w - ndc + textureLoad(moved, qn, 0).xy) * vec2(0.5, -0.5);
   const from = uv + step;
   const inside = post.jit.z < 0.5 && was.w > 0. && from.x > 0. && from.x < 1. && from.y > 0. && from.y < 1.;
-  // Was the point in sight? The history there is of another surface when the last picture's depth is nearer than the point was,
-  // and that surface goes another way over the screen than the point: a stem close by uncovers the ground behind it. Where
-  // both go the same way (a still camera, plants far away) nothing is uncovered.
-  let hidden = false;
-  if (inside) {
-    const near0 = vec2i(floor(from * post.src.xy - 0.5));
-    const inv = 1. - was.z / was.w;
-    for (let j = 0; j < 2; j++) {
-      for (let i = 0; i < 2; i++) {
-        const z = textureLoad(depthWas, clamp(near0 + vec2i(i, j), vec2i(0, 0), hi), 0).x;
-        if (1. - z > 1.05 * inv) {
-          const o = post.back * vec4(ndc, z, 1.);
-          const away = (o.xy / o.w - was.xy / was.w) * post.size.xy * 0.5;
-          hidden = hidden || dot(away, away) > post.hide.x * post.hide.x;
-        }
-      }
-    }
-  }
+  // A thing that left one or two texels off did not hide the point, but it coloured the pixel there: the samples of an edge are a mix of
+  // both sides. Such a history is held closer to the colours of now, or each frame of a walk leaves a line along the edge
+  const left = select(0., leftBy(depthWas, vec2i(floor(from * post.src.xy - 0.5)), hi, post.back, ndc, was.xyz / was.w, post.size.xy * 0.5, post.hide.x), inside);
+  const hidden = left > 1.5;
+  const beside = left > 0.5;
   if (!inside || hidden) {
     return stored(kept(cw / ww), p.xy, 0.);
   }
@@ -216,8 +225,8 @@ export function blend(p: builtin<"position">): vec4 {
   // (a leaf thinner than a pixel is not in all of the frames: nine samples of one colour do not say that it is gone. Where nothing
   // moves, the history may lie off them)
   const go = step * post.size.xy;
-  const calm = post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go)))));
-  const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * post.taa.y + 0.002 + calm;
+  const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))), 0., beside);
+  const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + 0.002 + calm;
   // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
   // that is held to it grows darker where leaves are seen before the sky)
   m1 = toYCoCg(sqrt(mp / 9.));
