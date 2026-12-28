@@ -120,6 +120,24 @@ export function nearDepth(c: f32): f32 {
 export function nearOpen(c: f32): f32 {
   return (c - floor(c / 256.) * 256.) / 255.;
 }
+// The openness of a point that the last picture did not show: a step on a walk uncovers a strip behind each edge, and a strip that counts as
+// open is a bright line, which the frames that follow keep. The texels round it know it nearly: 16 of them on two rings, each by how near its
+// distance from the eye is to the point's, so the surface behind the edge says more than the edge. at: the point's texel, own: its distance as a
+// texel holds it, step: what turns a difference of those into shares of what one surface may differ by (nearRead)
+function nearRound(at: vec2, own: f32, step: f32, near: vec4, tex: texture_2d<f32>): f32 {
+  let sum: f32 = 0.;
+  let all: f32 = 0.;
+  for (let k: u32 = 0; k < 16; k++) {
+    const a = (f32(k) + 0.5 * f32(k >> 3)) * 0.7853982;
+    const q = at + vec2(cos(a), sin(a)) * select(3., 8., k > 7);
+    const t = textureLoad(tex, vec2i(clamp(floor(q + 0.5), vec2(0.), near.xy - 1.)), 0).x;
+    const d = (floor(t / 256.) - own) * step;
+    const w = 1. / (1. + d * d);
+    sum = sum + w * nearOpen(t);
+    all = all + w;
+  }
+  return sum / all;
+}
 // the openness of the point p. proj: world -> clip of the picture that tex was made from; near: x, y its texels, z how strong, w 1 when it is there
 export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>): f32 {
   const c = proj * vec4(p, 1.);
@@ -141,13 +159,13 @@ export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>):
     const o = vec2(f32(k & 1), f32(k >> 1));
     const t = textureLoad(tex, vec2i(clamp(i + o, vec2(0.), near.xy - 1.)), 0).x;
     const s = mix(1. - f, f, o);
-    // (a texel of another surface says nothing: a place that was hidden is open)
+    // (a texel of another surface says nothing)
     const w = (s.x * s.y + 0.01) * clamp(2. - abs(floor(t / 256.) - own) * step, 0., 1.);
     sum = sum + w * nearOpen(t);
     all = all + w;
   }
   if (all < 0.005) {
-    return 1.;
+    return mix(1., nearRound(at, own, step, near, tex), near.z);
   }
   return mix(1., sum / all, near.z);
 }
