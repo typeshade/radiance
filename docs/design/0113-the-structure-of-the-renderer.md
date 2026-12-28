@@ -203,8 +203,13 @@ After, kernels do that work, and the CPU writes the camera, the sun and two vers
 - The CPU reads back a few counters, as the clusters do today. `atRest`, `stats` and the pace use
   them, and they are some frames late.
 - `Sand.plan()` becomes a kernel that culls the tiles of the ground and writes indirect draws.
-- The choice of what to fetch stays on the CPU, because the network is there. `planTiles` and the
-  scores of the pages then run in a worker (section 9).
+- The GPU says which pages the picture needs, now and on the way of the camera. The cut reads each
+  plant already, so it also tests the pages for the place where the camera will be. The CPU reads
+  the answer, puts it in order and asks the network. `planTiles` and that order then run in a worker
+  (section 9).
+- No code on the CPU reads each plant in a frame. A look ahead on the CPU did, in #150. It took
+  about half of the main thread in the forest, so it came out before the merge.
+  `src/scene/plant-loops.test.ts` lists the files that read the plants, and the list only shrinks.
 - The code of `GiLight.plan()` leaves the engine. A test keeps it as the reference: for one scene,
   the kernels and the reference give each block the same clusters.
 

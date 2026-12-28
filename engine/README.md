@@ -273,12 +273,7 @@ is a budget of its own. Its buffer is made whole, so a page takes nothing of the
   of a page that is not here. So the picture is the cut at the threshold, and the threshold moves with the view.
 - The slots: 512 on desktop, 256 on laptop, 128 on phone, at least the scene's root pages, at most its pages. The switch
   `geoslots=<n>` sets another number.
-- The look ahead (`resources/look-ahead.ts`, switch `ahead`, default 1): the GPU cut names a missing page only after its
-  parent is drawn, one level for each read-back. While the camera moves, the CPU walks the pages that are here for the
-  view of now and for two views on the way (0.7 to 2.5 s ahead, by the measured time of a load), and it asks for the pages
-  that they miss. `SlotPlan` gives these pages room after the wanted ones and before the held ones. They never push out a
-  page that the picture shows.
-- What the view leaves stops: a page that is still on its way and that neither the cut nor the look ahead wants for 150 ms is
+- What the view leaves stops: a page that is still on its way and that the cut does not want for 150 ms is
   cancelled (`SlotPlan` `grace`). A page that is here stays 2 s while there is room (`hold`). A texture tile on its way stops
   when no read-back asked for any tile of its piece for 0.5 s. When the eye leaves the opening view, the files of the opening
   list that nobody took stop after 0.5 s.

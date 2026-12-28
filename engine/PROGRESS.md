@@ -1399,21 +1399,11 @@ Cause: not the number of requests that the engine allows (32, and 48 for first f
 What changed:
 
 - `resources/manager.ts`: a page is fetched while its parent still loads. Only its load waits.
-- `resources/look-ahead.ts`: the pages for the way ahead are asked for before the picture needs them (switch `ahead`).
 - `engine/open.ts`: the catalog and both indexes are asked for together. A jump to a view of the opening list asks for its units at once.
 
-Measured in Chromium 158 without a real GPU: the engine page with stand-in pipelines and the cut computed on the CPU, a made-up scene of 12 rock assets, HTTP/2 on one machine behind a link of a set delay and rate. Wait: from the moment a page is needed to the moment it can be drawn, mean over all pages needed. The 100 Mbit/s rows are means of three runs, the others are one run.
+**Taken out again (2026-12-28).** A look ahead on the CPU asked for the pages on the way of a moving camera. For each call it read each plant round the eye three times. On the owner's desktop (RTX 2080, Chrome 159, forest, view `glade`, 8 m/s) it took 4.0 s of 8.3 s of the main thread, and the run drew 261 frames in place of 439. No code of it stays. The cut on the GPU already reads each plant, so the look ahead comes back as a part of that cut (`docs/design/0113-the-structure-of-the-renderer.md`, section 8). `src/scene/plant-loops.test.ts` holds which files read the plants on the CPU.
 
-| camera | link | wait before | wait after | bytes before | bytes after |
-| --- | --- | --- | --- | --- | --- |
-| 6 m/s | 60 ms, 100 Mbit/s | 10.5 ms | 0.4 ms | 2.1 MB | 3.1 MB |
-| 16 m/s | 60 ms, 100 Mbit/s | 40.3 ms | 1.4 ms | 11.0 MB | 12.6 MB |
-| 50 m/s | 60 ms, 100 Mbit/s | 39.8 ms | 11.0 ms | 11.1 MB | 13.1 MB |
-| 6 m/s | 150 ms, 30 Mbit/s | 13.5 ms | 1.2 ms | 2.1 MB | 3.1 MB |
-| 16 m/s | 150 ms, 30 Mbit/s | 66.4 ms | 21.7 ms | 10.8 MB | 12.0 MB |
-| turn of half a circle in 0.5 s | 60 ms, 100 Mbit/s | 24.9 ms | 11.0 ms | 3.0 MB | 3.0 MB |
-
-**Open points.** No real GPU ran and no picture was compared. Texture tiles have no look ahead. A world of many different assets fills the 512 slots, and then the slots are the limit, not the link: in a model on a virtual network (160 assets, each once, 6 m/s, 100 Mbit/s) the mean wait was 1,078 ms before and 1,060 ms after with 512 slots, and 9.5 ms and under 0.1 ms with 1,536 slots.
+**Open points.** Texture tiles and pages have no look ahead. A world of many different assets fills the 512 slots, and then the slots are the limit, not the link. In a model on a virtual network (160 assets, each once, 6 m/s, 100 Mbit/s) the mean wait was 1,060 ms with 512 slots, and under 0.1 ms with 1,536 slots. That model had the look ahead of that time.
 
 **What the view left stops** (same day). A page that was no longer wanted was fetched on for up to 2 s, a texture tile for up to 4 s after its last wish, and the files of the opening list could not be stopped at all.
 

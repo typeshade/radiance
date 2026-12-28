@@ -143,25 +143,11 @@ describe('a chain of pages (each the parent of the next)', () => {
   });
 });
 
-describe('a plan with a look ahead', () => {
-  const plan = (slots: number) => new SlotPlan({ deps: [[], [0], [0], [0], [3]], roots: [0], slots });
-  test('what comes next takes the room that is left, with the pages it needs', () => {
-    const p = plan(4); p.update([0, 9, 0, 0, 0], 0, [0, 0, 0, 0, 2]); expect([...p.score]).toEqual([9, 9, 0, 2, 2]); expect(p.leftOut).toBe(0);
-  });
-  test('it never leaves out a page that the view wants, and goes before one that the view wanted a moment ago', () => {
-    const p = plan(3); p.update([0, 9, 8, 0, 0], 0, [0, 0, 0, 50, 50]); expect([...p.score]).toEqual([9, 9, 8, 0, 0]);
-    p.update([0, 9, 0, 0, 0], 100, [0, 0, 0, 2, 0]); expect([...p.score]).toEqual([9, 9, 0, 2, 0]);
-  });
-});
-
 describe('what the view left', () => {
   test('a page still to come goes soon after its last want, one that is here stays while there is room', () => {
-    const p = new SlotPlan({ deps: [[], [0], [0]], roots: [0], slots: 3, grace: 150 }), here = (g: number) => g < 2; p.update([0, 9, 8], 0, null, here);
-    p.update([0, 0, 0], 100, null, here); expect([...p.score].map((x) => x > 0)).toEqual([true, true, true]);   // (a want that flickers)
-    p.update([0, 0, 0], 200, null, here); expect([...p.score].map((x) => x > 0)).toEqual([true, true, false]); p.update([0, 0, 0], 2100, null, here); expect(p.score[1]).toBe(0);
-  });
-  test('the same for a page of the way ahead', () => {
-    const p = new SlotPlan({ deps: [[], [0]], roots: [0], slots: 2, grace: 150 }), none = () => false; p.update([0, 0], 0, [0, 3], none); p.update([0, 0], 100, [0, 0], none); expect(p.score[1]).toBeGreaterThan(0); p.update([0, 0], 200, [0, 0], none); expect(p.score[1]).toBe(0);
+    const p = new SlotPlan({ deps: [[], [0], [0]], roots: [0], slots: 3, grace: 150 }), here = (g: number) => g < 2; p.update([0, 9, 8], 0, here);
+    p.update([0, 0, 0], 100, here); expect([...p.score].map((x) => x > 0)).toEqual([true, true, true]);   // (a want that flickers)
+    p.update([0, 0, 0], 200, here); expect([...p.score].map((x) => x > 0)).toEqual([true, true, false]); p.update([0, 0, 0], 2100, here); expect(p.score[1]).toBe(0);
   });
   const flat = async (par: number) => {
     const clock = new FakeClock(), net = new FakeNet(), told = new Map<string, (n: number) => void>();
