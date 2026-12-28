@@ -375,7 +375,7 @@ This section changes the WGSL, so step 10 has another proof than the steps that 
 
 - A program keeps its name and its entries.
 - A golden file of the frame record may change in its binding numbers alone, and the pull request says
-  so. A binding that moves to another module can get another number.
+  so. The number of a binding can change when its declaration moves to another module.
 - The golden files do not hold the text of a shader. So they are no proof of the WGSL. The proof is the
   tests on the CPU, the picture at rest and the GPU time.
 
@@ -434,7 +434,7 @@ Alternatives:
 
 ## Implementation, in steps
 
-Each step is one pull request. Steps 3, 4 and 8 to 11 change no golden file. Steps 5 to 7 change
+Each step is one pull request. Steps 3, 4, 8, 9 and 11 change no golden file. Step 10 changes binding numbers alone. Steps 5 to 7 change
 what the GPU does, and each says on its pull request which calls changed.
 
 1. **The checks.** The CI job, and the format of `engine/` in a commit of its own that changes no
