@@ -13,7 +13,7 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, FileRec, ViewRec } from '../store/types.ts';
-import { Ahead, openingWants, readOpening } from './opening.ts';
+import { Ahead, inTime, openingWants, readOpening } from './opening.ts';
 import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
@@ -48,7 +48,7 @@ import { makeCover, CN } from '../scene/cover.ts';
 import { basis, mul, perspective, planesOf, viewMatrix } from '../scene/math.ts';
 import { modelAt, standOf } from '../scene/stand.ts';
 import type { Stand } from '../resources/look-ahead.ts';
-import { CascadeTurns } from '../frame/cascades.ts';
+import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -436,7 +436,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   }
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
-  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, lists = await openingP, sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, maxPixels);
+  const openingView = o.view !== undefined && Object.hasOwn(doc.views, o.view) ? o.view : doc.firstView, lists = await inTime(openingP), sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, maxPixels);
   let openedAt = doc.views[openingView]!.pos;
   const listOf = (view: string) => openingWants(lists, view, sizeNow()).filter(([id]) => ix.has(id)), opening = listOf(openingView), openingUntil = { at: opening.length ? Infinity : 0 };
   if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url, signal) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal })); }
@@ -711,7 +711,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, native(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
   const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi', 'contact']), ...(air ? [] : ['air'])]);
-  const turns = new CascadeTurns();
+  const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
@@ -754,6 +754,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const at = Object.entries(doc.views).find(([, v]) => Math.hypot(...v.pos.map((x, a) => x - cam.pos[a]!)) < 0.01 && Math.abs(v.yaw - cam.yaw) + Math.abs(v.pitch - cam.pitch) < 0.01); const l = at ? listOf(at[0]) : [];
     if (l.length) { listed = l; openedAt = at![1].pos; openingUntil.at = performance.now() + 3000; }
   };
+  const leftOpening = () => Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3;
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
@@ -764,7 +765,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
     if (openingUntil.at) {
       if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
-      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(500); }   // (the cut's own wants may still take some of them)
+      if (performance.now() > openingUntil.at || leftOpening()) { openingUntil.at = 0; ahead?.close(500); }   // (the cut's own wants may still take some of them)
       else for (const [id, s] of listed) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
     }
     const ids: number[] = [], scores: number[] = [];
@@ -782,7 +783,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir, still: settled && frameNo - touched > 1 });
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
-    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
+    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
@@ -792,7 +793,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const viewPl = planesOf(fv.still);
     const np = lead.metres > 0 || lead.angle > 0 ? needPlanes(camera, lead) : viewPl;
     const frame = eg.frame();
-    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
+    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, wider: Math.max(fv.far.half / opts.shadowFar, 1), lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
     clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU * ceiling.factor, TAU * 4 * ceiling.factor, TAU * 8 * ceiling.factor], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
@@ -886,7 +887,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
     groundAt: (x, z) => groundAt(HM, scene, x, z), size: scene.size,
-    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); },
+    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); if (leftOpening()) ahead?.close(500); },   // (also before the first needs go out)
     setTime(t) { heldTime = t; },
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },

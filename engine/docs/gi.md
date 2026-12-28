@@ -46,11 +46,13 @@ The mean colour of a material is read in one place: the buffer `mats` of `src/un
 
 Steps 4 and 5 are a round of 4 frames. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
 
+The scene's plants come and go in runs, as the camera moves (`placedRuns` in `src/units/meshes.ts`). The engine keeps the plants of each run. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
+
 A frame fills or traces, never both. How much it does follows the measured time of the last frames (`Pace`). While blocks wait, every third frame at the latest belongs to the light alone.
 
 ## The shade of what stands close by
 
-`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
+`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. A place that the last picture hid behind an edge takes the shade of the texels round it, most of all from those as far off as it is. Leaves do not take part.
 
 ## Fine relief in the shade
 
@@ -70,7 +72,7 @@ Leaves keep their own light, `giLeaf`.
 ## Limits
 
 - A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
-- The sun on the voxels comes from the far shadow map (0.19 m a texel). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
+- The sun on the voxels comes from the far shadow map (0.19 m a texel, up to 0.33 m for an eye over 100 m high). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
 - The fine volume reaches 16 m from the camera and the coarse one 64 m. Farther off the constant light of the sky counts.
 - A cell keeps one direction for each colour. So a wall in a strong light from one side is 15 to 40 % too dark, and a gap between two stones is up to four times too bright.
 - A wall of 0.3 m lets 2.3 % of the light outside through, a wall of 0.5 m 0.9 %, and a wall of 1 m 0.01 %.
