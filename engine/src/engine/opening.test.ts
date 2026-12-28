@@ -1,6 +1,7 @@
 // The opening list (engine/opening.ts): a hint that may be wrong or missing, and files that come once.
 import { describe, expect, test } from 'bun:test';
-import { Ahead, openingWants, readOpening, type OpeningDoc } from './opening.ts';
+import { browserFetch } from '../resources/fetch.ts';
+import { Ahead, inTime, openingWants, readOpening, type OpeningDoc } from './opening.ts';
 
 const doc: OpeningDoc = { format: 'engine-opening/1', views: { a: { height: 900, units: [['page:x:1', 1.5], ['page:x:0', 40], ['tile:x:0', 0.25], ['page:x:2', 0.5]] }, 'a@tall': { height: 1800, units: [['page:x:0', 9]] } } };
 
@@ -32,4 +33,19 @@ test('files come ahead at most `par` at once, each is given once, and one not be
   await Promise.resolve(); expect(asked).toEqual(['1', '2', '3']);
   fails.get('3')!(new Error('no')); await new Promise((ok) => setTimeout(ok, 0)); expect(a.take('3')).toBeNull(); expect(asked).toEqual(['1', '2', '3']); expect(a.open).toBe(1);
   a.close(); expect(a.take('2')).toBeNull();
+});
+
+test('a list that does not come is not waited for', async () => {
+  expect(await inTime(Promise.resolve(3), 20)).toBe(3); const t = performance.now(); expect(await inTime(new Promise<number>(() => {}), 20)).toBeNull(); expect(performance.now() - t).toBeLessThan(500);
+});
+
+test('the end stops the files on their way: those that nobody took, or all', async () => {
+  const run = (all: boolean) => { const stopped: string[] = [], a = new Ahead(['1', '2', '3'], 2, (u, s) => new Promise((_, bad) => s.addEventListener('abort', () => { stopped.push(u); bad(new Error('stopped')); }))); const one = a.take('1')!.catch(() => new Uint8Array()); a.close(all); return { stopped, a, one }; };
+  const left = run(false); expect(left.stopped).toEqual(['2']); await new Promise((ok) => setTimeout(ok, 0)); expect(left.a.open).toBe(1);
+  const end = run(true); expect(end.stopped).toEqual(['1', '2']); await end.one; await new Promise((ok) => setTimeout(ok, 0)); expect(end.a.open).toBe(0);
+});
+
+test('a fetch that was stopped before it began asks for nothing', async () => {
+  const real = globalThis.fetch, stop = new AbortController(); let asked = 0; globalThis.fetch = (() => { asked++; return Promise.resolve(new Response('x')); }) as unknown as typeof fetch;
+  try { stop.abort(); await expect(browserFetch('u', { timeoutMs: 0, reload: false, signal: stop.signal })).rejects.toThrow('aborted'); expect(asked).toBe(0); } finally { globalThis.fetch = real; }
 });
