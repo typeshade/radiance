@@ -50,7 +50,7 @@ A frame fills or traces, never both. How much it does follows the measured time 
 
 ## The shade of what stands close by
 
-`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
+`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. A place that the last picture hid behind an edge takes the shade of the texels round it, most of all from those as far off as it is. Leaves do not take part.
 
 ## Fine relief in the shade
 
