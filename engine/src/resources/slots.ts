@@ -22,8 +22,11 @@ export interface SlotPlanOptions {
   readonly slots: number;
   /** a unit not held takes the place of a held one only when it is wanted more by this factor (default 1.25) */
   readonly margin?: number;
-  /** ms a unit no longer wanted stays in the set while there is room (a fetch on its way is not thrown away; default 2000) */
+  /** ms a unit that is here and no longer wanted stays in the set while there is room (default 2000) */
   readonly hold?: number;
+  /** ms a unit that is still to come stays in the set after the last want of it. Its fetch ends with it: long enough that a
+   *  want that flickers does not ask twice, short enough that what the view left does not pile up (default 150) */
+  readonly grace?: number;
 }
 
 export class SlotPlan {
@@ -35,11 +38,15 @@ export class SlotPlan {
   leftOut = 0;
   /** units in the set, the roots included */
   size = 0;
+  /** units in the set that the view wants, with what they need and the roots: the rest of the pool is a look ahead or not let go yet */
+  inView = 0;
   readonly slots: number;
   readonly #deps: readonly (readonly number[])[];
   readonly #roots: readonly number[];
   readonly #margin: number;
   readonly #hold: number;
+  readonly #grace: number;
+  /** per unit: when the view wanted it last */
   readonly #asked: Float64Array;
   readonly #known: Uint8Array;
   readonly #lost: Uint8Array;
@@ -49,7 +56,7 @@ export class SlotPlan {
 
   constructor(o: SlotPlanOptions) {
     const n = o.deps.length;
-    this.#deps = o.deps; this.#roots = [...new Set(o.roots)]; this.slots = o.slots; this.#margin = o.margin ?? 1.25; this.#hold = o.hold ?? 2000;
+    this.#deps = o.deps; this.#roots = [...new Set(o.roots)]; this.slots = o.slots; this.#margin = o.margin ?? 1.25; this.#hold = o.hold ?? 2000; this.#grace = o.grace ?? 150;
     if (!(o.slots >= this.#roots.length)) throw new Error(`a pool of ${o.slots} slots does not hold its ${this.#roots.length} root units`);
     this.score = new Float64Array(n); this.#next = new Float64Array(n); this.#asked = new Float64Array(n).fill(-Infinity); this.#known = new Uint8Array(n); this.#lost = new Uint8Array(n);
     for (const r of this.#roots) this.score[r] = HELD;
@@ -80,18 +87,19 @@ export class SlotPlan {
     return true;
   }
 
-  /** the set for these wants (0: not wanted) */
-  update(want: ArrayLike<number>, now: number): void {
+  /** the set for these wants (0: not wanted). here: whether a unit has come (default: all have) */
+  update(want: ArrayLike<number>, now: number, here?: (g: number) => boolean): void {
     const n = this.score.length, next = this.#next, old = this.score, wanted: number[] = [], held: number[] = [];
     next.fill(0); this.size = 0; this.threshold = 1; this.leftOut = 0;
     for (const r of this.#roots) { next[r] = HELD; this.size++; }
     for (let g = 0; g < n; g++) {
       const w = want[g]!, k = w > 0; this.#known[g] = k ? 1 : 0;
-      if (k) { this.#asked[g] = now; wanted.push(g); } else if (old[g]! > 0 && now - this.#asked[g]! < this.#hold) held.push(g);
+      if (k) { this.#asked[g] = now; wanted.push(g); } else if (old[g]! > 0 && now - this.#asked[g]! < (!here || here(g) ? this.#hold : this.#grace)) held.push(g);
     }
     const eff = (g: number): number => want[g]! * (old[g]! > 0 ? this.#margin : 1);
     wanted.sort((a, b) => eff(b) - eff(a) || a - b);
     for (const g of wanted) if (!this.#take(g, want[g]!)) { this.leftOut++; this.threshold = Math.max(this.threshold, want[g]!); }
+    this.inView = this.size;
     // what is left of the pool: units the view wanted a moment ago, the latest first
     held.sort((a, b) => this.#asked[b]! - this.#asked[a]! || a - b);
     for (const g of held) if (this.size < this.slots) this.#take(g, HELD);
@@ -101,9 +109,12 @@ export class SlotPlan {
 
 /** B3: 64 KiB page slots of the cluster page pool by tier (one buffer, made whole at the first page). A scene with fewer
  *  pages gets a slot for each, and the roots always have theirs (slotCount). */
-const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256, phone: 128 };
+const PAGE_SLOTS: Readonly<Record<string, number>> = { desktop: 512, laptop: 256, phone: 512 };
+/** the share of a scene's own number that a tier takes. A phone's is a quarter: a scene with its own number is a cave,
+ *  whose rocks have texture tiles to hold beside the pages */
+const ASKED_SHARE: Readonly<Record<string, number>> = { desktop: 1, laptop: 0.5, phone: 0.25 };
 /** the slots a scene document asks for (`geometry.slots`, a number for a desktop) on a tier, or the tier's own */
-export function slotsOf(tier: string, asked?: number): number { const t = PAGE_SLOTS[tier] ?? 512; return asked ? Math.max(1, Math.round(asked * t / 512)) : t; }
+export function slotsOf(tier: string, asked?: number): number { return asked ? Math.max(1, Math.round(asked * (ASKED_SHARE[tier] ?? 1))) : PAGE_SLOTS[tier] ?? 512; }
 
 /** The slots of a pool: the tier's, at least the roots (they never leave), at most the units there are. */
 export function slotCount(tier: number, roots: number, units: number): number { return Math.max(1, Math.min(Math.max(tier, roots), units)); }

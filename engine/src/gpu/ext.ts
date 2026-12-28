@@ -5,6 +5,7 @@
 //
 // The native GPUDevice is not a field of `Gpu`: it is kept in a module-private map, so no layer above
 // gpu/ can allocate past the ledger (the type has no way to it).
+import { Backlog } from './backlog.ts';
 import type { TextureView } from 'typeshade/runtime';
 import { formatInfo, levelLayout } from './ledger.ts';
 
@@ -124,6 +125,14 @@ export async function allocScoped<T>(g: Gpu, work: () => T): Promise<{ value: T;
 /** gap G9 (partial): when the GPU has done what was submitted. Timestamps are requested when present (caps.timestamp), not read yet. */
 export const done = (g: Gpu): Promise<void> => nativeDevice(g).queue.onSubmittedWorkDone();
 
+/** every submit of the device counted, by the label of its encoders (backlog.ts) */
+export function watch(g: Gpu): Backlog {
+  const d = nativeDevice(g), q = d.queue, b = new Backlog(() => performance.now(), () => pipelinesOf(g)), names = new WeakMap<object, string>(), make = d.createCommandEncoder.bind(d), submit = q.submit.bind(q);
+  d.createCommandEncoder = (o) => { const e = make(o), finish = e.finish.bind(e); e.finish = (x) => { const c = finish(x); names.set(c, o?.label || 'frame'); return c; }; return e; };
+  q.submit = (list) => { const l = [...list]; submit(l); const end = b.add(l.map((c) => names.get(c) ?? '').join('+')); q.onSubmittedWorkDone().then(end, () => undefined); };
+  return b;
+}
+
 /** gap G10: copy this frame's canvas into a read-back buffer the allocator made (`buffer`, `row` bytes a row) and read it */
 export async function readCanvasInto(g: Gpu, buffer: GPUBuffer, row: number, encoderOf: (copy: (e: object) => void) => Promise<void>): Promise<{ w: number; h: number; data: Uint8Array }> {
   const t = nativeOf(g).context.getCurrentTexture(), w = t.width, h = t.height;
@@ -199,6 +208,14 @@ export interface RasterOps {
   /** a validation scope around work: the error message, or null */
   scoped(work: () => void): Promise<string | null>;
 }
+/** the pipelines asked for off the page's thread, and those of them that are made */
+const pipes = new WeakMap<Gpu, { made: number; asked: number }>();
+export const pipelinesOf = (g: Gpu): readonly [made: number, asked: number] => { const p = pipes.get(g); return [p?.made ?? 0, p?.asked ?? 0]; };
+/** p counted with them */
+export function counted<T>(g: Gpu, p: Promise<T>): Promise<T> {
+  let n = pipes.get(g); if (!n) pipes.set(g, n = { made: 0, asked: 0 });
+  const at = n; at.asked++; p.then(() => { at.made++; }, () => undefined); return p;
+}
 const rasterOf = new WeakMap<Gpu, RasterOps>();
 export function rasterOps(g: Gpu): RasterOps {
   const have = rasterOf.get(g); if (have) return have;
@@ -207,9 +224,9 @@ export function rasterOps(g: Gpu): RasterOps {
     queue: d.queue,
     module: (code, label) => d.createShaderModule({ code, label }),
     render: (x) => d.createRenderPipeline(x),
-    renderAsync: (x) => d.createRenderPipelineAsync(x),
+    renderAsync: (x) => counted(g, d.createRenderPipelineAsync(x)),
     compute: (x) => d.createComputePipeline(x),
-    computeAsync: (x) => d.createComputePipelineAsync(x),
+    computeAsync: (x) => counted(g, d.createComputePipelineAsync(x)),
     group: (x) => d.createBindGroup(x),
     encoder: (label) => d.createCommandEncoder({ label }),
     bundle: (x) => d.createRenderBundleEncoder(x),

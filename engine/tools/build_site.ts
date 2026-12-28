@@ -3,7 +3,7 @@
 // from TYPESHADE_SRC (tools/env.ts); the store (ENGINE_STORE) is copied into out/site once, and the scene
 // documents are written there (tools/make_scenes.ts).
 // usage: bun tools/build_site.ts
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { SITE, SITE_TEST, TYPESHADE_SRC, compilerAbsent, siteScenes } from './env.ts';
 
@@ -23,7 +23,8 @@ async function bundle(dir: string, test: boolean): Promise<number> {
   if (!r.success) { console.log(r.logs); process.exit(1); }
   // (what main.js imports and the programs, asked for with the page: else each is found only when the one before it has come)
   const parts = [...readFileSync(dir + '/main.js', 'utf8').matchAll(/(?:from|import)"\.\/(chunk-[a-z0-9]+\.js)"/g)].map((m) => m[1]!);
-  writeFileSync(dir + '/index.html', readFileSync('src/app/index.html', 'utf8').replace('</head>', [...new Set(parts)].map((p) => `<link rel="modulepreload" href="./${p}">\n`).join('') + '<link rel="preload" href="./programs.json" as="fetch" crossorigin>\n</head>')); cpSync('src/app/orbit.html', dir + '/orbit.html');
+  const size = (f: string) => statSync(dir + '/' + f).size;
+  writeFileSync(dir + '/index.html', readFileSync('src/app/index.html', 'utf8').replace('</head>', [...new Set(parts)].map((p) => `<link rel="modulepreload" href="./${p}" data-n="${size(p)}">\n`).join('') + '<link rel="preload" href="./programs.json" as="fetch" crossorigin>\n</head>').replace('src="./main.js"', `src="./main.js" data-n="${size('main.js')}"`)); cpSync('src/app/orbit.html', dir + '/orbit.html');
   return r.outputs.reduce((s, o) => s + o.size, 0);
 }
 const shipped = await bundle(OUT, false), test = await bundle(TEST, true);

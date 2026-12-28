@@ -55,12 +55,24 @@ units of the opening view at once, and their files come while the pipelines comp
 The list is a hint. A unit that the store does not have is passed over. A picture that is higher than wide has a list of its own
 (`<view>@tall`), or none. A smaller picture than the one the list was made with takes
 only the pages whose error it still shows. The list lapses 1.5 s after the cut has answered, or when the eye is 3 m away.
+When the camera jumps to another view that the list knows, the engine asks for the units of that view at once.
 
 `opening.early` names the files that the open reads one after another (the catalog, the indexes). The engine fetches them together
-with the list. The tool prints both for the scene document.
+with the list. Without it, the engine asks for the catalog and the indexes together as soon as it has the scene document. The tool prints both for the scene document.
 
 Make it again when the geometry, the tiles or the views change: `node tools/opening.cjs <test site>;<store site> <scene> <view,view>
 [query]`.
+
+## Loading
+
+`open(canvas, { loading: log })` writes into a `LoadLog` (`src/engine/loading.ts`) what the picture waits for, and the page reads it. The rows are the page's code, the GPU device, the documents and indexes, the pipelines, the files by what they hold (terrain, geometry, textures, instances) and the indirect light.
+
+- Totals are the sizes that the catalog and the indexes give. They cover the units that the view wants now, so they grow when a finer level is asked for and shrink when the view leaves.
+- A row that has all its bytes shows the units that are not on the GPU yet (`upload`).
+- Pipelines and light blocks have a count and no time. The time left is for the known bytes only, at the rate of the last 2.5 s.
+- `log.fail` keeps the first failure with everything as it stood: the row, the reason, the GPU bytes in use, the peak, the budget and the bytes by part. A lost device ends there too, also after the start.
+
+The forest page (`src/app/loading.ts`) writes the box every 200 ms. The box and its first row are in `index.html`, so they are up before the code is. The box goes when the view has settled and its light is at rest, or when the camera walks off before that. It asks for no file.
 
 ## Axes and camera
 
@@ -152,7 +164,7 @@ A scene may name `tau` (0.25 to 4): the error in pixels that the cut allows, 1 b
 take more, because the normals of the tiles do not depend on the cut. The `tau=<pixels>` switch comes before it.
 
 A scene may also name `slots`: the 64 KiB slots of the page pool that it needs on a desktop (1 to 4,096). A laptop takes half of
-them and a phone takes a quarter. Without the field, the tiers hold 512, 256 and 128 slots. The `geoslots=<n>` switch comes
+them and a phone takes a quarter. Without the field, a desktop holds 512 slots, a laptop 256 and a phone 512. The `geoslots=<n>` switch comes
 before the scene's number. A pool that is too small leaves pages out, and `stats().clusters.leftOut` counts them.
 
 The index holds, for each asset: the grid (`step`, `lo`), its parts (scene model name, part, `uvo`) and its pages.

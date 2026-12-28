@@ -8,7 +8,7 @@
 //   gather    the share of lit bits of 4 x 4 rays in each slice, times what the slice adds, added up from the eye. The rays ask at 16 places of a slice,
 //             each once in any 4 x 4 of them, so the pattern is gone from the sum, and no earlier frame takes part;
 //   vs, fs..  each sample of the picture takes the light and the loss up to its own depth.
-import { Frame, dithered, hash21, terrainHeight } from "./lib-common.shade.ts";
+import { Frame, dithered, hash21, hazeFar, terrainHeight } from "./lib-common.shade.ts";
 import { Air, depthOf, densityAt, giAir, phaseOf, skyAir, sliceOf } from "./lib-air.shade.ts";
 
 declare const frame: uniform<Frame>;
@@ -71,8 +71,20 @@ export function deepenOne(gid: builtin<"global_invocation_id">): void {
 }
 
 // ---- the air and the light from around
-/** the light from around at p */
-function aroundAt(p: vec3): vec3 {
+/** past the edge of the map */
+function offMap(p: vec3): bool {
+  return max(abs(p.x), abs(p.z)) > frame.ground.x * 0.5;
+}
+/** The light of the air past the edge of the map on the way dir, as aroundAt gives it: nothing stands there that lights it or shades it, so it
+ *  is the haze that the sky has at its horizon */
+function aroundOff(dir: vec3): vec3 {
+  return hazeFar(dir, frame.sun.xyz) / max(air.glow.rgb * air.look.x, vec3(0.01));
+}
+/** the light from around at p, seen in the direction dir */
+function aroundAt(p: vec3, dir: vec3): vec3 {
+  if (offMap(p)) {
+    return aroundOff(dir);
+  }
   let g = vec4(0.);
   if (frame.gi.x > 0.5) {
     g = giAir(p, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giSmp);
@@ -104,7 +116,7 @@ export function fill(gid: builtin<"global_invocation_id">): void {
       od = od + densityAt(frame.eye.xyz + way * mix(z0, z1, j / air.look.w), air, frame.sun.xyz, deep) * deep;
     }
     const t1 = t * exp(-od);
-    a = a + aroundAt(p) * (t - t1);
+    a = a + aroundAt(p, way / long) * (t - t1);
     textureStore(wideW, gid.xy, k, vec4(a, 1. - t1));
     t = t1;
     z0 = z1;
@@ -139,7 +151,7 @@ export function march(gid: builtin<"global_invocation_id">): void {
       break;
     }
     const z = depthOf(f32(k) + fract(turn + f32(k) * 0.61803399), air.grid, air.wide);
-    if (sunSees(a0 + w0 * z, a1 + w1 * z, z > split)) {
+    if (!offMap(frame.eye.xyz + way * z) && sunSees(a0 + w0 * z, a1 + w1 * z, z > split)) {
       if (k < 32) {
         bits.x = bits.x | (u32(1) << k);
       } else {
@@ -232,13 +244,28 @@ function airBefore(p: vec2, d: f32): vec4 {
   const kk = select(k, 0.00001, abs(k) < 0.00001);
   // (a way down where the map has ended goes on to the lowest ground and no deeper: under it the air would thicken without end)
   const rest = select(z - air.grid.z, min(z - air.grid.z, max(p1.y - air.dust.z, 0.) / max(-way.y, 0.00001)), way.y < 0.);
-  const od = air.dust.x * exp(-air.dust.y * (p1.y - air.dust.z)) * (1. - exp(max(-kk * rest, -60.))) / kk * long;
-  const t = (1. - w.a) * exp(-max(od, 0.));
-  const more = 1. - w.a - t;
-  const some = smoothstep(0.00002, 0.0002, w.a);
+  // where that way is over the map (metres past the last slice): the air before and behind that part is off the map
+  const over = overMap(p1, way);
+  const goes = clamp(over.x, 0., rest);
+  const ends = clamp(over.y, goes, rest);
+  const thick = air.dust.x * exp(-air.dust.y * (p1.y - air.dust.z)) / kk * long;
+  const t0 = 1. - w.a;
+  const t1 = t0 * exp(-max(thick * (1. - exp(max(-kk * goes, -60.))), 0.));
+  const t2 = t0 * exp(-max(thick * (1. - exp(max(-kk * ends, -60.))), 0.));
+  const t = t0 * exp(-max(thick * (1. - exp(max(-kk * rest, -60.))), 0.));
+  // (the last slices may lie off the map while the way comes to it later: they do not know its light, the open sky and the sun do)
+  const some = smoothstep(0.00002, 0.0002, w.a) * clamp(-over.x / (0.13 * air.grid.z), 0., 1.);
   const around = mix(mix(skyAir(frame, 0.), w.rgb / all, some), max(w.rgb - was.rgb, vec3(0.)) / lost, own * some);
   const sun = mix(mix(1., f / all, some), max(f - sunAt(uv, air.grid.w - 3.), 0.) / lost, own * some);
-  return airOf(way, w.rgb + around * more, f + min(sun, 1.) * more, t);
+  return airOf(way, w.rgb + around * (t1 - t2) + aroundOff(way / long) * (t0 - t1 + t2 - t), f + min(sun, 1.) * (t1 - t2), t);
+}
+/** the part of the line p + way * s that is over the map: s where it begins and where it ends (the end first: none is) */
+function overMap(p: vec3, way: vec3): vec2 {
+  const half = frame.ground.x * 0.5;
+  const by = 1. / select(way.xz, vec2(0.000001), abs(way.xz) < vec2(0.000001));
+  const a = (-half - p.xz) * by;
+  const b = (half - p.xz) * by;
+  return vec2(max(min(a.x, b.x), min(a.y, b.y)), min(max(a.x, b.x), max(a.y, b.y)));
 }
 /** the same by walking the way of the pixel in many short steps: what the volumes are measured against */
 function airWalked(p: vec2, d: f32): vec4 {
@@ -262,8 +289,8 @@ function airWalked(p: vec2, d: f32): vec4 {
     const q = frame.eye.xyz + way * z;
     const deep = (z1 - z0) * long;
     const t1 = t * exp(-densityAt(q, air, frame.sun.xyz, deep) * deep);
-    around = around + aroundAt(q) * (t - t1);
-    if (sunSees(a0 + w0 * z, a1 + w1 * z, z * long > frame.shadowInfo.x)) {
+    around = around + aroundAt(q, way / long) * (t - t1);
+    if (!offMap(q) && sunSees(a0 + w0 * z, a1 + w1 * z, z * long > frame.shadowInfo.x)) {
       sun = sun + (t - t1);
     }
     t = t1;

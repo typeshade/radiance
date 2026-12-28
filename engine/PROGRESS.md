@@ -1391,3 +1391,110 @@ The card stood at 68 to 80 C, but at 83 C at the end of the second round of the 
 - The ground scans are at half size, 2 mm a texel. Nearer than about 2.5 m that is too coarse.
 - There is no pass for contact shade under 0.5 m. It did not fit into the time.
 - No phone ran. The pictures in a phone's shape were made on the desktop.
+
+# Stage loading (2026-12-25): files that came one after another
+
+Cause: not the number of requests that the engine allows (32, and 48 for first files). A finer cluster page was asked for only after its parent was drawn: one GPU read-back and one round trip for each level. While the camera moved, one or two files were on the way for most of the time.
+
+What changed:
+
+- `resources/manager.ts`: a page is fetched while its parent still loads. Only its load waits.
+- `engine/open.ts`: the catalog and both indexes are asked for together. A jump to a view of the opening list asks for its units at once.
+
+**Taken out again (2026-12-28).** A look ahead on the CPU asked for the pages on the way of a moving camera. For each call it read each plant round the eye three times. On the owner's desktop (RTX 2080, Chrome 159, forest, view `glade`, 8 m/s) it took 4.0 s of 8.3 s of the main thread, and the run drew 261 frames in place of 439. No code of it stays. The cut on the GPU already reads each plant, so the look ahead comes back as a part of that cut (`docs/design/0113-the-structure-of-the-renderer.md`, section 8). `src/scene/plant-loops.test.ts` holds which files read the plants on the CPU.
+
+**Open points.** Texture tiles and pages have no look ahead. A world of many different assets fills the 512 slots, and then the slots are the limit, not the link. In a model on a virtual network (160 assets, each once, 6 m/s, 100 Mbit/s) the mean wait was 1,060 ms with 512 slots, and under 0.1 ms with 1,536 slots. That model had the look ahead of that time.
+
+**What the view left stops** (same day). A page that was no longer wanted was fetched on for up to 2 s, a texture tile for up to 4 s after its last wish, and the files of the opening list could not be stopped at all.
+
+- `resources/slots.ts`: a page still on its way goes 150 ms after its last want (`grace`). A page that is here stays 2 s as before.
+- `resources/manager.ts`: a file with 80 % of its bytes here is let finish. A unit that wants it again takes it.
+- `units/tiles.ts`: the tiles on their way for a piece stop when no read-back asked for that piece for 0.5 s.
+- `engine/opening.ts`: when the eye leaves the opening view, what nobody took stops after 0.5 s. A file that was taken stops with its reader.
+
+Measured in the same way (Chromium 158, no real GPU, HTTP/2, 150 ms, 30 Mbit/s), a made-up scene of 160 different assets, 1,536 slots: 50 m/s, then a turn of 135 degrees in 0.3 s. Means of three runs, before and after this change.
+
+| | before | after |
+| --- | --- | --- |
+| files on their way that the picture never shows again, at once | 8.3 | 3.4 |
+| of those asked for before the turn, still coming 0.5 s after it began | 13.3 | 5.0 |
+| the same after 1 s | 3.3 | 1.3 |
+| mean wait of a page | 227 ms | 221 ms |
+
+The wait does not change: the link is full either way. At 16 m/s, 60 ms and 100 Mbit/s with 12 assets, one run: 14.1 MB on the link before and 12.5 MB after, because a want that flickers no longer stops a fetch and starts it again.
+
+An abort stops the transfer in Chromium over HTTP/2 when the server hands over the body piece by piece: of 32 files, 24 aborted, 7.9 MB came down to 3.8 MB. The stop of the tiles and of the opening list is covered by reading and by a test of the list, not by a measurement.
+
+**A page that came before the device** (same day, a fault of the change above). A page whose file is here and whose parent is not runs the manager once more. When that was before the engine had its device, the manager asked for the bytes of a unit, that threw, and the page stayed "loading" for good. A fast link or a filled cache is enough. `engine/open.ts` now answers 0 until the device is open. The cave of the public demo, view passage, Chromium 158 with no real GPU, the cut on the CPU, 60 ms and 1 Gbit/s, three runs each, about 38 s after the start: before, 189, 189 and 37 usable pages and 116 of 128 texture tiles in each run; after, 189 pages and 128 tiles in each run. `engine/open-order.test.ts` holds that what answers the manager is declared before it: it fails on the code before and passes on this one.
+
+## 2026-12-25 Stage loading: what the page waits for
+
+The page said "loading…" until `open()` was done, and then nothing told what was still to come. `src/engine/loading.ts` now keeps a log of it and `src/app/loading.ts` shows it (docs/scene.md "Loading"). Nine rows: code, GPU device, scene, shaders, terrain, geometry, textures, instances, GI. Each has its bytes or its count, and the time it took when it is done. A failure keeps the rows and adds the reason, the GPU bytes in use, the peak, the budget and the bytes by part. A device lost after the start shows the same box.
+
+Where the start goes. The forest of the public demo (its files, from a local server), view glade, 390 x 760 at a pixel ratio of 2, Chromium 158 with no real GPU, 60 ms and 20 Mbit/s, one run: code 0.5 s, GPU device 0.8 s, scene documents 0.6 s, 74 pipelines 4.6 s, geometry 10.8 s from its first file to its last page, GI 12.9 s, the whole start 19.5 s. With stand-ins for the pipelines that this software GPU refuses. On a real GPU the shares are not known. The box shows them.
+
+The cost. The same forest at 60 ms and 100 Mbit/s, the pages in turn, five runs without the box and six with it, means: first frame 4.37 and 4.28 s, third frame 5.43 and 5.38 s, settled 9.06 and 9.10 s. A write of the box takes 0.3 ms at the median and 3.6 ms at most, five times a second. The box asks for no file. The page's code grows by about 8 kB (704,840 B in all chunks).
+
+Seen as they are: the first seconds, the downloads, the pipelines, streaming, the end, and a lost device (the software GPU gives up during the pipelines of the unchanged build). Made by hand: a device destroyed after the start, a browser without WebGPU, a missing height file, a missing `main.js`. The picture behind the box is black in all of them. Not run: a real GPU, Safari.
+
+## 2026-12-25 A phone works inside ceilings
+
+An iPhone lost the GPU device after the first picture. Measured there (iOS 27.2.1, Safari and Chrome, a test page of its own, 593 x 1010): a page held 1,280 MB of GPU memory in Safari and 704 MB of textures in Chrome before it was closed, one submission of 2.7 s passed, and one of 3.2 s took the device. WebKit's source has that limit too (`Queue.mm`, 3 s for one command buffer). The limit holds for work that waits too: 715 submissions of 7 ms given at once lost the device at 3.1 s. Two frames in flight without a break held for 8 s, so the frame loop alone does not do it. What did it in the forest is not known. The failed state now names the last jobs of the queue. A million triangles took 12 ms and a million voxels as quads 15 ms.
+
+- **The tier's ceiling** (`src/frame/ceiling.ts`): 25 ms for the camera's triangles and voxels. Past it, or when the cut wants more pages than the pool holds, the error bound rises, and it falls back while there is room. A desktop and a laptop have no ceiling, so their factor is 1. Memory: 512 MB in place of 320, and 512 page slots in place of 128. A scene that names its own slots keeps a quarter of them.
+- **The reliefs of the sand in 64 parts** (`src/units/sand.ts`), on every tier. They were one submission: 56.6 s on the software GPU, and now 2.6 s for the longest part. The four reliefs have the same texels (equal hashes). It did not take the iPhone's device: in one submission it is 319 ms there, in 64 parts 385 ms (the user's run of a test page, Safari 27.2).
+- **What ran at a loss** (`src/gpu/backlog.ts`): with a ceiling every submission has a name and a time, and a lost device leaves one line: what ran, how many jobs waited, the longest one, the last eight, and how many pipelines were being compiled when each was submitted (the 79 pipelines of the engine took 36.6 s in Chrome on that iPhone, uncached). The line stays on the screen after the page has loaded again. Four loads at most go to the queue at a time, and the loads and the next frame wait while it is 200 ms behind.
+- **A refused frame** (`src/frame/refused.ts`): Safari 27.2 on the iPhone refused the first frame of the forest on the cluster path, and its message was lost, because Safari's `stack` holds no message. Errors now keep their words. When a browser refuses a frame at the start, the next one leaves out the render bundles, then the occlusion culling, the air, and the clusters, until a frame passes, and the HUD line names the message and the part. Tried in Chromium with three errors made by hand: it went on without the bundles, without the occlusion, and without the clusters. What Safari refused is not known yet.
+- **After a loss** (`src/app/again.ts`): the page of a phone loads once more, at the same place, with 320 MB, 12 ms, a shadow map of 1,024 and no `gi`. It does so once. Seen in Chromium with a device destroyed by hand.
+
+Checks: `bun run check` and `bun test src` pass. The desktop's cave asks for the same files as before. Not run: any picture on a real GPU, a real phone, the cluster cut under its ceiling in a scene (the software GPU has too few storage buffers for it).
+
+## Stage: the colour from high up (2026-12-25)
+
+The report: in the forest, a camera that flies up in the map mode and looks far sees other colours. No GPU ran for this stage. The rules of the shaders were copied to the CPU and run over a made-up forest with the size, the sun, the air and the number of trees of `forest_air`. The horizon of that picture has the same cream band as the capture of the engine from `aerial`. The figures are CIE Lab differences of the shown colour, with one exposure.
+
+| cause | where | difference | state |
+| --- | --- | --- | --- |
+| the small plants end 40 to 78 m off, and the bare ground stays | ground of a clearing | 11 | open |
+| the haze under the horizon goes on past the map in the light of the scene's air (cream), and the sky paints its horizon blue grey | haze under the horizon, eye 50 to 300 m high | 19, now 9 | done |
+| the far shadow map goes with the eye, so it leaves the ground | crowns in the shade, eye 230 m high | 14, now 6 | done |
+| the volumes of `gi=1` end 32 m under the eye | ground in the shade, crowns in the shade | 8, 5 | open |
+| the haze past 100 m has the light over the crowns | ground in the shade 300 m off | 9 | open |
+| the metered exposure follows the picture | the whole picture | 0.3 to 0.9 stops | as intended |
+
+**Changes.**
+
+- The air past the edge of the map is lit as the sky paints its horizon (`hazeFar`; `air.shade.ts`).
+- The far shadow map of a camera high up lies on the ground under it and grows with the height (`farMap`; `uniforms.ts`). Up to 10 m over the ground it is as before.
+- The shade cover takes over at the edge of that map, not at a distance from the eye (`shadowEnd`).
+
+**Open points.**
+
+- The GPU time is not measured. The far map holds all trees of the forest from 83 m up. At `aerial` that is 100 % of them in place of 37 %. The map is drawn in every fourth frame.
+- The pictures of the engine at `aerial`, `ridge` and `glade`, and a flight from the ground to 300 m, are not checked on a GPU.
+
+## 2026-12-28: a start waits for the pipelines once
+
+The start of a scene stood in line for its pipelines up to three times. It waited for the four that prepare the ground's pictures, and only then asked for all the others. The bare ground's own three came last, after the terrain and the sky were done. The painting on the rocks was asked for only after the ground was in. Record 0113, section 11, says that nothing waits like this.
+
+**Changes.**
+
+- `prepPipelines` does not wait. A picture waits for them when it is put (`ground.ts`).
+- The pipelines of the sky, the terrain and the bare ground are asked for before those of the meshes (`sandPipelines`; `open.ts`).
+- The painting's file is asked for behind the files of the opening view.
+- `start-order.test.ts` holds this. It counts how often a start waits for pipelines, and the answer must be one.
+
+**Measured** on the stand-in with no GPU, one run each. The files are those of the cave, and each takes 40 ms or more. Each pipeline takes 2 s:
+
+| | Before | Now |
+| --- | --- | --- |
+| Waits for pipelines, small scene with each feature on | 3 | 1 |
+| Waits for pipelines, small scene with each feature off | 2 | 1 |
+| The cave opens after | 6.9 s | 3.3 s |
+
+The first 15 frames of both small scenes make the same GPU calls as before. Only the order of the calls before the first frame differs.
+
+**Open points.**
+
+- The time on a real GPU is not measured. There the pipelines take 0.1 to 2.8 s each, so the gain is smaller than on the stand-in.
+- On the owner's desktop many files end at the same moment after a stretch with no bytes. The stand-in does not show this, and the cause is not known.

@@ -2,13 +2,13 @@
 
 // Bare ground (docs/sand.md): the surface of a scene with `terrain.sand`, in place of terrain.shade.ts. Its reliefs are
 // made here. One or two scans of real ground give the finest layer where the scene has them (tools/ground_scan.py).
-//   bake, mip   once at the start: four small reliefs that repeat (crust, gravel, ripples, grain), with their mip levels. A texel holds the slope
+//   bake, mip   once at the start, bake in parts (units/sand.ts): four small reliefs that repeat (crust, gravel, ripples, grain), with their mip levels. A texel holds the slope
 //               (rg), the height (b) and a number of its own (a: how pale, which stone). The mip levels are plain means, so a part of the
 //               relief that falls under a pixel goes over into the mean slope and the mean colour, and nothing flickers;
 //   vs          the ground's grid, in tiles that are finer near the eye. The crust moves its vertices up and down, so lumps and plates have an outline
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
-import { Frame, applyFog, hash21, lightOut, shadeLight, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
+import { Frame, applyFog, hash21, lightOut, shadeLight, shadowEnd, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
 import { fmix32, triGrid } from "./lib-detail.shade.ts";
 import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 
@@ -26,6 +26,7 @@ declare const frame: uniform<Frame>;
 declare const sand: uniform<Sand>;
 declare const bakeW: texture_storage_2d_array<"rgba8unorm", "write">;
 declare const bakeR: texture_2d_array<f32>;
+declare const lot: uniform<vec4>;               // bake: x, y the first texel of this part, z its relief
 declare const relief: texture_2d_array<f32>;
 declare const colorTex: texture_2d_array<f32>;
 declare const nraTex: texture_2d_array<f32>;     // the scans' normal x, y (BC5); or all four planes (roTex 1 x 1)
@@ -217,14 +218,15 @@ function reliefOf(p: vec2, l: i32): vec2 {
 }
 @compute([8, 8, 1])
 export function bake(gid: builtin<"global_invocation_id">): void {
-  const l = i32(gid.z);
-  const p = (vec2(gid.xy) + 0.5) / SIDE;
+  const l = i32(lot.z);
+  const at = gid.xy + vec2u(lot.xy);
+  const p = (vec2(at) + 0.5) / SIDE;
   const e = 0.5 / SIDE;
   const m = reliefOf(p, l);
   const k = tallOf(l) / (acrossOf(l) / SIDE) / steepOf(l);
   const sx = reliefOf(p + vec2(e, 0.), l).x - reliefOf(p - vec2(e, 0.), l).x;
   const sy = reliefOf(p + vec2(0., e), l).x - reliefOf(p - vec2(0., e), l).x;
-  textureStore(bakeW, gid.xy, l, vec4(clamp(vec2(sx, sy) * k, vec2(-1.), vec2(1.)) * (127. / 255.) + 128. / 255., m));
+  textureStore(bakeW, at, l, vec4(clamp(vec2(sx, sy) * k, vec2(-1.), vec2(1.)) * (127. / 255.) + 128. / 255., m));
 }
 @compute([8, 8, 1])
 export function mip(gid: builtin<"global_invocation_id">): void {
@@ -579,8 +581,7 @@ function groundAt(f: VOut): vec4 {
   // ---- the light
   const n = normalize(vec3(ng.x / ng.y - slope.x, 1., ng.z / ng.y - slope.y));
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
-  const rfar = frame.shadowInfo.z * frame.shadowInfo.w * 0.5;
-  let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * smoothstep(0.75 * rfar, 0.98 * rfar, away));
+  let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
   // the ground itself turned away from the sun: no crest on it is lit from behind. Then the relief's own shadow, two places toward the sun
   const up = max(dot(L, ng), 0.);
   lit = lit * smoothstep(0., 0.12, up);

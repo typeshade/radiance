@@ -13,10 +13,11 @@ import { tables } from '../store/catalog.ts';
 import { decodeHeight, decodePlants, groundAt } from '../store/plants.ts';
 import { groundCells } from '../store/ground.ts';
 import type { Catalog, FileRec, ViewRec } from '../store/types.ts';
-import { Ahead, openingWants, readOpening } from './opening.ts';
+import { Ahead, inTime, openingWants, readOpening } from './opening.ts';
 import { checkAgainstStore, checkHeightField, checkStored, DamagedFile, LIMITS, readGeoIndex, sliceOf, toInternal, TIER_NAMES, type GeoPageRec, type SceneDoc } from '../store/contract.ts';
 import { ResourceManager } from '../resources/manager.ts';
 import { browserClock, browserFetch, inflate } from '../resources/fetch.ts';
+import type { LoadLog, RowName } from './loading.ts';
 import { openInstances, openPage } from '../store/page-codec.ts';
 import { slotCount, slotsOf } from '../resources/slots.ts';
 import type { ManagerStats, UnitSpec } from '../resources/types.ts';
@@ -37,7 +38,7 @@ import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { GiLight, giTextures } from '../units/gi.ts';
 import { Contact } from '../units/contact.ts';
-import { lookOf, Sand, type SandLook } from '../units/sand.ts';
+import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
 import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
@@ -45,13 +46,16 @@ import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
-import { CascadeTurns } from '../frame/cascades.ts';
-import { openGpu, closeGpu, canvasView, arrayView, depthLayer, done, readCanvasInto, type Gpu } from '../gpu/ext.ts';
+import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
+import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
+import { Pace } from '../gpu/backlog.ts';
+import { Refusals, wordsOf } from '../frame/refused.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
+import { Governor } from '../frame/ceiling.ts';
 import { Adapt, farHalf, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
-import { runFrame, targetSize, tierOf, TargetPool, voxelBound, type PassDecl, type TargetDesc } from '../frame/graph.ts';
+import { LOW, runFrame, targetSize, tierOf, TargetPool, voxelBound, type PassDecl, type TargetDesc } from '../frame/graph.ts';
 import { Settle, CaughtUp, Window } from '../metrics/metrics.ts';
 import type { Category } from '../gpu/ledger.ts';
 
@@ -65,6 +69,8 @@ export interface OpenOptions {
   readonly budget?: number;
   /** the device tier: desktop, laptop or phone ('' or absent: detected) */
   readonly tier?: string;
+  /** a phone after its browser took the GPU device away: open with half of the tier's memory and frame (frame/graph.ts LOW), whatever the switches ask for */
+  readonly low?: boolean;
   /** programs.json (the shader manifests), relative to the page */
   readonly programs?: string;
   readonly par?: number;
@@ -101,6 +107,8 @@ export interface OpenOptions {
   readonly without?: readonly string[];
   /** keep the canvas readable (a picture test) */
   readonly readable?: boolean;
+  /** what the open is busy with, for a page that shows it (loading.ts) */
+  readonly loading?: LoadLog;
   /** B3: cluster geometry. `index`: the cluster store's index (engine-geo/1), relative to the page, in place of the
    *  document's `geometry.index`; `mode` 'lod' draws every model from its LOD files (the old path, for A/B), 'auto'
    *  (default) draws the models the index holds from cluster pages (mesh clusters near, voxels far), 'mesh' the same
@@ -121,6 +129,10 @@ export interface OpenOptions {
     readonly trim?: boolean };
 }
 export interface EngineStats {
+  /** a tier with a frame ceiling: the GPU work that runs now, and the one that ran the longest (gpu/backlog.ts) */
+  readonly work: { readonly running: { readonly name: string; readonly ms: number } | null; readonly longest: { readonly name: string; readonly ms: number }; readonly most: { readonly behind: number; readonly jobs: number } } | null;
+  /** the browser took the GPU device away: nothing is drawn any more (`error` says how) */
+  readonly lost: boolean;
   readonly ready: boolean;
   readonly settled: boolean;
   readonly settledAt: { readonly ms: number; readonly requests: number; readonly bytes: number } | null;
@@ -147,6 +159,8 @@ export interface EngineStats {
   /** the mesh pools (B2): chunks made and let go, bytes, slack; the instance slot pool's slots and resizes */
   readonly pools: { readonly vertices: Readonly<PagePoolStats>; readonly indices: Readonly<PagePoolStats>; readonly instances: { readonly slots: number; readonly high: number; readonly bytes: number; readonly grown: number; readonly shrunk: number; readonly refusals: number } };
   readonly gpuErrors: readonly string[];
+  /** the parts that this browser refused in the first frames, with its words ('': none) */
+  readonly refused: string;
   /** the images' GPU format and the load-time encoder's numbers (null: rgba8, no encoder) */
   readonly textures: { readonly bc: boolean; /** the formats of the images and tiles on the GPU */ readonly format: 'bc' | 'etc2' | 'rgba8'; readonly encoder: EncodeStats | null };
   readonly passes: readonly string[];
@@ -160,7 +174,7 @@ export interface EngineStats {
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
   /** B3: the cluster pages (null: no cluster geometry): models drawn from them, pages in the index, resident, usable */
-  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's voxels take this many times the cut's bound */ readonly vtau: number; /** the camera's clusters that lay behind last frame's picture, those of them the second phase drew, and the clusters hidden triangle by triangle */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; /** the page pool: its slots, the wanted pages left out, and the largest projected error they leave in the picture, in units of tau (1: none left out) */ readonly slots: number; readonly leftOut: number; readonly threshold: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
+  readonly clusters: { /** who rasterises the voxels of about a pixel now */ readonly raster: 'hw' | 'compute'; /** the camera's voxels take this many times the cut's bound */ readonly vtau: number; /** the tier's ceiling (frame/ceiling.ts): the factor on the cut's bound now, and the largest share of a ceiling in use */ readonly coarser: number; readonly load: number; /** the camera's clusters that lay behind last frame's picture, those of them the second phase drew, and the clusters hidden triangle by triangle */ readonly occluded: readonly number[]; readonly models: number; readonly pages: number; readonly resident: number; readonly usable: number; readonly poolBytes: number; /** the page pool: its slots, the wanted pages left out, and the largest projected error they leave in the picture, in units of tau (1: none left out) */ readonly slots: number; readonly leftOut: number; readonly threshold: number; readonly found: readonly number[]; readonly wanted: number; readonly ctable: number; readonly failed: string | null; readonly plants: number; readonly debug: readonly number[]; readonly draws: number; readonly bound: number; readonly voxelClusters: number; readonly timeline: readonly (readonly number[])[]; readonly inFlight: number;
     /** engine-geo/2: part instances on the GPU, library clusters in their table, and the camera's cut: [(plant, instance)
      *  pairs, instances tested, instances past the cell test, aggregate clusters drawn] */
     readonly instances: number; readonly libTable: number; readonly inst: readonly number[] } | null;
@@ -238,14 +252,32 @@ const depthsOf = (A: GeoAsset): Int32Array => {
   return d;
 };
 
+/** what a unit's kind is called in the loading log */
+const ROW_OF: Readonly<Record<string, RowName>> = { terrain: 'terrain', images: 'textures', tile: 'textures', mesh: 'geometry', instances: 'instances' };
+
 export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<Engine> {
+  try { return await openEngine(canvas, o); } catch (e) { o.loading?.fail(String((e as Error)?.message ?? e)); throw e; }
+}
+async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<Engine> {
   const t0 = performance.now(), marks: Record<string, number> = {}, stamp = (k: string) => { marks[k] = Math.round(performance.now() - t0); };
   // B3 item 0c: the device opens while the page's first files (programs, scene, catalog) come
-  const gpuP = openGpu(canvas, { copySrc: !!o.readable, ...(o.without ? { without: o.without } : {}) }).then((g) => { stamp('gpu'); return g; });
+  const log = o.loading, rowAt = new Map<string, readonly [row: RowName, n: number]>(); log?.begin('gpu');
+  const gpuP = openGpu(canvas, { copySrc: !!o.readable, ...(o.without ? { without: o.without } : {}) }).then((g) => {
+    stamp('gpu'); if (log) { log.pipelines = () => pipelinesOf(g); log.about = () => [g.info.vendor, g.info.architecture].filter(Boolean).join(' '); } return g;
+  });
+  gpuP.catch((e: unknown) => { log?.fail(String((e as Error)?.message ?? e), 'gpu'); });
+  /** the engine's error, and the loading log's */
+  const broke = (why: unknown, row?: RowName): void => { error = String((why as Error)?.message ?? why); log?.fail(error, row); };
+  // the browser's fetch, and the log told of it while a page shows it
+  const net: typeof browserFetch = async (url, fo) => {
+    if (!log || log.closed) return browserFetch(url, fo);
+    const [row, n] = rowAt.get(url) ?? ['scene', null], f = log.file(url, row, n);
+    try { const b = await browserFetch(url, { ...fo, progress: (x, all) => { f.got(x, all); fo.progress?.(x, all); } }); f.end(b.length); return b; } catch (e) { f.end(null, !fo.signal.aborted); throw e; }
+  };
   let pageReq = 0, pageBytes = 0, error: string | null = null;
   const never = new AbortController().signal;
   // the files the open reads one after another; with an opening list they are on their way together (`soon`)
-  const read1: string[] = [], soon = new Map<string, Promise<Uint8Array>>(), fetch1 = (u: string, reload = false) => browserFetch(u, { timeoutMs: 30000, reload, signal: never });
+  const read1: string[] = [], soon = new Map<string, Promise<Uint8Array>>(), fetch1 = (u: string, reload = false) => net(u, { timeoutMs: 30000, reload, signal: never });
   const get = async (u: string, reload = false): Promise<Uint8Array> => { const p = reload ? undefined : soon.get(u); soon.delete(u); if (!reload) read1.push(u); const b = await (p ? p.catch(() => fetch1(u)) : fetch1(u, reload)); pageReq++; pageBytes += b.length; return b; };
   // the instance tables of several assets may lie in one packed file: fetched once
   const once = new Map<string, Promise<Uint8Array>>(), getOnce = (u: string): Promise<Uint8Array> => { let p = once.get(u); if (!p) once.set(u, p = get(u)); return p; };
@@ -256,16 +288,20 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const sceneUrl = typeof o.scene === 'string' ? new URL(o.scene, location.href).href : new URL(o.scene.base, location.href).href;
   const [packsAll, doc] = await Promise.all([get(new URL(o.programs ?? 'programs.json', location.href).href).then((b) => json<Record<string, unknown>>(b)), typeof o.scene === 'string' ? get(sceneUrl).then((b) => json<SceneDoc>(b)) : Promise.resolve(o.scene.doc)]);
   for (const p of doc.opening ? [doc.opening.file.p, ...doc.opening.early ?? []] : []) { const u = new URL(p, sceneUrl).href; if (!soon.has(u)) { const f = fetch1(u); f.catch(() => undefined); soon.set(u, f); } }
+  // the catalog and the indexes that the document names are on their way with it too: none of them has to wait for the one before it
+  for (const [p, base] of [['catalog.json', new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href], ...(o.geometry?.mode === 'lod' ? [] : [[o.geometry?.index ?? doc.geometry?.index, o.geometry?.index ? location.href : sceneUrl], ...(o.geometry?.tiles === false ? [] : [[o.geometry?.tileIndex ?? doc.textures?.index, o.geometry?.tileIndex ? location.href : sceneUrl]])])] as [string | undefined, string][]) { const u = p ? new URL(p, base).href : ''; if (u && !soon.has(u)) { const f = fetch1(u); f.catch(() => undefined); soon.set(u, f); } }
   // (a hint: a list that does not come or is damaged is no list)
   const openingP = doc.opening ? get(new URL(doc.opening.file.p, sceneUrl).href).then((b) => { checkStored(b, doc.opening!.file); return readOpening(json<unknown>(b)); }).catch((e: unknown) => { console.warn(`opening list, left out: ${String((e as Error)?.message ?? e)}`); return null; }) : Promise.resolve(null);
   const storeUrl = new URL((o.store ?? doc.store).replace(/\/?$/, '/'), sceneUrl).href;
   const cat = json<Catalog>(await get(new URL('catalog.json', storeUrl).href)); stamp('files');
   const gpu: Gpu = await gpuP;
   const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean }; deviceMemory?: number };
-  const tier = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' });
+  const found = tierOf({ userAgent: nav.userAgent, mobile: nav.userAgentData?.mobile ?? false, adapterMaxBuffer: gpu.limits.maxBufferSize, fallback: gpu.info.fallback, ...(nav.deviceMemory ? { deviceMemoryGB: nav.deviceMemory } : {}), override: o.tier ?? '' }), low = !!o.low && found.name === 'phone', tier = low ? LOW : found, maxPixels = low ? Math.min(o.maxPixels || Infinity, LOW.maxPixels) : o.maxPixels;
   // the store check with the device's tier: the contract's size limits of a mesh file and an image (B2.1 item 5)
   const storeBad = checkAgainstStore(doc, cat as unknown as Parameters<typeof checkAgainstStore>[1], TIER_NAMES.find((t) => t === tier.name)); if (storeBad.length) { closeGpu(gpu); throw new Error(storeBad.join('; ')); }
-  const { scene, inline } = toInternal(doc);
+  const { scene, inline } = toInternal(doc), backlog = tier.frame ? watch(gpu) : null;
+  // a tier with a frame ceiling: the loads and the frames wait while the GPU is behind (gpu/backlog.ts)
+  const pace = backlog ? new Pace(backlog, () => done(gpu), (ms) => new Promise((ok) => setTimeout(ok, ms))) : null;
   // B3: the cluster store's index, when the document or the host names one and the mode is not 'lod'
   const geoAt = o.geometry?.index ? new URL(o.geometry.index, location.href).href : doc.geometry?.index ? new URL(doc.geometry.index, sceneUrl).href : null;
   const geo = geoAt && o.geometry?.mode !== 'lod' ? await getSound(geoAt, (b) => readGeoIndex(b, geoAt) as GeoIndex) : null;
@@ -311,14 +347,14 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
       const dep = depthsOf(A), order = A.pages.map((_, k) => k).sort((a, b) => dep[a]! - dep[b]! || a - b);
       for (const k of order) { const P = A.pages[k]!, id = pageId(A.id, k); pageUnits.set(id, k0 + k); pageRecs.set(id, [P, A]); (units.specs as UnitSpec[]).push({ id, kind: 'mesh', files: [{ url: new URL(P.p, geoBase).href, n: packBytes.get(P.p)! }], gpuBytes: 65536, pool: 'pages', ...(P.deps.length ? { parent: pageId(A.id, P.deps[0]!), needs: P.deps.map((d) => pageId(A.id, d)) } : { first: true }) }); }
     }); }
-  const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(o.geometry?.slots || slotsOf(tier.name, doc.geometry?.slots), pageList.filter((p) => !p.deps.length).length, pageList.length);
+  const pageList = [...new Set(clustered.values())].flatMap((ai) => geoList[ai]!.pages), pageSlots = slotCount(low ? slotsOf(tier.name, doc.geometry?.slots ?? 512) : o.geometry?.slots || slotsOf(tier.name, doc.geometry?.slots), pageList.filter((p) => !p.deps.length).length, pageList.length);
   // the texture tiles: one unit each, the coarsest of a piece a first unit and the parent of the rest. The levels between are not
   // asked for on the way: what the picture wants comes at once, over the coarsest
   // (the scene's repeating detail is the first piece: the shader finds its tile in the first word of the table)
   const rockIds = tex ? [...new Set(clustered.values())].map((ai) => geoList[ai]!.id).filter((id) => tex.assets[id]) : [], grain = rockIds.length ? doc.textures?.detail : undefined;
   if (grain && tex!.assets[grain.piece]?.size !== tex!.tile) throw new Error(`textures.detail: ${grain.piece} is no piece of one tile in ${doc.textures!.index}`);
   const rocks = tex ? tileList(tex, [...(grain ? [grain.piece] : []), ...rockIds]) : null, tileUnits = new Map<string, TileRef>();
-  const nTiles = rocks?.pieces.length ? tileSlots(tier.name, inBlocks, o.geometry?.tileSlots || doc.textures?.slots, rocks.pieces.length, rocks.total, gpu.limits.maxTextureArrayLayers) : 0;
+  const nTiles = rocks?.pieces.length ? tileSlots(tier.name, inBlocks, low ? (doc.textures?.slots ?? 256) / 2 : o.geometry?.tileSlots || doc.textures?.slots, rocks.pieces.length, rocks.total, gpu.limits.maxTextureArrayLayers) : 0;
   if (rocks && nTiles) {
     const base = new URL('./', texAt!).href, bytes = tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks), root = new Map<string, string>();
     for (const t of [...rocks.tiles].sort((a, b) => b.l - a.l)) {
@@ -330,7 +366,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // B2.1 item 2: the manager starts before the device's programs and the plant raster are made, so the first
   // picture's files come (and their images decode) meanwhile; a load waits for that setup (`setup`)
   let setupDone: () => void = () => {}; const setup = new Promise<void>((ok) => { setupDone = ok; });
-  let ledgerNow = (): number => 0;
+  let ledgerNow = (): number => 0, bytesNow = (_id: string): number => 0;   // (the manager asks before the device is open)
   const gm = man.ground.map((g) => man.materials[g.mat]!);
   const firstOfGround = new Map<number, number[]>(); gm.forEach((m, i) => firstOfGround.set(m.first.f, [...(firstOfGround.get(m.first.f) ?? []), i]));
   const pairsOfFirst = new Map<number, string[]>(); for (const t of units.pairs) { const f = man.materials[t.mat]!.first.f; pairsOfFirst.set(f, [...(pairsOfFirst.get(f) ?? []), t.key]); }
@@ -363,10 +399,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const decoded = new WeakMap<Uint8Array, Map<number, Promise<ImageBitmap>>>();
   // the packed files of cluster pages: held a while for the pages a moving camera asks for next
   const packUrls = new Set([...packBytes].filter(([p, n]) => geoList.some((A) => A.pages.some((P) => P.p === p && P.at !== undefined && P.n < n))).map(([p]) => new URL(p, geoBase).href));
-  const heldPacks = new PackCache((PACK_HELD_MB[tier.name] ?? 32) * 1e6, (url) => packUrls.has(url)), fetchPacked = heldPacks.wrap(browserFetch);
+  const heldPacks = new PackCache((PACK_HELD_MB[tier.name] ?? 32) * 1e6, (url) => packUrls.has(url)), fetchPacked = heldPacks.wrap(net);
   let ahead: Ahead | null = null;
   const fetchAhead: typeof browserFetch = async (url, fo) => {
-    const early = fo.reload ? null : ahead?.take(url), b = await (early ? early.catch(() => fetchPacked(url, fo)) : fetchPacked(url, fo)), rs = cutsOf.get(url);
+    const early = fo.reload ? null : ahead?.take(url, fo.signal), b = await (early ? early.catch((e: unknown) => { if (fo.signal.aborted) throw e; return fetchPacked(url, fo); }) : fetchPacked(url, fo)), rs = cutsOf.get(url);
     if (rs && !closed && !deflated(url)) {
       const m = new Map<number, Promise<ImageBitmap>>();
       for (const r of rs) { const p = bitmapOf(r[1] < 0 ? b : b.subarray(r[0], r[0] + r[1]), fitOf.get(url)); p.catch(() => undefined); m.set(r[0], p); }
@@ -387,22 +423,30 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const alive = () => { if (closed) throw new Error('the engine is closed'); if (lost) throw new Error(error!); };
   // the browser took the device away: no frame can come. The loss is the engine's error, the frame loop and the fetches stop
   let lost = false;
-  void gpu.lost.then((why) => { if (closed) return; lost = true; error = `the GPU device is lost (${why})`; gpu.errors.push(error); rm.close(); });
-  const ceilingMB = o.budget || tier.budget / 1e6;
-  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => eg.alloc.bytesOf(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { error = `${u.id}: ${e.message}`; } });
+  void gpu.lost.then((why) => { if (closed) return; lost = true; broke(`the GPU device is lost (${why})${backlog ? `, ${backlog.report()}` : ''}`, 'gpu'); gpu.errors.push(error!); rm.close(); });
+  const ceilingMB = low ? tier.budget / 1e6 : o.budget || tier.budget / 1e6;
+  const rm = new ResourceManager<H>({ fetch: fetchAhead, clock: browserClock, par: o.par ?? 32, par0: o.par0 ?? 48, uploads: 12, uploadBytes: true, budget: { high: ceilingMB * 1e6, low: ceilingMB * 0.9e6 }, pools: { pages: { slots: pageSlots }, ...(nTiles ? { tiles: { slots: nTiles } } : {}) }, ledgerTotal: () => ledgerNow(), load: (u, b) => setup.then(() => pace ? pace.run(() => load(u, b)) : load(u, b)), landed: (u, h) => landed(u, h), unload: (u, h) => unload(u, h), bytesOf: (u) => bytesNow(u.id), freeRun: (u) => eg.freeOwner(u.id), without: (u, _, rest) => { const t = tileUnits.get(u.id); if (t) tiles?.without(t, rest); }, damaged: (u, e) => { const g = pageUnits.get(u.id); if (g !== undefined) clusters?.plan.lose(g); console.warn(`damaged file, left out: ${e}`); }, fatal: (u, e) => { broke(`${u.id}: ${e.message}`, ROW_OF[u.kind]); } });
   const ix = new Map<string, number>(); for (const s of units.specs) ix.set(s.id, rm.register(s));
+  if (log) {
+    for (const s of units.specs) for (const f of s.files) if (!rowAt.has(f.url)) rowAt.set(f.url, [ROW_OF[s.kind] ?? 'scene', f.n]);
+    log.coming = function* () { for (const s of rm.coming()) yield { row: ROW_OF[s.kind] ?? 'scene', files: s.files }; };
+  }
   // the opening view's units, asked for from the start: their files come at once, whatever waits for whatever, after those of the first picture
   const early = read1.slice(typeof o.scene === 'string' ? 2 : 1);
-  const openingView = o.view !== undefined && o.view in doc.views ? o.view : doc.firstView, openedAt = doc.views[openingView]!.pos;
-  const opening = openingWants(await openingP, openingView, (o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels))).filter(([id]) => ix.has(id)), openingUntil = { at: opening.length ? Infinity : 0 };
-  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); const stop = new AbortController().signal; ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal: stop })); }
+  const openingView = o.view !== undefined && Object.hasOwn(doc.views, o.view) ? o.view : doc.firstView, lists = await inTime(openingP), sizeNow = () => o.size ?? targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, maxPixels);
+  let openedAt = doc.views[openingView]!.pos;
+  const listOf = (view: string) => openingWants(lists, view, sizeNow()).filter(([id]) => ix.has(id)), opening = listOf(openingView), openingUntil = { at: opening.length ? Infinity : 0 };
+  if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url, signal) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal })); }
   rm.pump();
+  // the painting of the rocks' weather: its file is asked for behind the others, and waits for no pipeline
+  const aged = !!geo && clustered.size > 0 && !!rocks && nTiles > 0 && !!doc.weather && o.render?.weather !== 0, art = aged ? doc.weather!.painting?.file : undefined, artP = art ? get(new URL(art.p, sceneUrl).href) : null; artP?.catch(() => undefined);
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
-  const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs');
-  const prep = await prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
-  ledgerNow = () => eg.ledger.total;
+  const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs'); log?.end('gpu');
+  if (log) log.memory = () => ({ total: eg.ledger.total, peak: eg.ledger.peak, ceiling: ceilingMB * 1e6, parts: Object.entries(eg.ledger.byCategory()).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]) });
+  const prep = prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
+  ledgerNow = () => eg.ledger.total; bytesNow = (id) => eg.alloc.bytesOf(id);
   let sun = { dir: doc.sun.dir as readonly number[], color: doc.sun.color as readonly number[] };
 
   // ---- the terrain's textures, the detail records, the shadow map, the shade cover
@@ -414,7 +458,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', undefined, gm.some((m) => m.alpha)));
   const DL = Math.max(man.detail.layers, 1);
   const gainTex = eg.layered({ size: [128, 128, DL], format: 'rg8unorm', mipLevelCount: 1 }, 'images', 'detail'), tileTex = eg.layered({ size: [128, 128, DL], format: 'rgba8unorm', mipLevelCount: 2 }, 'images', 'detail');
-  const SHN = FRAME_DEFAULTS.shadowMap, shadowTex = eg.layered({ size: [SHN, SHN, 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
+  const SHN = tier.shadow, shadowTex = eg.layered({ size: [SHN, SHN, 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
   const coverTex = eg.texture({ size: [CN, CN], format: 'r8unorm' }, 'terrain', 'cover');
   const hzbDummy = eg.rawTexture({ size: [1, 1], format: 'r32float', usage: 4 /* TEXTURE_BINDING */, label: 'no pyramid' }, 4, 'culling', 'meshes');
   const smp = eg.aniso(8), smpTile = eg.sampler({ filter: 'linear', mipmapFilter: 'linear', address: 'repeat' }), shadowSmp = eg.sampler({ compare: 'less-equal', filter: 'linear' });
@@ -428,19 +472,26 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // ---- the picture chain: the scene's passes draw light, one sample a pixel for the temporal filter or without it, else four
   const smooth: Smooth = SMOOTH.find((s) => s === o.render?.smooth) ?? (tier.samples > 1 ? 'msaa' : 'none'), S = smooth === 'msaa' ? 4 : 1, formats = sceneFormats(smooth, gpu.caps);
   const drawnPart = smooth === 'taa' ? Math.min(Math.max(o.render?.scale || 1, 0.5), 1) : 1;
-  const post = new PostChain(eg, raw.post, { smooth, canvas: gpu.format, ...((o.render?.exposure ?? doc.exposure) ? { exposure: o.render?.exposure ?? doc.exposure! } : {}), ...(o.render?.bloom !== undefined ? { bloom: o.render.bloom } : {}) }); post.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  const DEPTH = 'depth32float', drawFs = smooth === 'taa' ? 'fsMoved' : 'fs';
+  // the pipelines that the first picture waits for, asked for before those of the meshes: the browser makes them in the order they come
+  // (a scene with bare ground draws that: the other pipeline is made when it is asked for)
+  const sandOn = !!doc.terrain.sand && (o.render?.sand ?? -1) !== 0, terrainPipe = () => counted(gpu, eg.programs.terrain.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } })), pTerrainP = sandOn ? null : terrainPipe();
+  const pSkyP = counted(gpu, eg.programs.sky.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } }));
+  pTerrainP?.catch(() => undefined); pSkyP.catch(() => undefined);
+  const sandPipes = sandOn ? sandPipelines(eg.raster, raw.sand, { samples: S, formats, moved: smooth === 'taa' }) : null;
+  const post = new PostChain(eg, raw.post, { smooth, canvas: gpu.format, ...((o.render?.exposure ?? doc.exposure) ? { exposure: o.render?.exposure ?? doc.exposure! } : {}), ...(o.render?.bloom !== undefined ? { bloom: o.render.bloom } : {}) }); post.ready.catch((e: unknown) => { broke(e, 'shaders'); });
 
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
-  const giOn = (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
+  const giOn = !low && (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: hzbDummy.createView(), gi: giTex.views }, clustered: new Set(clustered.keys()) });
-  tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null, o.render?.weather !== 0 ? doc.weather?.relief : undefined) : null; tiles?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  tiles = rocks && nTiles ? new TileSet(eg, raw.tiles, tex!, rocks, nTiles, prep.enc, doc.textures?.tint, grain ?? null, o.render?.weather !== 0 ? doc.weather?.relief : undefined) : null; tiles?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: FRAME_DEFAULTS.shadowMap, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged: !!tiles && !!doc.weather && o.render?.weather !== 0 }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged }) : null;
   if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
@@ -555,12 +606,6 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     eg.freeOwner(u.id);
   };
   setupDone();
-  const DEPTH = 'depth32float', drawFs = smooth === 'taa' ? 'fsMoved' : 'fs';
-  // the terrain's and the sky's pipelines are compiled while the first units come
-  // (a scene with bare ground draws that: the other pipeline is made when it is asked for)
-  const sandOn = !!doc.terrain.sand && (o.render?.sand ?? -1) !== 0, terrainPipe = () => eg.programs.terrain.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } }), pTerrainP = sandOn ? null : terrainPipe();
-  const pSkyP = eg.programs.sky.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } });
-  pTerrainP?.catch(() => undefined); pSkyP.catch(() => undefined);
   const terrainFirst = Promise.all([heightReady, mixReady, groundReady]); let terrainIn = false; void terrainFirst.then(() => { terrainIn = true; });
   await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (terrainIn) ok(); else setTimeout(wait, 10); }; wait(); });
   // the instances the document writes out or gives by a rule: resident from the start (placed on the height samples, here now)
@@ -594,15 +639,16 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
   const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), height: eg.raster.nativeTexture(HT.texture).createView(), gi: { giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
-  air?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
-  gi?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
-  contact?.ready.catch((e: unknown) => { error = String((e as Error)?.message ?? e); });
+  air?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
+  gi?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
+  if (log && gi) log.light = () => { const s = gi.stats, d = s.fills + s.traces; return [d, d + s.left[0]! + s.left[1]!]; };
+  contact?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
 
   // ---- the weather over the rocks; its painting comes when it comes
   const weather = clusters?.o.aged ? new Weather(eg, raw.weather, raw.mesh, doc.weather!, man.ground[0]!.metres, scene.size, { bare: sandOn ? man.ground.filter((g) => g.tall).length > 1 ? 2 : 1 : 0, land: eg.raster.nativeTexture(HT.texture).createView(), sand: () => eg.raster.nativeTexture(shownGround().color.texture) }) : null;
   if (weather) {
-    clusters!.weather = weather; weather.ready.then(() => { weatherIn = true; }, (e: unknown) => { error = String((e as Error)?.message ?? e); });
-    const art = doc.weather!.painting?.file; if (art) void held(get(new URL(art.p, sceneUrl).href).then(async (b) => { checkStored(b, art); const m = await bitmapOf(b); await weather.ready; if (closed) m.close(); else await weather.paint(m); }).catch((e: unknown) => { console.warn(`weather.painting: ${String((e as Error)?.message ?? e)}`); }).finally(() => { artIn = true; }));
+    clusters!.weather = weather; weather.ready.then(() => { weatherIn = true; }, (e: unknown) => { broke(e, 'shaders'); });
+    if (art) void held(artP!.then(async (b) => { checkStored(b, art); const m = await bitmapOf(b); await weather.ready; if (closed) m.close(); else await weather.paint(m); }).catch((e: unknown) => { console.warn(`weather.painting: ${String((e as Error)?.message ?? e)}`); }).finally(() => { artIn = true; }));
     else artIn = true;
   } else weatherIn = artIn = true;
 
@@ -616,7 +662,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
   let gridBuf: ReturnType<typeof eg.array> | null = null; const gridOf = () => (gridBuf ??= eg.array(gidx, 'terrain', 'grid', 'ground index list')); if (!sandOn) gridOf();
-  const sand = sandOn ? new Sand(eg, raw.sand, { samples: S, formats, moved: smooth === 'taa', size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
+  const sand = sandPipes ? new Sand(eg, raw.sand, sandPipes, { size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
   if (sand) await sand.ready;
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
   const four = <T>(f: (i: number) => T, none: T): T[] => [0, 1, 2, 3].map((i) => (i < gm.length ? f(i) : none));
@@ -631,7 +677,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   const cam = { pos: [...v0.pos] as [number, number, number], yaw: v0.yaw, pitch: v0.pitch, fov: Math.PI / 3, eye: v0.pos[1] - groundAt(HM, scene, v0.pos[0], v0.pos[2]) };
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
-  const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, o.maxPixels);
+  const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, maxPixels);
   type Ctx = { redraw: readonly boolean[]; frame: ReturnType<typeof eg.frame>; values: Record<string, unknown>; vp: Float32Array; size: readonly [number, number]; look: { exposure: number; toe: number; debug: boolean; now: number } };
   const sceneColor = (t: (name: string) => Texture, load: boolean) => [{ target: t('light'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 1] as const }), store: 'store' as const }, ...(smooth === 'taa' ? [{ target: t('moved'), ...(load ? { load: 'load' as const } : { clear: [0, 0, 0, 0] as const }), store: 'store' as const }] : [])];
   const native = (t: Texture) => eg.raster.nativeTexture(t.texture), SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
@@ -665,14 +711,14 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, native(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
   const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi', 'contact']), ...(air ? [] : ['air'])]);
-  const turns = new CascadeTurns();
+  const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
-  const opts = { ...FRAME_DEFAULTS, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
+  const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
-  let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
-  const lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
+  let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, readFrame = -1, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
+  const ceiling = new Governor(tier.frame), lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
   const track = (now: number) => {
     const f = basis(cam.yaw, cam.pitch).f, L = lead.last;
     if (L) {
@@ -688,16 +734,25 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   // the needs, as changes: the scores sent last, and the ones of now (CPU rules for the terrain and the
   // instance squares, the culling kernel's word for meshes, images and their detail records)
   const sent = new Map<string, number>(opening);
+  // a jump to a view that the opening list knows (a button, a key): its units are asked for at once, not level by level
+  let listed = opening, lastEye: readonly number[] = cam.pos.slice();
+  const jumped = () => {
+    const was = lastEye; lastEye = [...cam.pos]; if (Math.hypot(...cam.pos.map((v, a) => v - was[a]!)) < 3) return;
+    const at = Object.entries(doc.views).find(([, v]) => Math.hypot(...v.pos.map((x, a) => x - cam.pos[a]!)) < 0.01 && Math.abs(v.yaw - cam.yaw) + Math.abs(v.pitch - cam.pitch) < 0.01); const l = at ? listOf(at[0]) : [];
+    if (l.length) { listed = l; openedAt = at![1].pos; openingUntil.at = performance.now() + 3000; }
+  };
+  const leftOpening = () => Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3;
   const pumpNeeds = () => {
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
     clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now, clusters?.stats.pages);
+    jumped();
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
     if (openingUntil.at) {
       if (openingUntil.at === Infinity && mesh.needs.frame >= 0 && !rm.stats().inFlight) openingUntil.at = performance.now() + 1500;
-      if (performance.now() > openingUntil.at || Math.hypot(cam.pos[0] - openedAt[0], cam.pos[1] - openedAt[1], cam.pos[2] - openedAt[2]) > 3) { openingUntil.at = 0; ahead?.close(); ahead = null; }
-      else for (const [id, s] of opening) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
+      if (performance.now() > openingUntil.at || leftOpening()) { openingUntil.at = 0; ahead?.close(500); }   // (the cut's own wants may still take some of them)
+      else for (const [id, s] of listed) if (!((now.get(id) ?? 0) >= s)) now.set(id, s);
     }
     const ids: number[] = [], scores: number[] = [];
     for (const [id, s] of now) if (sent.get(id) !== s) { const i = ix.get(id); if (i !== undefined) { ids.push(i); scores.push(s); sent.set(id, s); } }
@@ -714,7 +769,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir, still: settled && frameNo - touched > 1 });
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
-    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
+    const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
     clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
@@ -724,10 +779,10 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     const viewPl = planesOf(fv.still);
     const np = lead.metres > 0 || lead.angle > 0 ? needPlanes(camera, lead) : viewPl;
     const frame = eg.frame();
-    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
+    mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, wider: Math.max(fv.far.half / opts.shadowFar, 1), lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
-    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU, TAU * 4, TAU * 8], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
+    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU * ceiling.factor, TAU * 4 * ceiling.factor, TAU * 8 * ceiling.factor], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
     passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, size: [W, Hh], look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
     if (tiles) { askTiles(frame.encoder, fv.vp, [W, Hh], s0['jit']![3]!); tiles.collect(frame.encoder); }
@@ -742,6 +797,13 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
    *  the GPU stands still while the page waits for its answer, for the next animation frame and for the browser to take the
    *  commands. Two and no more: a frame shows the camera of at most one frame earlier. */
   const FLIGHT = 2, flying: Promise<void>[] = [];
+  // a browser that refuses the first frames: the parts that are not in every scene are left out in turn (frame/refused.ts)
+  const refusals = new Refusals([
+    ...(clusters ? [['bundles', () => { clusters.bundled = false; }], ['occlusion', () => { clusters.occlusion = false; }]] as const : []),
+    ...(air ? [['air', () => { air.on = false; off.add('air'); }]] as const : []),
+    ...(clusters ? [['clusters', () => { clusters.shown = false; }]] as const : []),
+  ]);
+  let drawnAt = -1;
   const loop = async () => {
     if (closed || lost) return;
     const t = performance.now(); track(t);
@@ -753,12 +815,21 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     }
     const drawn = render(undefined, frameNo % 15 === 0); drawn.catch(() => {}); flying.push(drawn);   // (its failure is thrown below, a frame later)
     recordMs.push(performance.now() - t); if (startedAt) frameMs.push(t - startedAt); startedAt = t;
-    while (flying.length >= FLIGHT) await flying.shift();
+    try {
+      while (flying.length >= FLIGHT) { await flying.shift(); drawnAt = frameNo; }
+      if (pace?.late) await Promise.all(flying.splice(0));   // the next frame waits for this one
+    } catch (e) {
+      if (closed || lost) return;
+      const more = gpu.errors.splice(0, 3); await Promise.allSettled(flying.splice(0));
+      if (!refusals.next(e, frameNo, more)) { broke(refusals.notes.length ? refusals.line(false) : wordsOf(e)); return; }
+      drawnAt = -1; touched = frameNo; nextFrame(); return;
+    }
     frameNo++; if (frameNo === 1) stamp('frame1');
     try { await eg.check(); } catch (e) { if (e instanceof OutOfMemory) rm.refused(); else throw e; }
     if (frameNo === 3) { ready = true; firstMs = performance.now() - t0; stamp('frame3'); }
     const st = rm.stats(), mark = `${st.requests}:${st.gpuBytes}`; if (mark !== lastMark) { lastMark = mark; changeFrame = frameNo; streamFrame = frameNo; }
     if (clusters && clusters.stats.riseFrame !== lastRise) { lastRise = clusters.stats.riseFrame; changeFrame = frameNo; }   // the cut's error bound still moves
+    if (clusters && clusters.stats.drawnFrame !== readFrame) { readFrame = clusters.stats.drawnFrame; const [tr, vx] = clusters.stats.drawn; if (ceiling.read({ triangles: tr!, voxels: vx!, pages: clusters.plan.inView, leftOut: clusters.plan.leftOut, slots: pageSlots, ms: frameMs.median }, readFrame, clusters.stats.frames)) changeFrame = frameNo; }
     const was = settled; settled = settle.frame({ owed: rm.owed() + rm.toCome() + (tiles && !tiles.atRest ? 1 : 0) + (weatherIn && artIn ? 0 : 1), pending: st.inFlight - st.slow, rankedFrame, changeFrame });
     if (settled && !was) settledAt = { ms: performance.now() - t0, requests: st.requests + pageReq, bytes: st.wireBytes + pageBytes };
     caughtUp = catchUp.frame({ owed: rm.owed(), pending: st.inFlight, rankedFrame, streamFrame });
@@ -767,7 +838,7 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     else loopParked = true;
   };
   // the frame loop: each turn is held in `work` (close() waits for it); a turn that comes after close() does nothing
-  const nextFrame = () => requestAnimationFrame(() => { if (!closed && !lost) void held(loop()).catch((e) => { if (!closed && !lost) error = String((e as Error)?.stack ?? e); }); });
+  const nextFrame = () => requestAnimationFrame(() => { if (!closed && !lost) void held(loop()).catch((e) => { if (!closed && !lost) error = wordsOf(e); }); });
   let benching = false, loopParked = false;
   // B2: the smallest workable budget. Below it the first picture and one streamed unit do not fit together; open()
   // refuses it with the figures rather than thrash or pass the ceiling.
@@ -782,24 +853,27 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
   })());
   const budgetInfo = (() => {
     const [Wc, Hc] = size(), W0 = Math.round(Wc * drawnPart), H0 = Math.round(Hc * drawnPart), px = W0 * H0, colour = lightFormat(gpu.caps) === 'rgba16float' ? 8 : 4;
-    const targets = px * 4 * S + px * colour * S + (smooth === 'taa' ? px * 8 : 0) + postBytes(Wc, Hc, smooth) + (clusters?.vis ? visBytes(W0, H0, S, tier.name === 'phone' ? 0 : FRAME_DEFAULTS.shadowMap) + visTileBytes(W0, H0) * 2 : 0) + (clusters?.pyramid ? pyramidBytes(...pyramidSize(W0, H0), smooth === 'taa') : 0) + (air ? airBytes(AIR_GRID, [W0, H0]) : 0), canvasB = Wc * Hc * 4 * 3;   // depth32 x S, the light x S, the motion and the last frame's depth, the picture chain's results, the visibility buffer and its tiles, the depth pyramid; the canvas's 3 swap images (eg.sync's estimate)
+    const targets = px * 4 * S + px * colour * S + (smooth === 'taa' ? px * 8 : 0) + postBytes(Wc, Hc, smooth) + (clusters?.vis ? visBytes(W0, H0, S, tier.name === 'phone' ? 0 : SHN) + visTileBytes(W0, H0) * 2 : 0) + (clusters?.pyramid ? pyramidBytes(...pyramidSize(W0, H0), smooth === 'taa') : 0) + (air ? airBytes(AIR_GRID, [W0, H0]) : 0), canvasB = Wc * Hc * 4 * 3;   // depth32 x S, the light x S, the motion and the last frame's depth, the picture chain's results, the visibility buffer and its tiles, the depth pyramid; the canvas's 3 swap images (eg.sync's estimate)
     const ps = POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, poolMin = mesh.vpool.chunkBytes + mesh.ipool.chunkBytes + ps.instanceStep * 56;
     let big = 0; for (const u of units.specs) if (!u.first) big = Math.max(big, u.gpuBytes + (u.transient ?? 0));
     const fixedB = eg.ledger.total + targets + canvasB + (clusters && !clusters.pool.bytes ? pageSlots * 65536 : 0);   // the page pool, when its first page is not here yet
     return { ceiling: ceilingMB * 1e6, fixed: fixedB, smallest: fixedB + poolMin + big, upload: big, size: [Wc, Hc] as const };
   })();
+  if (log) { const gpuName = log.about(); log.about = () => `${gpuName} ${size().join('x')} ${tier.name}`.trim(); }
   if (budgetInfo.ceiling < budgetInfo.smallest) {
     const f = (b: number) => (b / 1e6).toFixed(1);
-    await shutdown();
-    throw new Error(`budget ${f(budgetInfo.ceiling)} MB is below the smallest workable budget ${f(budgetInfo.smallest)} MB for scene "${doc.name}" at ${budgetInfo.size[0]}x${budgetInfo.size[1]} on tier ${tier.name}: fixed ${f(budgetInfo.fixed)} MB (targets, shadow map, culling, terrain, first units, canvas) + one chunk of each pool + the largest streamed unit`);
+    const why = new Error(`budget ${f(budgetInfo.ceiling)} MB is below the smallest workable budget ${f(budgetInfo.smallest)} MB for scene "${doc.name}" at ${budgetInfo.size[0]}x${budgetInfo.size[1]} on tier ${tier.name}: fixed ${f(budgetInfo.fixed)} MB (targets, shadow map, culling, terrain, first units, canvas) + one chunk of each pool + the largest streamed unit`);
+    log?.fail(why.message, 'gpu'); await shutdown();
+    throw why;
   }
+  if (log) { log.frames = () => frameNo; log.opened = true; }
   void done(gpu);
   nextFrame();
 
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
     groundAt: (x, z) => groundAt(HM, scene, x, z), size: scene.size,
-    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); },
+    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); if (leftOpening()) ahead?.close(500); },   // (also before the first needs go out)
     setTime(t) { heldTime = t; },
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
@@ -817,12 +891,12 @@ export async function open(canvas: HTMLCanvasElement, o: OpenOptions): Promise<E
     setOcclusion(on) { touched = frameNo; if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;
-      return { ready, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq - heldPacks.stats.hits, bytes: st.wireBytes + pageBytes - heldPacks.stats.hitBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
+      return { ready, lost, settled, settledAt, caughtUp, caughtUpAt, firstMs, network: { requests: st.requests + pageReq - heldPacks.stats.hits, bytes: st.wireBytes + pageBytes - heldPacks.stats.hitBytes, firstRequests: firstNet.requests, firstBytes: firstNet.bytes, byKind: st.byKind },
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
-        frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
+        work: backlog ? { running: backlog.running(), longest: backlog.longest, most: backlog.most } : null, frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
-        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
-        clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, refused: refusals.line(drawnAt >= 0), passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
+        clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, coarser: ceiling.factor, load: ceiling.load, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
     },
     wanted() { return [...sent]; }, early,
     read() { alive(); return held(readOnce()); },
