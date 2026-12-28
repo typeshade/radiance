@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { decodeInstances, pageFaults, type SceneDoc } from './contract.ts';
 import { groundAt } from './plants.ts';
 import type { Scene } from './types.ts';
-import { kept, placeTable, plainPage, terrainOf, turned, unitOf } from '../../tools/cave_scene.ts';
+import { heightOf, kept, placeTable, plainPage, terrainOf, turned, unitOf } from '../../tools/cave_scene.ts';
 import { png } from '../../tools/rock_store.ts';
 
 const unit = (q: number[]): number[] => { const n = Math.hypot(...q); return q.map((v) => v / n); };
@@ -52,6 +52,9 @@ describe('a scene from a layout (tools/cave_scene.ts)', () => {
     // an option wins, and a first scene has the tool's own values
     const b = kept(fresh, old, { slots: 1024, textures: { index: 'x.json', slots: 384 } }).doc; expect(b.geometry).toEqual({ index: 'geo.json', slots: 1024, tau: 2 }); expect(b.textures!.index).toBe('x.json'); expect(b.textures!.slots).toBe(384); expect(b.textures!.tint).toBeDefined();
     expect(kept(fresh, null)).toEqual({ doc: fresh, bare: [] });
+    // a view keeps the old field of view, else it has the layout's
+    const at = (fov?: number) => ({ pos: [0, 2, 0] as const, yaw: 0, pitch: 0, ...(fov ? { fov } : {}) }), v = kept({ ...fresh, views: { a: at(0.9), b: at(0.9), c: at() } }, { ...old, views: { a: at(0.8), b: at() } }).doc.views;
+    expect([v['a']!.fov, v['b']!.fov]).toEqual([0.8, 0.9]); expect('fov' in v['c']!).toBe(false); expect(heightOf(75)).toBeCloseTo(0.8154, 2);
   });
   test('a plain image is a PNG file', () => { const b = png(2, 1, () => [1, 2, 3]); expect([...b.subarray(0, 4)]).toEqual([137, 80, 78, 71]); expect(new DataView(b.buffer).getUint32(16)).toBe(2); });
 });

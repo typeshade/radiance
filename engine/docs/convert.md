@@ -147,7 +147,7 @@ How the scene holds the places:
 - The sand becomes the terrain, with the same step. Past the map's edge the height of the edge goes on.
 - The plain triangles become one more piece, `walls`. With `--mark` they are red, so a picture shows where they can be seen.
 - `--scans=<pattern>` names the pieces that take an error of two pixels in place of one (`tau` in `docs/scene.md`). The default is `^khs_`.
-- The cameras become views. A view has no field of view, so the host sets it (`setCamera({ fov })`).
+- The cameras become views. A view keeps the field of view (`fov`) that the old document gives it. Without one it has the layout's `fov_x_deg` as the width of a 16:9 picture.
 
 ## Make the store of a forest
 
