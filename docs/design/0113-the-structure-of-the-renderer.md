@@ -102,7 +102,7 @@ The contract is one file, `engine/src/core/feature.ts`:
 | `dispose` | The end                                                                          |
 
 - Each member but `name` and `dispose` is optional.
-- A feature gets a `Host`: the GPU, the scene, the tier, the frame's shared targets and `held`,
+- The core gives each feature a `Host`: the GPU, the scene, the tier, the frame's shared targets and `held`,
   which holds a promise until the close.
 - A feature does not import another feature. What two features share is a named contract in
   `core/`: for example `GiViews`, `InstanceSource` and `ClusterTable`.
