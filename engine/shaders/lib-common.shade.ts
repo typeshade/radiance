@@ -2,6 +2,9 @@
 
 // Shared by the engine's shaders: the frame uniform, the terrain height, wind, light and fog.
 // The file name starts with lib-, so the build does not compile it as a program of its own.
+import { interleaved3 } from "./math/noise.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
+import { catmullRom, catmullRomSlope } from "./math/spline.shade.ts";
 
 export class Frame {
   viewProj: mat4;
@@ -49,36 +52,6 @@ export function rndNow(r: f32, turn: f32): f32 {
   return fract(r + turn);
 }
 
-export function hash21(p: vec2): f32 {
-  let q = fract(vec3(p.x, p.y, p.x) * 0.1031);
-  q = q + dot(q, vec3(q.y, q.z, q.x) + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-
-export function vnoise(p: vec2): f32 {
-  const i = floor(p);
-  const f = fract(p);
-  const u = f * f * (3. - 2. * f);
-  const a = hash21(i);
-  const b = hash21(i + vec2(1., 0.));
-  const c = hash21(i + vec2(0., 1.));
-  const d = hash21(i + vec2(1., 1.));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-// Catmull-Rom weights of the four samples i - 1 .. i + 2 at the fraction t of the cell (i, i + 1).
-function crWeights(t: f32): vec4 {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return vec4(-t3 + 2. * t2 - t, 3. * t3 - 5. * t2 + 2., -3. * t3 + 4. * t2 + t, t3 - t2) * 0.5;
-}
-
-// Their derivatives along t.
-function crSlopes(t: f32): vec4 {
-  const t2 = t * t;
-  return vec4(-3. * t2 + 4. * t - 1., 9. * t2 - 10. * t, -9. * t2 + 8. * t + 1., 3. * t2 - 2. * t) * 0.5;
-}
-
 // One row of four samples (columns i - 1 .. i + 2, clamped to the map), weighted by w and by the slopes s: (value, slope).
 function crRow(heightTex: texture_2d<f32>, i: i32, j: i32, m: i32, w: vec4, s: vec4): vec2 {
   const r = clamp(j, 0, m);
@@ -103,10 +76,10 @@ export function terrainHeightGrad(heightTex: texture_2d<f32>, p: vec2, size: f32
   const i = i32(c.x);
   const j = i32(c.y);
   const m = nn - 1;
-  const wx = crWeights(f.x);
-  const sx = crSlopes(f.x);
-  const wz = crWeights(f.y);
-  const sz = crSlopes(f.y);
+  const wx = catmullRom(f.x);
+  const sx = catmullRomSlope(f.x);
+  const wz = catmullRom(f.y);
+  const sz = catmullRomSlope(f.y);
   const r0 = crRow(heightTex, i, j - 1, m, wx, sx);
   const r1 = crRow(heightTex, i, j, m, wx, sx);
   const r2 = crRow(heightTex, i, j + 1, m, wx, sx);
@@ -129,52 +102,15 @@ export function terrainNormal(heightTex: texture_2d<f32>, p: vec2, size: f32): v
   return normalize(vec3(-g.y, 1., -g.z));
 }
 
-export function quatRotate(q: vec4, v: vec3): vec3 {
-  const t = 2. * cross(q.xyz, v);
-  return v + q.w * t + cross(q.xyz, t);
-}
-
-// One axis of a cubic B-spline over four texels, as two reads between texels: x, y the places (texels), z the weight of the
-// first. x: the place that is asked for (texels, centres at .5).
-function splineAxis(x: f32): vec3 {
-  const i = floor(x - 0.5);
-  const f = x - 0.5 - i;
-  const e = 1. - f;
-  const a = e * e * e / 6.;
-  const g = a + (3. * f * f * f - 6. * f * f + 4.) / 6.;
-  const d = f * f * f / 6.;
-  return vec3(i + 0.5 - a / g, i + 1.5 + d / (1. - g), g);
-}
-
-// The four places (parts of the map) and weights that read a shadow map through a cubic B-spline. A texel then has no
-// edge in the picture: four reads at fixed places show the texels as squares on a surface near the eye.
-export class ShadowTaps {
-  p: vec4;   // x0, y0, x1, y1
-  w: vec4;   // of (x0, y0), (x1, y0), (x0, y1), (x1, y1)
-}
-export function shadowTaps(uv: vec2, size: f32): ShadowTaps {
-  const u = splineAxis(uv.x * size);
-  const v = splineAxis(uv.y * size);
-  return { p: vec4(u.x, v.x, u.y, v.y) / size, w: vec4(u.z * v.z, (1. - u.z) * v.z, u.z * (1. - v.z), (1. - u.z) * (1. - v.z)) };
-}
-
 // How far a point is from a plant, for the choice of its LOD: the distance to the upright cylinder round the model.
 // p: the plant's position and scale, q: its rotation; cyl.x: the radius of the cylinder, cyl.y and cyl.z: its lowest and
 // its highest point, in the model's frame. (A sphere round a tall tree reaches far past its branches: under the trees
 // every tree near the viewer would be at distance zero.)
-export function plantDistance(p: vec4, q: vec4, cyl: vec4, eye: vec3): f32 {
-  const e = quatRotate(vec4(-q.xyz, q.w), eye - p.xyz) / p.w;
+export function plantDistance(p: vec4, q: Quat, cyl: vec4, eye: vec3): f32 {
+  const e = q.inverse().rotate(eye - p.xyz) / p.w;
   const dh = max(length(e.xz) - cyl.x, 0.);
   const dv = max(max(cyl.y - e.y, e.y - cyl.z), 0.);
   return sqrt(dh * dh + dv * dv) * p.w;
-}
-
-export function octDecode(e: vec2): vec3 {
-  const z = 1. - abs(e.x) - abs(e.y);
-  const t = max(-z, 0.);
-  const x = e.x + select(t, -t, e.x >= 0.);
-  const y = e.y + select(t, -t, e.y >= 0.);
-  return normalize(vec3(x, y, z));
 }
 
 // Sway of a plant in the wind. w: how free the vertex is (0 at the root, 1 at the tips), phase: one number per plant,
@@ -276,9 +212,8 @@ export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f3
 // The light of a smooth surface with a noise of one step of the target (rg11b10: 1/64 of the value in red and green, 1/32 in blue).
 // Without it a clear sky shows the steps as bands. p: the pixel, turn: another noise every frame, so the filter gathers the mean.
 export function dithered(c: vec3, p: vec2, turn: f32): vec3 {
-  const n = fract(52.9829189 * fract(dot(p + turn * 5.588238, vec2(0.06711056, 0.00583715))) + turn);
   const step = exp2(floor(log2(max(c, vec3(0.0001))))) * vec3(0.015625, 0.015625, 0.03125);
-  return c + (vec3(n, fract(n + 0.35), fract(n + 0.7)) - 0.5) * step;
+  return c + (interleaved3(p, turn) - 0.5) * step;
 }
 
 // What a draw writes: the light toward the eye (post.shade.ts exposes it, blooms it and puts it through the tone curve), or, in a debug view,

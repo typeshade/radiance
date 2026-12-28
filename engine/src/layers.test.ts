@@ -83,3 +83,26 @@ test('only gpu/ touches WebGPU, but for the files that step 3 has not reached', 
   const users = files.filter((f) => layerOf(f) !== 'gpu' && TOUCHES.test(codeOf(readFileSync(f, 'utf8')))).map((f) => f.slice(ROOT.length + 1));
   expect(users.sort()).toEqual([...OWED].sort());
 });
+
+/** the modules that a shader of shaders/math/ names and that lie outside it. (TypeShade itself is not outside) */
+const outsideMath = (src: string): string[] => specifiers(src).filter((s) => !/^\.\/[\w-]+\.shade\.ts$/.test(s) && !/^typeshade(?:\/|$)/.test(s));
+
+// Verifies: Design 0113.12
+test('shaders/math/ imports only its own files and TypeShade', () => {
+  expect(outsideMath('import { a } from "./bits.shade.ts";\nimport { b } from "typeshade/random";')).toEqual([]);
+  const wrong = ['../lib-common.shade.ts', './../lib-gi.shade.ts', '../../src/scene/math.ts', './deep/x.shade.ts', 'typeshade-other'];
+  expect(outsideMath(wrong.map((w) => `import { a } from "${w}";`).join('\n'))).toEqual(wrong);
+  const own = readdirSync('shaders/math'), bad = own.flatMap((f) => outsideMath(readFileSync(`shaders/math/${f}`, 'utf8')).map((s) => `${f} imports ${s}`));
+  expect(own.length).toBeGreaterThan(5);
+  expect(bad).toEqual([]);
+});
+
+/** what a shader holds of a program's memory: a binding (`declare const`), and the memory that a workgroup shares */
+const memoryOf = (src: string): string[] => codeOf(src).match(/\bdeclare\s+\w+\s+\w+|\blet\s+\w+\s*:\s*workgroup\b/g) ?? [];
+
+// Verifies: Design 0113.12
+test('shaders/math/ knows numbers only: it declares no binding and no shared memory', () => {
+  expect(memoryOf('// declare const a: uniform<f32>;\nexport function f(x: f32): f32 { let y: f32 = x; return y; }')).toEqual([]);
+  expect(memoryOf('declare const zz: uniform<f32>;\nexport declare const t: texture_2d<f32>;\nlet w: workgroup<u32>;')).toEqual(['declare const zz', 'declare const t', 'let w: workgroup']);
+  expect(readdirSync('shaders/math').flatMap((f) => memoryOf(readFileSync(`shaders/math/${f}`, 'utf8')).map((m) => `${f}: ${m}`))).toEqual([]);
+});

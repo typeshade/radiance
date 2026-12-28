@@ -7,11 +7,12 @@
 // The kernel also says what the page should fetch (needs, below): of each model the finest LOD it would draw, and how near
 // its nearest plant is, over the plants of a view that is a little larger than the picture (view.need: the picture
 // widened by how far the camera may turn and move before a file comes; the same as the picture for a camera at rest).
-import { quatRotate, plantDistance } from "./lib-common.shade.ts";
+import { plantDistance } from "./lib-common.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
 
 class Inst {
   p: vec4;   // xyz position, w scale
-  q: vec4;   // rotation quaternion
+  q: Quat;   // rotation
   m: vec4;   // x model index, y random 0..1, z tint, w unused
 }
 class Model {
@@ -73,10 +74,10 @@ function raise(at: u32, v: u32): void {
 // its leaf cards and of the wind. Its far picture is a quad through the middle of the box, taken from the nearest of eight
 // directions: its rim can pass the box by a little, and that reach is what covers it. A volume at the lens of the last
 // picture is not judged by the depth, nor one over the picture's edge unless view.occ.z asks for the part inside.
-function hidden(c: vec3, q: vec4, ext: vec3, shift: vec3, count: i32): bool {
-  const ax: vec3 = quatRotate(q, vec3(ext.x, 0., 0.));
-  const ay: vec3 = quatRotate(q, vec3(0., ext.y, 0.));
-  const az: vec3 = quatRotate(q, vec3(0., 0., ext.z));
+function hidden(c: vec3, q: Quat, ext: vec3, shift: vec3, count: i32): bool {
+  const ax: vec3 = q.rotate(vec3(ext.x, 0., 0.));
+  const ay: vec3 = q.rotate(vec3(0., ext.y, 0.));
+  const az: vec3 = q.rotate(vec3(0., 0., ext.z));
   let lo: vec2 = vec2(4., 4.);
   let hi: vec2 = vec2(-4., -4.);
   let near: f32 = 2.;
@@ -166,18 +167,19 @@ export function cull(gid: builtin<"global_invocation_id">): void {
   if (md.boxH.w >= md.info.y) {
     return;
   }
-  const c = it.p.xyz + quatRotate(it.q, md.sphere.xyz * it.p.w);
+  const q = Quat.of(it.q.xyzw);   // (one read of the buffer for all that turns with the plant)
+  const c = it.p.xyz + q.rotate(md.sphere.xyz * it.p.w);
   const r = md.sphere.w * it.p.w;
   // The sphere first, then the box. A tall tree fills little of its sphere: under the trees the spheres of the trees
   // beside and behind the viewer reach into the picture, and each of them would be drawn in full.
-  const bc = it.p.xyz + quatRotate(it.q, md.boxC.xyz * it.p.w);
-  const qi = vec4(-it.q.xyz, it.q.w);
+  const bc = it.p.xyz + q.rotate(md.boxC.xyz * it.p.w);
+  const qi = q.inverse();
   for (let k = 0; k < 6; k++) {
     const pl = view.need[k];
     if (dot(pl.xyz, c) + pl.w < -r) {
       return;
     }
-    if (dot(pl.xyz, bc) + pl.w < -(dot(abs(quatRotate(qi, pl.xyz)), md.boxH.xyz) + md.boxC.w) * it.p.w) {
+    if (dot(pl.xyz, bc) + pl.w < -(dot(abs(qi.rotate(pl.xyz)), md.boxH.xyz) + md.boxC.w) * it.p.w) {
       return;
     }
   }
@@ -187,11 +189,11 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     if (dot(pl.xyz, c) + pl.w < -r) {
       draw = false;
     }
-    if (dot(pl.xyz, bc) + pl.w < -(dot(abs(quatRotate(qi, pl.xyz)), md.boxH.xyz) + md.boxC.w) * it.p.w) {
+    if (dot(pl.xyz, bc) + pl.w < -(dot(abs(qi.rotate(pl.xyz)), md.boxH.xyz) + md.boxC.w) * it.p.w) {
       draw = false;
     }
   }
-  const d = plantDistance(it.p, it.q, md.cyl, view.eye.xyz) * view.eye.w;
+  const d = plantDistance(it.p, q, md.cyl, view.eye.xyz) * view.eye.w;
   const dn = max(d - view.lead.x, 0.);   // as near as the camera may come before a file is here
   const shadowView = view.opts.x > 0.5;
   const far = select(md.lodB.y, min(md.lodB.y, md.lodB.z * view.opts.x), shadowView);
@@ -211,7 +213,7 @@ export function cull(gid: builtin<"global_invocation_id">): void {
   if (view.occ.x > 0.5 && (draw || shadowView)) {
     const ext: vec3 = (md.boxH.xyz + vec3(md.boxC.w, md.boxC.w, md.boxC.w)) * it.p.w + vec3(view.occ.w, view.occ.w, view.occ.w);
     // a shadow goes from the plant down the sunlight; below the lowest ground nothing is left to take it
-    const topY: f32 = bc.y + dot(abs(quatRotate(qi, vec3(0., 1., 0.))), ext);
+    const topY: f32 = bc.y + dot(abs(qi.rotate(vec3(0., 1., 0.))), ext);
     const reach: f32 = select(0., max(topY - view.sweep.w, 0.) / max(-view.sweep.y, 0.05), shadowView);
     // A tree drawn as a mesh casts its shadow from inside its box. A tree that a shadow map holds as its far picture (the
     // same test as below) does not: the picture is a quad through the middle of the box, square to the sunlight, and its
@@ -222,8 +224,8 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     // a texel of it can lie a little beside the box as the sun sees it. The margins of ext (the reach of the cards and of
     // the wind, and the texels of the shadow map) hold that.
     const asPicture: bool = shadowView && md.info.z > 0.5 && d > md.info.w;
-    const pull: f32 = select(0., 0.73 * length(md.boxH.xz) * it.p.w + dot(abs(quatRotate(qi, view.sweep.xyz)), ext), asPicture);
-    if (hidden(bc - view.sweep.xyz * pull, it.q, ext, view.sweep.xyz * (reach + pull), select(8, 16, shadowView))) {
+    const pull: f32 = select(0., 0.73 * length(md.boxH.xz) * it.p.w + dot(abs(qi.rotate(view.sweep.xyz)), ext), asPicture);
+    if (hidden(bc - view.sweep.xyz * pull, q, ext, view.sweep.xyz * (reach + pull), select(8, 16, shadowView))) {
       if (draw) {
         atomicAdd(counts[counts.length - 1], 1);
       }
@@ -245,7 +247,7 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     raise(mi * 6 + 1, ~bitcast<u32>(dn));
     raise(mi * 6 + 2, ~bitcast<u32>(dn / it.p.w));
     // the same to the plant's axis: the trunk's images are asked for by it (units/need.ts)
-    raise(mi * 6 + 5, ~bitcast<u32>(max(plantDistance(it.p, it.q, vec4(0., md.cyl.yzw), view.eye.xyz) * view.eye.w - view.lead.x, 0.) / it.p.w));
+    raise(mi * 6 + 5, ~bitcast<u32>(max(plantDistance(it.p, q, vec4(0., md.cyl.yzw), view.eye.xyz) * view.eye.w - view.lead.x, 0.) / it.p.w));
   }
   if (!draw) {
     return;

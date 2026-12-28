@@ -8,9 +8,12 @@
 //   vs          the ground's grid, in tiles that are finer near the eye. The crust moves its vertices up and down, so lumps and plates have an outline
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
-import { Frame, applyFog, hash21, lightOut, shadeLight, shadowEnd, shadowTaps, terrainHeightGrad, vnoise } from "./lib-common.shade.ts";
-import { fmix32, triGrid } from "./lib-detail.shade.ts";
+import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
+import { triGrid } from "./lib-detail.shade.ts";
 import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
+import { eased5, valueNoise } from "./math/noise.shade.ts";
+import { murmurPair, randomAt } from "./math/random.shade.ts";
+import { Taps } from "./math/spline.shade.ts";
 
 class Sand {
   share: vec4;   // how strong: ripples, crust, gravel, grain
@@ -56,16 +59,13 @@ const LEVEL: f32 = 0.33;   // the crust's height that lies at the height of the 
 // ---- making them
 function rnd(c: vec2, n: f32, s: f32): vec2 {
   const w = c - floor(c / n) * n;   // (the cells repeat with the relief)
-  const h = fmix32((u32(w.x) << 16) ^ u32(w.y) ^ (u32(s) * 0x9E3779B1));
-  const k = fmix32(h ^ 0x68E31DA4);
-  return vec2(f32(h & 0xFFFFFF), f32(k & 0xFFFFFF)) / 16777216.;
+  return vec2(murmurPair((u32(w.x) << 16) ^ u32(w.y), u32(s)) & vec2u(0xFFFFFF)) / 16777216.;
 }
 /** noise over n cells a repeat, -1..1. p: 0..1 */
 function pn(p: vec2, n: f32, s: f32): f32 {
   const q = p * n;
   const i = floor(q);
-  const f = q - i;
-  const u = f * f * f * (f * (f * 6. - 15.) + 10.);
+  const u = eased5(q - i);
   const a = mix(rnd(i, n, s).x, rnd(i + vec2(1., 0.), n, s).x, u.x);
   const b = mix(rnd(i + vec2(0., 1.), n, s).x, rnd(i + vec2(1., 1.), n, s).x, u.x);
   return mix(a, b, u.y) * 2. - 1.;
@@ -253,7 +253,7 @@ function sunShadow(world: vec3, n: vec3): f32 {
   const uv = c.xy * vec2(0.5, -0.5) + 0.5;
   const layer: i32 = select(0, 1, far);
   const ref = c.z - frame.fog.w;
-  const t = shadowTaps(uv, frame.shadowInfo.w);
+  const t = Taps.bSpline(uv, frame.shadowInfo.w);
   let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
   s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
   s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
@@ -278,7 +278,7 @@ class Lie {
   share: vec4;   // how much of each relief lies here: crust, gravel, ripples, grain
 }
 function offOf(v: vec2, s: f32): vec2 {
-  return vec2(hash21(v + s), hash21(v.yx + s + 17.));
+  return vec2(randomAt(v + s), randomAt(v.yx + s + 17.));
 }
 function seam(w: vec3): vec3 {
   const a = w * w;
@@ -345,7 +345,7 @@ function heightAt(q: vec2, k: Lie, lod: vec3): f32 {
   return h;
 }
 function two(p: vec2): f32 {
-  return 0.65 * vnoise(p) + 0.35 * vnoise(p * 2.3 + 7.1);
+  return 0.65 * valueNoise(p) + 0.35 * valueNoise(p * 2.3 + 7.1);
 }
 /** where the crust reads its relief at the place p: the weights of three patches and their offsets */
 class Three {
@@ -468,7 +468,7 @@ function groundAt(f: VOut): vec4 {
   k.a1 = t1.a;
   k.b1 = t1.b;
   k.c1 = t1.c;
-  if (rip > 0.01) { k.bend = (vec2(vnoise(p * 0.9 + 5.3), vnoise(p * 0.7 + 23.9)) - 0.5) * 0.34; }
+  if (rip > 0.01) { k.bend = (vec2(valueNoise(p * 0.9 + 5.3), valueNoise(p * 0.7 + 23.9)) - 0.5) * 0.34; }
 
   // ---- into the depth: the way of the eye goes on through the relief until it is under it
   const foot = max(min(length(dx), length(dy)), 0.0001);
@@ -623,10 +623,10 @@ function groundAt(f: VOut): vec4 {
   // a grain that throws the sun back: each turns its own way, so few of them shine at a time
   if (sand.look.w > 0. && lit > 0.01 && foot < 0.003) {
     const c = floor(q / 0.003);
-    const a = hash21(c) * 6.2832;
-    const e = hash21(c + 57.) * 0.5;
+    const a = randomAt(c) * 6.2832;
+    const e = randomAt(c + 57.) * 0.5;
     const s = smoothstep(0.996, 0.999, dot(normalize(vec3(cos(a) * e, 1., sin(a) * e)), hv)) * (1. - smoothstep(0.0012, 0.003, foot));
-    rgb = rgb + frame.sunCol.rgb * (lit * s * sand.look.w * 1.5 * step(0.5, hash21(c + 91.)));
+    rgb = rgb + frame.sunCol.rgb * (lit * s * sand.look.w * 1.5 * step(0.5, randomAt(c + 91.)));
   }
   rgb = applyFog(rgb, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
   // the debug views that the measurements use (terrain.shade.ts has the full list)

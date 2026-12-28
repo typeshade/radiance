@@ -8,8 +8,10 @@
 //   gather    the share of lit bits of 4 x 4 rays in each slice, times what the slice adds, added up from the eye. The rays ask at 16 places of a slice,
 //             each once in any 4 x 4 of them, so the pattern is gone from the sum, and no earlier frame takes part;
 //   vs, fs..  each sample of the picture takes the light and the loss up to its own depth.
-import { Frame, dithered, hash21, hazeFar, terrainHeight } from "./lib-common.shade.ts";
+import { Frame, dithered, hazeFar, terrainHeight } from "./lib-common.shade.ts";
 import { Air, depthOf, densityAt, giAir, phaseOf, skyAir, sliceOf } from "./lib-air.shade.ts";
+import { bits, hasBit } from "./math/bits.shade.ts";
+import { randomAt } from "./math/random.shade.ts";
 
 declare const frame: uniform<Frame>;
 declare const air: uniform<Air>;
@@ -56,7 +58,7 @@ export function deepen(gid: builtin<"global_invocation_id">): void {
   const hi = vec2i(textureDimensions(depthMs)) - 1;
   let d = 0.;
   for (let k: u32 = 0; k < 64; k++) {
-    d = max(d, textureLoad(depthMs, min(vec2i(gid.xy * 16 + vec2u((k & 7) * 2 + ((k >> 3) & 1), (k >> 3) * 2)), hi), 0));
+    d = max(d, textureLoad(depthMs, min(vec2i(gid.xy * 16 + vec2u((k & 7) * 2 + bits(k, 3, 1), (k >> 3) * 2)), hi), 0));
   }
   textureStore(deepW, gid.xy, vec4(awayOf(d), 0., 0., 1.));
 }
@@ -65,7 +67,7 @@ export function deepenOne(gid: builtin<"global_invocation_id">): void {
   const hi = vec2i(textureDimensions(depthOne)) - 1;
   let d = 0.;
   for (let k: u32 = 0; k < 64; k++) {
-    d = max(d, textureLoad(depthOne, min(vec2i(gid.xy * 16 + vec2u((k & 7) * 2 + ((k >> 3) & 1), (k >> 3) * 2)), hi), 0).x);
+    d = max(d, textureLoad(depthOne, min(vec2i(gid.xy * 16 + vec2u((k & 7) * 2 + bits(k, 3, 1), (k >> 3) * 2)), hi), 0).x);
   }
   textureStore(deepW, gid.xy, vec4(awayOf(d), 0., 0., 1.));
 }
@@ -178,7 +180,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   for (let k: u32 = 0; k < n; k++) {
     let c: u32 = 0;
     for (let i = 0; i < 16; i++) {
-      c = c + ((select(m[i].x, m[i].y, k > 31) >> (k & 31)) & 1);
+      c = c + bits(select(m[i].x, m[i].y, k > 31), k & 31, 1);
     }
     const lost1 = textureSampleLevel(wideR, lin, uv, k, 0.).a;
     f = f + f32(c) / 16. * (lost1 - lost);
@@ -361,7 +363,7 @@ function restOf(p: vec4, walk: bool): Some {
   }
   let d = 0.;
   for (let i: u32 = 1; i < 4; i++) {
-    if (((m >> i) & 1) == 0) {
+    if (!hasBit(m, i)) {
       d = textureLoad(depthMs, q, i);
     }
   }
@@ -400,8 +402,8 @@ interface Mid {
 function moteOf(ii: u32): Mid {
   const none: Mid = { clip: vec4(0.), light: vec3(0.), wide: 0. };
   const n = f32(ii);
-  const r = vec3(hash21(vec2(n, 1.7)), hash21(vec2(n, 5.3)), hash21(vec2(n, 9.1)));
-  const s = hash21(vec2(n, 13.7));
+  const r = vec3(randomAt(vec2(n, 1.7)), randomAt(vec2(n, 5.3)), randomAt(vec2(n, 9.1)));
+  const s = randomAt(vec2(n, 13.7));
   const side = air.mote.x;
   const t = air.mote.w;
   const own = 0.12 * vec3(sin(t * (0.2 + 0.3 * r.y) + 6.28 * r.x), sin(t * (0.15 + 0.2 * r.z) + 6.28 * r.y), sin(t * (0.2 + 0.3 * r.x) + 6.28 * r.z));

@@ -2,8 +2,9 @@
 
 // The air of a scene (docs/air.md): the medium itself, and the light that every place in it gets. air.shade.ts makes the volumes from these
 // functions, and its reference walks each pixel's way with the same ones.
-import { Frame, hash21, shadeLight } from "./lib-common.shade.ts";
+import { Frame, shadeLight } from "./lib-common.shade.ts";
 import { GCX, GCY, GCZ } from "./lib-gi.shade.ts";
+import { valueNoise3 } from "./math/noise.shade.ts";
 
 export class Air {
   dust: vec4;    // x: how much light a metre of it takes at the base (1/m), y: how fast it thins with the height (1/m), z: the base (m), w: how uneven it is (0..1)
@@ -28,18 +29,6 @@ export function sliceOf(z: f32, grid: vec4, wide: vec4): f32 {
   return clamp(log(1. + z / (grid.z * wide.w)) / wide.z * grid.w, 0., grid.w);
 }
 
-function hash31(i: vec3): f32 {
-  return hash21(vec2(i.x + i.z * 37., i.y + i.z * 17.));
-}
-/** a value noise in space, 0..1, with its mean at a half */
-function noise3(p: vec3): f32 {
-  const i = floor(p);
-  const f = p - i;
-  const u = f * f * (3. - 2. * f);
-  const a = mix(mix(hash31(i), hash31(i + vec3(1., 0., 0.)), u.x), mix(hash31(i + vec3(0., 1., 0.)), hash31(i + vec3(1., 1., 0.)), u.x), u.y);
-  const b = mix(mix(hash31(i + vec3(0., 0., 1.)), hash31(i + vec3(1., 0., 1.)), u.x), mix(hash31(i + vec3(0., 1., 1.)), hash31(i + vec3(1., 1., 1.)), u.x), u.y);
-  return mix(a, b, u.z);
-}
 /** how much of the light a metre of the air at p takes. deep: how long the piece of the way is that this place stands for (m): clouds that are smaller are not there one by one */
 export function densityAt(p: vec3, air: Air, sun: vec3, deep: f32): f32 {
   let d = air.dust.x * exp(-air.dust.y * (p.y - air.dust.z));
@@ -52,7 +41,7 @@ export function densityAt(p: vec3, air: Air, sun: vec3, deep: f32): f32 {
   }
   // (drawn out along the sun's way: streaks in the beam, not patches)
   const q = (p - sun * (dot(p, sun) * 0.9 * air.look.y) + air.drift.xyz) / air.drift.w;
-  const c = 1.4 * (noise3(q) - 0.5) + 0.7 * (noise3(q * 2.3 + 19.7) - 0.5) * clamp(2. - 2.3 * deep / air.drift.w, 0., 1.);
+  const c = 1.4 * (valueNoise3(q) - 0.5) + 0.7 * (valueNoise3(q * 2.3 + 19.7) - 0.5) * clamp(2. - 2.3 * deep / air.drift.w, 0., 1.);
   return d * max(1. + 1.5 * air.dust.w * c * clamp(2. - deep / air.drift.w, 0., 1.), 0.05);
 }
 

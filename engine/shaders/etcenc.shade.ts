@@ -9,6 +9,7 @@
 // (with a shared 5-bit base and its difference, else two 4-bit bases), and the plane through the 16 colours. The T and
 // H modes are not tried.
 // Texels outside a level smaller than a block repeat the edge.
+import { bits, swapBytes, widened } from "./math/bits.shade.ts";
 
 class Enc {
   p: vec4u;   // x: blocks across, y: blocks down, z: words a row of blocks takes in the buffer, w: first word of the level
@@ -36,11 +37,6 @@ function texelsOf(gid: vec3u): array<vec4, 16> {
     px[k] = textureLoad(src, clamp(org + vec2i(i32(k / 4), i32(k % 4)), vec2i(0, 0), top), 0) * 255.;
   }
   return px;
-}
-
-// a word of the format, highest byte first, as the buffer holds it
-function turned(w: u32): u32 {
-  return (w << 24) | ((w & 0xff00) << 8) | ((w >> 8) & 0xff00) | (w >> 24);
 }
 
 // texel n of a half. The halves lie side by side, or (over) one over the other
@@ -117,9 +113,9 @@ function stepsOf(h: array<vec3, 8>, over: bool, second: u32, base: vec3, table: 
 // a base colour of 5 bits a channel (top 31) or of 4 (top 15), 0 to 255
 function wide(q: vec3u, top: u32): vec3 {
   if (top == 31) {
-    return vec3((q << vec3u(3)) | (q >> vec3u(2)));
+    return vec3(widened(q, vec3u(5)));
   }
-  return vec3(q * 17);
+  return vec3(widened(q, vec3u(4)));
 }
 
 // the base colour that fits a half: its mean, then twice the mean of what the chosen steps leave, kept when the error
@@ -161,9 +157,9 @@ function planeOf(px: array<vec4, 16>): vec4u {
   const o = vec3u(round(clamp(a / 255., vec3(0.), vec3(1.)) * top));
   const h = vec3u(round(clamp((a + dx * 4.) / 255., vec3(0.), vec3(1.)) * top));
   const v = vec3u(round(clamp((a + dy * 4.) / 255., vec3(0.), vec3(1.)) * top));
-  const fo = vec3(f32((o.x << 2) | (o.x >> 4)), f32((o.y << 1) | (o.y >> 6)), f32((o.z << 2) | (o.z >> 4)));
-  const fh = vec3(f32((h.x << 2) | (h.x >> 4)), f32((h.y << 1) | (h.y >> 6)), f32((h.z << 2) | (h.z >> 4)));
-  const fv = vec3(f32((v.x << 2) | (v.x >> 4)), f32((v.y << 1) | (v.y >> 6)), f32((v.z << 2) | (v.z >> 4)));
+  const fo = vec3(widened(o, vec3u(6, 7, 6)));
+  const fh = vec3(widened(h, vec3u(6, 7, 6)));
+  const fv = vec3(widened(v, vec3u(6, 7, 6)));
   let err: f32 = 0.;
   for (let k: u32 = 0; k < 16; k++) {
     const c = clamp(floor((f32(k / 4) * (fh - fo) + f32(k % 4) * (fv - fo) + 4. * fo + 2.) / 4.), vec3(0.), vec3(255.));
@@ -171,16 +167,16 @@ function planeOf(px: array<vec4, 16>): vec4u {
     err = err + dot(d, d);
   }
   // the mode's sign is a blue base that runs over; red and green must not. Their free bit keeps them in
-  let w0 = (o.x << 25) | ((o.y >> 6) << 24) | ((o.y & 63) << 17) | ((o.z >> 5) << 16) | (((o.z >> 3) & 3) << 11) | ((o.z & 7) << 7) | ((h.x >> 1) << 2) | 2 | (h.x & 1);
-  const r = ((w0 >> 27) & 15) + (((w0 >> 24) & 7) ^ 4);
+  let w0 = (o.x << 25) | ((o.y >> 6) << 24) | ((o.y & 63) << 17) | ((o.z >> 5) << 16) | (bits(o.z, 3, 2) << 11) | ((o.z & 7) << 7) | ((h.x >> 1) << 2) | 2 | (h.x & 1);
+  const r = bits(w0, 27, 4) + (bits(w0, 24, 3) ^ 4);
   if (r < 4) {
     w0 = w0 | 0x80000000;
   }
-  const g = ((w0 >> 19) & 15) + (((w0 >> 16) & 7) ^ 4);
+  const g = bits(w0, 19, 4) + (bits(w0, 16, 3) ^ 4);
   if (g < 4) {
     w0 = w0 | 0x800000;
   }
-  if (((w0 >> 11) & 3) + ((w0 >> 8) & 3) < 4) {
+  if (bits(w0, 11, 2) + bits(w0, 8, 2) < 4) {
     w0 = w0 | 0x400;
   } else {
     w0 = w0 | 0xe000;
@@ -189,7 +185,7 @@ function planeOf(px: array<vec4, 16>): vec4u {
   return vec4u(w0, w1, u32(err), 0);
 }
 
-// the colour's 8 bytes
+// the colour's 8 bytes. (The format has the highest byte of a word first, the buffer the lowest)
 function colourOf(px: array<vec4, 16>): vec2u {
   let best = planeOf(px);
   for (let o: u32 = 0; o < 2; o++) {
@@ -218,7 +214,7 @@ function colourOf(px: array<vec4, 16>): vec2u {
       best = vec4u((a.x << 27) | (n.x << 24) | (a.y << 19) | (n.y << 16) | (a.z << 11) | (n.z << 8) | (a.w << 5) | (q.w << 2) | 2 | o, a1.y | b1.y, a1.z + b1.z, 0);
     }
   }
-  return vec2u(turned(best.x), turned(best.y));
+  return vec2u(swapBytes(best.x), swapBytes(best.y));
 }
 
 // how well a table fits four values of a channel, `a` their distances from the middle: the steps lie alike on both sides
@@ -326,7 +322,7 @@ function eacOf(px: array<vec4, 16>, ch: u32, fine: bool): vec2u {
       w1 = w1 | (c << (45 - 3 * k));
     }
   }
-  return vec2u(turned(w0), turned(w1));
+  return vec2u(swapBytes(w0), swapBytes(w1));
 }
 
 function wordAt(gid: vec3u, words: u32): u32 {

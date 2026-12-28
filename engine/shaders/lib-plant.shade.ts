@@ -2,10 +2,13 @@
 
 // What the plant raster's programs share (mesh.shade.ts, vis.shade.ts): the records of a plant and of a draw, the random
 // number of a primitive, the constants of the visibility buffer, and the samples a voxel covers. The file name starts with lib-: it is no program of its own.
+import { bits } from "./math/bits.shade.ts";
+import { unorm } from "./math/packed.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
 
 export class Inst {
   p: vec4;   // xyz position, w scale
-  q: vec4;   // rotation quaternion
+  q: Quat;   // rotation
   m: vec4;   // x model index, y random 0..1, z tint, w unused
 }
 export class Part {
@@ -80,14 +83,6 @@ export function visInvW(key: u32): f32 {
   return bitcast<f32>(((key >> 9) << 4) + 964689920);
 }
 
-// A random number in 0..1 from an integer: every bit of the input moves every bit of the result (one step of PCG).
-export function hashU(x: u32): f32 {
-  let h: u32 = x * 747796405 + 2891336453;
-  h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737;
-  h = (h >> 22) ^ h;
-  return f32(h >> 8) / 16777216.;
-}
-
 // The seed of the random numbers of one cluster of one plant, from what does not change from one load of the page to the next:
 // the plant's place, the middle of the cluster's sphere (cx, cy: the bits of its x and y) and the part of the plant it is in.
 // (The slots of the pages and the numbers of the instances follow the order in which the files arrive.)
@@ -95,24 +90,10 @@ export function seedOf(plant: vec3, cx: u32, cy: u32, tag: u32): u32 {
   return (bitcast<u32>(plant.x) * 40503) ^ (bitcast<u32>(plant.z) * 2246822519) ^ (cx * 16411) ^ (cy * 3266489917) ^ (tag * 2654435761);
 }
 
-// the place of the n-th set bit (n from 0) of a word that has more than n
-export function nthBit(w: u32, n: u32): u32 {
-  let at: u32 = 0;
-  let left = n;
-  for (let h: u32 = 16; h > 0; h = h / 2) {
-    const c = countOneBits((w >> at) & ((u32(1) << h) - 1));
-    if (left >= c) {
-      left = left - c;
-      at = at + h;
-    }
-  }
-  return at;
-}
-
 // How much of a cluster's leaves faces the direction v (a unit vector in the frame of its grid), over their mean over all
 // directions: word 14 of its record holds a factor for each axis (8 bits, 32 steps a doubling, 128 = 1). 0: the cluster has none.
 export function voxelGain(w14: u32, v: vec3): f32 {
-  const g = exp2((vec3(f32((w14 >> 8) & 255), f32((w14 >> 16) & 255), f32(w14 >> 24)) - 128.) / 32.);
+  const g = exp2((vec3(f32(bits(w14, 8, 8)), f32(bits(w14, 16, 8)), f32(w14 >> 24)) - 128.) / 32.);
   // Between level and upright the share is the sum of the two parts with the power p: 2 where the leaves lie every way, up to
   // 2.5 where all lie level or all stand. That is within 3 % of the true mean of |n . v| (fitted to turned leaves)
   const flat = sqrt(0.5 * (g.x * g.x + g.z * g.z));
@@ -123,7 +104,7 @@ export function voxelGain(w14: u32, v: vec3): f32 {
 // A voxel's opacity on the outline that it is drawn with (1.5 faces). stored: the share of the voxel's face that its content
 // covers. The same optical depth, turned by gain, lies over 1.5 times the area. A solid voxel stays solid, where no gain is given.
 export function voxelCover(vw: u32, gain: f32): f32 {
-  const open = 1. - f32(vw >> 28) / 15.;
+  const open = 1. - unorm(vw, 28, 4);
   return 1. - select(max(open, 0.0333), open, gain == 0.) ** (0.6667 * select(gain, 1., gain == 0.));
 }
 

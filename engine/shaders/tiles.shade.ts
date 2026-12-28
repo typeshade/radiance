@@ -6,8 +6,11 @@
 //   bcenc.shade.ts then makes BC3 of the first and BC5 of the second. A block of four numbers on one line (BC7 mode 6) has a mean
 //   error of 2.8 degrees in these normals, three lines of their own 0.7.
 // - ask: which tiles the picture asks for: a few of the drawn triangles of each cluster, by the same rule as fsRock.
-import { quatRotate } from "./lib-common.shade.ts";
-import { Inst, Part, hashU, nthBit } from "./lib-plant.shade.ts";
+import { Inst, Part } from "./lib-plant.shade.ts";
+import { bits, byteOf, hasBit, nthBit } from "./math/bits.shade.ts";
+import { shorts2, shorts3 } from "./math/packed.shade.ts";
+import { Quat } from "./math/quat.shade.ts";
+import { randomOf } from "./math/random.shade.ts";
 
 class Job {
   p: vec4u;   // x: 1 for a tile of the finest level: the normal is a slope in the frame of the surface and blue the occlusion, 0: a normal in the model's space whose length holds the occlusion
@@ -77,14 +80,14 @@ declare const asks: storage<array<atomic<u32>>, "read_write">;   // per tile: th
 
 const LOOKS: u32 = 3;   // triangles of a cluster a frame
 
-function placed(i: u32, vb: u32, p: Part, it: Inst, ip: vec4, iq: vec4): vec4 {
+function placed(i: u32, vb: u32, p: Part, it: Inst, ip: vec4, iq: Quat): vec4 {
   const w0 = pages[vb + i * 3];
-  const local = p.qmin.xyz + vec3(f32(w0 & 65535), f32(w0 >> 16), f32(pages[vb + i * 3 + 1] & 65535)) * p.qstep.xyz;
-  return view.now * vec4(it.p.xyz + quatRotate(it.q, (ip.xyz + quatRotate(iq, local * ip.w)) * it.p.w), 1.);
+  const local = p.qmin.xyz + shorts3(w0, pages[vb + i * 3 + 1]) * p.qstep.xyz;
+  return view.now * vec4(it.p.xyz + it.q.rotate((ip.xyz + iq.rotate(local * ip.w)) * it.p.w), 1.);
 }
 function uvAt(i: u32, vb: u32, p: Part): vec2 {
   const w = pages[vb + i * 3 + 2];
-  return p.uvo.xy + vec2(f32(w & 65535), f32(w >> 16)) / 65535. * p.uvo.zw;
+  return p.uvo.xy + shorts2(w) / 65535. * p.uvo.zw;
 }
 
 @compute([64, 1, 1])
@@ -100,10 +103,10 @@ export function ask(gid: builtin<"global_invocation_id">): void {
   const base = (f.y >> 8) * 16384;
   const r = base + 4 + (f.y & 255) * 16;
   const w13 = pages[r + 13];
-  if (size < 1. || ((w13 >> 24) & 9) != 0) {
+  if (size < 1. || hasBit(w13, 24) || hasBit(w13, 27)) {
     return;   // no tiles, or voxels or cards
   }
-  const nt = (w13 >> 8) & 255;
+  const nt = bits(w13, 8, 8);
   let mask = vec4u(0, 0, 0, 0);
   let n: u32 = 0;
   for (let k: u32 = 0; k < 4; k++) {
@@ -121,20 +124,20 @@ export function ask(gid: builtin<"global_invocation_id">): void {
   const it = insts[f.x];
   const tag = f.w >> 8;
   const ip = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4], tag > 0);
-  const iq = select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0);
+  const iq = Quat.of(select(vec4(0., 0., 0., 1.), pinst[(max(tag, 1) - 1) * 4 + 1], tag > 0));
   const vb = base + pages[r + 11] / 4;
   const seed = t * 2654435761 + u32(view.size.z) * 40503;
   for (let s: u32 = 0; s < LOOKS; s++) {
-    let j = min(u32(hashU(seed + s * 7919) * f32(n)), n - 1);
+    let j = min(u32(randomOf(seed + s * 7919) * f32(n)), n - 1);
     let w: u32 = 0;
     while (w < 3 && j >= countOneBits(mask[w])) {
       j = j - countOneBits(mask[w]);
       w = w + 1;
     }
     const ib = pages[r + 12] + (w * 32 + nthBit(mask[w], j)) * 3;
-    const i0 = (pages[base + ib / 4] >> ((ib % 4) * 8)) & 255;
-    const i1 = (pages[base + (ib + 1) / 4] >> (((ib + 1) % 4) * 8)) & 255;
-    const i2 = (pages[base + (ib + 2) / 4] >> (((ib + 2) % 4) * 8)) & 255;
+    const i0 = byteOf(pages[base + ib / 4], ib);
+    const i1 = byteOf(pages[base + (ib + 1) / 4], ib + 1);
+    const i2 = byteOf(pages[base + (ib + 2) / 4], ib + 2);
     const a: vec4 = placed(i0, vb, p, it, ip, iq);
     const b: vec4 = placed(i1, vb, p, it, ip, iq);
     const c: vec4 = placed(i2, vb, p, it, ip, iq);
@@ -150,8 +153,8 @@ export function ask(gid: builtin<"global_invocation_id">): void {
       continue;
     }
     // a place of the triangle by chance, on the picture
-    const h1: f32 = sqrt(hashU(seed + s * 7919 + 1));
-    const h2: f32 = hashU(seed + s * 7919 + 2);
+    const h1: f32 = sqrt(randomOf(seed + s * 7919 + 1));
+    const h2: f32 = randomOf(seed + s * 7919 + 2);
     const u: f32 = h1 * (1. - h2);
     const v: f32 = h1 * h2;
     const at: vec2 = abs(pa + e1 * u + e2 * v);
