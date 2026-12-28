@@ -9,21 +9,21 @@
 //   nothing runs: a scene at rest costs the reads alone.
 import type { EngineGpu } from '../gpu/device.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
-import { groundAt, groundGrad } from '../store/plants.ts';
 import type { Scene } from '../store/types.ts';
 import type { ClusterRaster } from './clusters.ts';
 import type { MeshRaster } from './meshes.ts';
 import { PassClock } from './clock.ts';
 import { NEAR } from './contact.ts';
+import { Budget, JOBS, LIST, Standing, type Block } from './standing.ts';
 
 const B = { COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, STORAGE: 128 } as const;
 /** blocks of a volume a side, voxels of a block a side, blocks of a volume */
 const NB = [8, 4, 8] as const, SIDE = 16, BLOCKS = 256;
-/** blocks filled, or traced, in a frame at most (the buffers' size), the clusters splatted in a frame at most */
-const FILL = 12, TRACE = 24, JOBS = 32768;
+/** blocks filled, or traced, in a frame at most (the buffers' size) */
+const FILL = 12, TRACE = 24;
 /** The work of a frame: a filled block, a cluster, a traced block take this much. */
 const COST = { fill: 1 / 6, cluster: 1 / 5000, trace: 1 / 8 } as const;
-const STEPS = 4, ROUNDS = 8, RUN = 256, REC = 16, ACC = 44 /* bytes a voxel of the blocks at work (gi.shade.ts acc) */;
+const STEPS = 4, ROUNDS = 8, RUN = 256, ACC = 44 /* bytes a voxel of the blocks at work (gi.shade.ts acc) */;
 /** the cells of a volume a side */
 const CELLS = [64, 32, 64] as const;
 
@@ -47,21 +47,7 @@ export function follow(was: number | null, e: number, n: number, slack = 0.75): 
 /** the place of the block (x, y, z) in its volume's storage */
 export const placeOf = (x: number, y: number, z: number): number => (x & 7) + (y & 3) * 8 + (z & 7) * 32;
 
-/** the clusters that stand for a model in a volume */
-interface Cut { readonly ver: number; /** page << 8 | cluster, whatever slot the page has */ readonly ids: readonly number[]; /** page slot << 8 | cluster */ readonly ref: Uint32Array; readonly draw: Uint32Array; /** the middle and the half sides of each, in the model's frame */ readonly box: Float32Array; /** how much coarser than wanted it is */ readonly lack: number; /** no page of the model is here: nothing is known of it */ readonly none: boolean }
-type V3 = [number, number, number];
-/** the matrix (row by row) of a turn */
-export const turn = (x: number, y: number, z: number, w: number): Float64Array => new Float64Array([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]);
-/** where a part instance (its place, size and turn in the plant's frame, 8 numbers) of the plant at p with the size s and the turn q stands */
-export function stood(p: V3, s: number, q: readonly [number, number, number, number], at: ArrayLike<number>): { p: V3; s: number; m: Float64Array } {
-  const m = turn(...q), [x, y, z, w] = q, X = at[4]!, Y = at[5]!, Z = at[6]!, W = at[7]!, place = (r: number): number => p[r]! + s * (m[3 * r]! * at[0]! + m[3 * r + 1]! * at[1]! + m[3 * r + 2]! * at[2]!);
-  return { p: [place(0), place(1), place(2)], s: s * at[3]!, m: turn(w * X + W * x + y * Z - z * Y, w * Y + W * y + z * X - x * Z, w * Z + W * z + x * Y - y * X, w * W - x * X - y * Y - z * Z) };
-}
-/** what a cut is made of: parts of a clustered model (its own, or one library part that an assembly stands up) */
-interface Shape { readonly j: number; readonly parts: ReadonlySet<number> }
-/** a plant, or a part instance of one that no aggregate stands for: its slot among the instances, its place, size, turn (a matrix) and the ball round it */
-interface Plant { readonly slot: number; /** the part instance (units/clusters.ts partInst) + 1, or 0: the plant's own parts */ readonly tag: number; /** its place among `shapes` */ readonly of: number; readonly p: readonly [number, number, number]; readonly s: number; readonly m: Float64Array; readonly c: readonly [number, number, number]; readonly r: number }
-interface Volume { readonly vs: number; org: [number, number, number] | null; /** by place: what stands in it is known (it was filled, with pages of every model in it); to fill: 2 what stands in it, 1 its colours alone; to trace: 2 soon, 1 when all else is done; something is in it; its cells hold light; its block */ readonly seen: Uint8Array; readonly fill: Uint8Array; readonly trace: Uint8Array; readonly has: Uint8Array; readonly open: Uint8Array; readonly at: Int32Array; /** the middle of what the textures show */ shown: [number, number, number] }
+interface Volume { readonly vs: number; org: [number, number, number] | null; /** by place: what stands in it is known (it was filled, with pages of every model in it); to fill: 2 what stands in it, 1 its colours alone; to trace: 3 as soon as nothing round it waits to be known, 2 soon, 1 when all else is done; something is in it; its cells hold light; its clusters are asked for (1) and something came to stand in it since (2: finer clusters, 3: plants came or went); its block; how far off the eye it is (blocks) */ readonly seen: Uint8Array; readonly fill: Uint8Array; readonly trace: Uint8Array; readonly has: Uint8Array; readonly open: Uint8Array; readonly late: Uint8Array; readonly at: Int32Array; readonly far: Float64Array; /** its box in metres (none yet: turned inside out) */ readonly box: Float64Array; /** the middle of what the textures show */ shown: [number, number, number] }
 interface Plan { readonly clear: readonly number[]; readonly fills: number; readonly jobs: number; readonly traces: number; /** the first of the light's steps, and how many (0: none) */ readonly step: number; readonly steps: number; /** COST; below 0: of tracing */ readonly work: number; readonly f: GiFrame }
 
 export interface GiFrame { readonly eye: readonly number[]; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[] }
@@ -69,6 +55,8 @@ export interface GiFrame { readonly eye: readonly number[]; /** a unit vector to
 export interface GiMap { readonly vp: ArrayLike<number>; readonly on: boolean; readonly bias: number }
 export interface GiOptions {
   readonly scene: Scene; readonly heights: Uint16Array; readonly height: GPUTextureView;
+  /** where the eye is when the scene opens */
+  readonly eye: readonly number[];
   /** the grounds' colour images, and their number */
   readonly ground: () => { readonly view: GPUTextureView; readonly n: number };
   readonly shadow: GPUTextureView; readonly shadowSmp: GPUSampler; readonly smp: GPUSampler;
@@ -79,16 +67,18 @@ export interface GiOptions {
 }
 
 type Pipes = Record<'mean' | 'splat' | 'ground' | 'resolve' | 'trace' | 'relight' | 'gather' | 'spread', GPUComputePipeline>;
-const BIN = 16, axes = [0, 1, 2] as const;
+const axes = [0, 1, 2] as const;
+/** ms of the CPU that a frame's plan may take for the jobs of `Standing` alone (until the picture shows the light, and then), and with the clusters of the next blocks; the blocks that wait with their clusters found, at most */
+const CPU = [0.15, 0.4, 0.7] as const, AHEAD = 96;
 
 /** How much work a frame may do: as much as takes MS on this GPU in this scene, by the times of the last frames. A slow frame counts at
- *  once and is forgotten slowly. Before the first time is known, and on a GPU that gives none, it is half of a unit (COST), and never more than MOST. */
+ *  once and is forgotten slowly (the first few faster: the GPU has not got up to its speed then). Before the first time is known, and on a GPU that gives none, it is half of a unit (COST), and never more than MOST. */
 const MS = 1.7, MOST = 3;
 export class Pace {
-  room = 0.5; #each = 0;
+  room = 0.5; #each = 0; #n = 0;
   seen(ms: number, work: number): void {
     if (work < 0.2) return;   // (such a frame says little: the light's own passes are most of it)
-    const each = ms / work; this.#each = Math.max(each, this.#each + (each - this.#each) * 0.05); this.room = Math.min(Math.max(MS / this.#each, 0.25), MOST);
+    const each = ms / work; this.#each = Math.max(each, this.#each + (each - this.#each) * Math.max(0.05, 1 / ++this.#n)); this.room = Math.min(Math.max(MS / this.#each, 0.25), MOST);
   }
 }
 
@@ -109,20 +99,22 @@ export class GiLight {
   #jobWords = new Uint32Array(JOBS * 4); #blockWords = new Int32Array((FILL + TRACE) * 4); /** a bit for each block that was filled */ readonly #known = new Uint32Array(2 * BLOCKS / 32);
   #bg: Record<string, GPUBindGroup> | null = null; #bound = '';
   #meant = new Set<string>();
-  /** by clustered model: the part instances that no aggregate stands for (their cell has no error) */
-  readonly #loose: readonly (readonly { readonly tag: number; readonly of: number; readonly at: Float32Array }[])[];
-  /** the last block that was asked for (#jobsOf) has a model in it of which no page is here */
-  #lacks = false;
   /** the coarse volume has blocks that were never filled: nothing is traced then, for the ways would end there */
   #blind = true; /** what stands in the volume changed since every block was last traced */ readonly #stale: [boolean, boolean] = [true, true];
-  #todo = 0; #step = 0; /** the light came from a change of what stands here, not of the sun alone */ #haste = false; #shown = false; #light = ''; #tick = 0;
+  #todo = 0; #step = 0; /** the light came from a change of what stands here, not of the sun alone */ #haste = false; #shown = false; readonly #light = new Float64Array(16);
+  /** what stands where; the blocks whose clusters are found, in the order they are filled; the one that is being asked for */
+  readonly #budget = new Budget(); readonly #standing: Standing; #ready: Block[] = []; #asked: { readonly to: Block; readonly go: Generator<void, void> } | null = null; #epoch = 0;
+  /** the plans made. The first ones take up one part of the work after the other: code that runs for the first time is slow */
+  #age = 0;
+  /** what waits: blocks to fill, blocks to trace, whether the coarse volume has blocks that were never filled, and ones that were never traced */
+  #wants = { fill: 0, trace: 0, blind: true, first: true };
   #plan: Plan | null = null;
-  #cuts = new Map<number, Cut>(); #filled = new Map<number, Cut>(); #plants: Plant[] = []; #shapes: Shape[] = []; #bins = new Map<string, number[]>(); #placed = -1;
+  #pick = { v: 0 as 0 | 1, at: 0 };
 
   constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly mesh: MeshRaster, readonly clusters: ClusterRaster | null, readonly tex: GiTextures, readonly o: GiOptions) {
     const ops = eg.raster, buf = (n: number, use: number, label: string) => { this.stats.bytes += n; return eg.buffer(n, use, 'images', 'gi', label); }, S = B.STORAGE | B.COPY_DST;
     this.#prog = new RasterProgram(ops, pack, 'gi');
-    const volume = (vs: number): Volume => ({ vs, org: null, seen: new Uint8Array(BLOCKS), fill: new Uint8Array(BLOCKS), trace: new Uint8Array(BLOCKS), has: new Uint8Array(BLOCKS), open: new Uint8Array(BLOCKS), at: new Int32Array(BLOCKS * 3).fill(1 << 30), shown: [0, 0, 0] });
+    const volume = (vs: number): Volume => ({ vs, org: null, seen: new Uint8Array(BLOCKS), fill: new Uint8Array(BLOCKS), trace: new Uint8Array(BLOCKS), has: new Uint8Array(BLOCKS), open: new Uint8Array(BLOCKS), late: new Uint8Array(BLOCKS), far: new Float64Array(BLOCKS), box: new Float64Array([1e9, 1e9, 1e9, -1e9, -1e9, -1e9]), at: new Int32Array(BLOCKS * 3).fill(1 << 30), shown: [0, 0, 0] });
     this.#vols = [volume(o.voxel), volume(o.voxel * o.ratio)];
     this.#u = new StructData(structOf(pack, 'u')); this.#uBuf = buf(this.#u.layout.size, B.UNIFORM | B.COPY_DST, 'gi values');
     // the runs: volume 0, volume 1, and the first block to trace
@@ -138,17 +130,10 @@ export class GiLight {
     this.stats.bytes += 4 * CELLS[0] * CELLS[1] * 2 * LAYERS * 4 + 2 * NEAR[0] * NEAR[1] * 4;
     // the part values of the draws, one after another: the cut's own, else a record that no job reads
     this.#parts = clusters?.partValues ?? buf(1024, S, 'gi parts');
-    this.#shapes = (clusters?.models ?? []).map((M, j) => ({ j, parts: new Set(M.parts) }));
-    this.#loose = (clusters?.models ?? []).map((M, j) => {
-      const D = clusters!.partInst.data, by = new Map<number, number>(), l: { tag: number; of: number; at: Float32Array }[] = [];
-      for (let i = M.asm?.first ?? 0, e = i + (M.asm?.count ?? 0); i < e; i++) {
-        if (D[16 * i + 12]! >= 0) continue; const part = D[16 * i + 13]!; let of = by.get(part); if (of === undefined) by.set(part, of = this.#shapes.push({ j, parts: new Set([part]) }) - 1);
-        l.push({ tag: i + 1, of, at: D.subarray(16 * i, 16 * i + 8) });
-      }
-      return l;
-    });
+    this.#standing = new Standing(clusters, mesh, o.scene, o.heights, [o.voxel, o.voxel * o.ratio], SIDE, this.#budget, this.#mark, (v) => this.#vols[v].box);
     const names = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread'] as const;
     this.ready = Promise.all(names.map((e) => ops.computeAsync({ layout: 'auto', compute: { module: this.#prog.module, entryPoint: e } }))).then((p) => { this.#pipes = Object.fromEntries(names.map((n, i) => [n, p[i]!])) as Pipes; this.#live = true; });
+    this.#follow(o.eye, []); this.#ahead(performance.now() + 20000);
     this.clock = new PassClock(eg, 6, 'gi'); this.clock.seen = (ms, work) => this.#pace[work < 0 ? 1 : 0].seen(ms, Math.abs(work));
   }
   /** the records of `parts` (the grounds' colours lie after as many) */
@@ -162,181 +147,133 @@ export class GiLight {
   /** nothing is left to do for the scene and the sun of now */
   get atRest(): boolean { return !this.on || (this.#live && this.#shown && this.#todo === 0 && !this.stats.left[0] && !this.stats.left[1]); }
 
-  // ---- the plants, as the placement kernel stands them (place.shade.ts)
-  #index(): void {
-    const C = this.clusters, loose = this.#loose, here = loose.reduce((n, l, j) => n + (l.length && C!.usable[C!.base[C!.models[j]!.asset]!] ? 1 : 0), 0) * 1e6 + this.mesh.placedVersion;
-    if (this.#placed === here) return; this.#placed = here;
-    const key = (p: Plant): number => p.slot * 65536 + p.tag, old = new Map(this.#plants.map((p) => [key(p), p]));
-    this.#plants = []; this.#bins.clear(); if (!C) return;
-    const S = this.o.scene, H = this.o.heights, of = new Map(C.models.map((M, j) => [M.mi, j]));
-    for (const { first, words } of this.mesh.placedRuns) for (let i = 0; i < words.length / 2; i++) {
-      const a = words[2 * i]!, b = words[2 * i + 1]!, mi = b & 1023, mj = of.get(mi); if (mj === undefined) continue;
-      const P = S.modelParams[mi]!, x = ((a & 16383) / 16383 - 0.5) * S.size, z = (((a >>> 14) & 16383) / 16383 - 0.5) * S.size, yaw = ((b >>> 10) & 255) / 256 * 2 * Math.PI, s = P.smin + (P.smax - P.smin) * ((b >>> 18) & 127) / 127;
-      // the way up between the vertical and the ground's normal, and the turn that leads there
-      const [h, gx, gz] = groundGrad(H, S, x, z), L = Math.hypot(gx, 1, gz), nx = -gx / L * P.lean, nz = -gz / L * P.lean, ny = 1 + (1 / L - 1) * P.lean, l = Math.hypot(nx, ny, nz);
-      const ux = nx / l, uy = ny / l, uz = nz / l, k = 1 / Math.hypot(uz, ux, 1 + uy), ax = uz * k, az = -ux * k, aw = (1 + uy) * k, sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
-      const qx = cy * ax - az * sy, qy = aw * sy, qz = cy * az + ax * sy, qw = aw * cy;
-      const m = turn(qx, qy, qz, qw), p: V3 = [x, h - P.sink * s, z];
-      this.#stand({ slot: first + i, tag: 0, of: mj, p, s, m }, this.mesh.info[mi]!.sphere);
-      for (const l of loose[mj]!) {
-        const ball = this.#ball(l.of); if (!ball) continue;
-        this.#stand({ slot: first + i, tag: l.tag, of: l.of, ...stood(p, s, [qx, qy, qz, qw], l.at) }, ball);
+  // ---- which blocks
+  /** something in the box (metres) is not what the blocks hold that it touches */
+  readonly #mark = (v: 0 | 1, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, anew: boolean): void => {
+    const V = this.#vols[v], o = V.org; if (!o) return; const k = 1 / (V.vs * SIDE), ax = Math.max(Math.floor(x0 * k), o[0]), bx = Math.min(Math.floor(x1 * k), o[0] + NB[0] - 1), ay = Math.max(Math.floor(y0 * k), o[1]), by = Math.min(Math.floor(y1 * k), o[1] + NB[1] - 1), az = Math.max(Math.floor(z0 * k), o[2]), bz = Math.min(Math.floor(z1 * k), o[2] + NB[2] - 1);
+    for (let z = az; z <= bz; z++) for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) { const at = placeOf(x, y, z); V.fill[at] = 2; if (anew) V.seen[at] = 0; if (V.late[at] && V.late[at] !== 3) V.late[at] = anew ? 3 : 2; }
+  };
+  /** the volumes follow the eye. The storage of the blocks that left goes to `clear` */
+  #follow(eye: readonly number[], clear: number[]): void {
+    for (const v of [0, 1] as const) {
+      const V = this.#vols[v], size = V.vs * SIDE, was = V.org, ex = eye[0]! / size, ey = eye[1]! / size, ez = eye[2]! / size, x0 = follow(was ? was[0] : null, ex, NB[0]), y0 = follow(was ? was[1] : null, ey + 0.2 * NB[1], NB[1]), z0 = follow(was ? was[2] : null, ez, NB[2]);
+      if (!was || was[0] !== x0 || was[1] !== y0 || was[2] !== z0) {
+        V.org = [x0, y0, z0]; let kept = 0; for (const a of axes) { V.box[a] = V.org[a] * size; V.box[a + 3] = (V.org[a] + NB[a]) * size; }
+        for (let z = z0; z < z0 + NB[2]; z++) for (let y = y0; y < y0 + NB[1]; y++) for (let x = x0; x < x0 + NB[0]; x++) {
+          const at = placeOf(x, y, z), k = at * 3; if (V.at[k] === x && V.at[k + 1] === y && V.at[k + 2] === z) { kept++; continue; }
+          V.at[k] = x; V.at[k + 1] = y; V.at[k + 2] = z; V.fill[at] = 2; V.seen[at] = V.trace[at] = V.has[at] = V.open[at] = 0; if (V.late[at]) V.late[at] = 3; clear.push(v * BLOCKS + at);
+        }
+        if (v === 1 && !kept) this.#shown = false;   // (a jump to another place: the light of the sky until its light is there)
       }
-    }
-    // only the blocks round what came, went or moved are filled again: the others hold what they held
-    for (const p of this.#plants) { const was = old.get(key(p)); if (was && was.of === p.of && was.s === p.s && axes.every((a) => was.p[a] === p.p[a])) old.delete(key(p)); else this.#anew(p); }
-    for (const p of old.values()) this.#anew(p);
-  }
-  /** the blocks round a plant: what they hold is not what stands there */
-  #anew(p: Plant): void {
-    for (const V of this.#vols) {
-      if (!V.org) continue; const size = V.vs * SIDE, lo = axes.map((a) => Math.max(Math.floor((p.c[a] - p.r) / size), V.org![a])), hi = axes.map((a) => Math.min(Math.floor((p.c[a] + p.r) / size), V.org![a] + NB[a] - 1));
-      for (let z = lo[2]!; z <= hi[2]!; z++) for (let y = lo[1]!; y <= hi[1]!; y++) for (let x = lo[0]!; x <= hi[0]!; x++) { const at = placeOf(x, y, z); V.fill[at] = 2; V.seen[at] = 0; }
+      for (let at = 0; at < BLOCKS; at++) { const x = V.at[at * 3]! + 0.5 - ex, y = V.at[at * 3 + 1]! + 0.5 - ey, z = V.at[at * 3 + 2]! + 0.5 - ez; V.far[at] = Math.sqrt(x * x + y * y + z * z) + v * 2; }
     }
   }
-  /** a plant or a part instance among the plants: the ball round it, and the columns of the ground it stands in */
-  #stand(o: Omit<Plant, 'c' | 'r'>, ball: ArrayLike<number>): void {
-    const { p, s, m } = o, r = ball[3]! * s + 0.1, c = axes.map((e) => p[e] + s * (m[3 * e]! * ball[0]! + m[3 * e + 1]! * ball[1]! + m[3 * e + 2]! * ball[2]!)) as [number, number, number], n = this.#plants.length;
-    this.#plants.push({ ...o, c, r });
-    for (let X = Math.floor((c[0] - r) / BIN); X <= Math.floor((c[0] + r) / BIN); X++) for (let Z = Math.floor((c[2] - r) / BIN); Z <= Math.floor((c[2] + r) / BIN); Z++) { const key = X + ',' + Z; let bin = this.#bins.get(key); if (!bin) this.#bins.set(key, bin = []); bin.push(n); }
+  /** the ways of a block of the coarse volume that never had any */
+  #first(v: number, at: number): boolean { const V = this.#vols[1]; return v === 1 && V.trace[at] === 2 && !V.open[at]; }
+  /** whether a block round `at` is to be filled that nothing is known of: the ways of `at` would be asked for again after that */
+  #waits(V: Volume, at: number): boolean {
+    const X = V.at[at * 3]!, Y = V.at[at * 3 + 1]!, Z = V.at[at * 3 + 2]!, o = V.org!;
+    for (let z = Math.max(Z - 1, o[2]); z <= Math.min(Z + 1, o[2] + NB[2] - 1); z++) for (let y = Math.max(Y - 1, o[1]); y <= Math.min(Y + 1, o[1] + NB[1] - 1); y++) for (let x = Math.max(X - 1, o[0]); x <= Math.min(X + 1, o[0] + NB[0] - 1); x++) { const k = placeOf(x, y, z); if (V.fill[k] && !V.seen[k]) return true; }
+    return false;
   }
-  /** the ball round a library part, from the clusters that are here (finer ones may stand out by the error of these) */
-  #ball(of: number): [number, number, number, number] | null {
-    const b = this.#cut(of, 1).box, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; if (!b.length) return null;
-    for (let k = 0; k < b.length; k += 6) for (const a of axes) { lo[a] = Math.min(lo[a]!, b[k + a]! - b[k + 3 + a]!); hi[a] = Math.max(hi[a]!, b[k + a]! + b[k + 3 + a]!); }
-    const h = axes.map((a) => (hi[a]! - lo[a]!) / 2); return [lo[0]! + h[0]!, lo[1]! + h[1]!, lo[2]! + h[2]!, Math.hypot(...h) * 1.05 + 0.1];
+  #count(): void {
+    const w = this.#wants; w.fill = w.trace = 0; w.blind = w.first = false;
+    for (let v = 0; v < 2; v++) { const V = this.#vols[v]!; for (let at = 0; at < BLOCKS; at++) { if (V.fill[at]) { w.fill++; if (v && !V.seen[at]) w.blind = true; } if (V.trace[at] === 3 && !this.#waits(V, at)) V.trace[at] = 2; if (V.trace[at]! % 3) { w.trace++; if (this.#first(v, at)) w.first = true; } } }
   }
-
-  /** the cut of shape `of` in volume v from the pages that are here. An aggregate's first level stands for the part instances under it */
-  #cut(of: number, v: 0 | 1): Cut {
-    const C = this.clusters!, mine = this.#shapes[of]!.parts, M = C.models[this.#shapes[of]!.j]!, key = of * 2 + v, ver = C.pagesVersion[M.asset]!, have = this.#cuts.get(key); if (have && have.ver === ver) return have;
-    const T = this.#vols[v].vs * 0.5, b0 = C.base[M.asset]!, ref: number[] = [], draw: number[] = [], box: number[] = [], ids: number[] = [], mesh = C.o.mode === 'mesh'; let lack = 0, none = true;
-    C.assets[M.asset]!.pages.forEach((_, k) => {
-      const g = b0 + k, pg = C.kept[g]; if (!pg || C.usable[g] !== 1) return; none = false;
-      const F = new Float32Array(pg.rec.buffer, pg.rec.byteOffset, pg.rec.length);
-      for (let c = 0; c < pg.rec.length / REC; c++) {
-        const r = c * REC, w13 = pg.rec[r + 13]!, part = (w13 >>> 16) & 255, err = F[r + 4]!, flags = w13 >>> 24, last = (flags & 16) !== 0; if (!mine.has(part) || (F[r + 9]! <= T && !(mesh && flags & 2))) continue;
-        if ((err > T || (mesh && flags & 1)) && !last && C.usable[b0 + pg.rec[r + 10]!] === 1) continue;
-        const h = c * 8, B6 = pg.box, x = B6[h + 4]!, y = B6[h + 5]!, z = B6[h + 6]!; ref.push((C.slot[g]! << 8 | c) >>> 0); draw.push(M.drawBase + part); ids.push(g * 256 + c); box.push(B6[h]!, B6[h + 1]!, B6[h + 2]!, x, y, z);
-        if (err > T && !last) lack += (err / T - 1) * Math.max(x * y, y * z, z * x);
-      }
-    });
-    const cut: Cut = { ver, ids, ref: Uint32Array.from(ref), draw: Uint32Array.from(draw), box: Float32Array.from(box), lack, none }; this.#cuts.set(key, cut); return cut;
-  }
-  /** finer pages have come: the blocks that the new clusters stand in, or the ones they replace stood in, are filled again */
-  #better(): void {
-    const C = this.clusters; if (!C) return;
-    let by: Map<number, Plant[]> | null = null;
-    this.#shapes.forEach((sh, j) => {
-      const M = C.models[sh.j]!;
-      for (const v of [0, 1] as const) {
-        const key = j * 2 + v, was = this.#filled.get(key); if (was && (was.ver === C.pagesVersion[M.asset] || (was.lack === 0 && was.ref.length > 0))) continue;   // (nothing here yet: it is not whole)
-        const cut = this.#cut(j, v); if (was && (was.ref.length ? cut.lack >= was.lack * (cut.lack > 0 ? 0.98 : 1) : !cut.ref.length)) continue;
-        this.#filled.set(key, cut); const old = new Set(was?.ids ?? []), now = new Set(cut.ids), V = this.#vols[v];
-        if (!by) { by = new Map(); for (const p of this.#plants) { let l = by.get(p.of); if (!l) by.set(p.of, l = []); l.push(p); } }
-        for (const p of by.get(j) ?? []) if (this.#inside(V, p)) for (let i = 0; i < cut.ref.length; i++) if (!old.has(cut.ids[i]!)) this.#mark(V, p, cut.box, i * 6);
-        // (what the finer ones took the place of may have reached into other blocks)
-        if (was) for (const p of by.get(j) ?? []) if (this.#inside(V, p)) for (let i = 0; i < was.ref.length; i++) if (!now.has(was.ids[i]!)) this.#mark(V, p, was.box, i * 6);
-      }
-    });
-  }
-  #inside(V: Volume, p: Plant): boolean { const z = V.vs * SIDE; return !!V.org && axes.every((a) => p.c[a] + p.r >= V.org![a] * z && p.c[a] - p.r <= (V.org![a] + NB[a]) * z); }
-  /** the blocks that box k of a plant touches are to be filled */
-  #mark(V: Volume, p: Plant, box: Float32Array, k: number): void {
-    const size = V.vs * SIDE, lo = [0, 0, 0], hi = [0, 0, 0], m = p.m, s = p.s;
-    for (const r of axes) {
-      const a = m[3 * r]!, b = m[3 * r + 1]!, e = m[3 * r + 2]!, q = p.p[r] + s * (a * box[k]! + b * box[k + 1]! + e * box[k + 2]!), h = s * (Math.abs(a) * box[k + 3]! + Math.abs(b) * box[k + 4]! + Math.abs(e) * box[k + 5]!);
-      lo[r] = Math.max(Math.floor((q - h) / size), V.org![r]); hi[r] = Math.min(Math.floor((q + h) / size), V.org![r] + NB[r] - 1);
-    }
-    for (let z = lo[2]!; z <= hi[2]!; z++) for (let y = lo[1]!; y <= hi[1]!; y++) for (let x = lo[0]!; x <= hi[0]!; x++) V.fill[placeOf(x, y, z)] = 2;
-  }
-
-  /** the clusters of the block at (x, y, z), written from job n on (at: its place among the frame's blocks); how many */
-  #jobsOf(V: Volume, v: 0 | 1, x: number, y: number, z: number, n: number, at: number): number {
-    this.#lacks = false;
-    const size = V.vs * SIDE, lo = [x * size, y * size, z * size], hi = lo.map((a) => a + size), n0 = n, seen = new Set<number>(), J = this.#jobWords;
-    for (let X = Math.floor(lo[0]! / BIN); X <= Math.floor(hi[0]! / BIN); X++) for (let Z = Math.floor(lo[2]! / BIN); Z <= Math.floor(hi[2]! / BIN); Z++) for (const i of this.#bins.get(X + ',' + Z) ?? []) {
-      if (seen.has(i)) continue; seen.add(i);
-      const p = this.#plants[i]!; let d = 0; for (const a of axes) d += Math.max(lo[a]! - p.c[a], p.c[a] - hi[a]!, 0) ** 2; if (d > p.r * p.r) continue;
-      const cut = this.#cut(p.of, v), box = cut.box, m = p.m, s = p.s; if (cut.none) this.#lacks = true;
-      for (let c = 0, k = 0; c < cut.ref.length; c++, k += 6) {
-        let out = false;
-        for (let r = 0; r < 3 && !out; r++) { const a = m[3 * r]!, b = m[3 * r + 1]!, e = m[3 * r + 2]!, q = p.p[r]! + s * (a * box[k]! + b * box[k + 1]! + e * box[k + 2]!), h = s * (Math.abs(a) * box[k + 3]! + Math.abs(b) * box[k + 4]! + Math.abs(e) * box[k + 5]!); out = q + h < lo[r]! || q - h > hi[r]!; }
-        if (out) continue;
-        if (n >= JOBS) { this.stats.over++; return n - n0; }
-        J[4 * n] = cut.ref[c]!; J[4 * n + 1] = p.slot; J[4 * n + 2] = cut.draw[c]!; J[4 * n + 3] = (p.tag << 8 | at) >>> 0; n++;
+  /** the block to fill next, or to trace next: the heavier and then the nearer first (`pick`). False: there is none */
+  #next(fill: boolean): boolean {
+    let best = Infinity;
+    for (const v of [0, 1] as const) {
+      const V = this.#vols[v];
+      for (let at = 0; at < BLOCKS; at++) {
+        // (to fill: the coarse volume first: it is there soon, and what it holds stops the ways that the fine one does not know. What only gets finer waits)
+        const w = fill ? (V.fill[at] && !V.late[at] ? (V.seen[at] ? 1 : v ? 3 : 2) : 0) : this.#first(v, at) ? 3 : V.trace[at]! % 3; if (!w) continue;
+        const d = V.far[at]! - w * 100; if (d < best) { best = d; this.#pick.v = v; this.#pick.at = at; }
       }
     }
-    return n - n0;
+    return best < Infinity;
   }
-  /** whether the ground runs through the block */
-  #landIn(V: Volume, x: number, y: number, z: number): boolean {
-    const S = this.o.scene, size = V.vs * SIDE, half = S.size / 2, step = size / 8; let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const X = x * size + i * step, Z = z * size + j * step; if (Math.abs(X) > half || Math.abs(Z) > half) continue; const h = groundAt(this.o.heights, S, X, Z); lo = Math.min(lo, h); hi = Math.max(hi, h); }
-    return hi + step >= y * size && lo - step <= (y + 1) * size;
+  /** the blocks round `at` (itself too): to be traced (soon), or whether something is in one of them */
+  #round(V: Volume, at: number, soon: boolean): boolean {
+    const X = V.at[at * 3]!, Y = V.at[at * 3 + 1]!, Z = V.at[at * 3 + 2]!, o = V.org!;
+    for (let z = Math.max(Z - 1, o[2]); z <= Math.min(Z + 1, o[2] + NB[2] - 1); z++) for (let y = Math.max(Y - 1, o[1]); y <= Math.min(Y + 1, o[1] + NB[1] - 1); y++) for (let x = Math.max(X - 1, o[0]); x <= Math.min(X + 1, o[0] + NB[0] - 1); x++) { const k = placeOf(x, y, z); if (soon) V.trace[k] = 3; else if (V.has[k]) return true; }
+    return false;
   }
-  /** the places round `at` (itself too) whose blocks are inside */
-  #round(V: Volume, at: number, fn: (k: number) => void): void {
-    const [X, Y, Z] = [V.at[at * 3]!, V.at[at * 3 + 1]!, V.at[at * 3 + 2]!], o = V.org!;
-    for (let z = Math.max(Z - 1, o[2]); z <= Math.min(Z + 1, o[2] + 7); z++) for (let y = Math.max(Y - 1, o[1]); y <= Math.min(Y + 1, o[1] + 3); y++) for (let x = Math.max(X - 1, o[0]); x <= Math.min(X + 1, o[0] + 7); x++) fn(placeOf(x, y, z));
+  /** until the first frame, and for some seconds at most: what the CPU can find out by then, in pieces of 4 ms */
+  #ahead(end: number): void {
+    if (this.#age || performance.now() > end) return; this.#budget.start(4); setTimeout(() => this.#ahead(end), this.#standing.ahead() ? 20 : 0);
   }
-  /** the blocks with something to do by its weight, the heavier and then the nearer first */
-  #order(eye: readonly number[], of: (V: Volume, at: number) => number): { v: 0 | 1; at: number; d: number }[] {
-    const l: { v: 0 | 1; at: number; d: number }[] = [];
-    for (const v of [0, 1] as const) { const V = this.#vols[v], size = V.vs * SIDE; for (let at = 0; at < BLOCKS; at++) { const w = of(V, at); if (w) l.push({ v, at, d: Math.hypot(...axes.map((a) => V.at[at * 3 + a]! + 0.5 - eye[a]! / size)) + v * 2 - w * 100 }); } }
-    return l.sort((a, b) => a.d - b.d);
+  /** finds the clusters of the next blocks, until the time of the frame is used up */
+  #ask(): void {
+    const S = this.#standing;
+    if (this.#epoch !== S.epoch) { this.#epoch = S.epoch; for (const b of this.#ready) this.#vols[b.v].late[b.at] = 0; if (this.#asked) this.#vols[this.#asked.to.v].late[this.#asked.to.at] = 0; this.#ready = []; this.#asked = null; S.top = 0; }
+    for (;;) {
+      if (!this.#asked) {
+        if (S.top > LIST - JOBS || this.#ready.length >= AHEAD || !this.#next(true)) return;
+        const { v, at } = this.#pick, V = this.#vols[v], to: Block = { v, at, from: S.top, n: 0, lacks: false }; V.late[at] = 1; this.#asked = { to, go: S.block(to, V.at[at * 3]!, V.at[at * 3 + 1]!, V.at[at * 3 + 2]!) };
+      }
+      const { to, go } = this.#asked, V = this.#vols[to.v];
+      if (V.late[to.at] === 3) { V.late[to.at] = 0; S.top = to.from; this.#asked = null; if (this.#budget.spent(100)) return; continue; }
+      if (!go.next().done) return; this.#ready.push(to); this.#asked = null; if (this.#budget.spent(100)) return;
+    }
+  }
+  /** the first n blocks of `ready` are done with: their room in the list of jobs is free again */
+  #drop(n: number): void {
+    const S = this.#standing; if (n) this.#ready.splice(0, n); const b = this.#ready[0] ?? this.#asked?.to; if (!b) { S.top = 0; return; }
+    const o = b.from; if (!o || S.top <= LIST - JOBS) return; S.jobs.copyWithin(0, o * 4, S.top * 4); S.top -= o; for (const r of this.#ready) r.from -= o; if (this.#asked) this.#asked.to.from -= o;
   }
 
   /** what this frame does: before its uniforms are written (values), after the table of the usable pages is made (clusters.settle) */
   plan(f: GiFrame): void {
     this.#plan = null; if (!this.on || !this.#live || this.clusters?.settled === false) return;   // (a cut of pages that are not usable yet would be kept as the cut of this version)
-    const clear: number[] = [], C = this.clusters, W = this.#blockWords;
-    // the volumes follow the eye
-    this.#vols.forEach((V, v) => {
-      const size = V.vs * SIDE, was = V.org, e = [f.eye[0]! / size, f.eye[1]! / size + 0.2 * NB[1], f.eye[2]! / size], org = axes.map((a) => follow(was ? was[a] : null, e[a]!, NB[a])) as [number, number, number];
-      if (was && org.every((o, a) => o === was[a])) return;
-      V.org = org; let kept = 0;
-      for (let z = org[2]; z < org[2] + NB[2]; z++) for (let y = org[1]; y < org[1] + NB[1]; y++) for (let x = org[0]; x < org[0] + NB[0]; x++) {
-        const at = placeOf(x, y, z), k = at * 3; if (V.at[k] === x && V.at[k + 1] === y && V.at[k + 2] === z) { kept++; continue; }
-        V.at.set([x, y, z], k); V.fill[at] = 2; V.seen[at] = V.trace[at] = V.has[at] = V.open[at] = 0; clear.push(v * BLOCKS + at);
-      }
-      if (v === 1 && !kept) this.#shown = false;   // (a jump to another place: the light of the sky until its light is there)
-    });
-    this.#index(); if (this.#tick++ % 12 === 0) this.#better();
-    // the coarse volume first: it is there soon, and what it holds stops the ways that the fine one does not know. What only gets finer waits
-    const fills = this.#order(f.eye, (V, at) => (V.fill[at] ? (V.seen[at] ? 1 : V === this.#vols[1] ? 3 : 2) : 0)); let fill = 0, jobs = 0, done = 0, work = 0;
-    // one kind of heavy work a frame, in turn while both wait; every third frame at the latest belongs to the light alone
-    const blind = this.#vols[1].fill.some((w, at) => w > 0 && !this.#vols[1].seen[at]), first = (V: Volume, at: number): boolean => V === this.#vols[1] && V.trace[at] === 2 && !V.open[at],
+    const clear: number[] = [], C = this.clusters, W = this.#blockWords, S = this.#standing, J = this.#jobWords, B = this.#budget, t0 = B.now(), wants = this.#wants;
+    this.#follow(f.eye, clear); S.look(); const age = this.#age++; if (!age) return;   // (all storage is empty still: there is nothing to clear)
+    if (S.busy) { B.start(S.arriving ? CPU[2] : CPU[this.#shown ? 1 : 0]); S.work(); }
+    this.#count(); if (wants.fill && age > 1 && !S.arriving) { B.start(CPU[2] - (B.now() - t0)); this.#ask(); }
+    let fill = 0, jobs = 0, work = 0;
+    // one kind of heavy work a frame: blocks that are found go first (each of them asks for ways again), then in turn. Every third frame at the latest
+    // belongs to the light alone, or every sixth while what stands here changes: the light is not whole before all of it is traced
+    const blind = wants.blind,
       // until the picture shows this light, the shortest way there: the coarse volume filled, then its ways, then a round
-      early = !this.#shown && (blind || this.#vols[1].trace.some((_, at) => first(this.#vols[1], at))), tracing = !blind && (early || this.#last === 0) && this.#vols.some((V) => V.trace.some((w) => w > 0)), room = this.#pace[tracing ? 1 : 0].room, rest = !early && this.#todo > 0 && this.#wait >= 2;
-    if (!rest && !tracing) for (const { v, at } of fills) {
-      if (fill === FILL || (fill && work + COST.fill > room + 0.001)) break;
-      const V = this.#vols[v], [x, y, z] = [V.at[at * 3]!, V.at[at * 3 + 1]!, V.at[at * 3 + 2]!], n = C ? this.#jobsOf(V, v, x, y, z, jobs, fill) : 0;
-      if (fill && (jobs + n >= JOBS || work + COST.fill + n * COST.cluster > room + 0.001)) break;
-      const some = n > 0 || this.#landIn(V, x, y, z), had = V.has[at]!, anew = V.fill[at] === 2; V.fill[at] = 0; V.has[at] = some ? 1 : 0; V.seen[at] = this.#lacks ? 0 : 1; done++;
-      if (some) { W.set([x * SIDE, y * SIDE, z * SIDE, v << 8 | at], fill * 4); fill++; jobs += n; work += COST.fill + n * COST.cluster; } else if (had) clear.push(v * BLOCKS + at);
-      if (anew && (some || had)) { this.#round(V, at, (k) => { V.trace[k] = 2; }); this.#stale[v] = true; }
+      early = !this.#shown && (blind || wants.first), tracing = !blind && (early || (this.#last === 0 && this.#ready.length < FILL)) && wants.trace > 0, room = this.#pace[tracing ? 1 : 0].room, rest = !early && this.#todo > 0 && this.#wait >= (this.#haste ? 5 : 2);
+    let gone = 0;
+    if (!rest && !tracing) for (const b of this.#ready) {
+      const V = this.#vols[b.v], at = b.at, x = V.at[at * 3]!, y = V.at[at * 3 + 1]!, z = V.at[at * 3 + 2]!; if (V.late[at] === 3) { V.late[at] = 0; gone++; continue; }
+      if (fill === FILL || (fill && (jobs + b.n > JOBS || work + COST.fill + b.n * COST.cluster > room + 0.001))) break; gone++;
+      const some = b.n > 0 || S.landIn(b.v, x, y, z), had = V.has[at]!, anew = V.fill[at] === 2; let again = V.late[at] === 2;
+      if (some) {
+        for (let k = b.from * 4, e = k + b.n * 4; k < e; k += 4) { const id = S.jobs[k]!, g = id >>> 8; if (C!.usable[g] !== 1) { again = true; continue; } const j = 4 * jobs++; J[j] = (C!.slot[g]! << 8 | (id & 255)) >>> 0; J[j + 1] = S.jobs[k + 1]!; J[j + 2] = S.jobs[k + 2]!; J[j + 3] = (S.jobs[k + 3]! | fill) >>> 0; }
+        const w = fill * 4; W[w] = x * SIDE; W[w + 1] = y * SIDE; W[w + 2] = z * SIDE; W[w + 3] = b.v << 8 | at; fill++; work += COST.fill + b.n * COST.cluster;
+      } else if (had) clear.push(b.v * BLOCKS + at);
+      V.late[at] = 0; V.fill[at] = again ? 2 : 0; V.has[at] = some ? 1 : 0; V.seen[at] = b.lacks ? 0 : 1;
+      if (anew && (some || had)) { this.#round(V, at, true); this.#stale[b.v] = true; }
     }
+    this.#drop(gone); if (gone) this.#count(); const busy = S.busy;
     // what a way meets may lie far off: once all are filled, every block's ways are traced again. Those of the coarse volume never enter the fine one
-    if ((done && done === fills.length) || (this.#blind && !blind)) {
-      const [a, b] = this.#stale; this.#vols.forEach((V, v) => { if (b || (a && v === 0)) for (let at = 0; at < BLOCKS; at++) if (V.open[at] && !V.trace[at]) V.trace[at] = 1; });
+    if ((!wants.fill && !busy && (this.#stale[0] || this.#stale[1])) || (this.#blind && !blind)) {
+      const [a, b] = this.#stale; this.#vols.forEach((V, v) => { if (b || (a && v === 0)) for (let at = 0; at < BLOCKS; at++) if (V.open[at] && !V.trace[at]) { V.trace[at] = 1; wants.trace++; } });
       this.#stale[0] = this.#stale[1] = false;
     }
-    this.#blind = blind;
-    const traces = this.#order(f.eye, (V, at) => (first(V, at) ? 3 : V.trace[at]!)); let trace = 0, through = 0; const pace = this.#pace[1].room;
-    if (!rest && !fill && !blind) for (const { v, at } of traces) {
-      if (trace === TRACE || (trace && work + COST.trace > pace + 0.001)) break; const V = this.#vols[v]; let some = false; this.#round(V, at, (k) => { if (V.has[k]) some = true; }); V.trace[at] = 0; through++;
-      if (!some) { if (V.open[at]) clear.push(v * BLOCKS + at); V.open[at] = 0; continue; }
-      V.open[at] = 1; W.set([V.at[at * 3]! * SIDE, V.at[at * 3 + 1]! * SIDE, V.at[at * 3 + 2]! * SIDE, v << 8 | at], (FILL + trace) * 4); trace++; work += COST.trace;
+    this.#blind = blind; let trace = 0; const pace = this.#pace[1].room;
+    if (!rest && !fill && !blind) for (let k = 0; k < 64 && trace < TRACE && (!trace || work + COST.trace <= pace + 0.001) && this.#next(false); k++) {
+      const { v, at } = this.#pick, V = this.#vols[v]; V.trace[at] = 0; wants.trace--;
+      if (!this.#round(V, at, false)) { if (V.open[at]) clear.push(v * BLOCKS + at); V.open[at] = 0; continue; }
+      const w = (FILL + trace) * 4; V.open[at] = 1; for (const a of axes) W[w + a] = V.at[at * 3 + a]! * SIDE; W[w + 3] = v << 8 | at; trace++; work += COST.trace;
     }
-    // (the pages: the sun's map shows its casters finer as they come)
-    const light = [C ? [...C.pagesVersion].reduce((a, b) => a + b, 0) : 0, this.mesh.version, ...f.sun, ...f.sunCol, ...f.sky, ...Object.values(this.tune)].join(); if (light !== this.#light || fill || trace || clear.length) { this.#todo = ROUNDS; this.#light = light; if (fill || trace || clear.length) this.#haste = true; }
+    if (this.#relit(f) || fill || trace || clear.length) { this.#todo = ROUNDS; if (fill || trace || clear.length) this.#haste = true; }
     if (work) this.#last = trace ? 1 : 0;
     // a frame that fills and traces nothing takes the whole rest of the round then; under a sun that moves alone, one step a frame
     let step = 0, steps = 0; const lit = !early && this.#todo > 0 && (rest || work <= (trace ? pace : room) / 2); this.#wait = lit || !this.#todo ? 0 : this.#wait + 1;
-    if (lit) { step = this.#step; steps = this.#haste && !work ? STEPS - step : 1; this.#step = (step + steps) % STEPS; if (!this.#step) { this.#todo--; if (!this.#todo) this.#haste = false; this.stats.rounds++; if (!this.#shown) this.#shown = !blind && !this.#vols[1].trace.some((_, at) => first(this.#vols[1], at)); for (const V of this.#vols) V.shown = axes.map((a) => (V.org![a] + NB[a] / 2) * V.vs * SIDE) as [number, number, number]; } }
-    this.stats.fills += fill; this.stats.traces += trace; if (fill) this.stats.jobs = jobs; this.stats.left = [fills.length - done, traces.length - through]; this.stats.unseen = this.#vols.reduce((n, V) => n + V.seen.reduce((k, x) => k + (x ? 0 : 1), 0), 0);
+    if (lit) { step = this.#step; steps = this.#haste && !work ? STEPS - step : 1; this.#step = (step + steps) % STEPS; if (!this.#step) { this.#todo--; if (!this.#todo) this.#haste = false; this.stats.rounds++; if (!this.#shown) { this.#count(); this.#shown = !blind && !wants.first; } for (const V of this.#vols) for (const a of axes) V.shown[a] = (V.org![a] + NB[a] / 2) * V.vs * SIDE; } }
+    let unseen = 0; for (const V of this.#vols) for (let at = 0; at < BLOCKS; at++) if (!V.seen[at]) unseen++;
+    const T = this.stats; T.fills += fill; T.traces += trace; if (fill) T.jobs = jobs; T.left[0] = wants.fill + busy; T.left[1] = wants.trace; T.unseen = unseen; T.over = S.stats.over;
     this.#plan = { clear, fills: fill, jobs, traces: trace, step, steps, work: trace ? -work : work, f };
+  }
+  /** whether what lights the voxels changed since it was asked last: the sun, the sky, the numbers of `tune`, the casters in the sun's map (it shows them finer as their pages come) */
+  #relit(f: GiFrame): boolean {
+    const L = this.#light, C = this.clusters; let n = 0, k = 0, other = false; const put = (x: number): void => { if (L[k] !== x) { L[k] = x; other = true; } k++; };
+    if (C) for (let a = 0; a < C.pagesVersion.length; a++) n += C.pagesVersion[a]!;
+    put(n); put(this.mesh.version); for (let a = 0; a < 3; a++) { put(f.sun[a]!); put(f.sunCol[a]!); put(f.sky[a]!); } put(f.sunCol[3] ?? 0); put(this.tune.off); put(this.tune.back); put(this.tune.tight); return other;
   }
 
   #bind(): void {

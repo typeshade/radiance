@@ -80,24 +80,28 @@ export function encodeHeight(h: Uint16Array, n: number): Uint8Array {
 }
 
 // Catmull-Rom weights of the samples i - 1 .. i + 2 at the fraction t of the cell (i, i + 1), and their derivatives along t.
-const crW = (t: number): [number, number, number, number] => { const t2 = t * t, t3 = t2 * t; return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2]; };
-const crS = (t: number): [number, number, number, number] => { const t2 = t * t; return [(-3 * t2 + 4 * t - 1) / 2, (9 * t2 - 10 * t) / 2, (-9 * t2 + 8 * t + 1) / 2, (3 * t2 - 2 * t) / 2]; };
+const crW = (t: number, o: Float64Array): void => { const t2 = t * t, t3 = t2 * t; o[0] = (-t3 + 2 * t2 - t) / 2; o[1] = (3 * t3 - 5 * t2 + 2) / 2; o[2] = (-3 * t3 + 4 * t2 + t) / 2; o[3] = (t3 - t2) / 2; };
+const crS = (t: number, o: Float64Array): void => { const t2 = t * t; o[0] = (-3 * t2 + 4 * t - 1) / 2; o[1] = (9 * t2 - 10 * t) / 2; o[2] = (-9 * t2 + 8 * t + 1) / 2; o[3] = (3 * t2 - 2 * t) / 2; };
 
 /** The ground at (x, z) metres: [height, dh/dx, dh/dz]. A Catmull-Rom (bicubic) surface through the height map's samples,
  *  samples past the map's edge clamped to it; its slope has no step at a cell's edge. The same sum as the GPU's
  *  terrainHeightGrad (shaders/lib-common.shade.ts), clamp included. */
 export function groundGrad(h: Uint16Array, scene: Scene, x: number, z: number): [number, number, number] {
-  const HN = scene.height.n, m = HN - 1, cl = (v: number) => Math.min(Math.max((v / scene.size + 0.5) * m, 0), HN - 1.001);
-  const u = cl(x), v = cl(z), i = Math.floor(u), j = Math.floor(v), wx = crW(u - i), sx = crS(u - i), wz = crW(v - j), sz = crS(v - j);
-  const at = (a: number, b: number) => h[Math.min(Math.max(a, 0), m) + HN * Math.min(Math.max(b, 0), m)]! / 65535 * (scene.height.max - scene.height.min) + scene.height.min;
+  groundInto(h, scene, x, z, OUT); return [OUT[0]!, OUT[1]!, OUT[2]!];
+}
+const OUT = new Float64Array(3), WX = new Float64Array(4), SX = new Float64Array(4), WZ = new Float64Array(4), SZ = new Float64Array(4);
+/** groundGrad, written into `out`: it makes nothing for the collector (units/standing.ts asks for thousands of places) */
+export function groundInto(h: Uint16Array, scene: Scene, x: number, z: number, out: Float64Array): void {
+  const HN = scene.height.n, m = HN - 1, lo = scene.height.min, d = scene.height.max - lo;
+  const u = Math.min(Math.max((x / scene.size + 0.5) * m, 0), HN - 1.001), v = Math.min(Math.max((z / scene.size + 0.5) * m, 0), HN - 1.001), i = Math.floor(u), j = Math.floor(v);
+  crW(u - i, WX); crS(u - i, SX); crW(v - j, WZ); crS(v - j, SZ);
   let y = 0, gx = 0, gz = 0;
   for (let b = 0; b < 4; b++) {
-    let r = 0, rs = 0;
-    for (let a = 0; a < 4; a++) { const s = at(i - 1 + a, j - 1 + b); r += s * wx[a]!; rs += s * sx[a]!; }
-    y += r * wz[b]!; gx += rs * wz[b]!; gz += r * sz[b]!;
+    const row = HN * Math.min(Math.max(j - 1 + b, 0), m); let r = 0, rs = 0;
+    for (let a = 0; a < 4; a++) { const s = h[Math.min(Math.max(i - 1 + a, 0), m) + row]! / 65535 * d + lo; r += s * WX[a]!; rs += s * SX[a]!; }
+    y += r * WZ[b]!; gx += rs * WZ[b]!; gz += r * SZ[b]!;
   }
-  const k = m / scene.size;
-  return [y, gx * k, gz * k];
+  const k = m / scene.size; out[0] = y; out[1] = gx * k; out[2] = gz * k;
 }
 
 /** The ground height at (x, z) metres (groundGrad). */
