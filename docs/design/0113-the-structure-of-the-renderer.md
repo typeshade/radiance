@@ -361,8 +361,26 @@ The rules:
 - The debug pictures are an `enum`. One module makes them.
 - Each function of `math/` and `algorithm/` has a test that runs the shader's own code on the CPU.
 
-This section changes the WGSL, so step 10 has another proof than the steps that only move code. A
-program keeps its name, its entries and its bindings, and so each golden file stays as it is.
+The three copies of `sunShadow` differ on purpose, and the difference stays. `SunSpot` holds what is
+the same: the choice of the map, the place in it and one read. `sunShare` of each surface holds its own
+way to read:
+
+| Surface                     | Its reads today                                                          |
+| --------------------------- | ------------------------------------------------------------------------ |
+| The ground                  | Eight reads over the pixel where it spans many texels, else the spline   |
+| The sand                    | The spline                                                               |
+| The meshes and the clusters | The spline where a texel is wide on the screen, else four reads close by |
+
+This section changes the WGSL, so step 10 has another proof than the steps that only move code:
+
+- A program keeps its name and its entries.
+- A golden file of the frame record may change in its binding numbers alone, and the pull request says
+  so. A binding that moves to another module can get another number.
+- The golden files do not hold the text of a shader. So they are no proof of the WGSL. The proof is the
+  tests on the CPU, the picture at rest and the GPU time.
+
+Steps 5 to 7 write shaders too. So step 10 takes a file after those steps are done with it. The module
+`math/` comes before step 5, so that the new kernels take their arithmetic from it.
 
 Trials compile at the pin `0fa40296`: a parent class with an abstract method, `super`, `static`, a
 getter, a generic function over an interface, and the filter for a number and for a colour. A trial
@@ -435,10 +453,11 @@ what the GPU does, and each says on its pull request which calls changed.
 8. **The rest of `open()`.** Section 3. Proof: a test for each module.
 9. **The manager and the contract.** Section 6. Proof: the tests of today pass with no change but
    their imports.
-10. **The shaders.** Sections 6 and 12, in pull requests of their own: `math/`, then `algorithm/`, then
-    `render/` with the ground, then the sand, then the meshes, then the rest. Proof of each: the golden
-    files, the tests on the CPU, the picture at rest, and a GPU time within the limit of step 13. The
-    ground comes first, because it is the shortest. If it fails, the step stops, and the agent reports
+10. **The shaders.** Sections 6 and 12, in pull requests of their own. The first one, `math/`, comes
+    before step 5. The others come after step 7: `algorithm/`, then `render/` with the ground, then the
+    sand, then the meshes, then the rest. Proof of each: the tests on the CPU, the picture at rest, a
+    GPU time within the limit of step 13, and golden files that change in binding numbers alone. The
+    ground is the trial, because it is the shortest. If it fails, the step stops, and the agent reports
     the numbers to the owner.
 11. **The workers.** Section 9. Proof: the same tests with shared memory and with a copy.
 12. **The file limit and the documents.** The list of the files above the limit is empty.
