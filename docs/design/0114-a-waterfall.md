@@ -112,7 +112,7 @@ The bed is a volume of signed distance to the rock, one for each waterfall, fixe
 - A kernel fills it from the cluster pages that are resident, with the code that fills the volumes
   of the indirect light. A jump flood then makes the distance.
 - The bed is made when the pages of the box come, and again when finer pages replace them. Nothing
-  is stored and nothing is fetched for it.
+  is stored and nothing is downloaded for it.
 - The volumes of the indirect light cannot be the bed. They follow the eye, and a voxel is 0.25 m.
   The water would change its way when the camera moves.
 
