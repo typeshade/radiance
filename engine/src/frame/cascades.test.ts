@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ANGLE, BACK, CascadeTurns, SUNNED } from './cascades.ts';
+import { ANGLE, BACK, CascadeTurns, PHONE_TURNS, SUNNED } from './cascades.ts';
 import { FRAME_DEFAULTS, frameValues, SUN } from './uniforms.ts';
 import { planesOf } from '../scene/math.ts';
 import type { Camera } from '../scene/camera.ts';
@@ -7,14 +7,19 @@ import type { Camera } from '../scene/camera.ts';
 const cam = (o: Partial<Camera> = {}): Camera => ({ pos: [0, 2, 0], yaw: 0, pitch: 0, fov: Math.PI / 3, eye: 2, aspect: 16 / 9, height: 1080, ...o });
 const mats = (k: number): Float32Array[] => [0, 1].map((c) => new Float32Array(16).fill(k * 10 + c));
 
-test('the first frame draws both cascades, then each in its turn, and a map keeps its matrix', () => {
+test('the near cascade is drawn in every frame, so its shadows move as often as what throws them, and the far one in its turn', () => {
   const t = new CascadeTurns(), seen: string[] = [];
+  for (let n = 0; n < 9; n++) { const r = t.step(cam(), mats(n), SUN); seen.push(r.redraw.map(Number).join('')); expect(r.maps[0]![0]).toBe(n * 10); }
+  expect(seen).toEqual(['11', '11', '10', '10', '10', '11', '10', '10', '10']);
+});
+test('on a phone the first frame draws both cascades, then each in its turn, and a map keeps its matrix', () => {
+  const t = new CascadeTurns(PHONE_TURNS), seen: string[] = [];
   for (let n = 0; n < 9; n++) { const r = t.step(cam(), mats(n), SUN); seen.push(r.redraw.map(Number).join('')); if (n === 3) expect([r.maps[0]![0], r.maps[1]![0]]).toEqual([20, 11]); }
   expect(seen).toEqual(['11', '01', '10', '00', '10', '01', '10', '00', '10']);
 });
 test('a turn, a step or another lens past the wider picture draws both at once', () => {
   for (const o of [{ yaw: 0.2 }, { pitch: 0.2 }, { pos: [3, 2, 0] as const }, { fov: 0.5 }]) {
-    const t = new CascadeTurns(); for (let n = 0; n < 3; n++) t.step(cam(), mats(n), SUN);
+    const t = new CascadeTurns(PHONE_TURNS); for (let n = 0; n < 3; n++) t.step(cam(), mats(n), SUN);
     expect(t.step(cam(o), mats(3), SUN).redraw).toEqual([true, true]);
   }
 });
@@ -29,11 +34,11 @@ test('the wider picture holds the picture of every camera that does not draw a m
 });
 test('a sun that jumps draws both maps at once, a sun that crawls keeps their turns', () => {
   const at = (deg: number): number[] => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [SUN[0]! * c + SUN[2]! * s, SUN[1]!, SUN[2]! * c - SUN[0]! * s]; };
-  const run = (degAt: (n: number) => number): string => { const t = new CascadeTurns(); let o = ''; for (let n = 0; n < 12; n++) o += t.step(cam(), mats(n), at(degAt(n))).redraw.map(Number).join('') + ' '; return o; };
+  const run = (degAt: (n: number) => number): string => { const t = new CascadeTurns(PHONE_TURNS); let o = ''; for (let n = 0; n < 12; n++) o += t.step(cam(), mats(n), at(degAt(n))).redraw.map(Number).join('') + ' '; return o; };
   expect(run((n) => (n < 7 ? 0 : 20)).split(' ')[7]).toBe('11');   // (frame 7 is no map's turn)
   expect(run((n) => n * 0.6 / 60)).toBe(run(() => 0));             // 0.6 degrees a second at 60 frames a second
   // no map is ever more than SUNNED behind the sun
-  for (const rate of [0.02, 0.07, 0.3]) { const t = new CascadeTurns(), drawn = [0, 0]; for (let n = 0; n < 40; n++) { const r = t.step(cam(), mats(n), at(n * rate)).redraw; [0, 1].forEach((c) => { if (r[c]) drawn[c] = n; expect((n - drawn[c]!) * rate * Math.PI / 180 * Math.hypot(SUN[0]!, SUN[2]!)).toBeLessThanOrEqual(SUNNED * 1.0001); }); } }
+  for (const rate of [0.02, 0.07, 0.3]) { const t = new CascadeTurns(PHONE_TURNS), drawn = [0, 0]; for (let n = 0; n < 40; n++) { const r = t.step(cam(), mats(n), at(n * rate)).redraw; [0, 1].forEach((c) => { if (r[c]) drawn[c] = n; expect((n - drawn[c]!) * rate * Math.PI / 180 * Math.hypot(SUN[0]!, SUN[2]!)).toBeLessThanOrEqual(SUNNED * 1.0001); }); } }
 });
 test('the casters of a map are chosen for every point the shaders ask of it', () => {
   let asked = 0, past = 0;
