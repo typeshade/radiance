@@ -7,7 +7,7 @@ import type { ClusterRaster } from './clusters.ts';
 import { GiLight, type GiTextures } from './gi.ts';
 import type { InstanceRun, MeshRaster } from './meshes.ts';
 
-const SIZE = 256, REC = 16, ACC = 44, BLOCK = 4096;
+const SIZE = 256, REC = 16, ACC = 44, BLOCK = 4096, FILL = 12, SEEDS = 6;
 const random = (seed: number) => (): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
 /** a cluster: its part, error, its parent's error, the page of its children (or none), its box */
@@ -52,13 +52,14 @@ function world() {
 
 /** a light on a device that keeps, for each block, what it was filled with last: its place and its clusters */
 async function light(w: ReturnType<typeof world>) {
+  /** the blocks of the fine volume whose ways were traced last while a block was unknown */ const guessed = new Set<number>();
   const held = new Map<number, string[]>(), names = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread'];
   interface Buf { label: string } let jobs = new Uint32Array(0), blocks = new Int32Array(0), jobN = 0;
   const pass = new Proxy({}, { get: () => () => {} });
   const enc = {
     beginComputePass: () => pass, copyBufferToTexture() {},
     clearBuffer(b: Buf, from: number, n: number) {
-      if (b.label === 'gi voxels') held.delete(from / (BLOCK * 4));
+      if (b.label === 'gi voxels') { held.delete(from / (BLOCK * 4)); guessed.delete(from / (BLOCK * 4)); }
       if (b.label === 'gi splats') for (let k = 0; k < n / (BLOCK * ACC); k++) {
         const word = blocks[4 * k + 3]!, l = [`at ${blocks.slice(4 * k, 4 * k + 3).join()}`]; for (let i = 0; i < jobN; i++) if ((jobs[4 * i + 3]! & 255) === k) l.push([jobs[4 * i], jobs[4 * i + 1], jobs[4 * i + 2], jobs[4 * i + 3]! >>> 8].join());
         held.set((word >> 8) * 256 + (word & 255), l.sort());
@@ -68,22 +69,25 @@ async function light(w: ReturnType<typeof world>) {
   const queue = { writeBuffer(b: Buf, _at: number, data: Uint32Array | Int32Array, _from = 0, n = data.length) { if (b.label === 'gi jobs') { jobs = Uint32Array.from(data.subarray(0, n)); jobN = n / 4; } if (b.label === 'gi blocks') blocks = Int32Array.from(data); } };
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue, querySet: () => null, nativeEncoder: () => enc };
   const eg = { raster, buffer: (_n: number, _use: number, _a: string, _b: string, label: string): Buf => ({ label }) } as unknown as EngineGpu<'texprep'>;
-  const field = (name: string, i: number, count = 1) => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type: 'f32' } } : { kind: 'vector', type: 'f32' } });
-  const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
+  const field = (name: string, i: number, count = 1, type = 'f32') => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type } } : { kind: 'vector', type: 'f32' } });
+  const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), field('known', 15, 4, 'u32'), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
   const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;
   const params = { smin: 0.8, smax: 1.3, lean: 0.3, sink: 0.02 }, n = 65, heights = new Uint16Array(n * n); for (let i = 0; i < n * n; i++) heights[i] = 30000 + 9000 * Math.sin((i % n) / 9) * Math.cos(Math.floor(i / n) / 7);
   const scene = { size: SIZE, modelParams: [params, params], height: { n, min: 0, max: 12 } } as unknown as Scene, tex = { tex: [{}, {}, {}, {}], views: {} } as unknown as GiTextures, any = {} as never;
   const g = new GiLight(eg, pack, w.mesh as unknown as MeshRaster, w.clusters as unknown as ClusterRaster, tex, { scene, heights, height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19 });
   await g.ready;
-  const frame = (x: number, z: number): void => { jobN = 0; g.plan({ eye: [x, 8, z], sun: [0, 1, 0], sunCol: [1, 1, 1], sky: [1, 1, 1] }); g.record({}, { vp: new Float32Array(16), on: true, bias: 0 }); };
-  return { g, held, frame, /** (finer pages are looked for every 12 frames) */ rest(x: number, z: number): void { for (let i = 0, still = 0; still < 13; i++) { if (i > 20000) throw new Error('the light finds no rest'); frame(x, z); still = g.atRest ? still + 1 : 0; } } };
+  const frame = (x: number, z: number, sun: readonly [number, number, number] = [0, 1, 0], y = 8): void => {
+    const S = g.stats, t = S.traces; jobN = 0; g.plan({ eye: [x, y, z], sun, sunCol: [1, 1, 1], sky: [1, 1, 1] }); g.record({}, { vp: new Float32Array(16), on: true, bias: 0 });
+    for (let i = 0; i < S.traces - t; i++) { const word = blocks[(FILL + i) * 4 + 3]!; if (word >> 8) continue; if (S.unseen) guessed.add(word & 255); else guessed.delete(word & 255); }
+  };
+  return { g, held, guessed, frame, /** (finer pages are looked for every 12 frames) */ rest(x: number, z: number, y = 8): void { for (let i = 0, still = 0; still < 13; i++) { if (i > 20000) throw new Error('the light finds no rest'); frame(x, z, undefined, y); still = g.atRest ? still + 1 : 0; } } };
 }
 
 test('whatever came and went, every block holds what a light that starts now puts there', async () => {
-  for (const seed of [1, 2, 3, 4, 5, 6]) {
+  for (let seed = 1; seed <= SEEDS; seed++) {
     const R = random(seed), w = world(), l = await light(w), runs: InstanceRun[] = [], pick = (n: number): number => Math.floor(R() * n);
     const some = () => { const X = (R() - 0.5) * 160, Z = (R() - 0.5) * 160; return Array.from({ length: 1 + pick(12) }, () => [pick(2), X + (R() - 0.5) * 40, Z + (R() - 0.5) * 40] as const); };
-    let x = 0, z = 0;
+    let x = 0, z = 0, y = 8;
     for (let step = 0; step < 120; step++) {
       const k = pick(10);
       if (k < 4) runs.push(w.land(some()));
@@ -91,11 +95,13 @@ test('whatever came and went, every block holds what a light that starts now put
       else if (k === 5 && runs.length) { const i = pick(runs.length), was = runs[i]!; w.drop(was); runs[i] = w.land(some().slice(0, was.count), was.first); }   // (the same slots in the same frame)
       else if (k < 8) w.page(pick(PAGES.length), R() < 0.7);
       else if (k === 8) { x = (R() - 0.5) * 60; z = (R() - 0.5) * 60; }
-      for (let i = pick(3) ? pick(40) : 0; i > 0; i--) l.frame(x, z);
+      else y = 4 + R() * 24;
+      for (let i = pick(3) ? pick(40) : 0; i > 0; i--) l.frame(x, z, undefined, y);
     }
     PAGES.forEach((_, g) => w.page(g, true));
     // (an eye on a corner of the blocks: both lights have their volumes at one place)
-    const fresh = await light(w); l.rest(16, -16); fresh.rest(16, -16);
+    const fresh = await light(w); // (all pages are here: every block is known, and no way of the fine volume was traced before that)
+    l.rest(x, z, y); expect(l.g.stats.unseen).toBe(0); expect([...l.guessed]).toEqual([]); l.rest(16, -16); fresh.rest(16, -16); expect([...l.guessed]).toEqual([]);
     expect(runs.length).toBeGreaterThan(3); expect([...fresh.held.values()].filter((b) => b.length > 1).length).toBeGreaterThan(20);
     expect([...l.held].sort((a, b) => a[0] - b[0])).toEqual([...fresh.held].sort((a, b) => a[0] - b[0]));
   }
@@ -115,8 +121,57 @@ test('a run outside the volumes fills nothing, but the light goes round again fo
   expect(l.g.stats.fills).toBe(fills); expect(l.g.stats.rounds).toBe(rounds + 8);
 });
 
-test('the blocks that were filled before the mean colour of a rock came are filled again', async () => {
+test('no way is traced before the coarse volume is filled, and the light shows after its ways are there', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 2, 2], [1, -20, 10]]);
+  let i = 0; for (; !l.g.stats.traces && i < 5000; i++) { l.frame(0, 0); if (!l.g.stats.traces) expect(l.g.stats.rounds).toBe(0); }
+  // (the fine volume may still wait then: at most its own 256 blocks)
+  expect(l.g.stats.traces).toBeGreaterThan(0); expect(l.g.stats.unseen).toBeLessThanOrEqual(256); expect(l.g.values.gi[0]).toBe(0);
+  l.rest(0, 0); expect(l.g.stats.unseen).toBe(0); expect(l.g.values.gi[0]).toBe(1);
+});
+
+test('a block with a model of which no page is here stays unknown until a page comes', async () => {
+  const w = world(), l = await light(w); w.land([[0, 2, 2]]); l.rest(0, 0); expect(l.g.stats.unseen).toBeGreaterThan(0);
+  PAGES.forEach((_, g) => w.page(g, true)); l.rest(0, 0); expect(l.g.stats.unseen).toBe(0);
+});
+
+test('a colour that comes late fills the blocks of its draw again, traces the ways round them, and no other block', async () => {
   const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.mesh.tex.set(0, { color: {} }); w.land([[0, 2, 2]]); l.rest(0, 0);
-  const { fills } = l.g.stats, full = l.held.size; w.clusters.rock = [0.2, 0.2, 0.2]; w.land([[1, 100, 100]]); l.rest(0, 0);
-  expect(l.g.stats.fills - fills).toBe(full);
+  const { fills, traces } = l.g.stats, its = [...l.held.values()].filter((b) => b.length > 1).length; w.clusters.rock = [0.2, 0.2, 0.2]; w.land([[1, 100, 100]]); l.rest(0, 0);
+  expect(its).toBeGreaterThan(0); expect(l.g.stats.fills - fills).toBe(its); expect(its).toBeLessThan(l.held.size);
+  expect(l.g.stats.traces).toBeGreaterThan(traces);
+  // (and once: the colour is here now)
+  const now = l.g.stats.fills; w.land([[1, 100, 100]]); l.rest(0, 0); expect(l.g.stats.fills).toBe(now);
+});
+
+test('under a sun that moves in every frame the light takes one step a frame once the blocks are filled', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 2, 2]]); l.rest(0, 0);
+  const turn = (n: number): number => { const { rounds } = l.g.stats; for (let i = 0; i < n; i++) l.frame(0, 0, [Math.sin(++at / 1000), Math.cos(at / 1000), 0]); return l.g.stats.rounds - rounds; }; let at = 0;
+  expect(turn(400)).toBe(100); w.land([[0, 4, 4]]); turn(400); expect(turn(400)).toBe(100);
+});
+
+
+test('an image that comes while the light is at rest wakes it', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.clusters.draws[1]!.mat = 5; w.mesh.tex.set(0, { color: {} }); w.land([[1, 2, 2]]); l.rest(0, 0);
+  const { fills, traces } = l.g.stats; w.mesh.tex.set(5, { color: {} }); l.frame(0, 0); expect(l.g.atRest).toBe(false);
+  l.rest(0, 0); expect(l.g.stats.fills).toBeGreaterThan(fills); expect(l.g.stats.traces).toBeGreaterThan(traces);
+});
+
+test('the ways that met a block that left the volume are traced again, also when only sky comes in', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[1, 2, 2]]); l.rest(0, 0);
+  const { traces } = l.g.stats; l.rest(0, 0, 14); expect(l.g.stats.traces).toBeGreaterThan(traces);
+});
+
+test('the ways that were traced while a block of the sky was unknown are traced again', async () => {
+  // (the eye rises 7 frames after it went aside: ways are traced in the frame in which the sky comes in, before it is known)
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 2, 2], [1, -8, 6]]); l.rest(0, 0, 4);
+  for (let i = 0; i < 7; i++) l.frame(4, 0, undefined, 4);
+  l.rest(4, 0, 8); expect([...l.guessed]).toEqual([]);
+});
+
+test('a first page that comes after a colour, and brings only blocks of the sky, has the ways traced again', async () => {
+  // (a tree outside the volume whose ball alone reaches into it, high above the ground)
+  const w = world(), l = await light(w), page = (g: number): void => w.page(g, true); w.mesh.info[1]!.sphere = [0, 24, 0, 9]; w.clusters.draws = [{ mat: 0 }, { mat: 1 }, { mat: 1 }];
+  [0, 1].forEach(page); w.land([[1, 70, 2]]); l.rest(0, 0); expect(l.g.stats.unseen).toBeGreaterThan(0);
+  w.mesh.tex.set(0, { color: {} }); w.land([[0, 126, 126]]); l.rest(0, 0);
+  const { traces } = l.g.stats; w.mesh.tex.set(1, { color: {} }); page(2); l.rest(0, 0); expect(l.g.stats.unseen).toBe(0); expect(l.g.stats.traces).toBeGreaterThan(traces);
 });
