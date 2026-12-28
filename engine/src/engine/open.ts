@@ -38,16 +38,14 @@ import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { GiLight, giTextures } from '../units/gi.ts';
 import { Contact } from '../units/contact.ts';
-import { lookOf, Sand, type SandLook } from '../units/sand.ts';
+import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
 import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
 import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, type NeedContext } from '../units/need.ts';
 import { makeCover, CN } from '../scene/cover.ts';
-import { basis, mul, perspective, planesOf, viewMatrix } from '../scene/math.ts';
-import { modelAt, standOf } from '../scene/stand.ts';
-import type { Stand } from '../resources/look-ahead.ts';
+import { basis, planesOf } from '../scene/math.ts';
 import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
@@ -127,7 +125,6 @@ export interface OpenOptions {
     /** stage vis: leave out the clusters that the frame's own depth hides (two phases: no hole, no lag); default 'auto': where
      *  enough of them hide to pay for the test */
     readonly occlusion?: boolean | 'auto';
-    /** ask for the cluster pages that the camera is on its way to before the picture needs them (default true) */ readonly ahead?: boolean;
     /** test the camera's triangles one by one before they are drawn (default: on, the phone tier off: 4.7 MB) */
     readonly trim?: boolean };
 }
@@ -441,12 +438,14 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const listOf = (view: string) => openingWants(lists, view, sizeNow()).filter(([id]) => ix.has(id)), opening = listOf(openingView), openingUntil = { at: opening.length ? Infinity : 0 };
   if (opening.length) { rm.applyNeeds(opening.map(([id]) => ix.get(id)!), opening.map(([, s]) => s)); const filesOf = new Map(units.specs.map((s) => [s.id, s.files])); ahead = new Ahead([...units.specs.filter((s) => s.first).map((s) => s.id), ...opening.map(([id]) => id)].flatMap((id) => filesOf.get(id)!.map((f) => f.url)), 32, (url, signal) => fetchPacked(url, { timeoutMs: 30000, reload: false, signal })); }
   rm.pump();
+  // the painting of the rocks' weather: its file is asked for behind the others, and waits for no pipeline
+  const aged = !!geo && clustered.size > 0 && !!rocks && nTiles > 0 && !!doc.weather && o.render?.weather !== 0, art = aged ? doc.weather!.painting?.file : undefined, artP = art ? get(new URL(art.p, sceneUrl).href) : null; artP?.catch(() => undefined);
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
   const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs'); log?.end('gpu');
   if (log) log.memory = () => ({ total: eg.ledger.total, peak: eg.ledger.peak, ceiling: ceilingMB * 1e6, parts: Object.entries(eg.ledger.byCategory()).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]) });
-  const prep = await prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
+  const prep = prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
   ledgerNow = () => eg.ledger.total; bytesNow = (id) => eg.alloc.bytesOf(id);
   let sun = { dir: doc.sun.dir as readonly number[], color: doc.sun.color as readonly number[] };
 
@@ -473,6 +472,13 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // ---- the picture chain: the scene's passes draw light, one sample a pixel for the temporal filter or without it, else four
   const smooth: Smooth = SMOOTH.find((s) => s === o.render?.smooth) ?? (tier.samples > 1 ? 'msaa' : 'none'), S = smooth === 'msaa' ? 4 : 1, formats = sceneFormats(smooth, gpu.caps);
   const drawnPart = smooth === 'taa' ? Math.min(Math.max(o.render?.scale || 1, 0.5), 1) : 1;
+  const DEPTH = 'depth32float', drawFs = smooth === 'taa' ? 'fsMoved' : 'fs';
+  // the pipelines that the first picture waits for, asked for before those of the meshes: the browser makes them in the order they come
+  // (a scene with bare ground draws that: the other pipeline is made when it is asked for)
+  const sandOn = !!doc.terrain.sand && (o.render?.sand ?? -1) !== 0, terrainPipe = () => counted(gpu, eg.programs.terrain.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } })), pTerrainP = sandOn ? null : terrainPipe();
+  const pSkyP = counted(gpu, eg.programs.sky.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } }));
+  pTerrainP?.catch(() => undefined); pSkyP.catch(() => undefined);
+  const sandPipes = sandOn ? sandPipelines(eg.raster, raw.sand, { samples: S, formats, moved: smooth === 'taa' }) : null;
   const post = new PostChain(eg, raw.post, { smooth, canvas: gpu.format, ...((o.render?.exposure ?? doc.exposure) ? { exposure: o.render?.exposure ?? doc.exposure! } : {}), ...(o.render?.bloom !== undefined ? { bloom: o.render.bloom } : {}) }); post.ready.catch((e: unknown) => { broke(e, 'shaders'); });
 
   // ---- meshes and instances (units/meshes.ts)
@@ -485,7 +491,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, ahead: o.geometry?.ahead === false || o.geometry?.mode === 'voxel' ? null : { vtau: voxelBound(tier, o.geometry?.vtau) }, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged: !!tiles && !!doc.weather && o.render?.weather !== 0 }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged }) : null;
   if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps
@@ -600,12 +606,6 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     eg.freeOwner(u.id);
   };
   setupDone();
-  const DEPTH = 'depth32float', drawFs = smooth === 'taa' ? 'fsMoved' : 'fs';
-  // the terrain's and the sky's pipelines are compiled while the first units come
-  // (a scene with bare ground draws that: the other pipeline is made when it is asked for)
-  const sandOn = !!doc.terrain.sand && (o.render?.sand ?? -1) !== 0, terrainPipe = () => counted(gpu, eg.programs.terrain.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less', write: true }, primitive: { cullMode: 'none' }, multisample: { count: S } })), pTerrainP = sandOn ? null : terrainPipe();
-  const pSkyP = counted(gpu, eg.programs.sky.render({ vertex: 'vs', fragment: drawFs, targets: [...formats], depth: { format: DEPTH, compare: 'less-equal', write: false }, multisample: { count: S } }));
-  pTerrainP?.catch(() => undefined); pSkyP.catch(() => undefined);
   const terrainFirst = Promise.all([heightReady, mixReady, groundReady]); let terrainIn = false; void terrainFirst.then(() => { terrainIn = true; });
   await new Promise<void>((ok, bad) => { rm.pump(); const wait = () => { if (error) bad(new Error(error)); else if (terrainIn) ok(); else setTimeout(wait, 10); }; wait(); });
   // the instances the document writes out or gives by a rule: resident from the start (placed on the height samples, here now)
@@ -648,7 +648,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const weather = clusters?.o.aged ? new Weather(eg, raw.weather, raw.mesh, doc.weather!, man.ground[0]!.metres, scene.size, { bare: sandOn ? man.ground.filter((g) => g.tall).length > 1 ? 2 : 1 : 0, land: eg.raster.nativeTexture(HT.texture).createView(), sand: () => eg.raster.nativeTexture(shownGround().color.texture) }) : null;
   if (weather) {
     clusters!.weather = weather; weather.ready.then(() => { weatherIn = true; }, (e: unknown) => { broke(e, 'shaders'); });
-    const art = doc.weather!.painting?.file; if (art) void held(get(new URL(art.p, sceneUrl).href).then(async (b) => { checkStored(b, art); const m = await bitmapOf(b); await weather.ready; if (closed) m.close(); else await weather.paint(m); }).catch((e: unknown) => { console.warn(`weather.painting: ${String((e as Error)?.message ?? e)}`); }).finally(() => { artIn = true; }));
+    if (art) void held(artP!.then(async (b) => { checkStored(b, art); const m = await bitmapOf(b); await weather.ready; if (closed) m.close(); else await weather.paint(m); }).catch((e: unknown) => { console.warn(`weather.painting: ${String((e as Error)?.message ?? e)}`); }).finally(() => { artIn = true; }));
     else artIn = true;
   } else weatherIn = artIn = true;
 
@@ -662,7 +662,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const HN = Math.max(scene.height.n, 2), GRID = HN > 1025 ? 1025 : (HN - 1) * Math.max(1, Math.ceil(256 / (HN - 1))) + 1, gidx: number[] = new Array((GRID - 1) * (GRID - 1) * 6);
   for (let j = 0, k = 0; j < GRID - 1; j++) for (let i = 0; i < GRID - 1; i++) { const a = j * GRID + i, b = a + 1, c = a + GRID, d = c + 1; gidx[k++] = a; gidx[k++] = c; gidx[k++] = b; gidx[k++] = b; gidx[k++] = c; gidx[k++] = d; }
   let gridBuf: ReturnType<typeof eg.array> | null = null; const gridOf = () => (gridBuf ??= eg.array(gidx, 'terrain', 'grid', 'ground index list')); if (!sandOn) gridOf();
-  const sand = sandOn ? new Sand(eg, raw.sand, { samples: S, formats, moved: smooth === 'taa', size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
+  const sand = sandPipes ? new Sand(eg, raw.sand, sandPipes, { size: scene.size, heightAt: (x, z) => groundAt(HM, scene, x, z), scans: { metres: man.ground[0]!.metres, tall: man.ground.flatMap((g) => g.tall ? [g.tall] : []) }, look: lookOf(doc.terrain.sand!) }, { shadowMap: arrayView(shadowTex.texture), cover: eg.raster.nativeTexture(coverTex.texture).createView(), gi: { ...giTex.views }, smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow') }) : null, heightView = sand && eg.raster.nativeTexture(HT.texture).createView();
   if (sand) await sand.ready;
   // the ground uniform (terrain.shade.ts Ground): up to four layers, each with its detail record (or none) and its rule
   const four = <T>(f: (i: number) => T, none: T): T[] => [0, 1, 2, 3].map((i) => (i < gm.length ? f(i) : none));
@@ -734,19 +734,6 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // the needs, as changes: the scores sent last, and the ones of now (CPU rules for the terrain and the
   // instance squares, the culling kernel's word for meshes, images and their detail records)
   const sent = new Map<string, number>(opening);
-  /** the plants of the clustered models, for the look ahead: a run is read at most STANDS plants a time, so that a large one costs no frame */
-  const STANDS = 3000, shapeOf = new Map(clusters?.models.map((M, k) => [M.mi, k])), standing = new Map<object, { at: number; list: [number, Stand][] }>();
-  const lookOn = (c: Camera): void => {
-    const L = clusters?.ahead; if (!L) return;
-    for (const r of [...L.runs]) if (!mesh.placedRuns.has(r as InstanceRun)) L.leave(r); for (const r of standing.keys()) if (!mesh.placedRuns.has(r as InstanceRun)) standing.delete(r);
-    let room = STANDS; const placed = new Set(L.runs);
-    for (const r of mesh.placedRuns) {
-      if (room <= 0) break; if (placed.has(r)) continue; let S = standing.get(r); if (!S) standing.set(r, S = { at: 0, list: [] });
-      for (; S.at < r.count && room > 0; S.at++, room--) { const k = shapeOf.get(modelAt(r.words, S.at)); if (k !== undefined) S.list.push([k, standOf(r.words, S.at, scene, HM)]); }
-      if (S.at >= r.count) { L.place(r, S.list); standing.delete(r); }
-    }
-    L.look(c, performance.now(), c.height / (2 * Math.tan(c.fov / 2)) / (TAU * ceiling.factor), (e) => planesOf(mul(perspective(c.fov, c.aspect, 0.15, 3000), viewMatrix(e.pos, basis(e.yaw, e.pitch)))), rm.stats().loadMs ?? -1);
-  };
   // a jump to a view that the opening list knows (a button, a key): its units are asked for at once, not level by level
   let listed = opening, lastEye: readonly number[] = cam.pos.slice();
   const jumped = () => {
@@ -759,7 +746,6 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const c: Camera = { ...cam, aspect: canvas.width / canvas.height, height: canvas.height };
     const now = needs(ctx, c, lead, mesh.needs.frame >= 0);
     if (mesh.needs.frame >= 0) kernelNeeds(ctx, mesh.needs, now, [2 * FRAME_DEFAULTS.split * 1.06 / SHN, 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN]);
-    lookOn(c);
     clusters?.needs(now, performance.now(), rm.stats().inFlight); tiles?.needs(now, clusters?.stats.pages);
     jumped();
     // the opening list stands until the cut has had its say about what came by it, or the eye has left
@@ -823,7 +809,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const t = performance.now(); track(t);
     firstCheck(); farLanded();
     // streamed needs go out once every first unit is in (as before B3: the first units have the fetch slots to themselves)
-    if (firstAll && (t - lastPump > 250 || ((clusters?.fresh || tiles?.fresh) && t - lastPump > 30) || (clusters?.ahead && (lead.metres > 0 || lead.angle > 0) && t - lastPump > 50))) {
+    if (firstAll && (t - lastPump > 250 || ((clusters?.fresh || tiles?.fresh) && t - lastPump > 30))) {
       lastPump = t; pumpNeeds();
       const ms = rm.stats(); if (ms.highBytes < Infinity) eg.ledger.raise(ms.highBytes + ms.externalBytes);
     }

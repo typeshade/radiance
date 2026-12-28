@@ -1,8 +1,9 @@
 name: ci
 
-# The gate for this repository. Two jobs do work. `format + boundary + typecheck + test` runs
+# The gate for this repository. Three jobs do work. `format + boundary + typecheck + test` runs
 # `bun run check`: the format check, the two prose checks, the type check and the tests.
-# `harness (headless WebGPU)` runs `bun run harness`: the reference game's page in a browser. The
+# `harness (headless WebGPU)` runs `bun run harness`: the reference game's page in a browser.
+# `engine (typecheck + test + programs)` runs the checks of `engine/`, which has packages of its own. The
 # other two jobs keep the names of the first model's jobs and report that they have nothing to
 # run. The four names may be required checks of the `main` ruleset (CLAUDE.md, Merging), and a
 # required check that never reports blocks every pull request. Each of the two empty jobs gets
@@ -38,6 +39,26 @@ jobs:
       - run: bun run check:ste
       - run: bun run typecheck
       - run: bun run test
+
+  engine:
+    # The renderer of `engine/` (design record 0113, section 7). No scene store is here, so the tests
+    # that read one print "store absent" and run no case.
+    name: engine (typecheck + test + programs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      # the test of the frame record reads the programs
+      - run: bun run programs
+      - run: bun run test --timeout 30000
 
   harness:
     # The checks that need a browser with a GPU (design record 0103): the reference game's page in

@@ -70,7 +70,8 @@ typescript 7.0.2 under the name `typescript7` for the type check, @webgpu/types 
   `bun run check` (`tools/check.ts`) writes `out/tsconfig.check.json` with `typeshade/runtime` mapped to those
   sources. When `engine/node_modules/typeshade` is absent the check prints "engine check NOT RUN" and the
   reason and exits 1. `bun run programs` and `bun run build` refuse the same way. The build bundles the
-  runtime from the same folder (a Bun plugin). No test loads the runtime. CI does not run the engine's checks.
+  runtime from the same folder (a Bun plugin). No test loads the runtime. CI runs the type check, the tests and the
+  programs in the job `engine (typecheck + test + programs)`.
 - Outputs: `engine/out/` (git-ignored): `site/` (shipped build, store, scene documents, `programs.json`),
   `site_test/` (test build), `report/` (measurements). `PLAYWRIGHT_CORE` names playwright-core for the browser
   tools (default `D:/poc/vtex/node_modules/playwright-core`).
@@ -272,12 +273,7 @@ is a budget of its own. Its buffer is made whole, so a page takes nothing of the
   of a page that is not here. So the picture is the cut at the threshold, and the threshold moves with the view.
 - The slots: 512 on desktop, 256 on laptop, 128 on phone, at least the scene's root pages, at most its pages. The switch
   `geoslots=<n>` sets another number.
-- The look ahead (`resources/look-ahead.ts`, switch `ahead`, default 1): the GPU cut names a missing page only after its
-  parent is drawn, one level for each read-back. While the camera moves, the CPU walks the pages that are here for the
-  view of now and for two views on the way (0.7 to 2.5 s ahead, by the measured time of a load), and it asks for the pages
-  that they miss. `SlotPlan` gives these pages room after the wanted ones and before the held ones. They never push out a
-  page that the picture shows.
-- What the view leaves stops: a page that is still on its way and that neither the cut nor the look ahead wants for 150 ms is
+- What the view leaves stops: a page that is still on its way and that the cut does not want for 150 ms is
   cancelled (`SlotPlan` `grace`). A page that is here stays 2 s while there is room (`hold`). A texture tile on its way stops
   when no read-back asked for any tile of its piece for 0.5 s. When the eye leaves the opening view, the files of the opening
   list that nobody took stop after 0.5 s.
@@ -546,6 +542,13 @@ grounds (the store holds one terrain). `settled` stays false while the orbit cam
 - `layers.test.ts`: every import form (static and type imports, re-exports, side-effect imports, single or double
   quotes, dynamic `import()`, `require()`), resolved to its folder, in every file test files included; the one
   adapter; no `as never`.
+- `engine/frame-record.test.ts` (design record 0113, step 2): the engine opens two small scenes on a stand-in for the
+  device, and each GPU call of the first 15 frames is held to `tools/frame-record/golden/`. One scene has each feature
+  on, the other has each feature off. It reads the programs, so run `bun run programs` first. Without them it runs no
+  comparison here, and it fails in CI. When a change of the calls is meant, run `bun run bake:frame-record` and say
+  why on the pull request.
+- `engine/start-order.test.ts` (design record 0113, section 11): the engine opens the same two scenes, and the stand-in
+  holds the pipelines. The scene opens after one wait for them, and each file is asked for before that wait ends.
 - `gpu/bindings.check.ts`: binding names and value kinds checked at compile time (`bun run check`).
 
 ## Picture: ground streaks (B1, 2026-12-16)

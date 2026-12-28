@@ -203,8 +203,13 @@ After, kernels do that work, and the CPU writes the camera, the sun and two vers
 - The CPU reads back a few counters, as the clusters do today. `atRest`, `stats` and the pace use
   them, and they are some frames late.
 - `Sand.plan()` becomes a kernel that culls the tiles of the ground and writes indirect draws.
-- The choice of what to fetch stays on the CPU, because the network is there. `planTiles` and the
-  scores of the pages then run in a worker (section 9).
+- The GPU says which pages the picture needs, now and on the way of the camera. The cut reads each
+  plant already, so it also tests the pages for the place where the camera will be. The CPU reads
+  the answer, puts it in order and asks the network. `planTiles` and that order then run in a worker
+  (section 9).
+- No code on the CPU reads each plant in a frame. A look ahead on the CPU did, in #150. It took
+  about half of the main thread in the forest, so it came out before the merge.
+  `src/scene/plant-loops.test.ts` lists the files that read the plants, and the list only shrinks.
 - The code of `GiLight.plan()` leaves the engine. A test keeps it as the reference: for one scene,
   the kernels and the reference give each block the same clusters.
 
@@ -253,6 +258,45 @@ calculation in Python over a simple canopy with holes gave this error of the lig
 - A third map covers the ground between 30 m and about 80 m, with a finer texel.
 - The far maps are drawn in every second frame. A phone keeps two maps and the turns of today.
 - The step measures the time and the memory first. The near map is a fix of its own, before step 1.
+
+### 11. The cost of a frame follows the change
+
+Accepted on 2026-12-28. The owner asked for a solution in the structure, not a faster loop, and noted
+that other fields have solved the general form of these problems: "업계에서 해결된 방법들은 많아요.
+특히 게임이 아니더라도요 문제 자체를 일반화하면". Three faults on the owner's desktop have a general
+form that is known elsewhere:
+
+| Fault, measured on an RTX 2080                             | General form                                 | Known answer                                                                         |
+| ---------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------ |
+| A look ahead on the CPU took half of the main thread       | A result is made again from all of the data  | Incremental view maintenance of databases: the work follows the change ([DBSP])      |
+| The cave asks for 90 to 150 files after 3.5 s              | Each step names the next one, so steps queue | Web pages name late files at the start ([preload])                                   |
+| A walk into a new place stops the picture for 0.3 to 0.5 s | A long job on a thread with a deadline       | The job goes to a worker, or stops at a time budget and goes on later ([long tasks]) |
+
+[DBSP]: https://arxiv.org/abs/2203.16684
+[preload]: https://web.dev/articles/preload-critical-assets
+[long tasks]: https://web.dev/articles/optimize-long-tasks
+
+So three rules hold for each feature:
+
+1. **The CPU work of a frame follows what changed.** It does not follow the number of plants, pages or
+   blocks of the scene. What must read all of them runs on the GPU. The data that comes or goes is
+   the change: a feature takes it once, when it lands.
+2. **A file does not wait for a pipeline.** The start knows its files from the scene document, the
+   indexes and the opening list. It asks for all of them at once, in the order of need. A pipeline
+   holds up only the draw that uses it.
+3. **A job that lands data has a budget.** It runs in a worker, or in parts of at most 2 ms on the
+   main thread. The next part waits for the next frame.
+
+Tests hold the rules, so that a new feature cannot break them:
+
+- Rule 1: the frame record runs a scene with N plants and with 10 N plants. It counts the reads of the
+  plant data on the CPU in a frame with no change. Both counts are zero.
+- Rule 2: a stand-in network and pipelines that never finish. Each first file is asked for.
+- Rule 3: the landing of the largest file of the test scene. No part does more than its share of the work,
+  counted in items and not in time, so that a slow computer does not fail it.
+
+Rule 1 lands with steps 5 and 6. Rule 2 is a fix of its own, before step 3. Rule 3 starts with the
+landing of the plants, and the rest comes with step 11.
 
 ## Why
 
@@ -350,9 +394,12 @@ its test is the start of the reference. Also, the work on the owner's desktop
 7. **The grid, the detail and the far shadows are in this work** (section 10). Accepted on 2026-12-28.
 8. **The near shadow map and the lines in the cave are fixes of their own**, before step 1. Accepted
    on 2026-12-28.
+9. **The three rules of section 11**, and the fix of the start before step 3. Accepted on
+   2026-12-28.
 
 ## Record
 
 - **Approval.** The owner accepted sections 1 to 7 on 2026-12-28: "승인". On the same day the owner
-  accepted sections 8 to 10 and the merge of this record: "네".
+  accepted sections 8 to 10 and the merge of this record: "네". Later that day the owner accepted
+  section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요".
 - **Validation.** Does not yet apply.
