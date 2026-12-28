@@ -207,8 +207,8 @@ export class GiLight {
     for (let X = Math.floor((c[0] - r) / BIN); X <= Math.floor((c[0] + r) / BIN); X++) for (let Z = Math.floor((c[2] - r) / BIN); Z <= Math.floor((c[2] + r) / BIN); Z++) fn(column(X, Z));
   }
   /** a plant came or went: the blocks that its ball reaches are filled again */
-  #anew({ c, r }: Plant): void {
-    for (const V of this.#vols) {
+  #anew({ c, r }: Plant, vols: readonly Volume[] = this.#vols): void {
+    for (const V of vols) {
       const o = V.org, size = V.vs * SIDE; if (!o) continue;
       const lo = (a: 0 | 1 | 2): number => Math.max(Math.floor((c[a] - r) / size), o[a]), hi = (a: 0 | 1 | 2): number => Math.min(Math.floor((c[a] + r) / size), o[a] + NB[a] - 1), X = hi(0), Y = hi(1), Z = hi(2);
       for (let x = lo(0); x <= X; x++) for (let z = lo(2); z <= Z; z++) for (let y = lo(1); y <= Y; y++) { const at = placeOf(x, y, z); V.fill[at] = 2; V.seen[at] = 0; }
@@ -246,10 +246,12 @@ export class GiLight {
       const M = C.models[sh.j]!;
       for (const v of [0, 1] as const) {
         const key = j * 2 + v, was = this.#filled.get(key); if (was && (was.ver === C.pagesVersion[M.asset] || (was.lack === 0 && was.ref.length > 0))) continue;   // (nothing here yet: it is not whole)
-        const cut = this.#cut(j, v); if (was && (was.ref.length ? cut.lack >= was.lack * (cut.lack > 0 ? 0.98 : 1) : !cut.ref.length)) continue;
+        const cut = this.#cut(j, v), came = !!was?.none && !cut.none; if (was && !came && (was.ref.length ? cut.lack >= was.lack * (cut.lack > 0 ? 0.98 : 1) : !cut.ref.length)) continue;
         this.#filled.set(key, cut); const old = new Set(was?.ids ?? []), now = new Set(cut.ids), V = this.#vols[v];
         if (v === 1 && j >= C.models.length && this.#enclose(j)) other.add(sh.j);
         if (!by) { by = new Map(); for (const l of this.#runs.values()) for (const p of l) { const same = by.get(p.of); if (same) same.push(p); else by.set(p.of, [p]); } }
+        // (its first page: each block that its ball reaches was filled without knowing it, also where none of its clusters stands)
+        if (came) for (const p of by.get(j) ?? []) this.#anew(p, [V]);
         for (const p of by.get(j) ?? []) if (this.#inside(V, p)) for (let i = 0; i < cut.ref.length; i++) if (!old.has(cut.ids[i]!)) this.#mark(V, p, cut.box, i * 6);
         // (what the finer ones took the place of may have reached into other blocks)
         if (was) for (const p of by.get(j) ?? []) if (this.#inside(V, p)) for (let i = 0; i < was.ref.length; i++) if (!now.has(was.ids[i]!)) this.#mark(V, p, was.box, i * 6);

@@ -68,8 +68,8 @@ async function light(w: ReturnType<typeof world>) {
   const queue = { writeBuffer(b: Buf, _at: number, data: Uint32Array | Int32Array, _from = 0, n = data.length) { if (b.label === 'gi jobs') { jobs = Uint32Array.from(data.subarray(0, n)); jobN = n / 4; } if (b.label === 'gi blocks') blocks = Int32Array.from(data); } };
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue, querySet: () => null, nativeEncoder: () => enc };
   const eg = { raster, buffer: (_n: number, _use: number, _a: string, _b: string, label: string): Buf => ({ label }) } as unknown as EngineGpu<'texprep'>;
-  const field = (name: string, i: number, count = 1) => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type: 'f32' } } : { kind: 'vector', type: 'f32' } });
-  const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
+  const field = (name: string, i: number, count = 1, type = 'f32') => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type } } : { kind: 'vector', type: 'f32' } });
+  const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), field('known', 15, 4, 'u32'), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
   const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;
   const params = { smin: 0.8, smax: 1.3, lean: 0.3, sink: 0.02 }, n = 65, heights = new Uint16Array(n * n); for (let i = 0; i < n * n; i++) heights[i] = 30000 + 9000 * Math.sin((i % n) / 9) * Math.cos(Math.floor(i / n) / 7);
   const scene = { size: SIZE, modelParams: [params, params], height: { n, min: 0, max: 12 } } as unknown as Scene, tex = { tex: [{}, {}, {}, {}], views: {} } as unknown as GiTextures, any = {} as never;
@@ -119,4 +119,23 @@ test('the blocks that were filled before the mean colour of a rock came are fill
   const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.mesh.tex.set(0, { color: {} }); w.land([[0, 2, 2]]); l.rest(0, 0);
   const { fills } = l.g.stats, full = l.held.size; w.clusters.rock = [0.2, 0.2, 0.2]; w.land([[1, 100, 100]]); l.rest(0, 0);
   expect(l.g.stats.fills - fills).toBe(full);
+});
+
+test('no way is traced before the coarse volume is filled, and the light shows after its ways are there', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 2, 2], [1, -20, 10]]);
+  let i = 0; for (; !l.g.stats.traces && i < 5000; i++) { l.frame(0, 0); if (!l.g.stats.traces) expect(l.g.stats.rounds).toBe(0); }
+  // (the fine volume may still wait then: at most its own 256 blocks)
+  expect(l.g.stats.traces).toBeGreaterThan(0); expect(l.g.stats.unseen).toBeLessThanOrEqual(256); expect(l.g.values.gi[0]).toBe(0);
+  l.rest(0, 0); expect(l.g.stats.unseen).toBe(0); expect(l.g.values.gi[0]).toBe(1);
+});
+
+test('a block with a model of which no page is here stays unknown until a page comes', async () => {
+  const w = world(), l = await light(w); w.land([[0, 2, 2]]); l.rest(0, 0); expect(l.g.stats.unseen).toBeGreaterThan(0);
+  PAGES.forEach((_, g) => w.page(g, true)); l.rest(0, 0); expect(l.g.stats.unseen).toBe(0);
+});
+
+test('a colour that comes late fills blocks again and traces nothing', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.mesh.tex.set(0, { color: {} }); w.land([[0, 2, 2]]); l.rest(0, 0);
+  const { fills, traces } = l.g.stats; w.clusters.rock = [0.2, 0.2, 0.2]; w.land([[1, 100, 100]]); l.rest(0, 0);
+  expect(l.g.stats.fills).toBeGreaterThan(fills); expect(l.g.stats.traces).toBe(traces);
 });
