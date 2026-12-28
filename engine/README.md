@@ -547,6 +547,8 @@ grounds (the store holds one terrain). `settled` stays false while the orbit cam
   on, the other has each feature off. It reads the programs, so run `bun run programs` first. Without them it runs no
   comparison here, and it fails in CI. When a change of the calls is meant, run `bun run bake:frame-record` and say
   why on the pull request.
+- `engine/start-order.test.ts` (design record 0113, section 11): the engine opens the same two scenes, and the stand-in
+  holds the pipelines. The scene opens after one wait for them, and each file is asked for before that wait ends.
 - `gpu/bindings.check.ts`: binding names and value kinds checked at compile time (`bun run check`).
 
 ## Picture: ground streaks (B1, 2026-12-16)

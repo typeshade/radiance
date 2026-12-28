@@ -2,6 +2,7 @@
 // made on the GPU when the scene opens. The ground's pictures give the colour, or, as scans with a height, the gravel and the fine ground between.
 import type { EngineGpu } from '../gpu/device.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import type { RasterOps } from '../gpu/ext.ts';
 import { boxIn, type Plane } from '../scene/math.ts';
 import type { SandDoc } from '../store/contract.ts';
 
@@ -42,6 +43,17 @@ export interface SandShared {
   readonly smp: GPUSampler; readonly smpTile: GPUSampler; readonly shadowSmp: GPUSampler;
 }
 
+/** the pipelines of the bare ground, and the entry that its draw uses */
+export interface SandPipelines { readonly program: RasterProgram; readonly entry: string; readonly bake: Promise<GPUComputePipeline>; readonly mip: Promise<GPUComputePipeline>; readonly draw: Promise<GPURenderPipeline> }
+/** They need no file, and the first picture waits for them, so the open asks for them before those of the meshes. */
+export function sandPipelines(ops: RasterOps, pack: RasterPack, o: { readonly samples: number; readonly formats: readonly GPUTextureFormat[]; readonly moved: boolean }): SandPipelines {
+  const program = new RasterProgram(ops, pack, 'sand'), M = program.module, entry = o.moved ? 'fsMoved' : 'fs';
+  const cc = (entryPoint: string) => ops.computeAsync({ label: 'sand ' + entryPoint, layout: 'auto', compute: { module: M, entryPoint } });
+  const made = { program, entry, bake: cc('bake'), mip: cc('mip'), draw: ops.renderAsync({ label: 'sand', layout: 'auto', vertex: { module: M, entryPoint: 'vs', buffers: [] }, fragment: { module: M, entryPoint: entry, targets: o.formats.map((format) => ({ format })) }, primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: o.samples } }) };
+  for (const p of [made.bake, made.mip, made.draw]) p.catch(() => undefined);   // (told by `ready`, which comes later)
+  return made;
+}
+
 export class Sand {
   /** the reliefs are made and the pipeline is there */
   readonly ready: Promise<void>;
@@ -53,8 +65,8 @@ export class Sand {
   /** triangles of the last picture */
   triangles = 0;
 
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, o: { readonly samples: number; readonly formats: readonly GPUTextureFormat[]; readonly moved: boolean; readonly size: number; readonly heightAt: (x: number, z: number) => number; readonly scans: SandScans; readonly look: SandLook }, readonly shared: SandShared) {
-    const ops = eg.raster, prog = this.#prog = new RasterProgram(ops, pack, 'sand'), M = prog.module; this.look = o.look; this.scans = o.scans;
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, made: SandPipelines, o: { readonly size: number; readonly heightAt: (x: number, z: number) => number; readonly scans: SandScans; readonly look: SandLook }, readonly shared: SandShared) {
+    const ops = eg.raster, prog = this.#prog = made.program; this.look = o.look; this.scans = o.scans;
     this.#frame = new StructData(structOf(pack, 'frame')); this.#set = new StructData(structOf(pack, 'sand'));
     const uniform = (s: StructData, label: string) => eg.buffer(s.layout.size, 64 /* UNIFORM */ | 8 /* COPY_DST */, 'terrain', 'sand', label);
     this.#frameBuf = uniform(this.#frame, 'sand frame'); this.#setBuf = uniform(this.#set, 'sand values');
@@ -65,10 +77,9 @@ export class Sand {
     });
     this.#size = o.size; this.#heightAt = o.heightAt; this.#tiles = tilesOf(o.size, o.heightAt); this.#list = new Float32Array(this.#tiles.n ** 2 * 4); this.#listBuf = eg.buffer(this.#list.byteLength, 128 /* STORAGE */ | 8 /* COPY_DST */, 'terrain', 'sand', 'ground tiles');
     this.#relief = eg.rawTexture({ size: [SIDE, SIDE, LAYERS], format: 'rgba8unorm', mipLevelCount: LEVELS, usage: 4 | 8 /* TEXTURE_BINDING, STORAGE_BINDING */, label: 'sand reliefs' }, SAND_BYTES, 'terrain', 'sand');
-    this.#entry = o.moved ? 'fsMoved' : 'fs';
-    const cc = (entryPoint: string) => ops.computeAsync({ label: 'sand ' + entryPoint, layout: 'auto', compute: { module: M, entryPoint } });
+    this.#entry = made.entry;
     const level = (k: number) => this.#relief.createView({ dimension: '2d-array', baseMipLevel: k, mipLevelCount: 1 });
-    const baked = Promise.all([cc('bake'), cc('mip')]).then(([bake, mip]) => {
+    const baked = Promise.all([made.bake, made.mip]).then(([bake, mip]) => {
       const enc = ops.encoder('sand reliefs');
       for (let k = 0; k < LEVELS; k++) {
         const pipe = k ? mip : bake, e = k ? 'mip' : 'bake', n = Math.ceil((SIDE >> k) / 8), p = enc.beginComputePass({ label: 'sand ' + e });
@@ -76,7 +87,7 @@ export class Sand {
       }
       ops.queue.submit([enc.finish()]);
     });
-    const pipe = ops.renderAsync({ label: 'sand', layout: 'auto', vertex: { module: M, entryPoint: 'vs', buffers: [] }, fragment: { module: M, entryPoint: this.#entry, targets: o.formats.map((format) => ({ format })) }, primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }, multisample: { count: o.samples } }).then((p) => { this.#pipe = p; });
+    const pipe = made.draw.then((p) => { this.#pipe = p; });
     this.ready = Promise.all([baked, pipe]).then(() => undefined);
   }
   readonly scans: SandScans;
