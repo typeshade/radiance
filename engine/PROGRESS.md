@@ -1391,3 +1391,27 @@ The card stood at 68 to 80 C, but at 83 C at the end of the second round of the 
 - The ground scans are at half size, 2 mm a texel. Nearer than about 2.5 m that is too coarse.
 - There is no pass for contact shade under 0.5 m. It did not fit into the time.
 - No phone ran. The pictures in a phone's shape were made on the desktop.
+
+## Stage: the colour from high up (2026-12-25)
+
+The report: in the forest, a camera that flies up in the map mode and looks far sees other colours. No GPU ran for this stage. The rules of the shaders were copied to the CPU and run over a made-up forest with the size, the sun, the air and the number of trees of `forest_air`. The horizon of that picture has the same cream band as the capture of the engine from `aerial`. The figures are CIE Lab differences of the shown colour, with one exposure.
+
+| cause | where | difference | state |
+| --- | --- | --- | --- |
+| the small plants end 40 to 78 m off, and the bare ground stays | ground of a clearing | 11 | open |
+| the haze under the horizon goes on past the map in the light of the scene's air (cream), and the sky paints its horizon blue grey | haze under the horizon, eye 50 to 300 m high | 19, now 9 | done |
+| the far shadow map goes with the eye, so it leaves the ground | crowns in the shade, eye 230 m high | 14, now 6 | done |
+| the volumes of `gi=1` end 32 m under the eye | ground in the shade, crowns in the shade | 8, 5 | open |
+| the haze past 100 m has the light over the crowns | ground in the shade 300 m off | 9 | open |
+| the metered exposure follows the picture | the whole picture | 0.3 to 0.9 stops | as intended |
+
+**Changes.**
+
+- The air past the edge of the map is lit as the sky paints its horizon (`hazeFar`; `air.shade.ts`).
+- The far shadow map of a camera high up lies on the ground under it and grows with the height (`farMap`; `uniforms.ts`). Up to 10 m over the ground it is as before.
+- The shade cover takes over at the edge of that map, not at a distance from the eye (`shadowEnd`).
+
+**Open points.**
+
+- The GPU time is not measured. The far map holds all trees of the forest from 83 m up. At `aerial` that is 100 % of them in place of 37 %. The map is drawn in every fourth frame.
+- The pictures of the engine at `aerial`, `ridge` and `glade`, and a flight from the ground to 300 m, are not checked on a GPU.
