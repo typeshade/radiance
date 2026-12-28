@@ -16,6 +16,7 @@
 import type { EngineGpu } from '../gpu/device.ts';
 import { PagePool, PAGE, type PageRange } from '../gpu/pool.ts';
 import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import type { Resource } from '../gpu/handles.ts';
 import type { Tables } from '../store/catalog.ts';
 import type { MeshRaster } from './meshes.ts';
 import { depthOf, VisRaster, type VisOcc } from './vis.ts';
@@ -379,7 +380,7 @@ export class ClusterRaster {
     const views = this.#late ? [0, 1, 2, 3] : [0, 1, 2], hzb = this.pyramid?.view ?? sh.hzb;
     views.forEach((at) => {
       const s = at === 3 ? 0 : at, st = at === 3 ? { ...this.#sets[0]!, ...this.#late! } : this.#sets[s]!, into = at === 3 ? this.#late! : this.#sets[s]!;
-      const r: Record<string, GPUBindingResource> = { sel: { buffer: this.#selBuf[at]! }, hzb, insts: { buffer: out.insts }, counts: { buffer: out.sets[s]!.counts }, visible: { buffer: out.sets[s]!.visible }, batchBase: { buffer: out.batchBase },
+      const r: Record<string, Resource | GPUBindingResource> = { sel: { buffer: this.#selBuf[at]! }, hzb, insts: { buffer: out.insts }, counts: { buffer: out.sets[s]!.counts }, visible: { buffer: out.sets[s]!.visible }, batchBase: { buffer: out.batchBase },
         cmodel: { buffer: this.#cmodel }, cbox: { buffer: this.#cbox }, ctable: { buffer: this.#ctable }, usable: { buffer: this.#usableBuf }, pages: { buffer: pool }, work: { buffer: st.work }, disp: { buffer: st.disp }, found: { buffer: st.found }, nfound: { buffer: st.nfound },
         dcount: { buffer: st.dcount }, dstart: { buffer: st.dstart }, dargs: { buffer: st.dargs }, list: { buffer: st.list }, want: { buffer: this.#want },
         runs: { buffer: st.runs }, runsOut: { buffer: st.runs }, pinst: { buffer: this.#pinst }, cinst: { buffer: this.#cinst }, lpart: { buffer: this.#lpart }, tris: { buffer: this.#tris }, ...(this.vis ? { parts: { buffer: this.vis.parts } } : {}) };

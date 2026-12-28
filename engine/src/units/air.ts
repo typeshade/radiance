@@ -1,9 +1,11 @@
 // The light in the air (docs/air.md; shaders/air.shade.ts, lib-air.shade.ts): haze, and the sun's beams in it. Between the scene's passes and the
 // picture chain. It holds no earlier frame: a camera and a sun that stand still give the same picture every time.
 import type { EngineGpu } from '../gpu/device.ts';
-import { RasterProgram, StructData, structOf, type RasterPack } from '../gpu/raster.ts';
+import type { RasterPack, StructData } from '../gpu/raster.ts';
 import type { AirDoc, SceneDoc } from '../store/contract.ts';
-import { PassClock } from './clock.ts';
+import { PassClock } from '../gpu/clock.ts';
+import { BUF, TEX, type Binding, type Blend, type Buf, type Format, type Resource, type Smp, type Tex, type View } from '../gpu/handles.ts';
+import { made, Shader, viewOf, type Draw, type Kernel } from '../gpu/work.ts';
 
 /** what fills the air: metres and shares (docs/scene.md sky.air) */
 export type Medium = Required<AirDoc>;
@@ -32,11 +34,11 @@ const TILE = 16;
 export const airBytes = (g: Grid, size: readonly [number, number]): number => g.rays[0] * g.rays[1] * (8 + 8 * g.slices / 3) + g.wide[0] * g.wide[1] * g.slices * 8 + Math.ceil(size[0] / TILE) * Math.ceil(size[1] / TILE) * 4;
 
 type Names = 'deepen' | 'fill' | 'march' | 'gather';
-type Draw = 'one' | 'first' | 'rest';
+type Part = 'one' | 'first' | 'rest';
 export interface AirLook { readonly on: boolean; readonly medium: Medium }
 /** what the volumes are asked with: the frame's own values and the scene's textures */
-export interface AirFrame { readonly values: Readonly<Record<string, unknown>>; readonly size: readonly [number, number]; readonly time: number; readonly depth: GPUTexture; readonly light: GPUTexture }
-export interface AirShared { readonly shadow: GPUTextureView; readonly cover: GPUTextureView; readonly height: GPUTextureView; readonly gi: Readonly<Record<string, GPUTextureView>>; readonly giSmp: GPUSampler; readonly lin: GPUSampler }
+export interface AirFrame { readonly values: Readonly<Record<string, unknown>>; readonly size: readonly [number, number]; readonly time: number; readonly depth: Tex; readonly light: Tex }
+export interface AirShared { readonly shadow: View; readonly cover: View; readonly height: View; readonly gi: Readonly<Record<string, View>>; readonly giSmp: Smp; readonly lin: Smp }
 
 export class Air {
   readonly ready: Promise<void>;
@@ -46,24 +48,24 @@ export class Air {
   on = true;
   medium: Medium;
   bytes = 0;
-  #prog: RasterProgram; #comp: Record<Names, GPUComputePipeline> | null = null; #draw = new Map<string, GPURenderPipeline>(); #frame: StructData; #set: StructData; #frameBuf: GPUBuffer; #setBuf: GPUBuffer;
-  #motes: GPURenderPipeline | null = null; #grid: Grid = GRID; #size: readonly [number, number] = [0, 0]; #held: GPUTexture[] = []; #views: Record<string, GPUTextureView> = {}; #groups = new Map<string, GPUBindGroup>(); #ofDepth = new WeakMap<GPUTexture, Map<string, GPUBindGroup>>();
-  readonly #make: (entry: string) => Promise<GPURenderPipeline>;
+  #comp: Record<Names, Kernel> | null = null; #draw = new Map<string, Draw>(); #frame: StructData; #set: StructData; #frameBuf: Buf; #setBuf: Buf;
+  #motes: Draw | null = null; #grid: Grid = GRID; #size: readonly [number, number] = [0, 0]; #held: Tex[] = []; #views: Record<string, View> = {}; #groups = new Map<string, Binding>(); #ofDepth = new WeakMap<Tex, Map<string, Binding>>();
+  readonly #make: (entry: string) => Draw;
 
-  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly samples: number, format: GPUTextureFormat, readonly shared: AirShared, medium: Medium) {
-    const ops = eg.raster; this.medium = medium; this.#prog = new RasterProgram(ops, pack, 'air');
-    this.#frame = new StructData(structOf(pack, 'frame')); this.#set = new StructData(structOf(pack, 'air'));
-    const uniform = (s: StructData, label: string) => eg.buffer(s.layout.size, 64 /* UNIFORM */ | 8 /* COPY_DST */, 'targets', 'air', label);
+  constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly samples: number, format: Format, readonly shared: AirShared, medium: Medium) {
+    const shader = new Shader(eg.raster, pack, 'air'); this.medium = medium;
+    this.#frame = shader.values('frame'); this.#set = shader.values('air');
+    const uniform = (s: StructData, label: string) => eg.buffer(s.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'targets', 'air', label);
     this.#frameBuf = uniform(this.#frame, 'air frame'); this.#setBuf = uniform(this.#set, 'air values'); this.clock = new PassClock(eg, 5, 'air');
-    const M = this.#prog.module, cc = (entryPoint: string) => ops.computeAsync({ label: 'air ' + entryPoint, layout: 'auto', compute: { module: M, entryPoint } });
+    const cc = (entry: string) => shader.kernel(entry, 'air ' + entry);
     // the light of the air, and the light that is there times what the air lets through
-    const blend: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
-    this.#make = (entryPoint) => ops.renderAsync({ label: 'air ' + entryPoint, layout: 'auto', vertex: { module: M, entryPoint: 'vs', buffers: [] }, fragment: { module: M, entryPoint, targets: [{ format, blend }] }, primitive: { topology: 'triangle-list' }, multisample: { count: samples } });
-    const mote = ops.renderAsync({ label: 'air motes', layout: 'auto', vertex: { module: M, entryPoint: this.#moteVs, buffers: [] }, fragment: { module: M, entryPoint: 'mote', targets: [{ format, blend }] }, primitive: { topology: 'triangle-list' }, multisample: { count: samples } }).then((p) => { this.#motes = p; });
-    this.ready = Promise.all([cc(samples > 1 ? 'deepen' : 'deepenOne'), cc('fill'), cc('march'), cc('gather'), mote, ...this.#draws.map((e) => this.#make(e).then((p) => { this.#draw.set(e, p); }))])
-      .then((p) => { const [deepen, fill, march, gather] = p as unknown as GPUComputePipeline[]; this.#comp = { deepen: deepen!, fill: fill!, march: march!, gather: gather! }; });
+    const blend: Blend = { color: { srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
+    this.#make = (fragment) => shader.draw({ label: 'air ' + fragment, vertex: 'vs', fragment, format, blend, samples }, [fragment]);
+    const mote = shader.draw({ label: 'air motes', vertex: this.#moteVs, fragment: 'mote', format, blend, samples }, [this.#moteVs]);
+    const comp = { deepen: cc(samples > 1 ? 'deepen' : 'deepenOne'), fill: cc('fill'), march: cc('march'), gather: cc('gather') }, draws = this.#draws.map((e) => [e, this.#make(e)] as const);
+    this.ready = made(comp.deepen, comp.fill, comp.march, comp.gather, mote, ...draws.map(([, d]) => d)).then(() => { this.#comp = comp; this.#motes = mote; for (const [e, d] of draws) this.#draw.set(e, d); });
   }
-  get #draws(): readonly Draw[] { return this.samples > 1 ? ['first', 'rest'] : ['one']; }
+  get #draws(): readonly Part[] { return this.samples > 1 ? ['first', 'rest'] : ['one']; }
   get #moteVs(): 'moteMs' | 'moteOne' { return this.samples > 1 ? 'moteMs' : 'moteOne'; }
   get #walked(): boolean { return this.tune.steps > 0; }
   /** whether a frame is lit by it now: the draws leave their own fog out then */
@@ -72,15 +74,15 @@ export class Air {
   get grid(): Grid { return this.#grid; }
   set grid(g: Grid) { this.#grid = g; this.#size = [0, 0]; }
   /** the reference's pipelines are made when it is asked for */
-  async walkable(): Promise<void> { await Promise.all(this.#draws.map(async (e) => { if (!this.#draw.has(e + 'Walked')) this.#draw.set(e + 'Walked', await this.#make(e + 'Walked')); })); }
+  async walkable(): Promise<void> { await Promise.all(this.#draws.map(async (e) => { if (this.#draw.has(e + 'Walked')) return; const d = this.#make(e + 'Walked'); await d.ready; this.#draw.set(e + 'Walked', d); })); }
 
   #shape(size: readonly [number, number]): void {
     if (size[0] === this.#size[0] && size[1] === this.#size[1]) return;
     for (const t of this.#held) this.eg.free(t); this.#groups.clear(); this.#ofDepth = new WeakMap(); this.#size = [size[0], size[1]];
     const g = this.#grid, [x, y] = g.rays, [u, v] = g.wide;
-    const tex = (label: string, s: [number, number, number], format: GPUTextureFormat, one: number): GPUTextureView => {
-      const t = this.eg.rawTexture({ size: s, format, usage: 4 | 8 /* TEXTURE_BINDING, STORAGE_BINDING */, label: 'air ' + label }, s[0] * s[1] * s[2] * one, 'targets', 'air'); this.#held.push(t);
-      return t.createView({ dimension: label === 'wide' || label === 'sun' ? '2d-array' : '2d' });
+    const tex = (label: string, s: [number, number, number], format: Format, one: number): View => {
+      const t = this.eg.rawTexture({ size: s, format, usage: TEX.READ | TEX.STORAGE, label: 'air ' + label }, s[0] * s[1] * s[2] * one, 'targets', 'air'); this.#held.push(t);
+      return viewOf(t, { dimension: label === 'wide' || label === 'sun' ? '2d-array' : '2d' });
     };
     this.#held = []; this.#views = { deep: tex('deep', [Math.ceil(size[0] / TILE), Math.ceil(size[1] / TILE), 1], 'r32float', 4), wide: tex('wide', [u, v, g.slices], 'rgba16float', 8), lit: tex('lit', [x, y, 1], 'rg32uint', 8), sun: tex('sun', [x, y, g.slices / 3], 'rgba16float', 8) };
     this.bytes = airBytes(g, size);
@@ -92,28 +94,28 @@ export class Air {
     S.put('drift', [...m.drift.map((v) => -v * time), Math.max(m.size, 0.1)]); S.put('grid', [...g.rays, m.reach, g.slices]);
     S.put('wide', [...g.wide, BEND, 1 / (Math.exp(BEND) - 1)]); S.put('size', [size[0], size[1], 1 / size[0], 1 / size[1]]); S.put('test', [this.tune.numbers, this.tune.steps, 0, 0]); S.put('mote', [MOTE.side, MOTE.radius, MOTE.light, time]); S.put('look', [m.around, m.streaks, m.bodies.length, this.tune.parts]);
     m.bodies.forEach((b, i) => { S.put('bodyAt', [...b.at, b.density], 0, i); S.put('bodySize', [...b.size.map((v) => 1 / Math.max(v, 0.1)), 0], 0, i); });
-    this.eg.raster.queue.writeBuffer(this.#setBuf, 0, S.bytes);
+    this.eg.work.write(this.#setBuf, 0, S.bytes);
   }
 
   record(encoder: object, f: AirFrame): void {
     const P = this.#comp; if (!P || !this.lit) return;
     const walk = this.#walked && this.#draws.every((e) => this.#draw.has(e + 'Walked')); this.#shape(f.size);
     for (const x of this.#frame.layout.fields) { const v = f.values[x.name] as ArrayLike<number> | undefined; if (v) this.#frame.put(x.name, v); }
-    this.eg.raster.queue.writeBuffer(this.#frameBuf, 0, this.#frame.bytes); this.#put(f.size, f.time);
-    const enc = this.eg.raster.nativeEncoder(encoder), V = this.#views, s = this.shared, g = this.#grid;
-    const res: Record<string, GPUBindingResource> = { frame: { buffer: this.#frameBuf }, air: { buffer: this.#setBuf }, shadowMap: s.shadow, coverTex: s.cover, heightTex: s.height, ...s.gi, giSmp: s.giSmp, lin: s.lin, deepW: V['deep']!, deepR: V['deep']!, wideW: V['wide']!, wideR: V['wide']!, litW: V['lit']!, litR: V['lit']!, sunW: V['sun']!, sunR: V['sun']! };
+    this.eg.work.write(this.#frameBuf, 0, this.#frame.bytes); this.#put(f.size, f.time);
+    const work = this.eg.work.of(encoder), V = this.#views, s = this.shared, g = this.#grid;
+    const res: Record<string, Resource> = { frame: { buffer: this.#frameBuf }, air: { buffer: this.#setBuf }, shadowMap: s.shadow, coverTex: s.cover, heightTex: s.height, ...s.gi, giSmp: s.giSmp, lin: s.lin, deepW: V['deep']!, deepR: V['deep']!, wideW: V['wide']!, wideR: V['wide']!, litW: V['lit']!, litR: V['lit']!, sunW: V['sun']!, sunR: V['sun']! };
     const depthName = this.samples > 1 ? 'depthMs' : 'depthOne';
     let own = this.#ofDepth.get(f.depth); if (!own) this.#ofDepth.set(f.depth, own = new Map());
-    const group = (entry: string, pipe: GPURenderPipeline | GPUComputePipeline, ofDepth: boolean): GPUBindGroup => {
-      const m = ofDepth ? own! : this.#groups; let x = m.get(entry); if (!x) m.set(entry, x = this.#prog.group(pipe, [entry], ofDepth ? { ...res, [depthName]: f.depth.createView() } : res, 'air ' + entry)); return x;
+    const bound = (entry: string, step: Kernel | Draw, ofDepth: boolean): Binding => {
+      const m = ofDepth ? own! : this.#groups; let x = m.get(entry); if (!x) m.set(entry, x = step.bind(ofDepth ? { ...res, [depthName]: viewOf(f.depth) } : res, 'air ' + entry)); return x;
     };
     this.clock.begin();
     if (!walk) for (const [name, entry, x, y] of [['deepen', this.samples > 1 ? 'deepen' : 'deepenOne', f.size[0] / TILE, f.size[1] / TILE], ['fill', 'fill', ...g.wide], ['march', 'march', ...g.rays], ['gather', 'gather', ...g.rays]] as const) {
-      const cp = enc.beginComputePass({ label: 'air ' + name, ...this.clock.pass(name) }); cp.setPipeline(P[name]); cp.setBindGroup(0, group(entry, P[name], name === 'deepen')); cp.dispatchWorkgroups(Math.ceil(x / 8), Math.ceil(y / 8)); cp.end();
+      work.compute('air ' + name, [this.clock, name]).use(P[name]).run(bound(entry, P[name], name === 'deepen'), Math.ceil(x / 8), Math.ceil(y / 8)).end();
     }
-    const rp = enc.beginRenderPass({ label: 'air picture', colorAttachments: [{ view: f.light.createView(), loadOp: 'load', storeOp: 'store' }], ...this.clock.pass('picture') });
-    for (const e of this.#draws) { const k = walk ? e + 'Walked' : e, p = this.#draw.get(k)!; rp.setPipeline(p); rp.setBindGroup(0, group(k, p, true)); rp.draw(3); }
-    const n = this.tune.numbers ? 0 : Math.round(MOTE.most * this.medium.motes); if (n && this.#motes) { rp.setPipeline(this.#motes); rp.setBindGroup(0, group(this.#moteVs, this.#motes, true)); rp.draw(6, n); }
-    rp.end(); this.clock.end(enc);
+    const rp = work.over('air picture', viewOf(f.light), [this.clock, 'picture']);
+    for (const e of this.#draws) { const k = walk ? e + 'Walked' : e, p = this.#draw.get(k)!; rp.use(p).run(bound(k, p, true), 3); }
+    const n = this.tune.numbers ? 0 : Math.round(MOTE.most * this.medium.motes); if (n && this.#motes) { rp.use(this.#motes).run(bound(this.#moteVs, this.#motes, true), 6, n); }
+    rp.end(); work.time(this.clock);
   }
 }
