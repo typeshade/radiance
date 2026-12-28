@@ -56,9 +56,9 @@ test('a cluster is in the cut, and lacks as much, as today', () => {
   for (const mesh of [false, true]) for (const flags of [0, 1, 2, 3, 16, 17, 19]) for (const own of [0.05, 0.125, 0.4]) for (const up of [0.1, 0.125, 2]) for (const finer of [false, true]) {
     const last = (flags & 16) !== 0, not = (up <= T && !(mesh && flags & 2)) || ((own > T || (mesh && flags & 1)) && !last && finer);
     expect(call<boolean>('inCut', own, up, (flags << 24) >>> 0, finer, T, mesh)).toBe(!not);
-    const lack = call<number>('lackOf', own, (flags << 24) >>> 0, [1, 2, 3], T); expect(lack).toBe(own > T && !last ? Math.ceil((own / T - 1) * 6 * 256) : 0);
+    const lack = call<number>('lackOf', own, (flags << 24) >>> 0, [1, 2, 3], T, mesh); expect(lack).toBe(own > T && !last ? Math.ceil((own / T - 1) * 6 * 256) : mesh && flags & 1 && !last ? 1 : 0);
   }
-  expect(call<number>('lackOf', 0.1251, 0, [0.001, 0.001, 0.001], T)).toBe(1);
+  expect(call<number>('lackOf', 0.1251, 0, [0.001, 0.001, 0.001], T, false)).toBe(1);
 });
 test('the word of a plant changes with each thing that it is made of', () => {
   const p = [1, 2, 3, 1.5], q = [0, 0.6, 0, 0.8], seen = new Set([call<number>('keyOf', 5, 0, p, q), call<number>('keyOf', 6, 0, p, q), call<number>('keyOf', 5, 1, p, q)]);

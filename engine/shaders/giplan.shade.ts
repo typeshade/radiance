@@ -67,7 +67,7 @@ class Block {
 }
 class Shape {
   ball: vec4;                      // round its clusters in its frame; w below zero: nothing is known of it
-  lo: vec4;                        // a library part: the corners of its clusters, those of now and of before
+  lo: vec4;                        // a library part: the corners of its clusters, those of now and of before. w: how much too coarse the best of them were
   hi: vec4;
   count: array<atomic<u32>, 2>;    // per volume: the clusters while they are counted
   put: array<atomic<u32>, 2>;      // where the next one goes
@@ -237,7 +237,7 @@ function look(entry: u32, slot: u32, c: u32): Found {
   for (let v: u32 = 0; v < 2; v++) {
     const t = ask.room[v + 2] * 0.5;
     if (inCut(own, up, w13, finer, t, ask.num.w != 0)) {
-      lack[v] = lackOf(own, w13, half.xyz, t) + 1;
+      lack[v] = lackOf(own, w13, half.xyz, t, ask.num.w != 0) + 1;
     }
   }
   return { shape: table[ask.at.z + draw], draw: draw, lack: lack };
@@ -305,7 +305,8 @@ export function cutFill(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
     }
   }
 }
-// the ball round a library part, from its clusters in the coarse volume. It only grows: what stood out before may still be in a block
+// the ball round a library part, from its clusters in the coarse volume. It only grows: what stood out before may still be in a block. Coarser
+// clusters than those it had do not change it, for then a page that left would have blocks filled again
 @compute([64, 1, 1])
 export function enclose(gid: builtin<"global_invocation_id">): void {
   const i = gid.x;
@@ -321,7 +322,9 @@ export function enclose(gid: builtin<"global_invocation_id">): void {
   }
   const from = formsW[i].start.y;
   const to = from + formsW[i].n.y;
+  let lack = 0.;
   for (let k = from; k < to; k++) {
+    lack = lack + f32(cuts[k].w);
     const e = cuts[k].x;
     const b = ((e >> 8) * 128 + (e & 255)) * 2;
     const mid: vec4 = cbox[b];
@@ -329,7 +332,10 @@ export function enclose(gid: builtin<"global_invocation_id">): void {
     lo = min(lo, mid.xyz - half.xyz);
     hi = max(hi, mid.xyz + half.xyz);
   }
-  formsW[i].lo = vec4(lo, 0.);
+  if (was.w >= 0. && lack > formsW[i].lo.w) {
+    return;
+  }
+  formsW[i].lo = vec4(lo, lack);
   formsW[i].hi = vec4(hi, 0.);
   const h = (hi - lo) * 0.5;
   const r = length(h);

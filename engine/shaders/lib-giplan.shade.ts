@@ -78,6 +78,10 @@ export function boxMeets(s: Stand, mid: vec3, half: vec3, lo: vec3, size: f32): 
   const hi = lo + size;
   return c.x + h.x >= lo.x && c.y + h.y >= lo.y && c.z + h.z >= lo.z && c.x - h.x <= hi.x && c.y - h.y <= hi.y && c.z - h.z <= hi.z;
 }
+/** whether finer clusters are to take the place of one: it is too coarse, or a voxel where none is drawn, and not the last of its line */
+function isStandIn(own: f32, w13: u32, t: f32, mesh: bool): bool {
+  return (own > t || (mesh && hasBit(w13, 24))) && !hasBit(w13, 28);
+}
 
 // ---- the clusters that stand for a model
 /** Whether a cluster is in the cut at the error t. own, up: its error and its parent's. w13: word 13 of its record. finer: the page of its
@@ -86,11 +90,11 @@ export function inCut(own: f32, up: f32, w13: u32, finer: bool, t: f32, mesh: bo
   if (up <= t && !(mesh && hasBit(w13, 25))) {
     return false;
   }
-  return !((own > t || (mesh && hasBit(w13, 24))) && !hasBit(w13, 28) && finer);
+  return !(isStandIn(own, w13, t, mesh) && finer);
 }
 /** how much coarser than wanted such a cluster is, by the largest side of its box: 0 not at all. Whole numbers, so that a sum has no order */
-export function lackOf(own: f32, w13: u32, half: vec3, t: f32): u32 {
-  if (own <= t || hasBit(w13, 28)) {
+export function lackOf(own: f32, w13: u32, half: vec3, t: f32, mesh: bool): u32 {
+  if (!isStandIn(own, w13, t, mesh)) {
     return 0;
   }
   const face = max(max(half.x * half.y, half.y * half.z), half.z * half.x);
