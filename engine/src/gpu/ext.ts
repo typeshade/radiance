@@ -5,6 +5,7 @@
 //
 // The native GPUDevice is not a field of `Gpu`: it is kept in a module-private map, so no layer above
 // gpu/ can allocate past the ledger (the type has no way to it).
+import { Backlog } from './backlog.ts';
 import type { TextureView } from 'typeshade/runtime';
 import { formatInfo, levelLayout } from './ledger.ts';
 
@@ -123,6 +124,14 @@ export async function allocScoped<T>(g: Gpu, work: () => T): Promise<{ value: T;
 
 /** gap G9 (partial): when the GPU has done what was submitted. Timestamps are requested when present (caps.timestamp), not read yet. */
 export const done = (g: Gpu): Promise<void> => nativeDevice(g).queue.onSubmittedWorkDone();
+
+/** every submit of the device counted, by the label of its encoders (backlog.ts) */
+export function watch(g: Gpu): Backlog {
+  const d = nativeDevice(g), q = d.queue, b = new Backlog(() => performance.now(), () => pipelinesOf(g)), names = new WeakMap<object, string>(), make = d.createCommandEncoder.bind(d), submit = q.submit.bind(q);
+  d.createCommandEncoder = (o) => { const e = make(o), finish = e.finish.bind(e); e.finish = (x) => { const c = finish(x); names.set(c, o?.label || 'frame'); return c; }; return e; };
+  q.submit = (list) => { const l = [...list]; submit(l); const end = b.add(l.map((c) => names.get(c) ?? '').join('+')); q.onSubmittedWorkDone().then(end, () => undefined); };
+  return b;
+}
 
 /** gap G10: copy this frame's canvas into a read-back buffer the allocator made (`buffer`, `row` bytes a row) and read it */
 export async function readCanvasInto(g: Gpu, buffer: GPUBuffer, row: number, encoderOf: (copy: (e: object) => void) => Promise<void>): Promise<{ w: number; h: number; data: Uint8Array }> {

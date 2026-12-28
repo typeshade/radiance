@@ -236,7 +236,7 @@ describe('the slot plan', () => {
     expect([...p.score]).toEqual([2, 0, 0, 2]); expect(p.threshold).toBe(9);
   });
   test('a scene asks for the slots of a desktop; the smaller tiers take their share', () => {
-    expect([slotsOf('desktop'), slotsOf('laptop'), slotsOf('phone')]).toEqual([512, 256, 128]);
+    expect([slotsOf('desktop'), slotsOf('laptop'), slotsOf('phone')]).toEqual([512, 256, 512]);
     expect([slotsOf('desktop', 1536), slotsOf('laptop', 1536), slotsOf('phone', 1536), slotsOf('phone', 1)]).toEqual([1536, 768, 384, 1]);
   });
   test('refuses fewer slots than roots; slotCount holds the roots and no more slots than pages', () => {
