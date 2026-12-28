@@ -83,3 +83,16 @@ test('only gpu/ touches WebGPU, but for the files that step 3 has not reached', 
   const users = files.filter((f) => layerOf(f) !== 'gpu' && TOUCHES.test(codeOf(readFileSync(f, 'utf8')))).map((f) => f.slice(ROOT.length + 1));
   expect(users.sort()).toEqual([...OWED].sort());
 });
+
+/** the modules that a shader of shaders/math/ names and that lie outside it. (TypeShade itself is not outside) */
+const outsideMath = (src: string): string[] => specifiers(src).filter((s) => !/^\.\/[\w-]+\.shade\.ts$/.test(s) && !/^typeshade(?:\/|$)/.test(s));
+
+// Verifies: Design 0113.12
+test('shaders/math/ imports only its own files and TypeShade', () => {
+  expect(outsideMath('import { a } from "./bits.shade.ts";\nimport { b } from "typeshade/random";')).toEqual([]);
+  const wrong = ['../lib-common.shade.ts', './../lib-gi.shade.ts', '../../src/scene/math.ts', './deep/x.shade.ts', 'typeshade-other'];
+  expect(outsideMath(wrong.map((w) => `import { a } from "${w}";`).join('\n'))).toEqual(wrong);
+  const own = readdirSync('shaders/math'), bad = own.flatMap((f) => outsideMath(readFileSync(`shaders/math/${f}`, 'utf8')).map((s) => `${f} imports ${s}`));
+  expect(own.length).toBeGreaterThan(5);
+  expect(bad).toEqual([]);
+});
