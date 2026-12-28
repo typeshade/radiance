@@ -1,7 +1,7 @@
 ---
 id: '0113'
 title: The renderer in engine/ is a set of features that one small core joins, and CI holds it
-status: draft
+status: accepted
 vision: [D4, D9, D12, D13, D16]
 touches:
   - engine/src/
@@ -24,7 +24,7 @@ compiler:
 
 | Field          | Record                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------- |
-| Identity       | Design record `0113`, `status: draft`. The front matter holds the identity and the lifecycle.        |
+| Identity       | Design record `0113`, `status: accepted`. The front matter holds the identity and the lifecycle.     |
 | Date           | Written 2026-12-28 by the repository's coding agent, at the owner's request.                         |
 | Baseline       | `typeshade/radiance` `main` `8becb38`.                                                               |
 | Compiler pin   | `0fa40296` in `engine/package.json`. The root's pin `6d6a979` does not change.                       |
@@ -246,10 +246,11 @@ The work before step 1: #148, #149 and #150 merge or close, and the work on the 
 
 1. **The scope is `engine/`.** Accepted on 2026-12-28.
 2. **The work in progress comes first.** Accepted on 2026-12-28.
-3. **The frame time may rise by at most 3 %.** The features add calls between modules. The
+3. **The frame time may rise by at most 3 %.** Accepted on 2026-12-28. The features add calls between modules. The
    agent expects no change that a clock can see. That is an inference.
 
 ## Record
 
-- **Approval.** Not yet. This record is a draft.
+- **Approval.** The owner accepted this record and its three decisions on 2026-12-28, in the
+  conversation: "승인".
 - **Validation.** Does not yet apply.
