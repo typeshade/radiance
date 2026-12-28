@@ -27,6 +27,14 @@ device().createTexture {size:[1 1] format:r32float usage:4 label:no pyramid} -> 
 device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear maxAnisotropy:8} -> sampler()
 device().createSampler {magFilter:linear minFilter:linear mipmapFilter:linear addressModeU:repeat addressModeV:repeat addressModeW:repeat} -> sampler()#2
 device().createSampler {magFilter:linear minFilter:linear mipmapFilter:linear addressModeU:clamp-to-edge addressModeV:clamp-to-edge addressModeW:clamp-to-edge compare:less-equal} -> sampler()#3
+device().createBindGroupLayout {entries:[{binding:0 visibility:2 buffer:{type:uniform}}]} -> bindGroupLayout()#2
+device().createShaderModule {} -> module()#2
+device().createPipelineLayout {bindGroupLayouts:[bindGroupLayout()#2]} -> pipelineLayout()#5
+device().create {layout:pipelineLayout()#5 vertex:{module:module()#2 entryPoint:vs buffers:[]} fragment:{module:module()#2 entryPoint:fsMoved targets:[{format:rg11b10ufloat} {format:rg16float}]} primitive:{topology:triangle-list cullMode:none frontFace:ccw} depthStencil:{format:depth32float depthCompare:less-equal depthWriteEnabled:false}} -> renderPipeline(#2.vs #2.fsMoved)
+device().createShaderModule {label:sand} -> module(sand)
+device().create {label:sand bake layout:auto compute:{module:module(sand) entryPoint:bake}} -> computePipeline(sand bake)
+device().create {label:sand mip layout:auto compute:{module:module(sand) entryPoint:mip}} -> computePipeline(sand mip)
+device().create {label:sand layout:auto vertex:{module:module(sand) entryPoint:vs buffers:[]} fragment:{module:module(sand) entryPoint:fsMoved targets:[{format:rg11b10ufloat} {format:rg16float}]} primitive:{topology:triangle-list cullMode:none} depthStencil:{format:depth32float depthWriteEnabled:true depthCompare:less} multisample:{count:1}} -> renderPipeline(sand)
 device().createShaderModule {label:post} -> module(post)
 device().createBuffer {size:256 usage:72 label:post set} -> buffer(post set)
 device().createSampler {magFilter:linear minFilter:linear} -> sampler()#4
@@ -251,10 +259,6 @@ device().createTexture {size:[128 128 1] format:bc5-rg-unorm mipLevelCount:8 lab
 device().createTexture {size:[128 128 1] format:bc5-rg-unorm mipLevelCount:8 label:ro usage:6} -> texture(ro)#3
 device().createTexture {size:[1 1 1] format:r8unorm dimension:2d sampleCount:1 mipLevelCount:1 usage:23} -> texture()#5
 queue().writeTexture {texture:texture()#5}, 1B fbe5af10e5f8, {bytesPerRow:1}, [1 1 1]
-device().createBindGroupLayout {entries:[{binding:0 visibility:2 buffer:{type:uniform}}]} -> bindGroupLayout()#2
-device().createShaderModule {} -> module()#2
-device().createPipelineLayout {bindGroupLayouts:[bindGroupLayout()#2]} -> pipelineLayout()#5
-device().create {layout:pipelineLayout()#5 vertex:{module:module()#2 entryPoint:vs buffers:[]} fragment:{module:module()#2 entryPoint:fsMoved targets:[{format:rg11b10ufloat} {format:rg16float}]} primitive:{topology:triangle-list cullMode:none frontFace:ccw} depthStencil:{format:depth32float depthCompare:less-equal depthWriteEnabled:false}} -> renderPipeline(#2.vs #2.fsMoved)
 device().createBindGroup {label:cull 0 layout:computePipeline(cull.cull).layout0 entries:[{binding:0 resource:{buffer:buffer(view 0)}} {binding:1 resource:{buffer:buffer(instances)}} {binding:2 resource:{buffer:buffer(models)}} {binding:3 resource:{buffer:buffer(batch base)}} {binding:4 resource:{buffer:buffer(counts 0)}} {binding:5 resource:{buffer:buffer(visible 0)}} {binding:8 resource:view(texture(no pyramid) {})} {binding:9 resource:{buffer:buffer(needs 0)}}]} -> bindGroup(cull 0)
 device().createBindGroup {label:finish 0 layout:computePipeline(cull.finish).layout0 entries:[{binding:4 resource:{buffer:buffer(counts 0)}} {binding:6 resource:{buffer:buffer(part batch)}} {binding:7 resource:{buffer:buffer(args 0)}}]} -> bindGroup(finish 0)
 device().createBindGroup {label:cull 1 layout:computePipeline(cull.cull).layout0 entries:[{binding:0 resource:{buffer:buffer(view 1)}} {binding:1 resource:{buffer:buffer(instances)}} {binding:2 resource:{buffer:buffer(models)}} {binding:3 resource:{buffer:buffer(batch base)}} {binding:4 resource:{buffer:buffer(counts 1)}} {binding:5 resource:{buffer:buffer(visible 1)}} {binding:8 resource:view(texture(no pyramid) {})} {binding:9 resource:{buffer:buffer(needs 1)}}]} -> bindGroup(cull 1)
@@ -408,6 +412,11 @@ device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label
 device().createBuffer {size:66304 usage:132 label:blocks} -> buffer(blocks)
 device().createBuffer {size:6144 usage:72 label:block params} -> buffer(block params)
 queue().writeBuffer buffer(block params), 0, 6144B c078846eb376
+device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label:scratch colour usage:22} -> texture(scratch colour)#2
+device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label:scratch nra usage:22} -> texture(scratch nra)#2
+device().createBuffer {size:74496 usage:132 label:blocks} -> buffer(blocks)#2
+device().createBuffer {size:6144 usage:72 label:block params} -> buffer(block params)#2
+queue().writeBuffer buffer(block params)#2, 0, 6144B ff2df5179b7f
 device().createTexture {size:[256 192 1] format:rgba8unorm mipLevelCount:1 label:packed normal usage:22} -> texture(packed normal)#2
 queue().copyExternalImageToTexture {source:bitmap(e25a2a87ba05)#2}, {texture:texture(scratch colour) origin:[0 0 0] premultipliedAlpha:false}, [128 128]
 queue().copyExternalImageToTexture {source:bitmap(e0f79aba2ba1)#2}, {texture:texture(packed normal)#2 origin:[0 0 0] premultipliedAlpha:false}, [256 192]
@@ -545,11 +554,6 @@ encoder()#2.copyBufferToTexture {buffer:buffer(blocks) offset:41472 bytesPerRow:
    ... 8 times, with other numbers: 4ca9a286aed9
 encoder()#2.finish  -> commands()#2
 queue().submit [commands()#2]
-device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label:scratch colour usage:22} -> texture(scratch colour)#2
-device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label:scratch nra usage:22} -> texture(scratch nra)#2
-device().createBuffer {size:74496 usage:132 label:blocks} -> buffer(blocks)#2
-device().createBuffer {size:6144 usage:72 label:block params} -> buffer(block params)#2
-queue().writeBuffer buffer(block params)#2, 0, 6144B ff2df5179b7f
 device().createTexture {size:[256 192 1] format:rgba8unorm mipLevelCount:1 label:packed normal usage:22} -> texture(packed normal)#3
 queue().copyExternalImageToTexture {source:bitmap(e25a2a87ba05)#3}, {texture:texture(scratch colour)#2 origin:[0 0 0] premultipliedAlpha:false}, [128 128]
 queue().copyExternalImageToTexture {source:bitmap(e0f79aba2ba1)#3}, {texture:texture(packed normal)#3 origin:[0 0 0] premultipliedAlpha:false}, [256 192]
@@ -714,6 +718,44 @@ device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label
 device().createBuffer {size:66304 usage:132 label:blocks} -> buffer(blocks)#3
 device().createBuffer {size:6144 usage:72 label:block params} -> buffer(block params)#3
 queue().writeBuffer buffer(block params)#3, 0, 6144B c078846eb376
+queue().copyExternalImageToTexture {source:bitmap(f54d3d8afb72)}, {texture:texture(tile colour) premultipliedAlpha:false}, [528 528]
+queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
+encoder(tile).beginComputePass {label:tile} -> computePass(tile)
+computePass(tile).setPipeline computePipeline(tiles.join)
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#8
+device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#8} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)
+computePass(tile).setBindGroup 0, bindGroup(join)
+computePass(tile).dispatchWorkgroups 66, 66
+computePass(tile).setPipeline computePipeline(tiles.halve)
+device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(halve)
+computePass(tile).setBindGroup 0, bindGroup(halve)
+computePass(tile).dispatchWorkgroups 33, 33
+device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})}]} -> bindGroup(halve)#2
+computePass(tile).setBindGroup 0, bindGroup(halve)#2
+computePass(tile).dispatchWorkgroups 17, 17
+device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})}]} -> bindGroup(halve)#3
+computePass(tile).setBindGroup 0, bindGroup(halve)#3
+computePass(tile).dispatchWorkgroups 9, 9
+device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})}]} -> bindGroup(halve)#4
+computePass(tile).setBindGroup 0, bindGroup(halve)#4
+computePass(tile).dispatchWorkgroups 5, 5
+computePass(tile).setPipeline computePipeline(bcenc.bc3)
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:0 size:16}} {binding:1 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#49
+computePass(tile).setBindGroup 0, bindGroup(encode)#49
+computePass(tile).dispatchWorkgroups 273
+   ... 5 times, with other numbers: 728ec8c908b2
+computePass(tile).setPipeline computePipeline(bcenc.bc5)
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:1280 size:16}} {binding:1 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#54
+computePass(tile).setBindGroup 0, bindGroup(encode)#54
+computePass(tile).dispatchWorkgroups 273
+   ... 5 times, with other numbers: 9ca32b3140ad
+computePass(tile).end 
+encoder(tile).copyBufferToTexture {buffer:buffer(tile blocks) offset:0 bytesPerRow:2304 rowsPerImage:132}, {texture:texture(tiles, colour) mipLevel:0 origin:[0 0 0]}, [528 528 1]
+   ... 5 times, with other numbers: ea6f42058034
+encoder(tile).copyBufferToTexture {buffer:buffer(tile blocks) offset:424960 bytesPerRow:2304 rowsPerImage:132}, {texture:texture(tiles, normal) mipLevel:0 origin:[0 0 0]}, [528 528 1]
+   ... 5 times, with other numbers: 99b268d54304
+encoder(tile).finish  -> commands()#4
+queue().submit [commands()#4]
 device().createTexture {size:[256 192 1] format:rgba8unorm mipLevelCount:1 label:packed normal usage:22} -> texture(packed normal)#4
 queue().copyExternalImageToTexture {source:bitmap(e25a2a87ba05)#4}, {texture:texture(scratch colour)#3 origin:[0 0 0] premultipliedAlpha:false}, [128 128]
 queue().copyExternalImageToTexture {source:bitmap(e0f79aba2ba1)#4}, {texture:texture(packed normal)#4 origin:[0 0 0] premultipliedAlpha:false}, [256 192]
@@ -824,20 +866,20 @@ renderPass()#60.draw 3, 1
 renderPass()#60.end 
 encoder()#4.beginComputePass {} -> computePass()#3
 computePass()#3.setPipeline computePipeline(bcenc.bc1)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc1).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#3 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#3}}]} -> bindGroup(encode)#49
-computePass()#3.setBindGroup 0, bindGroup(encode)#49
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc1).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#3 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#3}}]} -> bindGroup(encode)#59
+computePass()#3.setBindGroup 0, bindGroup(encode)#59
 computePass()#3.dispatchWorkgroups 16
-   ... 8 times, with other numbers: 18f37a05991c
+   ... 8 times, with other numbers: d78fb85f2686
 computePass()#3.setPipeline computePipeline(bcenc.bc5)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#3 offset:2048 size:16}} {binding:1 resource:view(texture(scratch nra)#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#3}}]} -> bindGroup(encode)#57
-computePass()#3.setBindGroup 0, bindGroup(encode)#57
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#3 offset:2048 size:16}} {binding:1 resource:view(texture(scratch nra)#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#3}}]} -> bindGroup(encode)#67
+computePass()#3.setBindGroup 0, bindGroup(encode)#67
 computePass()#3.dispatchWorkgroups 16
-   ... 8 times, with other numbers: 7820f23f7e00
+   ... 8 times, with other numbers: 1e390f9bb3c4
 computePass()#3.setPipeline computePipeline(bcenc.bc5ba)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5ba).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#3 offset:4096 size:16}} {binding:1 resource:view(texture(scratch nra)#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#3}}]} -> bindGroup(encode)#65
-computePass()#3.setBindGroup 0, bindGroup(encode)#65
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5ba).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#3 offset:4096 size:16}} {binding:1 resource:view(texture(scratch nra)#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#3}}]} -> bindGroup(encode)#75
+computePass()#3.setBindGroup 0, bindGroup(encode)#75
 computePass()#3.dispatchWorkgroups 16
-   ... 8 times, with other numbers: 4799d299e7f6
+   ... 8 times, with other numbers: cefc4c3ca78c
 computePass()#3.end 
 encoder()#4.copyBufferToTexture {buffer:buffer(blocks)#3 offset:0 bytesPerRow:256 rowsPerImage:32}, {texture:texture(colour)#4 mipLevel:0 origin:[0 0 0]}, [128 128 1]
    ... 8 times, with other numbers: 6653e82e9a1b
@@ -845,45 +887,7 @@ encoder()#4.copyBufferToTexture {buffer:buffer(blocks)#3 offset:16640 bytesPerRo
    ... 8 times, with other numbers: cbdb9904dc43
 encoder()#4.copyBufferToTexture {buffer:buffer(blocks)#3 offset:41472 bytesPerRow:512 rowsPerImage:32}, {texture:texture(ro)#3 mipLevel:0 origin:[0 0 0]}, [128 128 1]
    ... 8 times, with other numbers: 36965fbdceab
-encoder()#4.finish  -> commands()#4
-queue().submit [commands()#4]
-queue().copyExternalImageToTexture {source:bitmap(f54d3d8afb72)}, {texture:texture(tile colour) premultipliedAlpha:false}, [528 528]
-queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
-encoder(tile).beginComputePass {label:tile} -> computePass(tile)
-computePass(tile).setPipeline computePipeline(tiles.join)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#8
-device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#8} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)
-computePass(tile).setBindGroup 0, bindGroup(join)
-computePass(tile).dispatchWorkgroups 66, 66
-computePass(tile).setPipeline computePipeline(tiles.halve)
-device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(halve)
-computePass(tile).setBindGroup 0, bindGroup(halve)
-computePass(tile).dispatchWorkgroups 33, 33
-device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})}]} -> bindGroup(halve)#2
-computePass(tile).setBindGroup 0, bindGroup(halve)#2
-computePass(tile).dispatchWorkgroups 17, 17
-device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})}]} -> bindGroup(halve)#3
-computePass(tile).setBindGroup 0, bindGroup(halve)#3
-computePass(tile).dispatchWorkgroups 9, 9
-device().createBindGroup {label:halve layout:computePipeline(tiles.halve).layout0 entries:[{binding:0 resource:{buffer:buffer(tile jobs) offset:0 size:16}} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1})} {binding:6 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})} {binding:7 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})}]} -> bindGroup(halve)#4
-computePass(tile).setBindGroup 0, bindGroup(halve)#4
-computePass(tile).dispatchWorkgroups 5, 5
-computePass(tile).setPipeline computePipeline(bcenc.bc3)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:0 size:16}} {binding:1 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#73
-computePass(tile).setBindGroup 0, bindGroup(encode)#73
-computePass(tile).dispatchWorkgroups 273
-   ... 5 times, with other numbers: a63fbfd21957
-computePass(tile).setPipeline computePipeline(bcenc.bc5)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:1280 size:16}} {binding:1 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#78
-computePass(tile).setBindGroup 0, bindGroup(encode)#78
-computePass(tile).dispatchWorkgroups 273
-   ... 5 times, with other numbers: 5dbbd90695cc
-computePass(tile).end 
-encoder(tile).copyBufferToTexture {buffer:buffer(tile blocks) offset:0 bytesPerRow:2304 rowsPerImage:132}, {texture:texture(tiles, colour) mipLevel:0 origin:[0 0 0]}, [528 528 1]
-   ... 5 times, with other numbers: ea6f42058034
-encoder(tile).copyBufferToTexture {buffer:buffer(tile blocks) offset:424960 bytesPerRow:2304 rowsPerImage:132}, {texture:texture(tiles, normal) mipLevel:0 origin:[0 0 0]}, [528 528 1]
-   ... 5 times, with other numbers: 99b268d54304
-encoder(tile).finish  -> commands()#5
+encoder()#4.finish  -> commands()#5
 queue().submit [commands()#5]
 queue().copyExternalImageToTexture {source:bitmap(f939af85ec55)}, {texture:texture(tile colour) premultipliedAlpha:false}, [528 528]
 queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)#2}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
@@ -1027,7 +1031,6 @@ buffer(weather noise words).destroy
 buffer(weather noise levels).destroy 
 device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#14
 device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#15
-device().createShaderModule {label:sand} -> module(sand)
 device().createBuffer {size:608 usage:72 label:sand frame} -> buffer(sand frame)
 device().createBuffer {size:96 usage:72 label:sand values} -> buffer(sand values)
 device().createBuffer {size:12288 usage:24 label:ground index list 32} -> buffer(ground index list 32)
@@ -1040,31 +1043,25 @@ device().createBuffer {size:192 usage:24 label:ground index list 4} -> buffer(gr
 queue().writeBuffer buffer(ground index list 4), 0, 192B ac348ae30c62
 device().createBuffer {size:44944 usage:136 label:ground tiles} -> buffer(ground tiles)
 device().createTexture {size:[1024 1024 4] format:rgba8unorm mipLevelCount:11 usage:12 label:sand reliefs} -> texture(sand reliefs)
-device().create {label:sand bake layout:auto compute:{module:module(sand) entryPoint:bake}} -> computePipeline(sand bake)
-device().create {label:sand mip layout:auto compute:{module:module(sand) entryPoint:mip}} -> computePipeline(sand mip)
-device().create {label:sand layout:auto vertex:{module:module(sand) entryPoint:vs buffers:[]} fragment:{module:module(sand) entryPoint:fsMoved targets:[{format:rg11b10ufloat} {format:rg16float}]} primitive:{topology:triangle-list cullMode:none} depthStencil:{format:depth32float depthWriteEnabled:true depthCompare:less} multisample:{count:1}} -> renderPipeline(sand)
+device().create {label:weather fade layout:auto compute:{module:module(weather) entryPoint:fade}} -> computePipeline(weather fade)
+device().createBuffer {size:16384 usage:72 label:sand parts} -> buffer(sand parts)
+queue().writeBuffer buffer(sand parts), 0, 16384B 2794e867b383
 encoder(sand reliefs).beginComputePass {label:sand bake} -> computePass(sand bake)
 computePass(sand bake).setPipeline computePipeline(sand bake)
-device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:0 size:16}}]} -> bindGroup(sand bake)
 computePass(sand bake).setBindGroup 0, bindGroup(sand bake)
-computePass(sand bake).dispatchWorkgroups 128, 128, 4
+computePass(sand bake).dispatchWorkgroups 32, 32, 1
 computePass(sand bake).end 
-encoder(sand reliefs).beginComputePass {label:sand mip} -> computePass(sand mip)
-computePass(sand mip).setPipeline computePipeline(sand mip)
-device().createBindGroup {label:sand mip layout:computePipeline(sand mip).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:1 mipLevelCount:1})} {binding:3 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(sand mip)
-computePass(sand mip).setBindGroup 0, bindGroup(sand mip)
-computePass(sand mip).dispatchWorkgroups 64, 64, 4
-computePass(sand mip).end 
-encoder(sand reliefs).beginComputePass {label:sand mip} -> computePass(sand mip)#2
-computePass(sand mip)#2.setPipeline computePipeline(sand mip)
-device().createBindGroup {label:sand mip layout:computePipeline(sand mip).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:2 mipLevelCount:1})} {binding:3 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:1 mipLevelCount:1})}]} -> bindGroup(sand mip)#2
-computePass(sand mip)#2.setBindGroup 0, bindGroup(sand mip)#2
-computePass(sand mip)#2.dispatchWorkgroups 32, 32, 4
-computePass(sand mip)#2.end 
-   ... 9 times, with other numbers: ff511610fb4f
 encoder(sand reliefs).finish  -> commands()#9
 queue().submit [commands()#9]
-device().create {label:weather fade layout:auto compute:{module:module(weather) entryPoint:fade}} -> computePipeline(weather fade)
+encoder(sand reliefs)#2.beginComputePass {label:sand bake} -> computePass(sand bake)#2
+computePass(sand bake)#2.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:256 size:16}}]} -> bindGroup(sand bake)#2
+computePass(sand bake)#2.setBindGroup 0, bindGroup(sand bake)#2
+computePass(sand bake)#2.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#2.end 
+encoder(sand reliefs)#2.finish  -> commands()#10
+queue().submit [commands()#10]
 device().createTexture {size:[64 64] format:rgba8unorm mipLevelCount:7 usage:30 label:painting} -> texture(painting)
 queue().copyExternalImageToTexture {source:bitmap(edaea49b1ee2)}, {texture:texture(painting) premultipliedAlpha:false}, [64 64]
 encoder(painting).beginComputePass {label:painting} -> computePass(painting)
@@ -1077,10 +1074,522 @@ computePass(painting).setBindGroup 0, bindGroup(painting)#2
    ... 5 times, with other numbers: c3f26be426a5
 computePass(painting).dispatchWorkgroups 1, 1
 computePass(painting).end 
-encoder(painting).finish  -> commands()#10
-queue().submit [commands()#10]
+encoder(painting).finish  -> commands()#11
+queue().submit [commands()#11]
 texture(no painting).destroy 
 queue().writeBuffer buffer(weather values), 0, 704B 72d7a3b7cafe
+encoder(sand reliefs)#3.beginComputePass {label:sand bake} -> computePass(sand bake)#3
+computePass(sand bake)#3.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:512 size:16}}]} -> bindGroup(sand bake)#3
+computePass(sand bake)#3.setBindGroup 0, bindGroup(sand bake)#3
+computePass(sand bake)#3.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#3.end 
+encoder(sand reliefs)#3.finish  -> commands()#12
+queue().submit [commands()#12]
+encoder(sand reliefs)#4.beginComputePass {label:sand bake} -> computePass(sand bake)#4
+computePass(sand bake)#4.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:768 size:16}}]} -> bindGroup(sand bake)#4
+computePass(sand bake)#4.setBindGroup 0, bindGroup(sand bake)#4
+computePass(sand bake)#4.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#4.end 
+encoder(sand reliefs)#4.finish  -> commands()#13
+queue().submit [commands()#13]
+encoder(sand reliefs)#5.beginComputePass {label:sand bake} -> computePass(sand bake)#5
+computePass(sand bake)#5.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:1024 size:16}}]} -> bindGroup(sand bake)#5
+computePass(sand bake)#5.setBindGroup 0, bindGroup(sand bake)#5
+computePass(sand bake)#5.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#5.end 
+encoder(sand reliefs)#5.finish  -> commands()#14
+queue().submit [commands()#14]
+encoder(sand reliefs)#6.beginComputePass {label:sand bake} -> computePass(sand bake)#6
+computePass(sand bake)#6.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:1280 size:16}}]} -> bindGroup(sand bake)#6
+computePass(sand bake)#6.setBindGroup 0, bindGroup(sand bake)#6
+computePass(sand bake)#6.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#6.end 
+encoder(sand reliefs)#6.finish  -> commands()#15
+queue().submit [commands()#15]
+encoder(sand reliefs)#7.beginComputePass {label:sand bake} -> computePass(sand bake)#7
+computePass(sand bake)#7.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:1536 size:16}}]} -> bindGroup(sand bake)#7
+computePass(sand bake)#7.setBindGroup 0, bindGroup(sand bake)#7
+computePass(sand bake)#7.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#7.end 
+encoder(sand reliefs)#7.finish  -> commands()#16
+queue().submit [commands()#16]
+encoder(sand reliefs)#8.beginComputePass {label:sand bake} -> computePass(sand bake)#8
+computePass(sand bake)#8.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:1792 size:16}}]} -> bindGroup(sand bake)#8
+computePass(sand bake)#8.setBindGroup 0, bindGroup(sand bake)#8
+computePass(sand bake)#8.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#8.end 
+encoder(sand reliefs)#8.finish  -> commands()#17
+queue().submit [commands()#17]
+encoder(sand reliefs)#9.beginComputePass {label:sand bake} -> computePass(sand bake)#9
+computePass(sand bake)#9.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:2048 size:16}}]} -> bindGroup(sand bake)#9
+computePass(sand bake)#9.setBindGroup 0, bindGroup(sand bake)#9
+computePass(sand bake)#9.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#9.end 
+encoder(sand reliefs)#9.finish  -> commands()#18
+queue().submit [commands()#18]
+encoder(sand reliefs)#10.beginComputePass {label:sand bake} -> computePass(sand bake)#10
+computePass(sand bake)#10.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:2304 size:16}}]} -> bindGroup(sand bake)#10
+computePass(sand bake)#10.setBindGroup 0, bindGroup(sand bake)#10
+computePass(sand bake)#10.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#10.end 
+encoder(sand reliefs)#10.finish  -> commands()#19
+queue().submit [commands()#19]
+encoder(sand reliefs)#11.beginComputePass {label:sand bake} -> computePass(sand bake)#11
+computePass(sand bake)#11.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:2560 size:16}}]} -> bindGroup(sand bake)#11
+computePass(sand bake)#11.setBindGroup 0, bindGroup(sand bake)#11
+computePass(sand bake)#11.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#11.end 
+encoder(sand reliefs)#11.finish  -> commands()#20
+queue().submit [commands()#20]
+encoder(sand reliefs)#12.beginComputePass {label:sand bake} -> computePass(sand bake)#12
+computePass(sand bake)#12.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:2816 size:16}}]} -> bindGroup(sand bake)#12
+computePass(sand bake)#12.setBindGroup 0, bindGroup(sand bake)#12
+computePass(sand bake)#12.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#12.end 
+encoder(sand reliefs)#12.finish  -> commands()#21
+queue().submit [commands()#21]
+encoder(sand reliefs)#13.beginComputePass {label:sand bake} -> computePass(sand bake)#13
+computePass(sand bake)#13.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:3072 size:16}}]} -> bindGroup(sand bake)#13
+computePass(sand bake)#13.setBindGroup 0, bindGroup(sand bake)#13
+computePass(sand bake)#13.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#13.end 
+encoder(sand reliefs)#13.finish  -> commands()#22
+queue().submit [commands()#22]
+encoder(sand reliefs)#14.beginComputePass {label:sand bake} -> computePass(sand bake)#14
+computePass(sand bake)#14.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:3328 size:16}}]} -> bindGroup(sand bake)#14
+computePass(sand bake)#14.setBindGroup 0, bindGroup(sand bake)#14
+computePass(sand bake)#14.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#14.end 
+encoder(sand reliefs)#14.finish  -> commands()#23
+queue().submit [commands()#23]
+encoder(sand reliefs)#15.beginComputePass {label:sand bake} -> computePass(sand bake)#15
+computePass(sand bake)#15.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:3584 size:16}}]} -> bindGroup(sand bake)#15
+computePass(sand bake)#15.setBindGroup 0, bindGroup(sand bake)#15
+computePass(sand bake)#15.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#15.end 
+encoder(sand reliefs)#15.finish  -> commands()#24
+queue().submit [commands()#24]
+encoder(sand reliefs)#16.beginComputePass {label:sand bake} -> computePass(sand bake)#16
+computePass(sand bake)#16.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:3840 size:16}}]} -> bindGroup(sand bake)#16
+computePass(sand bake)#16.setBindGroup 0, bindGroup(sand bake)#16
+computePass(sand bake)#16.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#16.end 
+encoder(sand reliefs)#16.finish  -> commands()#25
+queue().submit [commands()#25]
+encoder(sand reliefs)#17.beginComputePass {label:sand bake} -> computePass(sand bake)#17
+computePass(sand bake)#17.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:4096 size:16}}]} -> bindGroup(sand bake)#17
+computePass(sand bake)#17.setBindGroup 0, bindGroup(sand bake)#17
+computePass(sand bake)#17.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#17.end 
+encoder(sand reliefs)#17.finish  -> commands()#26
+queue().submit [commands()#26]
+encoder(sand reliefs)#18.beginComputePass {label:sand bake} -> computePass(sand bake)#18
+computePass(sand bake)#18.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:4352 size:16}}]} -> bindGroup(sand bake)#18
+computePass(sand bake)#18.setBindGroup 0, bindGroup(sand bake)#18
+computePass(sand bake)#18.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#18.end 
+encoder(sand reliefs)#18.finish  -> commands()#27
+queue().submit [commands()#27]
+encoder(sand reliefs)#19.beginComputePass {label:sand bake} -> computePass(sand bake)#19
+computePass(sand bake)#19.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:4608 size:16}}]} -> bindGroup(sand bake)#19
+computePass(sand bake)#19.setBindGroup 0, bindGroup(sand bake)#19
+computePass(sand bake)#19.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#19.end 
+encoder(sand reliefs)#19.finish  -> commands()#28
+queue().submit [commands()#28]
+encoder(sand reliefs)#20.beginComputePass {label:sand bake} -> computePass(sand bake)#20
+computePass(sand bake)#20.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:4864 size:16}}]} -> bindGroup(sand bake)#20
+computePass(sand bake)#20.setBindGroup 0, bindGroup(sand bake)#20
+computePass(sand bake)#20.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#20.end 
+encoder(sand reliefs)#20.finish  -> commands()#29
+queue().submit [commands()#29]
+encoder(sand reliefs)#21.beginComputePass {label:sand bake} -> computePass(sand bake)#21
+computePass(sand bake)#21.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:5120 size:16}}]} -> bindGroup(sand bake)#21
+computePass(sand bake)#21.setBindGroup 0, bindGroup(sand bake)#21
+computePass(sand bake)#21.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#21.end 
+encoder(sand reliefs)#21.finish  -> commands()#30
+queue().submit [commands()#30]
+encoder(sand reliefs)#22.beginComputePass {label:sand bake} -> computePass(sand bake)#22
+computePass(sand bake)#22.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:5376 size:16}}]} -> bindGroup(sand bake)#22
+computePass(sand bake)#22.setBindGroup 0, bindGroup(sand bake)#22
+computePass(sand bake)#22.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#22.end 
+encoder(sand reliefs)#22.finish  -> commands()#31
+queue().submit [commands()#31]
+encoder(sand reliefs)#23.beginComputePass {label:sand bake} -> computePass(sand bake)#23
+computePass(sand bake)#23.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:5632 size:16}}]} -> bindGroup(sand bake)#23
+computePass(sand bake)#23.setBindGroup 0, bindGroup(sand bake)#23
+computePass(sand bake)#23.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#23.end 
+encoder(sand reliefs)#23.finish  -> commands()#32
+queue().submit [commands()#32]
+encoder(sand reliefs)#24.beginComputePass {label:sand bake} -> computePass(sand bake)#24
+computePass(sand bake)#24.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:5888 size:16}}]} -> bindGroup(sand bake)#24
+computePass(sand bake)#24.setBindGroup 0, bindGroup(sand bake)#24
+computePass(sand bake)#24.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#24.end 
+encoder(sand reliefs)#24.finish  -> commands()#33
+queue().submit [commands()#33]
+encoder(sand reliefs)#25.beginComputePass {label:sand bake} -> computePass(sand bake)#25
+computePass(sand bake)#25.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:6144 size:16}}]} -> bindGroup(sand bake)#25
+computePass(sand bake)#25.setBindGroup 0, bindGroup(sand bake)#25
+computePass(sand bake)#25.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#25.end 
+encoder(sand reliefs)#25.finish  -> commands()#34
+queue().submit [commands()#34]
+encoder(sand reliefs)#26.beginComputePass {label:sand bake} -> computePass(sand bake)#26
+computePass(sand bake)#26.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:6400 size:16}}]} -> bindGroup(sand bake)#26
+computePass(sand bake)#26.setBindGroup 0, bindGroup(sand bake)#26
+computePass(sand bake)#26.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#26.end 
+encoder(sand reliefs)#26.finish  -> commands()#35
+queue().submit [commands()#35]
+encoder(sand reliefs)#27.beginComputePass {label:sand bake} -> computePass(sand bake)#27
+computePass(sand bake)#27.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:6656 size:16}}]} -> bindGroup(sand bake)#27
+computePass(sand bake)#27.setBindGroup 0, bindGroup(sand bake)#27
+computePass(sand bake)#27.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#27.end 
+encoder(sand reliefs)#27.finish  -> commands()#36
+queue().submit [commands()#36]
+encoder(sand reliefs)#28.beginComputePass {label:sand bake} -> computePass(sand bake)#28
+computePass(sand bake)#28.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:6912 size:16}}]} -> bindGroup(sand bake)#28
+computePass(sand bake)#28.setBindGroup 0, bindGroup(sand bake)#28
+computePass(sand bake)#28.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#28.end 
+encoder(sand reliefs)#28.finish  -> commands()#37
+queue().submit [commands()#37]
+encoder(sand reliefs)#29.beginComputePass {label:sand bake} -> computePass(sand bake)#29
+computePass(sand bake)#29.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:7168 size:16}}]} -> bindGroup(sand bake)#29
+computePass(sand bake)#29.setBindGroup 0, bindGroup(sand bake)#29
+computePass(sand bake)#29.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#29.end 
+encoder(sand reliefs)#29.finish  -> commands()#38
+queue().submit [commands()#38]
+encoder(sand reliefs)#30.beginComputePass {label:sand bake} -> computePass(sand bake)#30
+computePass(sand bake)#30.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:7424 size:16}}]} -> bindGroup(sand bake)#30
+computePass(sand bake)#30.setBindGroup 0, bindGroup(sand bake)#30
+computePass(sand bake)#30.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#30.end 
+encoder(sand reliefs)#30.finish  -> commands()#39
+queue().submit [commands()#39]
+encoder(sand reliefs)#31.beginComputePass {label:sand bake} -> computePass(sand bake)#31
+computePass(sand bake)#31.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:7680 size:16}}]} -> bindGroup(sand bake)#31
+computePass(sand bake)#31.setBindGroup 0, bindGroup(sand bake)#31
+computePass(sand bake)#31.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#31.end 
+encoder(sand reliefs)#31.finish  -> commands()#40
+queue().submit [commands()#40]
+encoder(sand reliefs)#32.beginComputePass {label:sand bake} -> computePass(sand bake)#32
+computePass(sand bake)#32.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:7936 size:16}}]} -> bindGroup(sand bake)#32
+computePass(sand bake)#32.setBindGroup 0, bindGroup(sand bake)#32
+computePass(sand bake)#32.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#32.end 
+encoder(sand reliefs)#32.finish  -> commands()#41
+queue().submit [commands()#41]
+encoder(sand reliefs)#33.beginComputePass {label:sand bake} -> computePass(sand bake)#33
+computePass(sand bake)#33.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:8192 size:16}}]} -> bindGroup(sand bake)#33
+computePass(sand bake)#33.setBindGroup 0, bindGroup(sand bake)#33
+computePass(sand bake)#33.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#33.end 
+encoder(sand reliefs)#33.finish  -> commands()#42
+queue().submit [commands()#42]
+encoder(sand reliefs)#34.beginComputePass {label:sand bake} -> computePass(sand bake)#34
+computePass(sand bake)#34.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:8448 size:16}}]} -> bindGroup(sand bake)#34
+computePass(sand bake)#34.setBindGroup 0, bindGroup(sand bake)#34
+computePass(sand bake)#34.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#34.end 
+encoder(sand reliefs)#34.finish  -> commands()#43
+queue().submit [commands()#43]
+encoder(sand reliefs)#35.beginComputePass {label:sand bake} -> computePass(sand bake)#35
+computePass(sand bake)#35.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:8704 size:16}}]} -> bindGroup(sand bake)#35
+computePass(sand bake)#35.setBindGroup 0, bindGroup(sand bake)#35
+computePass(sand bake)#35.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#35.end 
+encoder(sand reliefs)#35.finish  -> commands()#44
+queue().submit [commands()#44]
+encoder(sand reliefs)#36.beginComputePass {label:sand bake} -> computePass(sand bake)#36
+computePass(sand bake)#36.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:8960 size:16}}]} -> bindGroup(sand bake)#36
+computePass(sand bake)#36.setBindGroup 0, bindGroup(sand bake)#36
+computePass(sand bake)#36.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#36.end 
+encoder(sand reliefs)#36.finish  -> commands()#45
+queue().submit [commands()#45]
+encoder(sand reliefs)#37.beginComputePass {label:sand bake} -> computePass(sand bake)#37
+computePass(sand bake)#37.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:9216 size:16}}]} -> bindGroup(sand bake)#37
+computePass(sand bake)#37.setBindGroup 0, bindGroup(sand bake)#37
+computePass(sand bake)#37.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#37.end 
+encoder(sand reliefs)#37.finish  -> commands()#46
+queue().submit [commands()#46]
+encoder(sand reliefs)#38.beginComputePass {label:sand bake} -> computePass(sand bake)#38
+computePass(sand bake)#38.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:9472 size:16}}]} -> bindGroup(sand bake)#38
+computePass(sand bake)#38.setBindGroup 0, bindGroup(sand bake)#38
+computePass(sand bake)#38.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#38.end 
+encoder(sand reliefs)#38.finish  -> commands()#47
+queue().submit [commands()#47]
+encoder(sand reliefs)#39.beginComputePass {label:sand bake} -> computePass(sand bake)#39
+computePass(sand bake)#39.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:9728 size:16}}]} -> bindGroup(sand bake)#39
+computePass(sand bake)#39.setBindGroup 0, bindGroup(sand bake)#39
+computePass(sand bake)#39.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#39.end 
+encoder(sand reliefs)#39.finish  -> commands()#48
+queue().submit [commands()#48]
+encoder(sand reliefs)#40.beginComputePass {label:sand bake} -> computePass(sand bake)#40
+computePass(sand bake)#40.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:9984 size:16}}]} -> bindGroup(sand bake)#40
+computePass(sand bake)#40.setBindGroup 0, bindGroup(sand bake)#40
+computePass(sand bake)#40.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#40.end 
+encoder(sand reliefs)#40.finish  -> commands()#49
+queue().submit [commands()#49]
+encoder(sand reliefs)#41.beginComputePass {label:sand bake} -> computePass(sand bake)#41
+computePass(sand bake)#41.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:10240 size:16}}]} -> bindGroup(sand bake)#41
+computePass(sand bake)#41.setBindGroup 0, bindGroup(sand bake)#41
+computePass(sand bake)#41.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#41.end 
+encoder(sand reliefs)#41.finish  -> commands()#50
+queue().submit [commands()#50]
+encoder(sand reliefs)#42.beginComputePass {label:sand bake} -> computePass(sand bake)#42
+computePass(sand bake)#42.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:10496 size:16}}]} -> bindGroup(sand bake)#42
+computePass(sand bake)#42.setBindGroup 0, bindGroup(sand bake)#42
+computePass(sand bake)#42.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#42.end 
+encoder(sand reliefs)#42.finish  -> commands()#51
+queue().submit [commands()#51]
+encoder(sand reliefs)#43.beginComputePass {label:sand bake} -> computePass(sand bake)#43
+computePass(sand bake)#43.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:10752 size:16}}]} -> bindGroup(sand bake)#43
+computePass(sand bake)#43.setBindGroup 0, bindGroup(sand bake)#43
+computePass(sand bake)#43.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#43.end 
+encoder(sand reliefs)#43.finish  -> commands()#52
+queue().submit [commands()#52]
+encoder(sand reliefs)#44.beginComputePass {label:sand bake} -> computePass(sand bake)#44
+computePass(sand bake)#44.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:11008 size:16}}]} -> bindGroup(sand bake)#44
+computePass(sand bake)#44.setBindGroup 0, bindGroup(sand bake)#44
+computePass(sand bake)#44.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#44.end 
+encoder(sand reliefs)#44.finish  -> commands()#53
+queue().submit [commands()#53]
+encoder(sand reliefs)#45.beginComputePass {label:sand bake} -> computePass(sand bake)#45
+computePass(sand bake)#45.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:11264 size:16}}]} -> bindGroup(sand bake)#45
+computePass(sand bake)#45.setBindGroup 0, bindGroup(sand bake)#45
+computePass(sand bake)#45.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#45.end 
+encoder(sand reliefs)#45.finish  -> commands()#54
+queue().submit [commands()#54]
+encoder(sand reliefs)#46.beginComputePass {label:sand bake} -> computePass(sand bake)#46
+computePass(sand bake)#46.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:11520 size:16}}]} -> bindGroup(sand bake)#46
+computePass(sand bake)#46.setBindGroup 0, bindGroup(sand bake)#46
+computePass(sand bake)#46.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#46.end 
+encoder(sand reliefs)#46.finish  -> commands()#55
+queue().submit [commands()#55]
+encoder(sand reliefs)#47.beginComputePass {label:sand bake} -> computePass(sand bake)#47
+computePass(sand bake)#47.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:11776 size:16}}]} -> bindGroup(sand bake)#47
+computePass(sand bake)#47.setBindGroup 0, bindGroup(sand bake)#47
+computePass(sand bake)#47.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#47.end 
+encoder(sand reliefs)#47.finish  -> commands()#56
+queue().submit [commands()#56]
+encoder(sand reliefs)#48.beginComputePass {label:sand bake} -> computePass(sand bake)#48
+computePass(sand bake)#48.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:12032 size:16}}]} -> bindGroup(sand bake)#48
+computePass(sand bake)#48.setBindGroup 0, bindGroup(sand bake)#48
+computePass(sand bake)#48.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#48.end 
+encoder(sand reliefs)#48.finish  -> commands()#57
+queue().submit [commands()#57]
+encoder(sand reliefs)#49.beginComputePass {label:sand bake} -> computePass(sand bake)#49
+computePass(sand bake)#49.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:12288 size:16}}]} -> bindGroup(sand bake)#49
+computePass(sand bake)#49.setBindGroup 0, bindGroup(sand bake)#49
+computePass(sand bake)#49.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#49.end 
+encoder(sand reliefs)#49.finish  -> commands()#58
+queue().submit [commands()#58]
+encoder(sand reliefs)#50.beginComputePass {label:sand bake} -> computePass(sand bake)#50
+computePass(sand bake)#50.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:12544 size:16}}]} -> bindGroup(sand bake)#50
+computePass(sand bake)#50.setBindGroup 0, bindGroup(sand bake)#50
+computePass(sand bake)#50.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#50.end 
+encoder(sand reliefs)#50.finish  -> commands()#59
+queue().submit [commands()#59]
+encoder(sand reliefs)#51.beginComputePass {label:sand bake} -> computePass(sand bake)#51
+computePass(sand bake)#51.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:12800 size:16}}]} -> bindGroup(sand bake)#51
+computePass(sand bake)#51.setBindGroup 0, bindGroup(sand bake)#51
+computePass(sand bake)#51.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#51.end 
+encoder(sand reliefs)#51.finish  -> commands()#60
+queue().submit [commands()#60]
+encoder(sand reliefs)#52.beginComputePass {label:sand bake} -> computePass(sand bake)#52
+computePass(sand bake)#52.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:13056 size:16}}]} -> bindGroup(sand bake)#52
+computePass(sand bake)#52.setBindGroup 0, bindGroup(sand bake)#52
+computePass(sand bake)#52.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#52.end 
+encoder(sand reliefs)#52.finish  -> commands()#61
+queue().submit [commands()#61]
+encoder(sand reliefs)#53.beginComputePass {label:sand bake} -> computePass(sand bake)#53
+computePass(sand bake)#53.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:13312 size:16}}]} -> bindGroup(sand bake)#53
+computePass(sand bake)#53.setBindGroup 0, bindGroup(sand bake)#53
+computePass(sand bake)#53.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#53.end 
+encoder(sand reliefs)#53.finish  -> commands()#62
+queue().submit [commands()#62]
+encoder(sand reliefs)#54.beginComputePass {label:sand bake} -> computePass(sand bake)#54
+computePass(sand bake)#54.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:13568 size:16}}]} -> bindGroup(sand bake)#54
+computePass(sand bake)#54.setBindGroup 0, bindGroup(sand bake)#54
+computePass(sand bake)#54.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#54.end 
+encoder(sand reliefs)#54.finish  -> commands()#63
+queue().submit [commands()#63]
+encoder(sand reliefs)#55.beginComputePass {label:sand bake} -> computePass(sand bake)#55
+computePass(sand bake)#55.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:13824 size:16}}]} -> bindGroup(sand bake)#55
+computePass(sand bake)#55.setBindGroup 0, bindGroup(sand bake)#55
+computePass(sand bake)#55.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#55.end 
+encoder(sand reliefs)#55.finish  -> commands()#64
+queue().submit [commands()#64]
+encoder(sand reliefs)#56.beginComputePass {label:sand bake} -> computePass(sand bake)#56
+computePass(sand bake)#56.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:14080 size:16}}]} -> bindGroup(sand bake)#56
+computePass(sand bake)#56.setBindGroup 0, bindGroup(sand bake)#56
+computePass(sand bake)#56.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#56.end 
+encoder(sand reliefs)#56.finish  -> commands()#65
+queue().submit [commands()#65]
+encoder(sand reliefs)#57.beginComputePass {label:sand bake} -> computePass(sand bake)#57
+computePass(sand bake)#57.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:14336 size:16}}]} -> bindGroup(sand bake)#57
+computePass(sand bake)#57.setBindGroup 0, bindGroup(sand bake)#57
+computePass(sand bake)#57.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#57.end 
+encoder(sand reliefs)#57.finish  -> commands()#66
+queue().submit [commands()#66]
+encoder(sand reliefs)#58.beginComputePass {label:sand bake} -> computePass(sand bake)#58
+computePass(sand bake)#58.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:14592 size:16}}]} -> bindGroup(sand bake)#58
+computePass(sand bake)#58.setBindGroup 0, bindGroup(sand bake)#58
+computePass(sand bake)#58.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#58.end 
+encoder(sand reliefs)#58.finish  -> commands()#67
+queue().submit [commands()#67]
+encoder(sand reliefs)#59.beginComputePass {label:sand bake} -> computePass(sand bake)#59
+computePass(sand bake)#59.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:14848 size:16}}]} -> bindGroup(sand bake)#59
+computePass(sand bake)#59.setBindGroup 0, bindGroup(sand bake)#59
+computePass(sand bake)#59.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#59.end 
+encoder(sand reliefs)#59.finish  -> commands()#68
+queue().submit [commands()#68]
+encoder(sand reliefs)#60.beginComputePass {label:sand bake} -> computePass(sand bake)#60
+computePass(sand bake)#60.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:15104 size:16}}]} -> bindGroup(sand bake)#60
+computePass(sand bake)#60.setBindGroup 0, bindGroup(sand bake)#60
+computePass(sand bake)#60.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#60.end 
+encoder(sand reliefs)#60.finish  -> commands()#69
+queue().submit [commands()#69]
+encoder(sand reliefs)#61.beginComputePass {label:sand bake} -> computePass(sand bake)#61
+computePass(sand bake)#61.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:15360 size:16}}]} -> bindGroup(sand bake)#61
+computePass(sand bake)#61.setBindGroup 0, bindGroup(sand bake)#61
+computePass(sand bake)#61.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#61.end 
+encoder(sand reliefs)#61.finish  -> commands()#70
+queue().submit [commands()#70]
+encoder(sand reliefs)#62.beginComputePass {label:sand bake} -> computePass(sand bake)#62
+computePass(sand bake)#62.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:15616 size:16}}]} -> bindGroup(sand bake)#62
+computePass(sand bake)#62.setBindGroup 0, bindGroup(sand bake)#62
+computePass(sand bake)#62.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#62.end 
+encoder(sand reliefs)#62.finish  -> commands()#71
+queue().submit [commands()#71]
+encoder(sand reliefs)#63.beginComputePass {label:sand bake} -> computePass(sand bake)#63
+computePass(sand bake)#63.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:15872 size:16}}]} -> bindGroup(sand bake)#63
+computePass(sand bake)#63.setBindGroup 0, bindGroup(sand bake)#63
+computePass(sand bake)#63.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#63.end 
+encoder(sand reliefs)#63.finish  -> commands()#72
+queue().submit [commands()#72]
+encoder(sand reliefs)#64.beginComputePass {label:sand bake} -> computePass(sand bake)#64
+computePass(sand bake)#64.setPipeline computePipeline(sand bake)
+device().createBindGroup {label:sand bake layout:computePipeline(sand bake).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})} {binding:4 resource:{buffer:buffer(sand parts) offset:16128 size:16}}]} -> bindGroup(sand bake)#64
+computePass(sand bake)#64.setBindGroup 0, bindGroup(sand bake)#64
+computePass(sand bake)#64.dispatchWorkgroups 32, 32, 1
+computePass(sand bake)#64.end 
+encoder(sand reliefs)#64.finish  -> commands()#73
+queue().submit [commands()#73]
+encoder(sand reliefs)#65.beginComputePass {label:sand mip} -> computePass(sand mip)
+computePass(sand mip).setPipeline computePipeline(sand mip)
+device().createBindGroup {label:sand mip layout:computePipeline(sand mip).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:1 mipLevelCount:1})} {binding:3 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(sand mip)
+computePass(sand mip).setBindGroup 0, bindGroup(sand mip)
+computePass(sand mip).dispatchWorkgroups 64, 64, 4
+computePass(sand mip).end 
+encoder(sand reliefs)#65.beginComputePass {label:sand mip} -> computePass(sand mip)#2
+computePass(sand mip)#2.setPipeline computePipeline(sand mip)
+device().createBindGroup {label:sand mip layout:computePipeline(sand mip).layout0 entries:[{binding:2 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:2 mipLevelCount:1})} {binding:3 resource:view(texture(sand reliefs) {dimension:2d-array baseMipLevel:1 mipLevelCount:1})}]} -> bindGroup(sand mip)#2
+computePass(sand mip)#2.setBindGroup 0, bindGroup(sand mip)#2
+computePass(sand mip)#2.dispatchWorkgroups 32, 32, 4
+computePass(sand mip)#2.end 
+   ... 9 times, with other numbers: 8caa627aea0c
+encoder(sand reliefs)#65.finish  -> commands()#74
+queue().submit [commands()#74]
+buffer(sand parts).destroy 
 -- frame 1
 device().createTexture {size:[640 360] format:rgb10a2unorm usage:20 label:picture 0} -> texture(picture 0)
 device().createTexture {size:[640 360] format:rgb10a2unorm usage:20 label:picture 1} -> texture(picture 1)
@@ -1614,7 +2123,7 @@ bundleEncoder(clusters 0 opaque 0 true true).finish  -> bundle()#3
 renderPass()#3.executeBundles [bundle()#3]
 queue().writeBuffer buffer(sand frame), 0, 608B a4555b9bb238
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:4 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:9 resource:sampler()#14} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:{buffer:buffer(ground tiles)}} {binding:5 resource:view(texture(colour) {dimension:2d-array})} {binding:6 resource:view(texture(nra) {dimension:2d-array})} {binding:7 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:8 resource:sampler()} {binding:10 resource:view(texture()#3 {dimension:2d-array})} {binding:11 resource:sampler()#15} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})}]} -> bindGroup(sand)
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#14} {binding:20 resource:view(texture()#6 {})} {binding:21 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:view(texture(nra) {dimension:2d-array})} {binding:8 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#15} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:19 resource:view(texture()#4 {})}]} -> bindGroup(sand)
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)
 renderPass()#3.setIndexBuffer buffer(ground index list 32), uint16
@@ -3582,7 +4091,7 @@ bundleEncoder(clusters 0 opaque 0 true true)#2.finish  -> bundle()#8
 renderPass()#2.executeBundles [bundle()#8]
 queue().writeBuffer buffer(sand frame), 0, 608B a78a0c1bdd06
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:4 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:9 resource:sampler()#14} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:{buffer:buffer(ground tiles)}} {binding:5 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:6 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:7 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:8 resource:sampler()} {binding:10 resource:view(texture()#3 {dimension:2d-array})} {binding:11 resource:sampler()#15} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#14} {binding:20 resource:view(texture()#6 {})} {binding:21 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#15} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:19 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
 renderPass()#2.setIndexBuffer buffer(ground index list 32), uint16
