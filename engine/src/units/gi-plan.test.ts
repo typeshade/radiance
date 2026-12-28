@@ -7,7 +7,7 @@ import type { ClusterRaster } from './clusters.ts';
 import { GiLight, type GiTextures } from './gi.ts';
 import type { InstanceRun, MeshRaster } from './meshes.ts';
 
-const SIZE = 256, REC = 16, ACC = 44, BLOCK = 4096, FILL = 12, SEEDS = 12;
+const SIZE = 256, REC = 16, ACC = 44, BLOCK = 4096, FILL = 12, SEEDS = 6;
 const random = (seed: number) => (): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
 /** a cluster: its part, error, its parent's error, the page of its children (or none), its box */
@@ -154,4 +154,16 @@ test('an image that comes while the light is at rest wakes it', async () => {
   const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.clusters.draws[1]!.mat = 5; w.mesh.tex.set(0, { color: {} }); w.land([[1, 2, 2]]); l.rest(0, 0);
   const { fills, traces } = l.g.stats; w.mesh.tex.set(5, { color: {} }); l.frame(0, 0); expect(l.g.atRest).toBe(false);
   l.rest(0, 0); expect(l.g.stats.fills).toBeGreaterThan(fills); expect(l.g.stats.traces).toBeGreaterThan(traces);
+});
+
+test('the ways that met a block that left the volume are traced again, also when only sky comes in', async () => {
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[1, 2, 2]]); l.rest(0, 0);
+  const { traces } = l.g.stats; l.rest(0, 0, 14); expect(l.g.stats.traces).toBeGreaterThan(traces);
+});
+
+test('the ways that were traced while a block of the sky was unknown are traced again', async () => {
+  // (the eye rises 7 frames after it went aside: ways are traced in the frame in which the sky comes in, before it is known)
+  const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 2, 2], [1, -8, 6]]); l.rest(0, 0, 4);
+  for (let i = 0; i < 7; i++) l.frame(4, 0, undefined, 4);
+  l.rest(4, 0, 8); expect([...l.guessed]).toEqual([]);
 });

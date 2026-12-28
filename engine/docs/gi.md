@@ -59,7 +59,7 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - A new placement fills only the blocks round the plants that came, went or moved.
 - The colour of a material comes with its opacity. Without it the material leaves no wall. When it comes, the blocks that were filled without it are filled again, and the ways round them are traced again.
 - The mean colour of a ground fills a block again and traces nothing.
-- When an empty block becomes known, every way is traced again after the last fill.
+- When an empty block becomes known, every way is traced again after the last fill. The same follows when a block with something in it leaves the volume.
 
 ## The shade of what stands close by
 

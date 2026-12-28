@@ -323,6 +323,7 @@ export class GiLight {
       V.org = org; let kept = 0;
       for (let z = org[2]; z < org[2] + NB[2]; z++) for (let y = org[1]; y < org[1] + NB[1]; y++) for (let x = org[0]; x < org[0] + NB[0]; x++) {
         const at = placeOf(x, y, z), k = at * 3; if (V.at[k] === x && V.at[k + 1] === y && V.at[k + 2] === z) { kept++; continue; }
+        if (V.has[at]) this.#stale[v] = true;   // (ways met what stood in the block that leaves)
         V.at.set([x, y, z], k); V.fill[at] = 2; V.seen[at] = V.trace[at] = V.has[at] = V.open[at] = V.pale[at] = 0; clear.push(v * BLOCKS + at);
       }
       if (v === 1 && !kept) this.#shown = false;   // (a jump to another place: the light of the sky until its light is there)
