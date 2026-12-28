@@ -56,8 +56,9 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run check
-      - run: bun run test --timeout 30000
+      # the test of the frame record reads the programs
       - run: bun run programs
+      - run: bun run test --timeout 30000
 
   harness:
     # The checks that need a browser with a GPU (design record 0103): the reference game's page in
