@@ -187,36 +187,46 @@ export function nearDepth(c: f32): f32 {
 export function nearOpen(c: f32): f32 {
   return (c - floor(c / 256.) * 256.) / 255.;
 }
-// the openness of the point p. proj: world -> clip of the picture that tex was made from; near: x, y its texels, z how strong, w 1 when it is there
-export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>): f32 {
+/** how far the mean way to what is open lies from the normal (in the world, 1: the length of the normal), as a whole number under 2^24 */
+export function tiltCode(t: vec3): f32 {
+  const q = floor(clamp(t, vec3(-1.), vec3(1.)) * 127. + 127.5);
+  return q.x * 65536. + q.y * 256. + q.z;
+}
+export function tiltOf(c: f32): vec3 {
+  const x = floor(c / 65536.);
+  const y = floor(c / 256.) - x * 256.;
+  return (vec3(x, y, c - floor(c / 256.) * 256.) - 127.) / 127.;
+}
+// w: the openness of the point p, xyz: how far what is open leans from its normal (tiltCode). proj: world -> clip of the picture that tex was made from; near: x, y its texels, z how strong, w 1 when it is there
+export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>): vec4 {
   const c = proj * vec4(p, 1.);
   if (near.w < 0.5 || c.w < 0.1) {
-    return 1.;
+    return vec4(0., 0., 0., 1.);
   }
   const at = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * near.xy - 0.5;
   const i = floor(at);
   if (i.x < -1. || i.y < -1. || i.x > near.x || i.y > near.y) {
-    return 1.;
+    return vec4(0., 0., 0., 1.);
   }
   const f = at - i;
   // (the distances are compared as the texels hold them, as logarithms: a step is a share of the distance)
   const own = (log2(c.w) + 3.) / 15. * 65535.;
   const step = 15. / 65535. * 0.6931 * c.w / (0.02 * c.w + 0.02);
-  let sum: f32 = 0.;
+  let sum = vec4(0.);
   let all: f32 = 0.;
   for (let k: u32 = 0; k < 4; k++) {
     const o = vec2(f32(k & 1), f32(k >> 1));
-    const t = textureLoad(tex, vec2i(clamp(i + o, vec2(0.), near.xy - 1.)), 0).x;
+    const t = textureLoad(tex, vec2i(clamp(i + o, vec2(0.), near.xy - 1.)), 0);
     const s = mix(1. - f, f, o);
     // (a texel of another surface says nothing: a place that was hidden is open)
-    const w = (s.x * s.y + 0.01) * clamp(2. - abs(floor(t / 256.) - own) * step, 0., 1.);
-    sum = sum + w * nearOpen(t);
+    const w = (s.x * s.y + 0.01) * clamp(2. - abs(floor(t.x / 256.) - own) * step, 0., 1.);
+    sum = sum + vec4(tiltOf(t.y), nearOpen(t.x)) * w;
     all = all + w;
   }
   if (all < 0.005) {
-    return 1.;
+    return vec4(0., 0., 0., 1.);
   }
-  return mix(1., sum / all, near.z);
+  return mix(vec4(0., 0., 0., 1.), sum / all, near.z);
 }
 // The share of the light that gets to a point which is this open: what stands close gives back light of its own, about as bright as the point's.
 // thin: the share of leaves round it. A leaf hides little, and the volumes have it as a mist, but in a depth picture it is as thick as a wall
@@ -225,20 +235,26 @@ export function nearShare(open0: f32, thin: f32, albedo: vec3): vec3 {
   return vec3(open) / (1. - min(albedo, vec3(0.9)) * (1. - open));
 }
 
+/** the way that a surface with the normal n takes its light from (nearRead): what stands close by hides the other ways. It is no unit way: with it the
+ *  part of the light that changes with the way as a line comes out right */
+export function nearWay(n: vec3, near: vec4, thin: f32): vec3 {
+  return n + near.xyz * (1. - clamp(thin * 1.5, 0., 1.));
+}
+
 /** how much more the light from around differs between the sides of a fine relief than the ways of a volume tell. A way is a mean over a cell and
  *  a curve of the first order, so light from a gap in the rock comes out of it as light from half the room */
 const TURN: f32 = 1.8;
 /** the light from around on a surface with a fine relief (its irradiance over pi), with what hides a part of it. l: the light at the place,
- *  n: the normal of the relief, ng: that of the surface it lies on, near: how open the point is to what stands close by (nearRead), hole: how open
+ *  n: the normal of the relief, ng: that of the surface it lies on, near: what stands close by (nearRead), hole: how open
  *  the relief itself leaves it (a texture's occlusion). A side of the relief that leans by an angle sees its own surface in the share
  *  (1 - cos) / 2 of what it faces, and gets back from there no more than the surface gives (nearShare) */
-export function giRelief(l: GiLight, n: vec3, ng: vec3, near: f32, hole: f32, albedo: vec3): vec3 {
+export function giRelief(l: GiLight, n: vec3, ng: vec3, near: vec4, hole: f32, albedo: vec3): vec3 {
   const grey = vec3(0.2126, 0.7152, 0.0722);
-  const plain = giFacing(l, ng);
+  const plain = giFacing(l, nearWay(ng, near, l.thin));
   // (the bright sides come to three times at the most, and softly: more is a spark, and a dull stone has none)
-  const more = min(dot(giFacing(l, n), grey) / max(dot(plain, grey), 0.000001), 2.5);
+  const more = min(dot(giFacing(l, nearWay(n, near, l.thin)), grey) / max(dot(plain, grey), 0.000001), 2.5);
   const turn = max(select(more, 1. + (more - 1.) / (1. + 0.5 * (more - 1.)), more > 1.), 0.1) ** TURN;
-  return plain * turn * nearShare(near * hole * hole * (0.5 + 0.5 * clamp(dot(n, ng), 0., 1.)), l.thin, albedo);
+  return plain * turn * nearShare(near.w * hole * hole * (0.5 + 0.5 * clamp(dot(n, ng), 0., 1.)), l.thin, albedo);
 }
 
 /** the light from around that a rough, dull surface throws back toward the eye, for each unit of the light in the picture (it takes no colour of the

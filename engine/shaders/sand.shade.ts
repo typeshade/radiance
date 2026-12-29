@@ -628,7 +628,7 @@ function groundAt(f: VOut): vec4 {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     const near = nearRead(f.world, frame.nearProj, frame.near, nearTex);
     amb = mix(amb, giRelief(g, fold, ng, near, deepIn, albedo), g.w);
-    shone = giShine(g, fold, V, rough, near * deepIn * deepIn * g.w);
+    shone = giShine(g, fold, V, rough, near.w * deepIn * deepIn * g.w);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit) + shone;
   // a grain that throws the sun back: each turns its own way, so few of them shine at a time
