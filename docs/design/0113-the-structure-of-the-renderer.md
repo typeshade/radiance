@@ -50,6 +50,7 @@ holds its loading, its needs, its passes, its numbers and its end. `open()` join
   stored file.
 - The picture at rest, the order of the fetches and the budget rules. Sections 8 and 10
   are the exceptions: they change the indirect light and the far shadows, and they add passes.
+  Section 12 has one exception: the ground no longer shows the repeat of its pictures.
 - The URL switches of the page.
 - `src/`, the framework of a game. A later record decides how the framework uses the renderer.
 
@@ -424,6 +425,24 @@ getter, a generic function over an interface, and the filter for a number and fo
 with the shadow of the sand alone has 2,618 characters of WGSL, against 2,644. **The picture and the
 GPU time of real programs are not measured.**
 
+**The ground without a repeat.** This is an exception to section 1, because the ground looks different. Each picture of
+the ground covers 1.5 m to 3.2 m and repeats, and the repeat shows as a grid from each height. A second read of the
+same picture at a larger scale hid a part of it, only past 25 m.
+
+`algorithm/tiling.shade.ts` holds the class `Tiling`. It lays a picture in patches on a grid of triangles. Each
+patch is another piece of the picture, turned by its own angle. The rules:
+
+- A patch that would hardly show gives no read. The mean is 1.26 patches at a place.
+- In a seam, a colour counts for more the farther it lies from the mean of its picture. So most leaves
+  stay whole, and the contrast stays. A few leaves are cut.
+- A slope that a patch reads is turned back.
+- The ground reads only the layers that show, and not the larger scale any more.
+- `Tiling` is in `algorithm/` with one use, the ground. Proposal: the patches of the sand use it later.
+
+The proof is a test on the CPU, `engine/src/units/tiling.test.ts`: the likeness of two places one repeat apart, the mean
+and the contrast. The GPU time of the main pass must not rise. **The GPU time and the picture on a device are not
+measured in this text.** The pull request that adds this paragraph records them.
+
 Two faults of the compiler have a workaround: a generic function cannot build a generic class from
 its own type parameter (typeshade/typeshade#3287), and some callbacks need written types
 (typeshade/typeshade#3113).
@@ -541,6 +560,11 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **Approval.** The owner accepted sections 1 to 7 on 2026-12-28: "승인". On the same day the owner
   accepted sections 8 to 10 and the merge of this record: "네". Later that day the owner accepted
   section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요". On 2026-12-29 the owner accepted section 12 and its merge: "네".
+- **Amendment, 2026-12-29.** Section 12 names the ground without a repeat, and section 1 names it as an exception.
+  The owner reported the fault on 2026-12-29: "그리고 숲 데모에서 바닥에 패턴이 보여요". Later that day the owner asked for the
+  delivery of the change: "다 고쳐지면 바로 배포해주세요".
+- **Deviation, 2026-12-29, closed.** The amendment on the ground and its code are one pull request, not two. The change
+  is one shader, and the amendment names no other change.
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for
   `units/gi.ts` after #166 had changed the indirect light. A change of each unit at once was too large to review.
   No file is left out of the scan in `engine/src/layers.test.ts`.

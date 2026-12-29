@@ -50,6 +50,7 @@ it imports nothing but its own files and TypeShade, and it declares no binding. 
 | `random.shade.ts`     | Random numbers from whole numbers and from places                                            |
 | `noise.shade.ts`      | Value noise, interleaved gradient noise and the two curves that ease from 0 to 1             |
 | `spline.shade.ts`     | The Catmull-Rom weights, and the cubic B-spline of a texture in four reads (`Taps`)          |
+| `triangles.shade.ts`  | `Triangle`: the triangle of a grid that holds a place, and the shares of its corners         |
 
 `src/units/shader-math.test.ts` runs each function on the CPU (`tools/shader_cpu.ts`). Two rules for a caller:
 
@@ -57,6 +58,16 @@ it imports nothing but its own files and TypeShade, and it declares no binding. 
 - A function or a method of a `Quat` gets a copy in the WGSL for each kind of memory that its calls pass. Read the
   rotation once, give it a name, and use the name in all calls: `const q = Quat.of(it.q.xyzw)`. An expression without a
   name is one more kind. The cut (`clusters.shade.ts`) grew by a third without this.
+
+`engine/shaders/algorithm/` is the layer above it. It imports its own files and `math/`, and it declares no binding.
+
+| File                | What it holds                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `tiling.shade.ts`   | `Tiling` and `Patch`: a picture that repeats, laid in turned patches so that no repeat shows        |
+
+`Tiling.at(place, seed).each((patch) => ...)` hands over the one to three patches that show. The caller reads its textures
+at `patch.uv` with the steps `patch.onto(dx)` and `patch.onto(dy)`, and turns a normal with `patch.back(slope)`.
+`src/units/tiling.test.ts` runs it on the CPU.
 
 `src/engine/names.test.ts` fails if any engine layer (all but src/app, tests excluded) names an asset or model
 of the forest's catalog, or the words forest, glade, aerial.
