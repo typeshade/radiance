@@ -316,6 +316,23 @@ The converter in Rust makes the same pages in less time (`docs/convert.md`).
 - `share` (`PartOpts`) is for trunks, branches and rocks. A voxel then covers what its surface covers, and each group of
   voxels is fitted to the outline of its source triangles.
 
+### The bark of a scanned trunk (`tools/b3/trunk_uv.py`)
+
+The trunks of `fir_tree_01` and `pine_tree_01` are scans of the lowest two metres with a plain tube above them. The uvs of the
+tube belong to another bark texture, which the source mixes in by the vertex colour `COLOR_1`. A glTF part names one texture,
+so the tube showed the scan's atlas out of place. `export_parts.py` gives such a trunk new uvs above the scan:
+
+- `trunks` in `tools/b3/forest_trees.json` names the trunks. `scan` holds two heights in metres. The bark between them is one
+  chart that goes once round the trunk.
+- The tube repeats that chart. It goes down the scan and up again, so the picture runs on at each turn. The turns lie at
+  uneven heights.
+- A step along the trunk is as long in the picture as a step round it. So the bark gets finer as the trunk gets thinner.
+- `like` names a trunk whose scan and material another trunk takes, because its own atlas is missing. A conformal map lays
+  both feet on a ring, and each point takes the uv of the other foot there. `models` and the catalog name that material too.
+- The triangles are cut at the turns and at the line where the chart closes. The surface stays the same and closed.
+
+Run `python -I -X utf8 tools/b3/trunk_uv_test.py` after a change. `bun test src` runs it too where numpy and scipy are present.
+
 ### Trees from USD (`tools/hero/trees.json`)
 
 `tools/hero/build.ts` reads one entry of `tools/hero/trees.json` for each tree: materials, models, library materials,
