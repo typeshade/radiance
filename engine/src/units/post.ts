@@ -77,8 +77,9 @@ export class PostChain {
   readonly formats: readonly Format[];
   /** the least weight of a frame in the filter's result, how far (sigmas) a colour of the history may lie from the mean round its pixel (`beside`: the same next to where a nearer thing was), how sharp the current frame is read.
    *  hide: how many pixels a frame two surfaces may go apart and still share their history, part: the least share of the four texels of the last picture that must hold a point,
-   *  apart: the same as hide for a pixel at an edge, which goes with the nearer thing up to there (docs/picture.md) */
-  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, rest: 1, calm: 0.25, slow: 1, beside: 1, young: 0.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, part: 0.5, apart: 2, mid: -2.7, under: 2.4, over: 1.5, local: 1, ...LOCAL, ...EYE };
+   *  apart: the same as hide for a pixel at an edge, which goes with the nearer thing up to there,
+   *  soft: how much a colour of the history that lies too far off keeps in a frame, on one surface where nothing moves (docs/picture.md) */
+  tune = { weight: 0.07, box: 3, kernel: 3, sharp: 0.25, cubic: 0.6, off: 0.3, hide: 0.1, split: 0.5, wide: 1.5, rest: 1, calm: 0.25, slow: 1, beside: 1, young: 0.5, texture: 1, turn: 1, motion: 1, bloom: 0.05, color: 1.2, old: 0, expo: 0, coded: 0, part: 0.5, apart: 2, soft: 0.6, mid: -2.7, under: 2.4, over: 1.5, local: 1, ...LOCAL, ...EYE };
   /** a test: `alone` shows each frame's own samples (their mean over many frames is the picture to compare with), `still` leaves out the shift too */
   test: '' | 'alone' | 'still' = '';
   #pipes: Record<'join' | 'fs' | 'plain' | 'first' | 'shrink' | 'widen', Draw> | null = null; #set: StructData; #buf: Buf; #lin: Smp;
@@ -151,8 +152,8 @@ export class PostChain {
     S.put('eye', fixed > 0 ? [Math.log2(fixed), Math.log2(fixed), 1, 1] : [Math.log2(T.min), Math.log2(T.max), go(T.up), go(T.down)]);
     S.put('key', [T.key, T.share, fixed > 0 ? 0 : T.band, this.#shot && this.#last && !isCut(this.#last, this.#shot) ? 0 : 1]);
     const near = T.local > 0 && !T.old && !T.coded; S.put('near', [T.contrast, T.shade, T.light, T.detail]); S.put('zone', [T.mid, T.under, T.over, near ? 1 : 0]);
-    const small = this.#src[0] < this.#size[0];
-    S.put('fine', [this.o.smooth === 'taa' && !this.test ? this.tune.sharp : 0, small ? 1 : 1e3, this.tune.cubic, this.tune.off]);
+    const taa = this.o.smooth === 'taa';
+    S.put('fine', [taa && !this.test ? this.tune.sharp : 0, taa ? this.tune.soft : 1e3, this.tune.cubic, this.tune.off]);
     this.eg.work.write(this.#buf, 0, S.bytes);
     const draw = (label: string, view: View, d: Draw, b: Binding) => work.fresh(label, view).use(d).run(b, 3).end();
     const over = (label: string, view: View, d: Draw, b: Binding) => work.over(label, view).use(d).mix([0.6, 0.6, 0.6, 0]).run(b, 3).end();

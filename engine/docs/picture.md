@@ -29,12 +29,20 @@ The temporal filter reads the last result where each point was.
 
 - The camera's part of the motion comes from the depth. Only the wind's part is written by the draws, into `moved` (4 bytes a
   pixel). Past 60 m the draws write none.
-- A point that a nearer thing hid in the last frame starts anew. The test needs the last frame's depth.
+- Each of the four pixels of the last result round that place counts only if it held the point's own surface (`keptOf`). It did not if its depth
+  was another one and what lay there moved more than one pixel a frame off the point's way (`hide`). This holds for both sides. A stem uncovers the ground,
+  and a leaf passes over the ground. The test needs the last frame's depth.
+- A point starts anew if less than half of those four pixels, by their weight, held it (`part`).
+- A pixel beside a nearer thing moves with that thing, so its edge stays smooth. Where the two go more than two pixels a frame apart (`apart`), the pixel
+  moves with its own point. Without this rule the ground beside each leaf went with the leaf while the eye went round a place.
 - A point that lay one or two pixels beside such a thing keeps its old colour, but closer to the colours round the pixel (`beside`, 1 standard
   deviation, no `calm`). The pixels of an edge hold a mix of both sides. Without this rule a walk left thin lines along the edges of near rocks.
-- The old colour is held to the colours round the pixel (3 standard deviations).
-- Where nothing near a pixel moves, the old colour may lie a quarter of the range further off (`calm`). A leaf thinner than a pixel is
-  in some frames and not in others, and without this it came and went. A walk of the camera and the wind's motion end it. A turn does not.
+- The old colour is held to the colours round the pixel (`box`, 1.25 standard deviations).
+- Where two surfaces meet and nothing near moves, the old colour may lie a quarter of the range further off (`calm`). A leaf thinner than a pixel is
+  in some frames and not in others, and without this it came and went. A walk of the camera and the wind's motion end it. A turn on the spot does not.
+- On one surface there is no `calm`. The shadow of a crown moves over the ground, and no motion is written for it. With `calm` the old shadow stayed
+  until new frames had covered it, at 7 % a frame. There an old colour that lies too far off loses 40 % of the excess in each frame (`soft`), not all of it at once. A line of the ground finer than a
+  pixel is not in every frame either.
 - A pixel that has only one or two frames takes a part of its neighbours while the camera turns (`young`). A turn brings new places in at one side of the picture.
 - A jump of the camera, of the clock or of the sun, and a new size, drop the history (`isCut`).
 - A picture in which nothing moves gathers up to 40 frames and comes to rest. After 8 frames the old colour is no longer held to those of now (`rest`).
@@ -96,4 +104,11 @@ Past the map the shade cover of the crowns stands in for the shadow. It takes ov
 | `bloom` | 0 to 1 | the share of the bloom (-1: the engine's 0.05) |
 
 `engine.setPost({ tune, test })` changes the filter's numbers in one page, for an A/B. `tune: { old: 1, bloom: 0 }` shows the tone curve and the
-exposure rule of before. `tune: { rest: 0, calm: 0, young: 0 }` is the temporal filter without its three rules for thin leaves. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.
+exposure rule of before. `tune: { rest: 0, calm: 0, young: 0 }` is the temporal filter without its three rules for thin leaves. `tune: { box: 3, kernel: 3, hide: 0.1, part: 0.99, apart: 1e9, soft: 1 }` comes near to the filter before 2026-12-29. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.
+
+## How the filter is measured without a scene store
+
+`bun tools/taa/build.ts` builds one page. `node tools/taa/run.cjs "<query>"` opens it in Chrome and prints a table. The page draws a small synthetic
+wood and runs the filter of this tree and the one of another commit on the same frames. The wood has thin leaves in the wind, stems, a floor with a moving shadow and,
+if asked for, motes. The reference of each frame is the same pose, time and wind with many samples a pixel. `tools/taa/page_entry.ts` lists the moves, the
+switches and the columns. With `SOFT=1` it runs on a GPU made of software.

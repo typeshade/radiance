@@ -23,7 +23,7 @@ class Post {
   calm: vec4;    // x: how far a colour of the history may be from the colours of now at least, where thin things are and nothing near moves, y: the motion (pixels a frame) at which that ends (post.ts),
                  // z: how much a pixel with little history takes from its neighbours on the screen, w: taa.y beside a place that a nearer thing left
   look: vec4;    // x: the share of the bloom in the picture, y: the strength of the colours (1: as they are; 0: the first tone curve, a test), z: the toe of that one, w: 1 the coded picture goes to the screen (a test)
-  fine: vec4;    // x: the strength of the sharpening, y: 1 a picture that is enlarged (else a large number), z: how sharp the history is read
+  fine: vec4;    // x: the strength of the sharpening, y: how much a colour of the history that lies too far off keeps in a frame, on one surface where nothing moves, z: how sharp the history is read
                  // (0.5: Catmull-Rom), w: more weight of this frame where the history is read half a pixel off its grid
   eye: vec4;     // x, y: the least and the most exposure (stops), z, w: the share of the way to a brighter and to a darker picture in this frame
   key: vec4;     // x: the exposure (stops) for a picture of the mean luminance 1, y: the share of a change of the light that the
@@ -266,9 +266,11 @@ export function blend(p: builtin<"position">): vec4 {
   }
   m1 = m1 / 9.;
   // (a leaf thinner than a pixel is not in all of the frames: nine samples of one colour do not say that it is gone. Where nothing
-  // moves, the history may lie off them. On one surface it may not: there a shadow of a crown moves in the wind, and nothing says so)
+  // moves, the history may lie off them. On one surface the shadow of a crown moves in the wind, and
+  // nothing says so: there the history comes back to the colours of now, but over a few frames, for a fine line of the ground is not in all frames either)
   const go = step * post.size.xy;
-  const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))) * old.thin, 0., beside);
+  const slow = select(1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go)))), 0., beside);
+  const calm = post.calm.x * slow * old.thin;
   const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + 0.002 + calm;
   // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
   // that is held to it grows darker where leaves are seen before the sky)
@@ -287,10 +289,10 @@ export function blend(p: builtin<"position">): vec4 {
   const v = toYCoCg(h) - m1;
   const u = abs(v / box);
   const far = max(max(u.x, u.y), u.z);
-  const hc = mix(clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.)), h, post.hide.w);
+  const hc = mix(clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.)), h, max(post.hide.w, post.fine.y * slow * (1. - old.thin)));
   const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
   // a sample far from the pixel's middle says less of it (a picture that is enlarged)
-  const say = clamp(ws * post.fine.y, 0., 1.);
+  const say = select(1., min(ws, 1.), post.src.x < post.size.x);
   // (between the texels of the history every reading takes some of its detail: there this frame counts for more)
   const g = fract(from * post.size.xy - 0.5);
   const off = 2. * dot(g, 1. - g);
