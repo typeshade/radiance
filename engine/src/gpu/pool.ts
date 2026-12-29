@@ -283,9 +283,11 @@ export interface SlotRange { readonly at: number; readonly count: number; readon
 
 /** Slots of one buffer that a kernel indexes as a whole (the instances: the culling kernel and the draws read
  *  `insts[slot]`), so its chunks cannot be separate buffers: the buffer is a whole number of `step` slots. When a
+ *  first range comes, it is made `first` slots long at least, so that a scene's usual use needs no resize. When a
  *  range does not fit, it is made half as large again (the slots in use are copied on the GPU), or only as large as
  *  the range needs where the ceiling refuses that. A resize binds every draw again, so there have to be few. It is
- *  made smaller when it is more than twice as long as the slots in use reach, and keeps half of that as room.
+ *  made smaller when it is more than twice as long as the slots in use reach, and keeps half of that as room, and
+ *  `first` at least.
  *  Ranges are first fit from slot 0, so the top empties as units go; a range high in the buffer keeps it
  *  long (no compaction: stated in README). A grow the ceiling refuses throws PoolFull. Each range is entered
  *  under its owner (`bytesPer` a slot); the free slots are the pool's slack, category `pools`. */
@@ -293,7 +295,7 @@ export class SlotPool {
   readonly ranges: Ranges;
   readonly stats = { grown: 0, shrunk: 0, refusals: 0, refusedWithRoom: 0 };
   #live = new Set<SlotRange>();
-  constructor(private readonly host: SlotHost, readonly name: string, readonly step: number, readonly bytesPer: number, readonly category: Category) {
+  constructor(private readonly host: SlotHost, readonly name: string, readonly step: number, readonly bytesPer: number, readonly category: Category, readonly first = 0) {
     this.ranges = new Ranges(0, 1); this.#slack();
   }
   get slots(): number { return this.ranges.size; }
@@ -307,7 +309,7 @@ export class SlotPool {
     if (at === null) {
       // grow by whole steps until the range fits at the top, and by half where the ceiling lets it
       const size = this.ranges.size, lastFree = Math.max(size - this.#topFree(), 0);
-      let want = Math.max(this.#whole(lastFree + count), this.#roomy(size));
+      let want = Math.max(this.#whole(lastFree + count), this.#roomy(size), this.#whole(this.first));
       if (this.host.canGrow && !this.host.canGrow((want - size) * this.bytesPer)) want = this.#whole(lastFree + count);
       if (this.host.canGrow && !this.host.canGrow((want - size) * this.bytesPer)) {
         this.stats.refusals++; const free = size - this.ranges.used; if (free >= count) this.stats.refusedWithRoom++;
@@ -328,7 +330,7 @@ export class SlotPool {
     if (!this.#live.delete(r)) return;
     this.ranges.free(r.at, r.count);
     // an empty pool lets its buffer go; else it keeps room above the highest slot in use, and goes down only when it has that room twice over
-    const keep = this.#roomy(this.ranges.high), to = this.ranges.used === 0 ? 0 : this.#roomy(keep) <= this.ranges.size ? keep : -1;
+    const keep = Math.max(this.#roomy(this.ranges.high), this.#whole(this.first)), to = this.ranges.used === 0 ? 0 : this.#roomy(keep) <= this.ranges.size ? keep : -1;
     if (to >= 0 && to < this.ranges.size) { this.host.resize(to, this.ranges.high); this.ranges.resize(to); this.stats.shrunk++; }
     this.#slack();
   }
