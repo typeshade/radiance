@@ -62,6 +62,19 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - The mean colour of a ground fills a block again and traces nothing.
 - When an empty block becomes known, every way is traced again after the last fill. The same follows when a block with something in it leaves the volume.
 
+## The textures of the cells
+
+The draws and the air read four 3D textures of 64 x 32 x 132 texels. The kernel `spread` writes them, one time a round. A round that does not
+reach `spread` changes no texel.
+
+| texture | format | a texel holds |
+|---|---|---|
+| the light | `rgba16float` | a colour that has passed through `Rgb9e5`. So it is 0 or more, at most 65408, and each number is exact |
+| the way of red, of green, of blue | `rgba8snorm` | a direction and a share. They have passed through `pack4x8snorm` |
+
+The values go through the packed forms before `textureStore`, so that the device does not choose the rounding. The four textures take 5.2 MiB
+of GPU memory. `spread` binds 4 storage textures, which is the default limit of WebGPU for a stage.
+
 ## The shade of what stands close by
 
 `shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
@@ -105,8 +118,7 @@ the reference, it runs with `giplan=0` alone, and it goes when the forest is mea
 - The number of groups of each later pass comes from the kernels. The kernel `wipe` of `shaders/gi.shade.ts` clears the blocks that left.
 - **Where the volumes lie.** `GiPlace` (`shaders/lib-gi.shade.ts`) holds the middles, the lowest voxels, the known blocks and whether the light
   shows. The kernels write it before the passes and the draws of the same frame read it. Nothing that is drawn waits for the CPU.
-- **The texels.** `spread` keeps the texels of both volumes in one buffer (4.1 MiB). Four copies take it into the textures in each frame that
-  runs the plan. A copy too many changes nothing, so no one has to know whether a round ended.
+- **The texels.** `spread` writes the four textures of the cells itself (see The textures of the cells). No buffer and no copy stand between.
 - **At rest.** The CPU reads the state of the light some frames late. When it tells that nothing is left to do, and nothing changed since, the
   frame records nothing. `atRest` waits for the state of the last frame that ran.
 - **The pace.** The time of a frame and its state meet by the number of the frame. The pace takes the time without the plan, which
