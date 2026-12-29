@@ -4,6 +4,7 @@ import { StructData, structOf, type RasterPack } from '../../src/gpu/raster.ts';
 import { FRAME_DEFAULTS, SUN, frameValues } from '../../src/frame/uniforms.ts';
 import { NEAR_LAYERS, NearMaps } from '../../src/frame/near-maps.ts';
 import { basis, cross, norm } from '../../src/scene/math.ts';
+import { WAYS, frames90 } from './over-time.ts';
 
 const pack = await (await fetch('program.json')).json() as RasterPack & { wgsl: string; bindings: { name: string; group: number; binding: number }[] };
 const adapter = (await navigator.gpu.requestAdapter())!, d = await adapter.requestDevice(); const errors: string[] = []; d.addEventListener('uncapturederror', (e) => errors.push((e as GPUUncapturedErrorEvent).error.message));
@@ -33,15 +34,17 @@ function plane(slope: number): Float32Array<ArrayBuffer> { const out: number[] =
 
 let casters: GPUBuffer, count = 0; const setCasters = (a: Float32Array<ArrayBuffer>): void => { casters = d.createBuffer({ size: a.byteLength, usage: 128 | 8 }); d.queue.writeBuffer(casters, 0, a); count = a.length / 8; };
 const TRUE = 6;
+/** The exact shadow through the narrow reads: the mean of FINE maps of one time, whose grids lie elsewhere (asked: FINE and up) */
+const FINE = 10;
 /** the light on the picture's places at a time of the wind, by filter. The soft one has the maps of the last frames */
 const rings = [new NearMaps(false, S), new NearMaps(false, S), new NearMaps(true, S)];
 async function draw(time: number, filters: readonly number[], slope = 0, wind = 1): Promise<Float32Array[]> {
   const out: Float32Array[] = [], drawn = new Set<number>();
   for (const asked of filters) {
     // (TRUE: the four reads through one map whose grid lies elsewhere in each picture. So its mean has no error of the grid)
-    const filter = asked === TRUE ? 0 : asked, k = Math.round(time * 60), fresh = filter < 2 || !drawn.size; if (filter > 1) drawn.add(filter);   // (the filters of the four maps share them)
+    const grid = asked >= FINE ? asked - FINE : asked === TRUE ? Math.round(time * 60) : -1, filter = grid >= 0 ? 0 : asked, fresh = filter < 2 || !drawn.size; if (filter > 1) drawn.add(filter);   // (the filters of the four maps share them)
     const ring = rings[Math.min(filter, 2)]!, depth = maps[Number(filter > 1)]!, way = basis(cam.yaw, cam.pitch); if (fresh) ring.begin(true);
-    const v = frameValues(cam as never, N, N, time, 0, { ...FRAME_DEFAULTS, soft: 1, near: ring.layer, step: asked === TRUE ? [k * 0.755 % 1, k * 0.57 % 1] : ring.step }, { size: 100, heightMin: 0, grid: 2, groundDetail: 0 }).sets[0]!; if (fresh) ring.drawn(v['shadow0'] as Float32Array, cam, way.f, way.u, sun, time);
+    const v = frameValues(cam as never, N, N, time, 0, { ...FRAME_DEFAULTS, soft: 1, near: ring.layer, step: grid >= 0 ? [grid * 0.755 % 1, grid * 0.57 % 1] : ring.step }, { size: 100, heightMin: 0, grid: 2, groundDetail: 0 }).sets[0]!; if (fresh) ring.drawn(v['shadow0'] as Float32Array, cam, way.f, way.u, sun, time);
     const F = new StructData(frameL), all: Record<string, ArrayLike<number>> = { ...v, ...ring.values }; for (const f of frameL.fields) if (all[f.name]) F.put(f.name, all[f.name]!); d.queue.writeBuffer(frameB, 0, F.bytes);
     const L = new StructData(lookL); L.put('right', [...right, 0]); L.put('up', [...up, 0]); L.put('way', [filter, WIDE, slope, wind]); d.queue.writeBuffer(lookB, 0, L.bytes);
     const e = d.createCommandEncoder(), bind = (p: GPURenderPipeline, r: Record<string, GPUBindingResource>): GPUBindGroup => d.createBindGroup({ layout: p.getBindGroupLayout(group('frame')), entries: Object.entries(r).map(([n, resource]) => ({ binding: slot(n), resource })) });
@@ -81,7 +84,24 @@ async function like(frames: number): Promise<string[]> {
   }
   return lines;
 }
+/** The filters over time (over-time.ts) on each scene: what is left of the steps, and how long a change takes */
+const SCENES = (): [string, Float32Array<ArrayBuffer>, number][] => [['like a forest: low plants, branches, crowns', new Float32Array([...leaves(60, 0.05, 1), ...leaves(20, 2, 5), ...leaves(60, 8, 20)]), 1], ['a dense crown, 8 to 20 m', leaves(240, 8, 20), 1], ['a strong wind, 2 to 20 m', leaves(60, 2, 20), 3]];
+async function overTime(frames: number): Promise<string[]> {
+  const lines: string[] = [], base = ['narrow', 'exact'];
+  for (const [name, a, wind] of SCENES()) for (const levels of [200, 240]) {
+    setCasters(a); const K = [...base, ...WAYS].map(() => new Steps(levels)), f = WAYS.map((w) => w.make(N * N)), off = WAYS.map(() => 0); let count = 0;
+    for (let k = -30; k < frames; k++) {
+      const [spline, soft, first, one, ...fine] = await draw(10 + k / 60, [1, 2, 4, TRUE, ...(k < 0 ? [] : Array.from({ length: FINE }, (_, i) => FINE + i))], 0, wind) as [Float32Array, Float32Array, Float32Array, Float32Array, ...Float32Array[]], exact = new Float32Array(N * N).map((_, i) => fine.reduce((s, x) => s + x[i]! / FINE, 0)), got = WAYS.map((w, i) => f[i]!(w.of === 'soft' ? soft : w.of === 'one' ? one : first, levels)); if (k < 0) continue;
+      [spline, exact, ...got].forEach((x, i) => K[i]!.add(x.slice())); got.forEach((x, i) => { for (let j = 0; j < x.length; j++) off[i]! += (x[j]! - exact[j]!) ** 2; }); count += exact.length;
+    }
+    const n = K[0]!, s = K[2]!, pct = (k: Steps, i: number) => (100 * k.over[i]! / k.n).toFixed(2).padStart(6);
+    lines.push(`${name}, ${levels} levels`.padEnd(40) + ' 8, 16, 32 or more, %      8 over narrow  soft over 16  frames to 90 %  light  off the exact, rms levels');
+    [...base, ...WAYS.map((w) => w.name)].forEach((x, i) => { const k = K[i]!; lines.push('  ' + x.padEnd(26) + [0, 1, 2].map((j) => pct(k, j)).join(' ') + (k.over[0]! / n.over[0]!).toFixed(2).padStart(15) + (s.over[1]! / Math.max(k.over[1]!, 1)).toFixed(1).padStart(14) + (i < 2 ? '' : String(frames90(WAYS[i - 2]!, levels)).padStart(16) + (k.light / n.light).toFixed(4).padStart(9) + (Math.sqrt(off[i - 2]! / count) * levels).toFixed(1).padStart(8))); });
+  }
+  return lines;
+}
 async function run() {
+  if (q.has('time')) return { text: (await overTime(frames)).join('\n') + (errors.length ? '\n' + errors.join('\n') : ''), errors, fault: false, pics: {}, line: {}, n: N };
   let fault = false;
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
   for (const [name, n, lo, hi, wind, full] of [['low grass, 0.05 to 0.3 m', 60, 0.05, 0.3, 1, 0.45], ['closed leaves, 2 to 20 m', 90, 2, 20, 1, 1], ['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1, 0.45], ['low branches, 2 to 5 m', 60, 2, 5, 1, 0.45], ['crowns, 8 to 20 m', 60, 8, 20, 1, 0.45], ['a dense crown, 8 to 20 m', 240, 8, 20, 1, 0.45], ['a strong wind, 2 to 20 m', 60, 2, 20, 3, 0.45]] as const) {
