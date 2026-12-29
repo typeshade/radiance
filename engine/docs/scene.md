@@ -331,7 +331,23 @@ so the tube showed the scan's atlas out of place. `export_parts.py` gives such a
   both feet on a ring, and each point takes the uv of the other foot there. `models` and the catalog name that material too.
 - The triangles are cut at the turns and at the line where the chart closes. The surface stays the same and closed.
 
-Run `python -I -X utf8 tools/b3/trunk_uv_test.py` after a change. `bun test src` runs it too where numpy and scipy are present.
+The PC store simplifies such a trunk like any other mesh. The phone's files have six fixed levels, and a simplifier that works to
+700 triangles dents the trunk. `tools/b3/trunk_lods.py` builds these levels:
+
+- `level` makes a level of a few hundred triangles. The part over the roots is rings on the trunk's own surface. The roots go
+  to a simplifier, which has to keep the corners where the two parts meet.
+- `prism` makes a level of a few dozen triangles for the far view.
+
+The bake and the packer of the phone's files (`bake_geo.py`, `pack.py`) are not in this repository. A new bake of `fir_tree_01`
+or `pine_tree_01` has to take the trunks from the output of `export_parts.py` and make these levels:
+
+1. Simplify the exported trunk for levels 0 and 1, as the bake does for other parts.
+2. Call `level` with 8 sides and 100 triangles for the twigs for level 2, and with 6 sides for level 3.
+3. Call `prism` with 4 sides for level 4 and with 3 sides for level 5, each with 9 rings.
+4. Give the third trunk the material of the second one.
+
+Run `trunk_uv_test.py` and `trunk_lods_test.py` in `tools/b3` with `python -I -X utf8` after a change. `bun test src` runs them
+too where numpy and scipy are present.
 
 ### Trees from USD (`tools/hero/trees.json`)
 

@@ -92,6 +92,8 @@ class Scan:
         chart = np.bincount(lab[I[band, 0]]).argmax()
         T = I[band & (lab[I[:, 0]] == chart)]
         self.lo, self.hi, self.chart = lo, hi, chart
+        v = (lab == chart) & (P[:, 1] < hi + 0.05)
+        self.box = UV[v].min(0), UV[v].max(0)
         self.axis = Axis(P, I[lab[I[:, 0]] == chart], lo, hi)     # with the triangles across both ends: a cut is a whole ring
         v = np.unique(T)
         t, u, y = self.axis.turn(P[v]), UV[v], P[v, 1]

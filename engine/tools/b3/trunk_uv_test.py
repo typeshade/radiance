@@ -14,14 +14,17 @@ CONF = {'scan': [1.0, 1.7]}
 PER = 0.4                                   # uv a metre: once round at the breast height is 0.4 * 2 pi * 0.2
 
 
-def made(seam=0.7, wide=0.2, scan=True):
-    """P, N, UV, I of a trunk whose chart closes at the angle `seam`"""
+def made(seam=0.7, wide=0.2, scan=True, root=None):
+    """P, N, UV, I of a trunk whose chart closes at the angle `seam`. With `root` it stands upright and has one root at that angle"""
     ys = np.r_[np.linspace(0, SCAN, 40), np.linspace(SCAN, TOP, 40)[1:]]
     around = 48
     a = seam + np.linspace(0, 2 * np.pi, around + 1)
     r = wide * (1 - 0.7 * ys / TOP) + 0.5 * np.exp(-ys / 0.08)
-    lean = 0.03 * ys ** 1.5
-    P = np.stack([(np.cos(a)[None] * r[:, None] + lean[:, None]), np.repeat(ys[:, None], around + 1, 1), np.sin(a)[None] * r[:, None]], 2)
+    lean = 0.03 * ys ** 1.5 * (root is None)
+    r = np.repeat(r[:, None], around + 1, 1)
+    if root is not None:
+        r += 0.15 * np.exp(-ys / 0.4)[:, None] * np.maximum(np.cos(a - root), 0)[None] ** 6
+    P = np.stack([np.cos(a)[None] * r + lean[:, None], np.repeat(ys[:, None], around + 1, 1), np.sin(a)[None] * r], 2)
     P[:, -1] = P[:, 0]
     round_ = 2 * np.pi * 0.2 * PER
     u = np.repeat(np.linspace(0, 1, around + 1)[None] * round_, len(ys), 0)
@@ -118,6 +121,37 @@ class Trunk(unittest.TestCase):
             with self.subTest(trunk=name):
                 far = [np.linalg.norm(UV[b[np.linalg.norm(P[b] - P[k], axis=1) < 1e-5]] - UV[k], axis=1).min() for k in a]
                 self.assertLess(max(far), 0.02)
+
+    def test_the_two_sides_of_a_turn_stay_apart(self):
+        # a turn is a seam: each of its vertices is there twice, a step of the stored uv or more apart, all the way round
+        y0 = CONF['scan'][1]
+        for name, (P, _, UV, I), _ in self.both():
+            v = np.unique(I[P[I][:, :, 1].min(1) >= y0 - 1e-6])
+            w = T.weld(P)[v]
+            v, w = v[np.argsort(w, kind='stable')], np.sort(w)
+            a, b = v[:-1][w[1:] == w[:-1]], v[1:][w[1:] == w[:-1]]
+            d = np.abs(UV[a] - UV[b]).max(1)
+            turn = (d < 0.01) & (P[a, 1] > y0 + 0.01)
+            with self.subTest(trunk=name):
+                self.assertGreaterEqual(d[turn].min(initial=1), 1 / 65535)
+                self.assertLess(d[turn].max(initial=0), 4 / 65535)
+                at = np.round(P[a[turn], 1], 1)
+                full = [y for y in np.unique(at) if (at == y).sum() >= 40]
+                self.assertGreaterEqual(len(full), 8)
+
+    def test_a_trunk_takes_the_scan_at_the_angle_where_the_feet_agree(self):
+        # each foot has one root, and the trunks are upright: a lean would count in the fit too. The bark on the root of the
+        # scan has to come to the root of the other trunk
+        there, seam = 2.1, 0.7
+        want = (there - seam) / (2 * np.pi) % 1 * 2 * np.pi * 0.2 * PER
+        scans = {'one': (made(root=there), CONF)}
+        for here in (1.2, 3.0, 4.0, 5.2):
+            P, _, UV, I = T.trunk(made(seam=-1.1, wide=0.17, scan=False, root=here), {'like': 'one'}, scans)
+            a = (np.arctan2(P[:, 2], P[:, 0]) - here + np.pi) % (2 * np.pi) - np.pi
+            on = np.intersect1d(np.unique(I), np.flatnonzero((np.abs(a) < 0.1) & (P[:, 1] > 0.1) & (P[:, 1] < 0.5)))
+            with self.subTest(root=here):
+                self.assertGreater(len(on), 4)
+                self.assertLess(np.abs(np.median(UV[on, 0]) - want), 0.03 * 2 * np.pi * 0.2 * PER)
 
     def test_two_runs_give_the_same_bytes(self):
         again = T.trunk(self.bare, {'like': 'one'}, {'one': (self.src, CONF)})

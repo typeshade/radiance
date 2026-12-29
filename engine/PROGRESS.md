@@ -1557,5 +1557,7 @@ The trunks showed the scan's atlas out of place from about 2 m up (docs/scene.md
   | 2 to 8 m | 1.0 to 5.6 / 1.0 to infinite | 1.04 to 1.08 / 1.07 to 1.2 |
   | 8 m to the top | 1.0 to 56 / 1.0 to 56 | 1.05 to 1.2 / 1.1 to 1.9 |
 - Store of the forest: 25,973,144 to 26,153,265 B (0.7 % more). All 91 files of the other 44 assets are the same bytes. The cuts add 5.4 % to the triangles of the source trunks.
+- The phone's files: 6,412,036 to 6,430,802 B for the fir and 6,743,041 to 6,764,901 B for the pine (0.3 % more). A simplifier alone dented the trunks at level 2, so `tools/b3/trunk_lods.py` builds the levels from 2 on. From 0.7 to 3 m, the length round of level 2 differs from that of level 0 by at most 8 % (a cut every 0.1 m).
+- Known: the twig instances moved by about 1 mm (at most 4.0 mm). The PC cut draws more trunk triangles at 10 to 30 m, at most 88 % more (pine a at 30 m, simulated on the CPU).
 - Checked on the CPU only: `convert check`, `tools/b3/check.ts`, and pictures of each trunk from four sides. Not measured: a picture and a frame time on a GPU.
 - The third trunk of each tree draws the second one's material, so the store and the catalog change together. The opening lists name pages by number and need a new run of `tools/opening.cjs`.
