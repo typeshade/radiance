@@ -177,11 +177,22 @@ export function applyFog(col: vec3, world: vec3, eye: vec3, sun: vec3, fog: vec4
 // alike in strength there, they would light a trunk from both sides and leave it flat). The plant's own shape
 // cuts the sky, the ground and the thrown-back light. Of the light through the crowns it cuts half as much: a trunk's
 // own crown is what that light came through, the inner leaves of a bush are still behind the outer ones.
-export function shadeLight(n: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32): vec3 {
-  const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * 0.7);   // under the crowns the light from above is less, and green
+// gi: GiPlace.gi.x. Above 0 this light stands where the volumes of the indirect light end or are not ready, so it agrees with
+// them (skyShare): the numbers for gi = 0 were chosen for a picture without volumes, and under crowns they are far brighter.
+/** The share of the open sky's light that comes down to a place whose cover is c (docs/gi.md, The light by rule). The cover is 1 - exp(-s), and light
+ *  from all sides crosses the crowns on longer ways than light from above: CROWN times s in the settled volumes. A real crown has holes, so a share
+ *  of at least DEEP comes through the thickest ones */
+const CROWN: f32 = 4.3;
+const DEEP: f32 = 0.02;
+export function skyShare(c: f32): f32 {
+  return mix(DEEP, 1., max(1. - c, 0.) ** CROWN);
+}
+export function shadeLight(n: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32, gi: f32): vec3 {
+  const share = select(1. - 0.55 * cover, skyShare(cover), gi > 0.);
+  const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * select(0.7, 0., gi > 0.));   // under the crowns the light from above is less, and green
   const ground = vec3(0.18, 0.16, 0.10);
-  const base = mix(ground, sky, n.y * 0.5 + 0.5) * (sunCol.w * (1. - 0.55 * cover));
-  const through = vec3(0.120, 0.160, 0.117) * (k * cover * (0.12 + 0.55 * max(dot(n, sun.xyz) + 0.6, 0.)));
+  const base = mix(ground, sky, n.y * 0.5 + 0.5) * (sunCol.w * share);
+  const through = vec3(0.120, 0.160, 0.117) * (k * cover * select(1., share, gi > 0.) * (0.12 + 0.55 * max(dot(n, sun.xyz) + 0.6, 0.)));
   const gap = 1. - cover;
   const thrown = vec3(0.105, 0.085, 0.045) * (back.w * gap * gap * (0.5 + 0.5 * dot(n, back.xyz)));
   return base * open + sunCol.rgb * (through * (0.5 + 0.5 * open) + thrown * open);
@@ -189,15 +200,16 @@ export function shadeLight(n: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32,
 
 // shadeLight of a thin leaf, from one evaluation: the light on the side n faces, and thr times the light on its back. The
 // light is a part that both sides get (all) and a part that changes its sign with the side (one)
-export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32): vec3 {
-  const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * 0.7);
+export function shadeThin(n: vec3, thr: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32, gi: f32): vec3 {
+  const share = select(1. - 0.55 * cover, skyShare(cover), gi > 0.);
+  const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * select(0.7, 0., gi > 0.));
   const ground = vec3(0.18, 0.16, 0.10);
   const s = dot(n, sun.xyz);
   const front = max(0.6 + s, 0.);
   const rear = max(0.6 - s, 0.);
   const gap = 1. - cover;
-  const b = 0.5 * sunCol.w * (1. - 0.55 * cover) * open;
-  const t = k * cover * (0.5 + 0.5 * open);
+  const b = 0.5 * sunCol.w * share * open;
+  const t = k * cover * select(1., share, gi > 0.) * (0.5 + 0.5 * open);
   const r = 0.5 * back.w * gap * gap * open;
   const green = sunCol.rgb * vec3(0.120, 0.160, 0.117);
   const brown = sunCol.rgb * (vec3(0.105, 0.085, 0.045) * r);

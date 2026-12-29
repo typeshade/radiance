@@ -2325,7 +2325,7 @@ computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
 encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
-device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#9 {})} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)
+device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#9 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)
 renderPass(air picture).draw 3
 renderPass(air picture).setPipeline renderPipeline(air motes)
@@ -2891,7 +2891,7 @@ computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
 encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
-device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#10 {})} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)#2
+device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#10 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)#2
 renderPass(air picture).setBindGroup 0, bindGroup(air one)#2
 renderPass(air picture).draw 3
 renderPass(air picture).setPipeline renderPipeline(air motes)

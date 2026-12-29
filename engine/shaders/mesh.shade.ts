@@ -816,14 +816,14 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
     const nv = abs(ndv);
     spec = 0.5 * a2 * nl * (shine + (1. - shine) * e2 * e2 * e) / max(dd * dd * mix(2. * nl * nv, nl + nv, rough * rough), 0.000001);
     if (g.w < 1.) {
-      amb = mix(shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ, g.rgb, g.w);
+      amb = mix(shadeThin(n, thr, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open, giAt.gi.x) * occ, g.rgb, g.w);
     }
   } else {
     const ndh = max(dot(n, normalize(L + V)), 0.);
     const dd = ndh * ndh * (a2 - 1.) + 1.;
     spec = 0.04 * a2 / (3.14159 * dd * dd) * nl * min(occ * open * 2., 1.);
     if (g.w < 1.) {
-      amb = mix(shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open) * occ, g.rgb, g.w);
+      amb = mix(shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, open, giAt.gi.x) * occ, g.rgb, g.w);
     }
   }
   if (frame.opts.y > 29.5 && frame.opts.y < 30.5) {

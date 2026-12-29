@@ -10,10 +10,18 @@
 export const GCX: f32 = 64.;
 export const GCY: f32 = 32.;
 export const GCZ: f32 = 64.;
+/** the weight of a cell of the coarse volume that lies in the dark for certain: a read between cells takes the light of the open ones, and SURE times
+ *  it is all there is to know. A cell that nobody has looked at yet has the weight 0 */
+export const DARK: f32 = 0.02;
+const SURE: f32 = 64.;
+/** cells over which the coarse volume gives way to the light by rule at its sides: 8 m, about the width of a crown, so no line shows */
+const FADE: f32 = 4.;
+/** the first number of GiPlace while the light is made: the draws take the light by rule alone, in the strength that the volumes will have */
+export const NIGH: f32 = 0.25;
 
 /** where the volumes lie and what is known of them. The plan of a frame writes it: src/units/gi.ts, or giplan.shade.ts in the same frame */
 export class GiPlace {
-  gi: vec4;             // x: 1 when the draws take the light, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
+  gi: vec4;             // x: 1 when the draws take the light, NIGH while it is made, 0 without it, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
   mid0: vec4;           // xyz: the middle of what the textures show of the fine volume
   mid1: vec4;           // the coarse one's
   lo: array<vec4, 2>;   // per volume: xyz its lowest voxel, w metres a voxel
@@ -27,16 +35,21 @@ export class GiLight {
   g: vec3;      // the green light
   b: vec3;      // the blue light
   thin: f32;    // the share of leaves among what stands round it
-  w: f32;       // 0: the place is outside the volumes, 1: inside (a place that no cell knows is dark)
+  w: f32;       // 0: the place is outside the volumes or in a block that waits for its ways, 1: inside
 }
 
 /** how far inside the volume with its middle at mid the place p is: 0 at its edge, 1 from two cells inside on */
-function insideOf(p: vec3, mid: vec3, cell: f32): f32 {
+export function insideOf(p: vec3, mid: vec3, cell: f32): f32 {
   const d = vec3(GCX, GCY, GCZ) * 0.5 - abs(p - mid) / cell - 1.;
   return clamp(min(min(d.x, d.y), d.z) * 0.5, 0., 1.);
 }
+/** the same of the coarse volume, whose sides fade. (Not its floor and its lid: the ground may lie close to the one) */
+export function insideFar(p: vec3, mid: vec3, cell: f32): f32 {
+  const d = vec3(GCX, GCY, GCZ) * 0.5 - abs(p - mid) / cell - 1.;
+  return clamp(min(d.y * 0.5, min(d.x, d.z) / FADE), 0., 1.);
+}
 /** where the place p (cells) of volume lv lies in the textures: it repeats along x and y; along z a volume is its cells and the first and last one again */
-function placeIn(p: vec3, lv: f32): vec3 {
+export function placeIn(p: vec3, lv: f32): vec3 {
   return vec3(p.x / GCX, p.y / GCY, (fract(p.z / GCZ) * GCZ + 1. + lv * (GCZ + 2.)) / (2. * GCZ + 4.));
 }
 
@@ -59,13 +72,14 @@ export function giRead(p: vec3, n: vec3, gi: vec4, mid0: vec3, mid1: vec3, light
   let inside = have;
   if (have < 1.) {
     const p1 = p + n * (gi.w * gi.z);
-    const e1 = insideOf(p1, mid1, gi.z);
+    const e1 = insideFar(p1, mid1, gi.z);
     const k = e1 * (1. - have);
-    inside = max(have, e1);
     if (k > 0.) {
       const uv = placeIn(p1 / gi.z, 1.);
+      const r1 = textureSampleLevel(redTex, smp, uv, 0.);
+      inside = max(have, e1 * min(r1.w * SURE, 1.));
       a = a + textureSampleLevel(lightTex, smp, uv, 0.).rgb * k;
-      r = r + textureSampleLevel(redTex, smp, uv, 0.) * k;
+      r = r + r1 * k;
       g = g + textureSampleLevel(greenTex, smp, uv, 0.).xyz * k;
       b = b + textureSampleLevel(blueTex, smp, uv, 0.) * k;
     }
@@ -99,13 +113,14 @@ export function giLeaf(p: vec3, n: vec3, thr: vec3, gi: vec4, mid0: vec3, mid1: 
   const have = min(g.w * 4., 1.);
   let inside = have;
   if (have < 1.) {
-    const e1 = insideOf(p, mid1, gi.z);
+    const e1 = insideFar(p, mid1, gi.z);
     const k = e1 * (1. - have);
-    inside = max(have, e1);
     if (k > 0.) {
       const uv = placeIn(p / gi.z, 1.);
+      const g1 = textureSampleLevel(greenTex, smp, uv, 0.);
+      inside = max(have, e1 * min(g1.w * SURE, 1.));
       a = a + textureSampleLevel(lightTex, smp, uv, 0.).rgb * k;
-      g = g + textureSampleLevel(greenTex, smp, uv, 0.) * k;
+      g = g + g1 * k;
     }
   }
   const inv = 1. / max(g.w, 0.0001);

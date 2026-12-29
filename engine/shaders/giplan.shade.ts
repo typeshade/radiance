@@ -11,7 +11,7 @@
 // - choose: one group. It compares the sums with what each block holds, and takes the first blocks within the work of the frame.
 // - list: the clusters of the chosen blocks, as jobs. next: how many groups the lists that were just written need.
 import { terrainHeight } from "./lib-common.shade.ts";
-import { GiPlace } from "./lib-gi.shade.ts";
+import { GiPlace, NIGH } from "./lib-gi.shade.ts";
 import { BLOCKS, Box, CLUSTER_COST, FILL_COST, SIDE, Stand, Sum, TRACE_COST, ballMeets, ballOf, blockAt, boxMeets, boxOf, clusterKey, follow as followed, highBlock, inCut, isAnew, isInside, keptAny, keyOf, lackOf, limitOf, lowBlock, partOf, placeOf } from "./lib-giplan.shade.ts";
 import { bits, hasBit } from "./math/bits.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
@@ -867,7 +867,7 @@ function finish(): void {
     lightW.known[k] = known;
     giW.known[k] = known;
   }
-  giW.gi = vec4(f32(flag(shown)), ask.room.z * 2., ask.room.w * 2., bitcast<f32>(ask.look.y));
+  giW.gi = vec4(select(NIGH, 1., shown), ask.room.z * 2., ask.room.w * 2., bitcast<f32>(ask.look.y));
   giW.mid0 = lightW.mid[0];
   giW.mid1 = lightW.mid[1];
   for (let v: u32 = 0; v < 2; v++) {

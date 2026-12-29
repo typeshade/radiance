@@ -13,7 +13,7 @@
 //   sets of ways, so together they look into 864 evenly spread directions.
 import { terrainHeight, terrainHeightGrad } from "./lib-common.shade.ts";
 import { Inst, Part, voxelColour, voxelLeaf } from "./lib-plant.shade.ts";
-import { GiPlace, giRead, giFacing } from "./lib-gi.shade.ts";
+import { DARK, GiPlace, giRead, giFacing } from "./lib-gi.shade.ts";
 import { bits, byteOf, cubeIndex, cubePlace, hasBit } from "./math/bits.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
 import { Octahedral } from "./math/octahedral.shade.ts";
@@ -82,6 +82,8 @@ const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
+const NEW: u32 = 4160749568; // lamp: a voxel that was filled after the last round of the light. It reads as black, and black has another code
+const SHUT: u32 = 1;         // cells: traced, and it lies in a wall, in the rock or under the ground. 0: nobody has looked, or nothing is near
 const DIM: u32 = 12582912;   // HIT and SKY: it came to a block that is not filled yet, so nobody knows what it meets
 
 // ---- the volumes' storage: block by block, in a block 4 x 4 x 4 bricks, in a brick 4 x 4 x 4 voxels
@@ -384,7 +386,7 @@ export function resolve(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
   if (lid < 2) {
     fullW[(u32(b.w) * 64 + wid.x) * 2 + lid] = bitsOf(((wid.y * 64 + wid.x) * 64 + lid * 32) * ACC);
   }
-  lampW[place] = 0;
+  lampW[place] = NEW;
   if (all < 0.02 || deep) {
     volW[place] = 0;
     return;
@@ -532,7 +534,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     if ((full[q * 2] | full[q * 2 + 1]) != 0) { near = true; }
   }
   if (!near || walls == 8) {
-    cellW[at] = 0;
+    cellW[at] = select(u32(0), SHUT, near);
     return;
   }
   // the place: the middle, or the mean of the open voxels in front of the wall
@@ -549,7 +551,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
       }
     }
     if (k < 0.5) {
-      cellW[at] = 0;
+      cellW[at] = SHUT;
       return;
     }
     p = sum / k;
@@ -566,7 +568,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     }
   }
   if (under(p, vs) > 0.) {
-    cellW[at] = 0;
+    cellW[at] = SHUT;
     return;
   }
   let backs: u32 = 0;
@@ -592,7 +594,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     }
   }
   if (backs * 3 > RAYS) {
-    cellW[at] = 0;   // it lies in the rock
+    cellW[at] = SHUT;   // it lies in the rock
     return;
   }
   // the neighbours that no wall hides
@@ -706,7 +708,12 @@ export function gather(gid: builtin<"global_invocation_id">): void {
     }
     let l = u.sky.rgb;
     if ((h & HIT) != 0) {
-      l = Rgb9e5.unpack(lamp[h & (HIT - 1)]);
+      const e = lamp[h & (HIT - 1)];
+      if (e == NEW) {
+        n = n - 1.;
+        continue;
+      }
+      l = Rgb9e5.unpack(e);
     }
     j = j + l;
     const way = wayOf(c, k);
@@ -755,7 +762,8 @@ export function spread(gid: builtin<"global_invocation_id">): void {
     thin = thin + f * unpack4x8snorm(r.w).w;
     s = s + f;
   }
-  const have = select(0.06, 1., open) * select(0., 1., s > 0.);
+  // (a cell of the coarse volume that was looked at and knows no light is dark. One that nobody has looked at has no weight: the rule stands in)
+  const have = select(select(0., DARK, lv == 1 && cells[at] != 0), select(0.06, 1., open), s > 0.);
   const m = max(j, vec3(0.0000001));
   const at0 = (lv * 66 + 1) * LAYER + gid.x;
   const light = Rgb9e5.pack(j * (have / max(s, 0.0001)));

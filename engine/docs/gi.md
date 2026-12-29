@@ -37,6 +37,32 @@ A voxel is one word: a colour (5, 6 and 5 bits, square root), a normal (5 and 5 
 
 The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
 
+## Where the volumes lie
+
+The volumes lie round one place, `lookedAt` in `src/units/gi-focus.ts`. Both plans take it for the eye.
+
+- An eye up to 7 m over the ground is that place. The coarse volume always reaches 7.2 m below its place, so the ground is in it.
+- For a higher eye the place is where the middle of the view comes down to 7 m over the ground. It is 40 m ahead at the most.
+- An eye that comes down toward a point leaves the volumes where they are. So a zoom fills and traces almost nothing.
+
+The sides of the coarse volume fade over 8 m, about the width of a crown. Its floor fades over 4 m, as before.
+
+## The light by rule
+
+Outside the volumes, and in a block that waits for its ways, the draws take the light by rule (`shadeLight` in `lib-common.shade.ts`). It reads the cover map.
+
+- With `gi=0` it has the numbers that were chosen for a picture without volumes. Under crowns these are far brighter than the volumes.
+- With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^4.3` (`skyShare`). It also cuts the sunlight that comes through the crowns.
+
+**The number 4.3.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
+
+- Light from all sides crosses a layer on longer ways than light from above. For a flat layer the factor is 1.66 (the known diffusivity factor).
+- A crown is deeper than the cover map says. The map gives the middle of a canopy tree the depth 0.9.
+
+The power is a fit to the settled volumes: 4,000 places on the ground of a dense forest and of a glade in it. The error of the rule there is smallest at 4.3. Its root mean square falls from 2.3 stops to 0.8 stops.
+
+**The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
+
 ## The order of the work
 
 1. `mean` finds the mean colour of each material when its images come.
@@ -54,7 +80,9 @@ A frame fills or traces, never both. How much it does follows the measured time 
 **Blocks that are not filled yet.** The engine knows for each block whether it was filled with pages of every model in it.
 
 - The blocks of the coarse volume that nobody has filled go first. Nothing is traced before they are filled. Then their own ways go first.
-- The new light shows after that. Until then the picture has the constant light of the sky.
+- The new light shows after that. Until then the picture has the light by rule.
+- A block that comes into a volume that shows already has no weight until its ways are traced. The light by rule stands in for it.
+- A voxel that was filled after the last round has no light yet. A way that meets it is unknown until the next round, and does not count as black.
 - A way that comes to a block that is not filled is unknown. It does not count as the sky. A cell of the coarse volume takes the mean of its known ways.
 - A cell of the fine volume with more than a tenth of its ways unknown says nothing. The coarse volume stands in for it.
 - A new placement fills only the blocks round the plants that came, went or moved.
@@ -83,10 +111,10 @@ Leaves keep their own light, `giLeaf`.
 
 ## Limits
 
-- When a scene opens, or when the camera jumps out of the coarse volume, the first seconds have the constant light of the sky.
+- When a scene opens, or when the camera jumps out of the coarse volume, the first seconds have the light by rule.
 - A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
 - The sun on the voxels comes from the far shadow map (0.19 m a texel, up to 0.33 m for an eye over 100 m high). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
-- The fine volume reaches 16 m from the camera and the coarse one 64 m. Farther off the constant light of the sky counts.
+- The fine volume reaches 16 m from its place and the coarse one 64 m. Farther off the light by rule counts. It knows the cover alone: it is too dark at the edge of a glade, where light comes in from the side, and too bright in a very dense stand.
 - A cell keeps one direction for each colour. So a wall in a strong light from one side is 15 to 40 % too dark, and a gap between two stones is up to four times too bright.
 - A wall of 0.3 m lets 2.3 % of the light outside through, a wall of 0.5 m 0.9 %, and a wall of 1 m 0.01 %.
 - The reads in the draws cost the most where leaves lie over leaves many times (see `PROGRESS.md`).

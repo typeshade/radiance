@@ -37,6 +37,7 @@ const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16
 import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
 import { GiLight, giTextures } from '../units/gi.ts';
+import { lookedAt } from '../units/gi-focus.ts';
 import { Contact } from '../units/contact.ts';
 import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
@@ -678,7 +679,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
 
   // ---- camera, time, sun: the host's
   const v0 = doc.views[doc.firstView]!;
-  const cam = { pos: [...v0.pos] as [number, number, number], yaw: v0.yaw, pitch: v0.pitch, fov: Math.PI / 3, eye: v0.pos[1] - groundAt(HM, scene, v0.pos[0], v0.pos[2]) };
+  const cam = { pos: [...v0.pos] as [number, number, number], yaw: v0.yaw, pitch: v0.pitch, fov: Math.PI / 3, eye: v0.pos[1] - groundAt(HM, scene, v0.pos[0], v0.pos[2]), /** what the volumes of the indirect light lie round */ looked: new Float64Array(v0.pos) };
+  const groundOf = (x: number, z: number): number => groundAt(HM, scene, x, z), look = (): void => lookedAt(cam.looked, cam.pos, cam.eye, cam.yaw, cam.pitch, groundOf); look();
   let heldTime: number | null = null, fixed: readonly [number, number] | null = o.size ?? null;
   const pool = new TargetPool((d: TargetDesc) => eg.texture({ size: d.size, format: d.format, sampleCount: d.samples }, 'targets', 'frame:' + d.format), (t) => eg.free(t));
   const size = (): [number, number] => fixed ? [fixed[0], fixed[1]] : targetSize([canvas.clientWidth, canvas.clientHeight], devicePixelRatio, tier, gpu.limits.maxTextureDimension2D, maxPixels);
@@ -775,7 +777,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
-    clusters?.settle(); if (gi) { gi.frame({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
+    clusters?.settle(); if (gi) { gi.frame({ eye: cam.looked, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const near = contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] };
     const fog = [air?.lit ? 0 : doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)];   // (the air's own passes put it on)
     const s0 = fv.sets[0]!, values = { ...s0, ...near, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog };
@@ -877,7 +879,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const engine: Engine = {
     name: doc.name, views: doc.views, firstView: doc.firstView,
     groundAt: (x, z) => groundAt(HM, scene, x, z), size: scene.size,
-    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); if (leftOpening()) ahead?.close(500); },   // (also before the first needs go out)
+    setCamera(p) { cam.pos = [p.pos[0], p.pos[1], p.pos[2]]; cam.yaw = p.yaw; cam.pitch = p.pitch; if (p.fov) cam.fov = p.fov; cam.eye = p.pos[1] - groundAt(HM, scene, p.pos[0], p.pos[2]); look(); if (leftOpening()) ahead?.close(500); },   // (also before the first needs go out)
     setTime(t) { heldTime = t; },
     setSun(dir, color) { sun = { dir, color: color ?? sun.color }; },
     resize(w, h) { fixed = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))]; },
