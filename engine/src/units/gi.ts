@@ -34,16 +34,19 @@ const CELLS = [64, 32, 64] as const;
 
 /** what the draws bind for it (mesh.shade.ts, terrain.shade.ts): where the volumes lie (lib-gi.shade.ts GiPlace), the cells' light and the ways of its three colours, and what stands close by (units/contact.ts) */
 export interface GiViews { readonly giAt: { readonly buffer: Buf }; readonly giA: View; readonly giR: View; readonly giG: View; readonly giB: View; readonly giSmp: Smp; readonly nearTex: View }
-export interface GiTextures { readonly tex: readonly Tex[]; readonly near: Tex; readonly at: Buf; readonly views: GiViews }
+export interface GiTextures { readonly near: Tex; readonly at: Buf; readonly views: GiViews }
 /** along z a volume is its cells between a copy of the last and one of the first (lib-gi.shade.ts placeIn) */
 const LAYERS = CELLS[2] + 2;
+/** the four textures of the cells: the light, and the ways of its red, green and blue. The format and the bytes of a texel */
+const CELL_FORMATS = [['rgba16float', 8], ['rgba8snorm', 4], ['rgba8snorm', 4], ['rgba8snorm', 4]] as const;
 /** the textures of both volumes' cells (off: a texel) */
 export function giTextures(eg: EngineGpu<'texprep'>, on: boolean): GiTextures {
-  const size: [number, number, number] = on ? [CELLS[0], CELLS[1], 2 * LAYERS] : [1, 1, 1], n = size[0] * size[1] * size[2] * 4, wide = on ? NEAR : [1, 1];
-  const tex = (['rgb9e5ufloat', 'rgba8snorm', 'rgba8snorm', 'rgba8snorm'] as const).map((format, i) => eg.rawTexture({ size, format, dimension: '3d', usage: TEX.READ | TEX.COPY_DST, label: 'gi cells ' + i }, n, 'images', 'gi'));
+  const size: [number, number, number] = on ? [CELLS[0], CELLS[1], 2 * LAYERS] : [1, 1, 1], n = size[0] * size[1] * size[2], wide = on ? NEAR : [1, 1];
+  // (the kernel `spread` writes them: they start at zero, as each texture does)
+  const tex = CELL_FORMATS.map(([format, bytes], i) => eg.rawTexture({ size, format, dimension: '3d', usage: TEX.READ | TEX.STORAGE, label: 'gi cells ' + i }, n * bytes, 'images', 'gi'));
   const near = eg.rawTexture({ size: [...wide], format: 'r32float', usage: TEX.READ | TEX.STORAGE, label: 'contact' }, wide[0]! * wide[1]! * 4, 'images', 'gi'), v = tex.map((t) => viewOf(t));
   const at = eg.buffer(SIZE.place, BUF.UNIFORM | BUF.STORAGE | BUF.COPY_DST, 'images', 'gi', 'gi place');
-  return { tex, near, at, views: { giAt: { buffer: at }, giA: v[0]!, giR: v[1]!, giG: v[2]!, giB: v[3]!, giSmp: eg.nativeSampler('volume'), nearTex: viewOf(near) } };
+  return { near, at, views: { giAt: { buffer: at }, giA: v[0]!, giR: v[1]!, giG: v[2]!, giB: v[3]!, giSmp: eg.nativeSampler('volume'), nearTex: viewOf(near) } };
 }
 
 /** the lowest block of a volume whose middle follows the eye e (in blocks): it moves when the eye is `slack` off the middle */
@@ -94,8 +97,8 @@ const PASSES = ['plan', 'fill', 'trace', 'light'] as const;
 const CUTS = 12;
 /** the units of work of the GPU (lib-giplan.shade.ts UNIT) in one of COST */
 const WORK = 30000;
-/** the size of a texture of the cells, and what stands for no light in the first numbers of GiPlace */
-const WHOLE = [CELLS[0], CELLS[1], 2 * LAYERS] as const, NONE = new Float32Array(4);
+/** what stands for no light in the first numbers of GiPlace */
+const NONE = new Float32Array(4);
 /** metres a side of a column of the ground, and its number */
 const BIN = 16, axes = [0, 1, 2] as const, column = (X: number, Z: number): number => (X + 4096) * 8192 + Z + 4096;
 
@@ -122,7 +125,7 @@ export class GiLight {
   #live = false;
   #pipes!: Pipes;
   #u: StructData; #uBuf: Buf; #runBuf: Buf; #meanRun: Buf; readonly #place: StructData; #jobs: Buf; #blocks: Buf; #acc: Buf; #mats: Buf;
-  #vol: Buf; #lamp: Buf; #full: Buf; #rays: Buf; #cells: Buf; #raw: Buf; #texels: Buf; #parts: Buf;
+  #vol: Buf; #lamp: Buf; #full: Buf; #rays: Buf; #cells: Buf; #raw: Buf; #parts: Buf;
   #bg: Record<string, Binding> | null = null; #boundTo = -1; #boundPool: Buf | null = null; readonly #four = new Float32Array(4);
   /** the passes that the clock times, by their kind */
   readonly #timed: Readonly<Record<(typeof PASSES)[number], Timed>>;
@@ -134,8 +137,6 @@ export class GiLight {
   readonly #was = new Float64Array(24).fill(NaN); #changed = 0; /** the last frame that the GPU was given */ #sent = -2; #cutAt = -CUTS; #cutOf = -1; #leftOf = -1; #told = true;
   /** the work of the last frames that the GPU told of, by frame & 7 */
   readonly #did = Array.from({ length: 8 }, () => ({ tick: -1, work: 0, traced: false, filled: false, lit: false }));
-  /** the texels of each texture: all of its layers */
-  readonly #texelsOf: readonly { readonly buffer: Buf; readonly offset: number; readonly bytesPerRow: number; readonly rowsPerImage: number }[];
   // ---- the plan on the CPU (`plan`). None of it is made when the GPU makes the plan (#books)
   #vols!: readonly [Volume, Volume];
   #jobWords!: Uint32Array; #blockWords!: Int32Array; /** a bit for each block that was filled */ #known!: Uint32Array;
@@ -163,9 +164,7 @@ export class GiLight {
     const V = 2 * BLOCKS;
     this.#vol = buf(V * 4096 * 4, S, 'gi voxels'); this.#lamp = buf(V * 4096 * 4, S, 'gi voxel light'); this.#full = buf(V * 64 * 8, S, 'gi bricks');
     this.#rays = buf(V * 512 * 32 * 3, S, 'gi ways'); this.#cells = buf(V * 512 * 4, S, 'gi cells'); this.#raw = buf(V * 512 * 16, S, 'gi cell light');
-    const texture = LAYERS * 2 * CELLS[0] * CELLS[1] * 4; this.#texels = buf(4 * texture, S | BUF.COPY_SRC, 'gi texels');
-    this.#texelsOf = [0, 1, 2, 3].map((i) => ({ buffer: this.#texels, offset: i * texture, bytesPerRow: CELLS[0] * 4, rowsPerImage: CELLS[1] }));
-    this.stats.bytes += 4 * CELLS[0] * CELLS[1] * 2 * LAYERS * 4 + 2 * NEAR[0] * NEAR[1] * 4;
+    this.stats.bytes += CELL_FORMATS.reduce((a, [, bytes]) => a + bytes, 0) * CELLS[0] * CELLS[1] * 2 * LAYERS + 2 * NEAR[0] * NEAR[1] * 4;
     // the part values of the draws, one after another: the cut's own, else a record that no job reads
     this.#parts = clusters?.partValues ?? buf(1024, S, 'gi parts');
     if (o.work) { const no = this.#mats; this.#work = new GiWork(eg, o.work, this.#scene(), { cbox: clusters?.boxes ?? no, slots: clusters?.slotOf ?? no, pinst: clusters?.partInst.buf ?? no, mats: no, heightTex: o.height, place: tex.at }); this.#work.told = () => this.#hear(); this.#jobs = this.#work.jobs; this.#blocks = this.#work.atWork; this.stats.bytes += this.#work.bytes; }
@@ -415,7 +414,7 @@ export class GiLight {
   #bind(): void {
     const pool = this.#pool; if (this.#bg && this.#boundTo === this.mesh.version && this.#boundPool === pool) return; this.#boundTo = this.mesh.version; this.#boundPool = pool;
     const b = (buffer: Buf) => ({ buffer }), run = (k: number) => ({ buffer: this.#runBuf, offset: k * RUN, size: 16 }), v = this.tex.views, P = this.#pipes;
-    const r: Record<string, Resource> = { u: b(this.#uBuf), giAt: b(this.tex.at), insts: b(this.mesh.inst.insts), parts: b(this.#parts), pages: b(pool), jobs: b(this.#jobs), pinst: b(this.clusters?.partInst.buf ?? this.#mats), blocks: b(this.#blocks), acc: b(this.#acc), matsR: b(this.#mats), volW: b(this.#vol), vol: b(this.#vol), lampW: b(this.#lamp), lamp: b(this.#lamp), fullW: b(this.#full), full: b(this.#full), raysW: b(this.#rays), rays: b(this.#rays), cellW: b(this.#cells), cells: b(this.#cells), rawW: b(this.#raw), raw: b(this.#raw), texels: b(this.#texels),
+    const r: Record<string, Resource> = { u: b(this.#uBuf), giAt: b(this.tex.at), insts: b(this.mesh.inst.insts), parts: b(this.#parts), pages: b(pool), jobs: b(this.#jobs), pinst: b(this.clusters?.partInst.buf ?? this.#mats), blocks: b(this.#blocks), acc: b(this.#acc), matsR: b(this.#mats), volW: b(this.#vol), vol: b(this.#vol), lampW: b(this.#lamp), lamp: b(this.#lamp), fullW: b(this.#full), full: b(this.#full), raysW: b(this.#rays), rays: b(this.#rays), cellW: b(this.#cells), cells: b(this.#cells), rawW: b(this.#raw), raw: b(this.#raw), giAW: v.giA, giRW: v.giR, giGW: v.giG, giBW: v.giB,
       giA: v.giA, giR: v.giR, giG: v.giG, giB: v.giB, giSmp: v.giSmp, heightTex: this.o.height, shadowMap: this.o.shadow, shadowSmp: this.o.shadowSmp };
     const g = (e: keyof Pipes, k: number) => P[e].bind({ ...r, run: run(k) }, 'gi ' + e);
     this.#bg = { splat: g('splat', 0), ground: g('ground', 0), resolve: g('resolve', 0), trace: g('trace', 2), relight0: g('relight', 0), relight1: g('relight', 1), gather0: g('gather', 0), gather1: g('gather', 1), spread0: g('spread', 0), spread1: g('spread', 1) };
@@ -501,12 +500,9 @@ export class GiLight {
     work.compute('gi trace', T.trace).use(P.trace).runBy(bg['trace']!, go, GROUPS.trace * 4).end();
     work.compute('gi light', T.light).use(P.relight).runBy(bg['relight0']!, go, GROUPS.relight * 4).runBy(bg['relight1']!, go, GROUPS.relight * 4 + 12)
       .use(P.gather).runBy(bg['gather0']!, go, GROUPS.gather * 4).runBy(bg['gather1']!, go, GROUPS.gather * 4).use(P.spread).runBy(bg['spread0']!, go, GROUPS.spread * 4).runBy(bg['spread1']!, go, GROUPS.spread * 4).end();
-    // (whether a round ended the GPU alone knows. The texels are those of the last round until the next one ends, so a copy too many changes nothing)
-    this.#copy(work); this.#sent = this.#tick; if (!W.keep(work, this.#tick)) this.#changed = this.#tick + 1;   // (no buffer was free: nobody will tell of this frame, so another one follows)
+    this.#sent = this.#tick; if (!W.keep(work, this.#tick)) this.#changed = this.#tick + 1;   // (no buffer was free: nobody will tell of this frame, so another one follows)
     work.time(this.clock, this.#tick);
   }
-  /** the texels into the textures */
-  #copy(work: Commands): void { for (let i = 0; i < 4; i++) work.fill(this.#texelsOf[i]!, this.tex.tex[i]!, undefined, WHOLE); }
   /** the frame is submitted: its numbers come some frames later */
   read(): void { this.#work?.read(); this.clock.read(); }
   /** the GPU told of a frame (units/gi-work.ts Seen) */
@@ -537,7 +533,7 @@ export class GiLight {
       const a = p.step, z = a + p.steps, cp = work.compute('gi light', this.#timed.light);
       if (a < 1) cp.use(P.relight).run(bg['relight0']!, 32, 16, 32); if (a < 2 && z > 1) cp.use(P.relight).run(bg['relight1']!, 32, 16, 32);
       if (a < 3 && z > 2) cp.use(P.gather).run(bg['gather0']!, 2048).run(bg['gather1']!, 2048); if (z > 3) cp.use(P.spread).run(bg['spread0']!, 2048).run(bg['spread1']!, 2048);
-      cp.end(); if (z > 3) this.#copy(work);
+      cp.end();
     }
     work.time(this.clock, p.work);
   }

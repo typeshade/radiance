@@ -81,7 +81,7 @@ export async function light(w: World) {
   interface Buf { label: string } let jobs = new Uint32Array(0), blocks = new Int32Array(0), jobN = 0;
   const pass = new Proxy({}, { get: () => () => {} });
   const enc = {
-    beginComputePass: () => pass, copyBufferToTexture() {},
+    beginComputePass: () => pass,
     clearBuffer(b: Buf, from: number, n: number) {
       if (b.label === 'gi voxels') { last.clears.push(from / (BLOCK * 4)); held.delete(from / (BLOCK * 4)); guessed.delete(from / (BLOCK * 4)); }
       if (b.label === 'gi splats') for (let k = 0; k < n / (BLOCK * ACC); k++) {
@@ -97,7 +97,7 @@ export async function light(w: World) {
   const u = { kind: 'struct', size: 1024, fields: ['sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i)) };
   const giAt = { kind: 'struct', size: 1024, fields: [...['gi', 'mid0', 'mid1', 'dark'].map((n, i) => field(n, i)), field('lo', 4, 2), field('known', 6, 4, 'u32')] };
   const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }, { name: 'giAt', group: 0, binding: 1, layout: giAt }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;
-  const tex = { tex: [{}, {}, {}, {}], at: { label: 'gi place' }, views: {} } as unknown as GiTextures, any = {} as never;
+  const tex = { at: { label: 'gi place' }, views: {} } as unknown as GiTextures, any = {} as never;
   const g = new GiLight(eg, pack, w.mesh as unknown as MeshRaster, w.clusters as unknown as ClusterRaster, tex, { scene: sceneOf(w), heights: HEIGHTS, height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19 });
   await g.ready;
   const plan = (x: number, z: number, y = 8, sun: readonly [number, number, number] = [0, 1, 0]): void => g.plan({ eye: [x, y, z], sun, sunCol: [1, 1, 1], sky: [1, 1, 1] });

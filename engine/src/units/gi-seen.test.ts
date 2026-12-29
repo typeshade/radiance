@@ -18,7 +18,7 @@ interface Said { shown?: number; todo?: number; left?: number; work?: number; tr
 async function light() {
   const w = world(), state = new ArrayBuffer(SIZE.light + 16), I = new Int32Array(state); I.set([4, 16].flatMap((m) => [follow(null, 0, 8), follow(null, 8 / m + 0.8, 4), follow(null, 0, 8), 0])); let passes = 0;
   const say = (s: Said): void => { I[AT.shown] = s.shown ?? 1; I[AT.todo] = s.todo ?? 0; I[AT.left] = s.left ?? 0; I[AT.work] = s.work ?? 0; I[AT.traces] = s.traces ?? 0; I[AT.fills] = s.fills ?? 0; };
-  const pass: object = new Proxy({}, { get: () => () => {} }), enc = { beginComputePass: () => { passes++; return pass; }, copyBufferToTexture() {}, copyBufferToBuffer() {}, clearBuffer() {} };
+  const pass: object = new Proxy({}, { get: () => () => {} }), enc = { beginComputePass: () => { passes++; return pass; }, copyBufferToBuffer() {}, clearBuffer() {} };
   const backs: Back[] = [], buffer = (_n: number, _use: number, _a: string, _b: string, label: string): object => {
     if (!label.startsWith('gi state back')) return { label };
     const b: Back = { label, done: null, mapAsync: () => new Promise((ok) => { b.done = ok; }), getMappedRange: () => state, unmap() {} }; backs.push(b); return b;
@@ -31,7 +31,7 @@ async function light() {
   // (the plan on the CPU goes through the plants and the clusters. Nothing here may)
   const no = (o: object, k: string): void => { Object.defineProperty(o, k, { get() { throw new Error(`the CPU reads ${k}`); } }); }; const C = Object.assign(w.clusters, { moves: 0, made: 0, left: 0, boxes: {}, slotOf: {} }), M = Object.assign(w.mesh, {}); no(M, 'placedRuns'); for (const k of ['kept', 'usable', 'pagesVersion']) no(C, k);
   Object.assign(M.inst, { pool: { high: 4 } });
-  const any = {} as never, tex = { tex: [{}, {}, {}, {}], at: {}, views: {} } as unknown as GiTextures;
+  const any = {} as never, tex = { at: {}, views: {} } as unknown as GiTextures;
   const g = new GiLight(eg, pack, M as unknown as MeshRaster, C as unknown as ClusterRaster, tex, { scene: sceneOf(w), heights: new Uint16Array(0), height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19, work });
   await g.ready;
   const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
