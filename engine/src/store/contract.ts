@@ -62,6 +62,8 @@ export interface GroundMix {
 export const LIMITS = {
   /** the bodies of thicker air of `sky.air` (lib-air.shade.ts Air) */
   airBodies: 4,
+  /** the pools of still water of a scene (pool.shade.ts Pools) */
+  pools: 4,
   /** the places of `weather` (lib-weather.shade.ts Weather): each is asked for at every pixel of a rock */
   weatherPlaces: 12,
   /** the terrain's layers are one array texture and one vec4 of weights */
@@ -137,6 +139,20 @@ export interface SceneDoc {
      *  strongly each asset takes it (0..2), or that and the metres that it spans on this asset */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, DetailOf>> } };
   /** what has come over the rocks that have texture tiles (optional): dust, the ground at their feet, streaks, stains and a painting (docs/weather.md) */
   readonly weather?: WeatherDoc;
+  /** still water (optional, four pools at most): a level rectangle each, cut by the rock and the ground (docs/pool.md) */
+  readonly pools?: readonly PoolDoc[];
+}
+
+/** One pool of still water (docs/pool.md) */
+export interface PoolDoc {
+  /** the middle of the surface (m). y is the level of the water */
+  readonly at: Vec3;
+  /** its sides along x and z (m). The rectangle is larger than the water: the rock and the ground cut it */
+  readonly size: readonly [x: number, z: number];
+  /** the light that a metre of water takes, and the light that a metre sends back, by colour (1/m). Absent: clear water, and none */
+  readonly absorb?: Vec3; readonly scatter?: Vec3;
+  /** the standard deviation of the height of the ripples (0: a flat mirror), and the length of the longest one (m) */
+  readonly ripple?: { readonly height?: number; readonly length?: number };
 }
 
 /** The weather of a scene (docs/weather.md). Every field is optional, and what is absent is not there. Colours are linear light */
@@ -228,6 +244,28 @@ function checkAir(a: AirDoc): string[] {
     }
     else bad.push(`sky.air.${k}: not a field of the air (${[...Object.keys(AIR_LIMITS), 'color', 'drift', 'bodies'].join(', ')})`);
   }
+  return bad;
+}
+
+function checkPools(l: unknown): string[] {
+  if (!Array.isArray(l) || l.length > LIMITS.pools) return [`pools: a list of at most ${LIMITS.pools} pools`];
+  const bad: string[] = [], FIELDS = ['at', 'size', 'absorb', 'scatter', 'ripple'], share = (v: unknown): boolean => isVec(v, 3) && (v as number[]).every((x) => x >= 0);
+  l.forEach((p: Record<string, unknown> | null, i) => {
+    const at = `pools[${i}]`; if (!p || typeof p !== 'object' || Array.isArray(p)) { bad.push(`${at}: an object`); return; }
+    if (!isVec(p['at'], 3)) bad.push(`${at}.at: [x, y, z] in metres, the middle of the surface`);
+    if (!isVec(p['size'], 2) || (p['size'] as number[]).some((x) => x <= 0)) bad.push(`${at}.size: [x, z] in metres, each over 0`);
+    for (const k of ['absorb', 'scatter']) if (p[k] !== undefined && !share(p[k])) bad.push(`${at}.${k}: [r, g, b] a metre, each 0 or more`);
+    const r = p['ripple'] as Record<string, unknown> | undefined;
+    if (r !== undefined) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) bad.push(`${at}.ripple: { height, length } in metres`);
+      else for (const [k, v] of Object.entries(r)) {
+        if (k === 'height') { if (!isNum(v) || v < 0) bad.push(`${at}.ripple.height: metres, 0 or more, not ${JSON.stringify(v)}`); }
+        else if (k === 'length') { if (!isNum(v) || v <= 0) bad.push(`${at}.ripple.length: metres, over 0, not ${JSON.stringify(v)}`); }
+        else bad.push(`${at}.ripple.${k}: not a field of it (height, length)`);
+      }
+    }
+    for (const k of Object.keys(p)) if (!FIELDS.includes(k)) bad.push(`${at}.${k}: not a field of a pool (${FIELDS.join(', ')})`);
+  });
   return bad;
 }
 
@@ -362,6 +400,7 @@ export function checkScene(d: unknown): string[] {
   if (!o.sky || !isNum(o.sky.fog) || o.sky.fog < 0) bad.push('sky.fog: >= 0');
   else if (o.sky.air !== undefined) bad.push(...checkAir(o.sky.air));
   if (o.weather !== undefined) bad.push(...checkWeather(o.weather));
+  if (o.pools !== undefined) bad.push(...checkPools(o.pools));
   if (o.opening !== undefined && (!isFile(o.opening?.file) || !(o.opening.early === undefined || (Array.isArray(o.opening.early) && o.opening.early.every((x: unknown) => typeof x === 'string'))))) bad.push('opening: { file: { p, n }, early: file names }');
   if (o.exposure !== undefined) {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);

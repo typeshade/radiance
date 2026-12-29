@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 
 /** top first; a layer may import the layers after it */
-export const LAYERS = ['app', 'engine', 'metrics', 'units', 'frame', 'scene', 'resources', 'gpu', 'store'] as const;
+export const LAYERS = ['app', 'engine', 'features', 'metrics', 'units', 'frame', 'scene', 'resources', 'gpu', 'store'] as const;
 const ROOT = 'src';   // bun test runs in engine/
 const all: string[] = [];
 const walk = (d: string): void => { for (const n of readdirSync(d)) { const p = `${d}/${n}`; if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.ts')) all.push(p.replace(/\\/g, '/')); } };

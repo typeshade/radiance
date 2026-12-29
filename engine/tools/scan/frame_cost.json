@@ -4,12 +4,16 @@
     "loops": 6
   },
   "src/engine/open.ts": {
-    "made": 152,
+    "made": 149,
     "loops": 14
   },
   "src/engine/opening.ts": {
     "made": 6,
     "loops": 3
+  },
+  "src/features/pool/pool.ts": {
+    "made": 1,
+    "loops": 0
   },
   "src/frame/cascades.ts": {
     "made": 18,
@@ -33,7 +37,7 @@
   },
   "src/gpu/raster.ts": {
     "made": 14,
-    "loops": 7
+    "loops": 8
   },
   "src/gpu/work.ts": {
     "made": 23,
@@ -69,7 +73,7 @@
   },
   "src/units/air.ts": {
     "made": 43,
-    "loops": 5
+    "loops": 4
   },
   "src/units/blocks.ts": {
     "made": 29,
@@ -113,7 +117,7 @@
   },
   "src/units/sand.ts": {
     "made": 24,
-    "loops": 8
+    "loops": 7
   },
   "src/units/tiles.ts": {
     "made": 29,

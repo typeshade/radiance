@@ -32,6 +32,10 @@ export class StructData {
     const o = (rec * this.stride + a.offset + index * a.stride) >> 2, arr = a.type === 'u32' || a.type === 'i32' ? this.#u : this.#f;
     for (let i = 0; i < v.length; i++) arr[o + i] = v[i]!;
   }
+  /** each field that `values` has by its name */
+  fill(values: Readonly<Record<string, unknown>>): void {
+    for (const f of this.layout.fields) { const v = values[f.name] as ArrayLike<number> | undefined; if (v) this.put(f.name, v); }
+  }
 }
 export const structOf = (pack: RasterPack, binding: string): StructLayout => {
   const b = pack.bindings.find((x) => x.name === binding);

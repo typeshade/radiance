@@ -118,7 +118,7 @@ export class Sand {
   /** the ground, in a pass that is open. ground: the ground's pictures as they are now; height: the height samples */
   draw(pass: object, values: Readonly<Record<string, unknown>>, ground: { readonly color: Tex; readonly nra: Tex; readonly ro: Tex }, height: View): void {
     const D = this.#draw; if (!D) return;
-    for (const x of this.#frame.layout.fields) { const v = values[x.name] as ArrayLike<number> | undefined; if (v) this.#frame.put(x.name, v); }
+    this.#frame.fill(values);
     for (const [k, v] of Object.entries(sandValues(this.look, this.scans))) this.#set.put(k, v);
     const w = this.eg.work; w.write(this.#frameBuf, 0, this.#frame.bytes); w.write(this.#setBuf, 0, this.#set.bytes);
     let g = this.#groups.get(ground.color);

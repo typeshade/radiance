@@ -42,6 +42,7 @@ import { lookedAt } from '../units/gi-focus.ts';
 import { Contact } from '../units/contact.ts';
 import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
+import { Pool, poolBytes } from '../features/pool/pool.ts';
 import { clipOf, lightFormat, PostChain, postBytes, sceneFormats, SMOOTH, type Exposure, type Smooth } from '../units/post.ts';
 import { pyramidBytes, pyramidSize } from '../units/pyramid.ts';
 import { modelInfo } from '../scene/models.ts';
@@ -178,6 +179,8 @@ export interface EngineStats {
   /** the weather over the rocks (units/weather.ts): the bytes of its textures, and whether its painting has come */
   readonly weather: { readonly bytes: number; readonly painted: boolean } | null;
   readonly air: { readonly on: boolean; readonly bytes: number; readonly ms: Readonly<Record<string, number[]>> } | null;
+  /** the still water (features/pool): whether it is on, whether a pool was in the last frame's view, and the GPU ms of its passes (null: the scene has none) */
+  readonly pool: Pool['stats'] | null;
   readonly error: string | null;
   /** B2.1: ms from open() to each step of the opening (gpu, files, programs, device, raster, firstUnits, pipes, frame1, frame3) */
   readonly marks: Readonly<Record<string, number>>;
@@ -219,6 +222,8 @@ export interface Engine {
   setSand(on: boolean, look?: Partial<SandLook>): void;
   /** another debug view (render.debug), 0: the picture */
   setDebug(view: number): void;
+  /** the still water, for a test. bare: 1 shows the mirrored light alone, 2 a black surface. calm: no ripples */
+  setPool(p: Partial<Pool['tune']>): void;
   /** the test of single triangles (an A/B) */
   setTrim(on: boolean): void;
   /** the picture chain's numbers, in place of its own (an A/B in one page), and its tests (units/post.ts PostChain) */
@@ -452,7 +457,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const aged = !!geo && clustered.size > 0 && !!rocks && nTiles > 0 && !!doc.weather && o.render?.weather !== 0, art = aged ? doc.weather!.painting?.file : undefined, artP = art ? get(new URL(art.p, sceneUrl).href) : null; artP?.catch(() => undefined);
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather' | 'pool', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs'); log?.end('gpu');
   if (log) log.memory = () => ({ total: eg.ledger.total, peak: eg.ledger.peak, ceiling: ceilingMB * 1e6, parts: Object.entries(eg.ledger.byCategory()).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]) });
   const prep = prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
@@ -652,6 +657,9 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), height: viewOf(texOf(HT)), gi: { giAt: giTex.views.giAt, giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
   air?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   gi?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
+  // ---- still water: a scene without a pool has nothing of it. SEEN: the depth of the picture with the water in it, for what draws after the water. The culling and `contact` keep `depth`
+  const water = doc.pools?.length ? new Pool({ eg, pack: raw.pool, samples: S, formats, tier: tier.name, haze: airOn ? [medium.density, medium.falloff, medium.base] : [0, 0, 0], shared: { shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), cover: viewOf(texOf(coverTex)), lin: eg.nativeSampler('screen'), gi: { ...giTex.views } } }, doc.pools) : null, SEEN = water ? 'surface' : 'depth';
+  water?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   if (log && gi) log.light = () => { const s = gi.stats, d = s.fills + s.traces; return [d, d + s.left[0]! + s.left[1]!]; };
   contact?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
 
@@ -695,13 +703,13 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const SCENE = smooth === 'taa' ? ['light', 'moved'] : ['light'];
   const askTiles = (enc: object, vp: Float32Array, px: readonly [number, number], texel: number, early = false) => { const s = clusters?.askSet(); if (s && !(early && s.trim)) tiles?.ask(enc, s, vp, px, texel); };
   const PASSES: PassDecl<Ctx, Texture>[] = [
-    { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, texOf(t('depth')), c.vp, post.cut); post.end(c.frame.encoder, { light: texOf(t('light')), depth: smooth === 'taa' ? texOf(t('depth')) : null, depthWas: smooth === 'taa' ? texOf(t('depth@prev')) : null, moved: smooth === 'taa' ? texOf(t('moved')) : null }, canvasView(gpu), c.look); } },
+    { name: 'post', kind: 'render', reads: [...SCENE, 'depth', SEEN, ...(smooth === 'taa' ? [SEEN + '@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, texOf(t('depth')), c.vp, post.cut); post.end(c.frame.encoder, { light: texOf(t('light')), depth: smooth === 'taa' ? texOf(t(SEEN)) : null, depthWas: smooth === 'taa' ? texOf(t(SEEN + '@prev')) : null, moved: smooth === 'taa' ? texOf(t('moved')) : null }, canvasView(gpu), c.look); } },
     { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) { if (!c.redraw[l]) continue; clusters?.sun(c.frame.encoder, l); c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l || nearMaps.layer), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } } },
     { name: 'gi', kind: 'compute', reads: ['shadowMap'], writes: ['gi'], optional: true, record: (c) => { gi?.record(c.frame.encoder, { vp: c.values['shadow1'] as number[], on: R.shadows > 0, bias: 0.1 / (2 * ZD) }); } },
     { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
       const ground = shownGround();
       clusters?.raster(c.frame.encoder);
-      c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' || giOn || airOn ? 'store' : 'discard' } }, (p) => {
+      c.frame.pass({ color: sceneColor(t, false), depth: { target: t('depth'), clear: 1, store: clusters?.twoPhase || smooth === 'taa' || giOn || airOn || water ? 'store' : 'discard' } }, (p) => {
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
         if (sand?.on) sand.draw(p.raw, c.values, { color: texOf(ground.color), nra: texOf(ground.nra), ro: texOf(ground.ro) }, heightView!);
@@ -716,9 +724,11 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
       if (!clusters?.twoPhase) return;
       askTiles(c.frame.encoder, c.vp, c.size, (c.values['jit'] as number[])[3]!, true);   // (the first phase's clusters, where no triangle is tested alone)
       clusters.late(c.frame.encoder, texOf(t('depth')), c.vp);
-      c.frame.pass({ color: sceneColor(t, true), depth: { target: t('depth'), load: 'load', store: smooth === 'taa' || giOn || airOn ? 'store' : 'discard' } }, (p) => { clusters.resolve(p.raw, 1); clusters.draw(p.raw, 0, 'opaque', 1); clusters.draw(p.raw, 0, 'cutout', 1); });
+      c.frame.pass({ color: sceneColor(t, true), depth: { target: t('depth'), load: 'load', store: smooth === 'taa' || giOn || airOn || water ? 'store' : 'discard' } }, (p) => { clusters.resolve(p.raw, 1); clusters.draw(p.raw, 0, 'opaque', 1); clusters.draw(p.raw, 0, 'cutout', 1); });
     } },
-    { name: 'air', kind: 'render', reads: ['light', 'depth', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: ['light'], optional: true, record: (c, t) => { air?.record(c.frame.encoder, { values: c.values, size: c.size, time: (c.values['eye'] as number[])[3]!, depth: texOf(t('depth')), light: texOf(t('light')) }); } },
+    ...(water ? water.passes.slice(0, 1) : []),
+    { name: 'air', kind: 'render', reads: ['light', SEEN, 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: ['light'], optional: true, record: (c, t) => { air?.record(c.frame.encoder, { values: c.values, size: c.size, time: (c.values['eye'] as number[])[3]!, depth: texOf(t(SEEN)), light: texOf(t('light')) }); } },
+    ...(water ? water.passes.slice(1) : []),
     // what stands close by each point of this picture, for the draws of the next one
     { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on) contact?.record(c.frame.encoder, texOf(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }); } },
   ];
@@ -726,6 +736,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
+  const NO_NEAR = { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] };
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
   const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, soft: o.render?.shadowEdge ? Number(o.render.shadowEdge === 'soft') : tier.soft, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
@@ -785,7 +796,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array]; nearMaps.drawn(turn.maps[0]!, camera, way.f, way.u, fv.sets[0]!['sun']!, time);
     clusters?.settle(); if (gi) { gi.frame({ eye: cam.looked, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
-    const near = contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] };
+    const near = contact?.values ?? NO_NEAR;
     const fog = [air?.lit ? 0 : doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)];   // (the air's own passes put it on)
     const s0 = fv.sets[0]!, values = { ...s0, ...near, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog, ...nearMaps.values };
     const sets = fv.sets.map((s) => ({ ...s, ...near, fog, ...nearMaps.values }));
@@ -796,13 +807,14 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
     clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU * ceiling.factor, TAU * 4 * ceiling.factor, TAU * 8 * ceiling.factor], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
-    const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
-    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, size: [W, Hh], look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
-    if (tiles) { askTiles(frame.encoder, fv.vp, [W, Hh], s0['jit']![3]!); tiles.collect(frame.encoder); }
+    const px = [W, Hh] as const, depth: TargetDesc = { size: px, format: DEPTH, samples: S }, light: TargetDesc = { size: px, format: lightFormat(gpu.caps), samples: S };
+    const transients: Record<string, TargetDesc> = { depth, light, ...(smooth === 'taa' ? { moved: { size: px, format: 'rg16float', samples: 1 } } : {}), ...water?.targets(depth, light) };
+    passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, size: px, look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
+    if (tiles) { askTiles(frame.encoder, fv.vp, px, s0['jit']![3]!); tiles.collect(frame.encoder); }
     mesh.endFrame(frame.encoder);
     if (grab) grab(frame.encoder);
     const drawn = frame.submit();   // (submitted when it returns: the reads below are of this frame)
-    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); tiles?.afterSubmit(); gi?.read(); contact?.clock.read(); air?.clock.read();
+    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); tiles?.afterSubmit(); gi?.read(); contact?.clock.read(); air?.clock.read(); water?.clock.read();
     eg.sync();
     await drawn;
   };
@@ -814,6 +826,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const refusals = new Refusals([
     ...(clusters ? [['bundles', () => { clusters.bundled = false; }], ['occlusion', () => { clusters.occlusion = false; }]] as const : []),
     ...(air ? [['air', () => { air.on = false; off.add('air'); }]] as const : []),
+    ...(water ? [['pool', () => { water.on = false; }]] as const : []),
     ...(clusters ? [['clusters', () => { clusters.shown = false; }]] as const : []),
   ]);
   let drawnAt = -1;
@@ -866,7 +879,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   })());
   const budgetInfo = (() => {
     const [Wc, Hc] = size(), W0 = Math.round(Wc * drawnPart), H0 = Math.round(Hc * drawnPart), px = W0 * H0, colour = lightFormat(gpu.caps) === 'rgba16float' ? 8 : 4;
-    const targets = px * 4 * S + px * colour * S + (smooth === 'taa' ? px * 8 : 0) + postBytes(Wc, Hc, smooth) + (clusters?.vis ? visBytes(W0, H0, S, tier.name === 'phone' ? 0 : SHN) + visTileBytes(W0, H0) * 2 : 0) + (clusters?.pyramid ? pyramidBytes(...pyramidSize(W0, H0), smooth === 'taa') : 0) + (air ? airBytes(AIR_GRID, [W0, H0]) : 0), canvasB = Wc * Hc * 4 * 3;   // depth32 x S, the light x S, the motion and the last frame's depth, the picture chain's results, the visibility buffer and its tiles, the depth pyramid; the canvas's 3 swap images (eg.sync's estimate)
+    const targets = px * 4 * S + px * colour * S + (smooth === 'taa' ? px * 8 : 0) + postBytes(Wc, Hc, smooth) + (clusters?.vis ? visBytes(W0, H0, S, tier.name === 'phone' ? 0 : SHN) + visTileBytes(W0, H0) * 2 : 0) + (clusters?.pyramid ? pyramidBytes(...pyramidSize(W0, H0), smooth === 'taa') : 0) + (air ? airBytes(AIR_GRID, [W0, H0]) : 0) + (water ? poolBytes(px, S, colour, smooth === 'taa') : 0), canvasB = Wc * Hc * 4 * 3;   // depth32 x S, the light x S, the motion and the last frame's depth, the picture chain's results, the visibility buffer and its tiles, the depth pyramid; the canvas's 3 swap images (eg.sync's estimate)
     const ps = POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, poolMin = mesh.vpool.chunkBytes + mesh.ipool.chunkBytes + ps.instanceStep * 56;
     let big = 0; for (const u of units.specs) if (!u.first) big = Math.max(big, u.gpuBytes + (u.transient ?? 0));
     const fixedB = eg.ledger.total + targets + canvasB + (clusters && !clusters.pool.bytes ? pageSlots * 65536 : 0);   // the page pool, when its first page is not here yet
@@ -899,6 +912,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
       touched = frameNo; if (!air) return; air.on = on; if (p?.medium) air.medium = { ...air.medium, ...p.medium }; if (p?.grid) air.grid = p.grid;
       if (p?.numbers !== undefined) air.tune.numbers = p.numbers; if (p?.parts) air.tune.parts = p.parts; if (p?.steps !== undefined) { air.tune.steps = p.steps; if (p.steps > 0) return air.walkable(); }
     },
+    setPool(p) { touched = frameNo; if (water) Object.assign(water.tune, p); },
     setTrim(on) { touched = frameNo; if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
     setShadowEdge(edge) { touched = frameNo; opts.soft = Number(edge === 'soft'); },
@@ -909,7 +923,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
         gpu: { total: eg.ledger.total, peak: eg.ledger.peak, byCategory: eg.ledger.byCategory(), refusals: eg.ledger.refusals }, manager: st, owed: rm.owed(),
         work: backlog ? { running: backlog.running(), longest: backlog.longest, most: backlog.most } : null, frame: { ms: frameMs.median, cpuMs: recordMs.median, gpuMs }, triangles: [ms.tris[0]! + (sand?.on ? sand.triangles : gidx.length / 3), ms.tris[1]!, ms.tris[2]!], instances: ms.instances, draws: ms.draws,
         tier: { name: tier.name, samples: S }, budget: { ceiling: budgetInfo.ceiling, fixed: budgetInfo.fixed, smallest: budgetInfo.smallest, upload: budgetInfo.upload },
-        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, refused: refusals.line(drawnAt >= 0), passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null,
+        pools: { vertices: { ...mesh.vpool.stats }, indices: { ...mesh.ipool.stats }, instances: { slots: mesh.inst.pool.slots, high: mesh.inst.pool.high, bytes: mesh.inst.pool.bytes, ...mesh.inst.pool.stats } }, gpuErrors: gpu.errors, refused: refusals.line(drawnAt >= 0), passes: passOrder, error, marks, textures: { bc: blocks === 'bc', format: blocks ?? 'rgba8', encoder: prep.enc?.stats ?? null }, gi: gi ? { ...gi.stats, ms: { ...gi.clock.ms, contact: contact!.clock.ms['frame']! }, atRest: gi.atRest } : null, weather: weather ? { bytes: weather.bytes, painted: !!doc.weather!.painting && artIn } : null, air: air ? { on: air.on, bytes: air.bytes, ms: air.clock.ms } : null, pool: water?.stats ?? null,
         clusters: clusters ? { raster: clusters.vis?.live ? 'compute' : 'hw', vtau: VTAU, coarser: ceiling.factor, load: ceiling.load, occluded: [...clusters.stats.occluded], models: clusters.models.length, pages: pageUnits.size, resident: clusters.stats.pages, usable: clusters.usable.reduce((a, b) => a + b, 0), poolBytes: clusters.pool.bytes, slots: pageSlots, leftOut: clusters.plan.leftOut, threshold: clusters.plan.threshold, found: [...clusters.stats.clusters], wanted: [...clusters.wanted].filter((w) => w > 0).length, ctable: clusters.tableSize, failed: clusters.failed, plants: clusters.stats.plants0, debug: clusters.stats.debug, draws: clusters.draws.length, bound: clusters.stats.bound, voxelClusters: clusters.stats.voxelClusters, timeline: clusters.timeline.slice(), inFlight: rm.stats().inFlight, rise: [...clusters.stats.rise], redone: [...clusters.stats.redone], overAsked: [...clusters.stats.overAsked], dropped: [...clusters.stats.dropped], listed: [...clusters.stats.listed], drawn: [...clusters.stats.drawn], instances: clusters.instances, libTable: clusters.libSize, inst: [...clusters.stats.inst] } : null, tiles: tiles ? { ...tiles.stats, slots: nTiles, bytes: nTiles * tileSlotBytes(tex!.tile + 2 * tex!.edge, inBlocks) } : null };
     },
     wanted() { return [...sent]; }, early,

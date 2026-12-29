@@ -23,7 +23,7 @@ compiler: []
 | Date           | Written 2026-12-29 by a coding agent, at the owner's request.                                                              |
 | Baseline       | `typeshade/radiance` `main` `1b0498d`.                                                                                     |
 | Compiler pin   | `56c6005b` in `engine/package.json`. This record does not move it.                                                         |
-| Depends on     | Record 0113. Step 2 here waits for its step 4 (`core/feature.ts`).                                                         |
+| Depends on     | Record 0113. Step 2 here does not wait for its step 4 (the amendment of 2026-12-30).                                       |
 | Pull request   | The pull request that adds this file.                                                                                      |
 | What is a fact | The state of `main`, the code of the ocean demo, and the arithmetic in "Why". No step is implemented. No time is measured. |
 
@@ -203,7 +203,7 @@ Each step is one pull request.
 
 1. **The optics.** `lib-water.shade.ts` and its tests on the CPU tier. No program uses it yet, so no golden
    file changes. This step waits for nothing. Proof: the tests of the optics.
-2. **The pool and its body**, after step 4 of record 0113. The field, the pass `pool body`, the depth
+2. **The pool and its body**, now, before step 4 of record 0113 (decision 4). The field, the pass `pool body`, the depth
    `surface` and the ripples. Proof: the tests of the field and of the golden files, and a picture of a shore
    that fades into the water.
 3. **The mirror.** Proof: the test of the walk, and a picture beside one that a second drawing of the scene
@@ -232,8 +232,10 @@ The owner accepted all five on 2026-12-29.
 2. **The optics come from the ocean demo, and the waves do not.** One module serves the pool, the waterfall
    and a later ocean.
 3. **The budget of 1.0 ms** on the RTX 2080 at 1920 x 1080. It is a target and not a measurement.
-4. **The order.** The optics come now. The pool waits for step 4 of record 0113, because a feature that goes
-   into today's `open()` moves twice.
+4. **The order.** The optics come first. The pool does not wait for step 4 of record 0113. The owner changed
+   this on 2026-12-30: until then the pool waited, because a feature that goes into today's `open()` moves
+   twice. The cost that the owner accepted is that second move. The reason is that the hot spring scene is not
+   complete without its water.
 5. **The water is a picture only.** No game reads it.
 
 ## Record
@@ -241,4 +243,6 @@ The owner accepted all five on 2026-12-29.
 - **Approval.** On 2026-12-29 the owner agreed to the direction of decisions 1 and 2, and to a record as a
   pull request: "네". On the same day the owner accepted the five decisions, and the merge when CI is
   green: "네".
+- **Amendment.** On 2026-12-30 the owner agreed that the pool goes into the engine before step 4 of record
+  0113: "네". Decision 4 and step 2 changed.
 - **Validation.** Does not yet apply.

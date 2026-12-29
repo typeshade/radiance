@@ -17,14 +17,15 @@ export interface PassDecl<C = unknown, T = unknown> {
 }
 
 /** The order of the passes: a pass runs after every other pass that writes what it reads, wherever it was
- *  declared. A read of `name@prev` is a read of the last frame's (the depth pyramid): no dependency. Among
+ *  declared. Two passes that both read and write one thing (each draws over the picture) keep the order they are declared in, for that thing.
+ *  A read of `name@prev` is a read of the last frame's (the depth pyramid): no dependency. Among
  *  passes free to run, the one declared first runs first. A cycle is refused. */
 export function order(passes: readonly PassDecl<never>[], off: ReadonlySet<string> = new Set()): string[] {
   const on = passes.filter((p) => !off.has(p.name));
   for (const p of passes) if (off.has(p.name) && !p.optional) throw new Error(`pass ${p.name} cannot be left out`);
   const writers = new Map<string, number[]>();
   on.forEach((p, i) => p.writes.forEach((r) => writers.set(r, [...(writers.get(r) ?? []), i])));
-  const deps = on.map((p, i) => new Set(p.reads.filter((r) => !r.endsWith('@prev')).flatMap((r) => (writers.get(r) ?? []).filter((j) => j !== i))));
+  const deps = on.map((p, i) => new Set(p.reads.filter((r) => !r.endsWith('@prev')).flatMap((r) => (writers.get(r) ?? []).filter((j) => j !== i && !(j > i && p.writes.includes(r) && on[j]!.reads.includes(r))))));
   const done: string[] = [], placed = new Set<number>();
   while (placed.size < on.length) {
     const i = on.findIndex((_, k) => !placed.has(k) && [...deps[k]!].every((d) => placed.has(d)));
