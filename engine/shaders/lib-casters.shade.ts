@@ -14,6 +14,8 @@ export const HALF = 0.004625;
 export const NONE = -1000.;
 // The least width of an edge, in texels: the grid of the map shows below it
 const LEAST = 0.25;
+// The edge of the high casters is this part of what their mean height makes it: the lower ones of them make more of the edges of a gap (measured against exact pictures, docs/sun-rays.md)
+const NARROW = 0.85;
 // So little counts what the wide reads tell of the low casters, where the crowns hide a part of the narrow reads (parts of the reads)
 const GUESS = 0.1;
 // So many of the narrow reads that no high caster hides tell enough of the low ones alone
@@ -73,11 +75,14 @@ export class Sunlight {
 
 // The steepest surface that the reads go along: metres up the light a metre across it
 const STEEP = 6.;
+// SunSpot at moves the spot 1.8 texels off the surface. A quarter of that is left for the grain of the map
+const MOVED = 1.35;
 
 /** The cone from a place to the sun's disc */
 export class SunCone {
   spot: SunSpot;
   tilt: vec2;    // how much nearer to the sun the surface gets along the map's u and v (depth). What lies below it there hides nothing of the sun: a trunk does not shade itself
+  over: f32;     // how much nearer to the sun than the surface the spot lies already, at least (depth)
   place: f32;    // the height of the place
   // Three numbers from 0 to 1. Each pixel begins with its own, and goes on by the same steps from frame to frame. So the frames of a pixel lie more even over the disc than random ones, and
   // the filtered light has half the grain (docs/sun-rays.md)
@@ -90,7 +95,7 @@ export class SunCone {
   /** map, n: the matrix of the map, and the normal of the surface */
   static at(spot: SunSpot, map: mat4, n: vec3, ask: SunAsk): SunCone {
     const far = interleaved(ask.pixel.yx + 31., 0.);
-    return { spot: spot, tilt: SunCone.along(map, n), place: (0.5 - spot.ref) / spot.metre, noise: fract(interleaved(ask.pixel, 0.) + ask.turn), own: fract(far + 6. * ask.turn), pick: fract(7.3 * far + 10. * ask.turn), a: ask.a, b: ask.b };
+    return { spot: spot, tilt: SunCone.along(map, n), over: SunCone.above(map, n, spot.texel), place: (0.5 - spot.ref) / spot.metre, noise: fract(interleaved(ask.pixel, 0.) + ask.turn), own: fract(far + 6. * ask.turn), pick: fract(7.3 * far + 10. * ask.turn), a: ask.a, b: ask.b };
   }
   /** How much nearer to the sun a surface with the normal n gets along the map's u and v. The map is as wide as it is high */
   static along(map: mat4, n: vec3): vec2 {
@@ -101,6 +106,11 @@ export class SunCone {
     const m = vec2(dot(n, u), -dot(n, vec3(map[0].y, map[1].y, map[2].y)));
     const to = dot(n, deep);
     return m * (select(-2., 2., to >= 0.) * rate / max(abs(to), length(m) * sqrt(rate) / STEEP));
+  }
+  /** How far up the light the spot lies over the surface with the normal n that it was moved off (SunSpot at) (depth) */
+  static above(map: mat4, n: vec3, texel: f32): f32 {
+    const deep = vec3(map[0].z, map[1].z, map[2].z);
+    return MOVED * texel * dot(deep, deep) / max(abs(dot(n, deep)), 0.1 * length(deep));
   }
   /** how wide the edge of a caster at the height `mean` is: from its middle to its rim (texels) */
   radius(mean: f32): f32 {
@@ -116,13 +126,13 @@ export class SunCone {
   /** a pair of reads: the share of the texels there with no caster over the height with the depth `ref`, and none over the surface */
   pair(off: vec2, ref: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const up = dot(off, this.tilt);
-    return 0.5 * (textureSampleCompareLevel(map, smp, this.spot.uv + off, this.spot.layer, min(ref, this.spot.ref - max(up, 0.)))
-                + textureSampleCompareLevel(map, smp, this.spot.uv - off, this.spot.layer, min(ref, this.spot.ref + min(up, 0.))));
+    return 0.5 * (textureSampleCompareLevel(map, smp, this.spot.uv + off, this.spot.layer, min(ref, this.spot.ref - max(up - this.over, 0.)))
+                + textureSampleCompareLevel(map, smp, this.spot.uv - off, this.spot.layer, min(ref, this.spot.ref + min(up + this.over, 0.))));
   }
   /** the share of the sun, by the casters round the place */
   light(n: u32, parts: bool, c: Casters, low: LowCasters, map: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
     // (up in a crown some of the group lie below the place: those above it are half way to the highest, on the mean)
-    const far = max(c.mean, 0.5 * (this.place + low.top));
+    const far = mix(this.place, max(c.mean, 0.5 * (this.place + low.top)), NARROW);
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
     const one = !parts || low.lowTop <= this.place || c.split <= this.place;
     const split = 0.5 - c.split * this.spot.metre;

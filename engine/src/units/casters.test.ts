@@ -7,7 +7,7 @@ import { shaderFns } from '../../tools/shader_cpu.ts';
 
 const lib = shaderFns('lib-casters'), map = shaderFns('casters'), disc = shaderFns('math/disc');
 const texel = 0.031, spot = { uv: [0, 0], ref: 0.5, size: 2048, texel, metre: 0.005, layer: 0, mid: [0, 0] };
-const cone = (place: number) => ({ spot, tilt: [0, 0], place, noise: 0, own: 0, pick: 0, a: [0, 0], b: [0, 0] });
+const cone = (place: number) => ({ spot, tilt: [0, 0], over: 0, place, noise: 0, own: 0, pick: 0, a: [0, 0], b: [0, 0] });
 
 test('the switch: the draws know the edge by one number, and the cone reads that less one. Without the temporal filter the soft edge stands in', () => {
   const reads = (edge: 'soft' | 'narrow' | 'rays' | 'rays2', gathered: boolean): number => lib['coneReads']!(edgeValue(edge, gathered)) as number;
@@ -21,6 +21,16 @@ test('SunCone radius: the edge is as wide as the disc of the sun is over the way
   expect(radius(0, 30) * texel).toBeCloseTo(30 * 0.004625, 3); expect(radius(12, 42)).toBeCloseTo(radius(0, 30), 9);
   expect(radius(0, 0)).toBeCloseTo(0.25, 9); expect(radius(5, 1)).toBeCloseTo(0.25, 9);
   for (let h = 0; h < 34; h += 0.1) expect(radius(0, h + 0.1)).toBeGreaterThan(radius(0, h));
+});
+
+test('SunCone along and above: a surface gets nearer to the sun along the map as its slope says, and the spot lies over it by most of what it was moved', () => {
+  // (a map 64 m wide and 200 m deep, the sun straight above: u is x, v is z, and a metre up is 1/200 of the depth)
+  const map = [1 / 32, 0, 0, 0, 0, 0, -1 / 200, 0, 0, -1 / 32, 0, 0, 0, 0, 0.5, 1], root = Math.SQRT1_2;
+  const along = (n: number[]): number[] => Array.from(lib['SunCone_along']!(map, n) as number[]), above = (n: number[]): number => lib['SunCone_above']!(map, n, texel) as number;
+  expect(along([0, 1, 0]).map(Math.abs)).toEqual([0, 0]);
+  const slope = along([-root, root, 0]); expect(slope[0]).toBeCloseTo(64 / 200, 6); expect(slope[1]).toBeCloseTo(0, 6);
+  expect(along([-1, 0.01, 0])[0]).toBeCloseTo(6 * 64 / 200, 6);
+  expect(above([0, 1, 0]) * 200).toBeCloseTo(1.35 * texel, 6); expect(above([-root, root, 0]) * 200).toBeCloseTo(1.35 * texel / root, 6);
 });
 
 test('lightOf: what the narrow reads say that no high caster hides. The wide ones stand in where one hides them all, and there is no more than all the light', () => {
