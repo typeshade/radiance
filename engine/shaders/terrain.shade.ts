@@ -4,7 +4,7 @@
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
-import { SunCone, coneReads } from "./lib-casters.shade.ts";
+import { coneReads, sunLight } from "./lib-casters.shade.ts";
 import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
@@ -66,7 +66,7 @@ export function vs(vi: builtin<"vertex_index">): VOut {
 }
 
 // dx, dy: how the point moves from a pixel to the next
-function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: bool): f32 {
+function mapShare(world: vec3, n: vec3, pixel: vec2, dx: vec3, dy: vec3, far: bool, soft: bool): f32 {
   let map = frame.shadow0;
   if (far) {
     map = frame.shadow1;
@@ -82,11 +82,8 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
   const reads = coneReads(frame.was.z);
   if (soft && reads > 0) {
-    const cone = SunCone.of(spot, map, n, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z);
-    if (wide > 9.) {
-      return cone.over(a, b).light(reads, crownTex, giSmp, shadowMap, shadowSmp).share;
-    }
-    return cone.light(reads, crownTex, giSmp, shadowMap, shadowSmp).share;
+    const sides = select(0., 1., wide > 9.);
+    return sunLight(spot, map, n, { pixel: pixel, turn: frame.jit.z, reads: reads, parts: true, a: a * sides, b: b * sides }, crownTex, giSmp, shadowMap, shadowSmp).share;
   }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
@@ -100,15 +97,15 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   }
   return spot.spline(shadowMap, shadowSmp);
 }
-function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
+function sunShadow(world: vec3, n: vec3, pixel: vec2, dx: vec3, dy: vec3): f32 {
   const soft = frame.was.z > 0.5;
   const near = nearPart(distance(world, frame.eye.xyz), frame.shadowInfo.x, soft);
   let s = 0.;
   if (near > 0.) {
-    s = near * mapShare(world, n, dx, dy, false, soft);
+    s = near * mapShare(world, n, pixel, dx, dy, false, soft);
   }
   if (near < 1.) {
-    s = s + (1. - near) * mapShare(world, n, dx, dy, true, false);
+    s = s + (1. - near) * mapShare(world, n, pixel, dx, dy, true, false);
   }
   return mix(1., s, frame.sun.w);
 }
@@ -258,7 +255,7 @@ function groundAt(f: VOut): vec4 {
   const L = frame.sun.xyz;
   const V = normalize(frame.eye.xyz - f.world);
   const ndl = max(dot(n, L), 0.);
-  const lit = sunShadow(f.world, ng, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
+  const lit = sunShadow(f.world, ng, f.clip.xy, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
   const rough = max(soil.matter.x, 0.08);
   const h = normalize(L + V);
   const a2 = rough * rough * rough * rough;

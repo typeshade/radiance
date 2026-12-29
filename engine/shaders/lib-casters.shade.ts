@@ -56,6 +56,15 @@ export function coneReads(edge: f32): u32 {
   return select(0, u32(edge - 0.5), edge > 1.5);
 }
 
+/** Who asks for the light of a place */
+export class SunAsk {
+  pixel: vec2;   // of the picture
+  turn: f32;     // another noise for each frame (Frame jit.z)
+  reads: u32;    // for the high casters: 2 or 4
+  parts: bool;   // whether the two groups are asked apart. Without it the low casters have an edge as wide as the high ones: enough for a leaf
+  a: vec2;       // the sides of what the pixel spans (parts of the map). 0: it is small
+  b: vec2;
+}
 /** the light of a place, and what it took */
 export class Sunlight {
   share: f32;    // of the sun
@@ -68,77 +77,56 @@ const STEEP = 6.;
 /** The cone from a place to the sun's disc */
 export class SunCone {
   spot: SunSpot;
-  tilt: vec2;    // how far up the light the surface goes, a texel on in the map (metres). What lies below it there hides nothing of the sun: a trunk does not shade itself
+  tilt: vec2;    // how much nearer to the sun the surface gets along the map's u and v (depth). What lies below it there hides nothing of the sun: a trunk does not shade itself
   place: f32;    // the height of the place
   // Three numbers from 0 to 1. Each pixel begins with its own, and goes on by the same steps from frame to frame. So the frames of a pixel lie more even over the disc than random ones, and
   // the filtered light has half the grain (docs/sun-rays.md)
   noise: f32;    // the angle of the reads
   own: f32;      // how far out they lie
   pick: f32;     // which pair is asked, where one is enough
-  a: vec2;       // the sides of what the pixel spans in the map (texels). 0: it is small
+  a: vec2;       // the sides of the pixel (SunAsk)
   b: vec2;
 
   /** map, n: the matrix of the map, and the normal of the surface */
-  static at(spot: SunSpot, map: mat4, n: vec3, pixel: vec2, turn: f32): SunCone {
-    const far = interleaved(pixel.yx + 31., 0.);
-    return { spot: spot, tilt: SunCone.along(map, n) * spot.texel, place: (0.5 - spot.ref) / spot.metre, noise: fract(interleaved(pixel, 0.) + turn), own: fract(far + 6. * turn), pick: fract(7.3 * far + 10. * turn), a: vec2(0.), b: vec2(0.) };
+  static at(spot: SunSpot, map: mat4, n: vec3, ask: SunAsk): SunCone {
+    const far = interleaved(ask.pixel.yx + 31., 0.);
+    return { spot: spot, tilt: SunCone.along(map, n), place: (0.5 - spot.ref) / spot.metre, noise: fract(interleaved(ask.pixel, 0.) + ask.turn), own: fract(far + 6. * ask.turn), pick: fract(7.3 * far + 10. * ask.turn), a: ask.a, b: ask.b };
   }
-  /** for the point `world` of the picture that right, up and fwd (Frame camRight, camUp, camFwd) look at. turn: another noise for each frame (Frame jit.z) */
-  static of(spot: SunSpot, map: mat4, n: vec3, world: vec3, eye: vec3, right: vec4, up: vec4, fwd: vec3, turn: f32): SunCone {
-    // (metres a pixel spans at the point, and the pixel, from the middle of the picture. The noise takes any part of a pixel, if it is the same for all)
-    const to = world - eye;
-    const span = max(-up.w * dot(to, fwd), 0.000001);
-    return SunCone.at(spot, map, n, vec2(dot(to, right.xyz) / length(right.xyz), -dot(to, up.xyz) / length(up.xyz)) / span + 4096., turn);
-  }
-  /** how a surface with the normal n goes up the light along the map's u and v (metres a metre) */
+  /** How much nearer to the sun a surface with the normal n gets along the map's u and v. The map is as wide as it is high */
   static along(map: mat4, n: vec3): vec2 {
     const u = vec3(map[0].x, map[1].x, map[2].x);
-    const v = vec3(map[0].y, map[1].y, map[2].y);
     const deep = vec3(map[0].z, map[1].z, map[2].z);
-    const to = dot(n, deep) / length(deep);
-    const up = vec2(dot(n, u) / length(u), -dot(n, v) / length(v)) * (select(-1., 1., to >= 0.) / max(abs(to), 0.0001));
-    return up * min(1., STEEP / max(length(up), 0.0001));
-  }
-  /** a pixel that spans many texels. a, b: its sides (parts of the map) */
-  over(a: vec2, b: vec2): SunCone {
-    return { spot: this.spot, tilt: this.tilt, place: this.place, noise: this.noise, own: this.own, pick: this.pick, a: a * this.spot.size, b: b * this.spot.size };
+    // (what the clip space has of a metre up the light, over what it has of one across, squared)
+    const rate = dot(deep, deep) / dot(u, u);
+    const m = vec2(dot(n, u), -dot(n, vec3(map[0].y, map[1].y, map[2].y)));
+    const to = dot(n, deep);
+    return m * (select(-2., 2., to >= 0.) * rate / max(abs(to), length(m) * sqrt(rate) / STEEP));
   }
   /** how wide the edge of a caster at the height `mean` is: from its middle to its rim (texels) */
   radius(mean: f32): f32 {
     const wide = HALF * max(mean - this.place, 0.) / this.spot.texel;
     return sqrt(wide * wide + LEAST * LEAST);
   }
-  /** one read `off` texels from the place: the share of the four texels there with no caster over `above`, and over the surface */
-  read(off: vec2, above: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const up = max(above, this.place + max(dot(off, this.tilt), 0.));
-    return textureSampleCompareLevel(map, smp, this.spot.uv + off / this.spot.size, this.spot.layer, 0.5 - up * this.spot.metre);
-  }
-  /** Where the k-th pair of reads over the disc lies: one read there, the other across the middle (texels). So where the light goes evenly from bright to dark each pair has the light of the
+  /** Where the k-th pair of reads over the disc lies: one read there, the other across the middle (parts of the map). So where the light goes evenly from bright to dark each pair has the light of the
    *  middle, and the reads of a frame differ little from those of the next. way: the direction of the first pair, pairs: how many there are, mean: how high the casters are */
   spread(way: Disc, k: u32, pairs: u32, mean: f32): vec2 {
     const z = fract(this.own + 0.5 * f32(k));
-    return way.within(k, pairs, z) * this.radius(mean) + this.a * (fract(z + 5. * this.noise) - 0.5) + this.b * ((f32(k) + this.own) / f32(pairs) - 0.5);
+    return way.within(k, pairs, z) * (this.radius(mean) / this.spot.size) + this.a * (fract(z + 5. * this.noise) - 0.5) + this.b * ((f32(k) + this.own) / f32(pairs) - 0.5);
   }
-  /** a pair of reads: the share with no caster over `above` */
-  pair(off: vec2, above: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    return 0.5 * (this.read(off, above, map, smp) + this.read(-off, above, map, smp));
+  /** a pair of reads: the share of the texels there with no caster over the height with the depth `ref`, and none over the surface */
+  pair(off: vec2, ref: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const up = dot(off, this.tilt);
+    return 0.5 * (textureSampleCompareLevel(map, smp, this.spot.uv + off, this.spot.layer, min(ref, this.spot.ref - max(up, 0.)))
+                + textureSampleCompareLevel(map, smp, this.spot.uv - off, this.spot.layer, min(ref, this.spot.ref + min(up, 0.))));
   }
-  /** The share of the sun, with n reads (2 or 4) for the high casters. None where no caster is near the light or where the casters hide all of it, n where all casters are of one group, else
-   *  six more. All reads of a place start at once, with no loop and no step that waits for another: that is half of their time on the graphics card */
-  light(n: u32, casters: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
-    const c = Casters.at(casters, lin, this.spot.uv);
-    const low = LowCasters.at(casters, lin, this.spot.uv);
-    if (low.top <= this.place) {
-      return { share: 1., reads: 0 };
-    }
-    if (c.cover > this.place) {
-      return { share: 0., reads: 0 };
-    }
+  /** the share of the sun, by the casters round the place */
+  light(n: u32, parts: bool, c: Casters, low: LowCasters, map: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
     // (up in a crown some of the group lie below the place: those above it are half way to the highest, on the mean)
     const far = max(c.mean, 0.5 * (this.place + low.top));
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
-    const one = low.lowTop <= this.place || c.split <= this.place;
-    const above = select(c.split, mix(this.place, max(c.split, this.place), 0.5), one);
+    const one = !parts || low.lowTop <= this.place || c.split <= this.place;
+    const split = 0.5 - c.split * this.spot.metre;
+    const above = select(select(split, mix(this.spot.ref, min(split, this.spot.ref), 0.5), one), this.spot.ref, !parts);
     const way = Disc.turned(0.5 * this.noise);
     const pairs = n / 2;
     let off = this.spread(way, 0, pairs, far);
@@ -153,6 +141,21 @@ export class SunCone {
     }
     // (one pair is enough for each of the other questions: the frames gather them)
     const near = this.spread(way, 0, 1, max(low.mean, 0.5 * (this.place + low.lowTop)));
-    return { share: lightOf(share, this.pair(off, this.place, map, smp), this.pair(near, this.place, map, smp), this.pair(near, c.split, map, smp)), reads: n + 6 };
+    return { share: lightOf(share, this.pair(off, this.spot.ref, map, smp), this.pair(near, this.spot.ref, map, smp), this.pair(near, split, map, smp)), reads: n + 6 };
   }
+}
+/** The share of the sun at the spot, for a surface with the normal n. map: the matrix of the shadow map. No read of it where no caster is near the light or where the casters hide all of it,
+ *  ask.reads where all casters are of one group, else six more. All reads of a place start at once, with no loop and no step that waits for another: that is half of their time on the
+ *  graphics card */
+export function sunLight(spot: SunSpot, map: mat4, n: vec3, ask: SunAsk, casters: texture_2d_array<f32>, lin: sampler, shadows: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
+  const c = Casters.at(casters, lin, spot.uv);
+  const low = LowCasters.at(casters, lin, spot.uv);
+  const place = (0.5 - spot.ref) / spot.metre;
+  if (low.top <= place) {
+    return { share: 1., reads: 0 };
+  }
+  if (c.cover > place) {
+    return { share: 0., reads: 0 };
+  }
+  return SunCone.at(spot, map, n, ask).light(ask.reads, ask.parts, c, low, shadows, smp);
 }

@@ -9,7 +9,7 @@
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
-import { SunCone, coneReads } from "./lib-casters.shade.ts";
+import { coneReads, sunLight } from "./lib-casters.shade.ts";
 import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
@@ -248,7 +248,7 @@ interface VOut {
   tone: vec4;    // noise of four sizes, for the colour
 }
 /** the share of the sun, by one shadow map */
-function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
+function mapShare(world: vec3, n: vec3, pixel: vec2, far: bool, soft: bool): f32 {
   let map = frame.shadow0;
   if (far) {
     map = frame.shadow1;
@@ -259,22 +259,22 @@ function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
   }
   const reads = coneReads(frame.was.z);
   if (soft && reads > 0) {
-    return SunCone.of(spot, map, n, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z).light(reads, crownTex, giSmp, shadowMap, shadowSmp).share;
+    return sunLight(spot, map, n, { pixel: pixel, turn: frame.jit.z, reads: reads, parts: true, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).share;
   }
   if (soft) {
     return SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3).soft(Crown.at(spot, crownTex, giSmp), crownTex, giSmp, shadowMap, shadowSmp);
   }
   return spot.spline(shadowMap, shadowSmp);
 }
-function sunShadow(world: vec3, n: vec3): f32 {
+function sunShadow(world: vec3, n: vec3, pixel: vec2): f32 {
   const soft = frame.was.z > 0.5;
   const near = nearPart(distance(world, frame.eye.xyz), frame.shadowInfo.x, soft);
   let s = 0.;
   if (near > 0.) {
-    s = near * mapShare(world, n, false, soft);
+    s = near * mapShare(world, n, pixel, false, soft);
   }
   if (near < 1.) {
-    s = s + (1. - near) * mapShare(world, n, true, false);
+    s = s + (1. - near) * mapShare(world, n, pixel, true, false);
   }
   return mix(1., s, frame.sun.w);
 }
@@ -598,7 +598,7 @@ function groundAt(f: VOut): vec4 {
   // ---- the light
   const n = normalize(vec3(ng.x / ng.y - slope.x, 1., ng.z / ng.y - slope.y));
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
-  let lit = sunShadow(f.world, ng) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
+  let lit = sunShadow(f.world, ng, f.clip.xy) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
   // the ground itself turned away from the sun: no crest on it is lit from behind. Then the relief's own shadow, two places toward the sun
   const up = max(dot(L, ng), 0.);
   lit = lit * smoothstep(0., 0.12, up);

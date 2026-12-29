@@ -6,7 +6,7 @@ import { Frame, windOffset } from "./lib-common.shade.ts";
 import { Quarters } from "./math/quarters.shade.ts";
 import { wound } from "./math/disc.shade.ts";
 import { interleaved } from "./math/noise.shade.ts";
-import { SunCone } from "./lib-casters.shade.ts";
+import { sunLight } from "./lib-casters.shade.ts";
 import { Crown, DIM, EDGE, FIRST, SEAM, TALL, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
@@ -171,7 +171,7 @@ export function fsGround(f: Seen): vec4 {
     const was: Before = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
     const crown = Crown.at(spot, crownTex, crownSmp);
     if (look.way.x > 13.5) {
-      const light = SunCone.at(spot, frame.shadow0, n, f.clip.xy, rule.way.z).light(u32(rule.way.x), casterTex, crownSmp, shadowMap, shadowSmp);
+      const light = sunLight(spot, frame.shadow0, n, { pixel: f.clip.xy, turn: rule.way.z, reads: u32(rule.way.x), parts: true, a: vec2(0.), b: vec2(0.) }, casterTex, crownSmp, shadowMap, shadowSmp);
       s = 2. * f32(light.reads) + light.share;
     } else if (look.way.x > 12.5) {
       const plain: Plain = { spots: spots, spread: 0.004625 / frame.shadowInfo.y, top: rule.from.z };
