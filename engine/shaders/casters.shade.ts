@@ -74,13 +74,13 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   const mid = vec2i(i32(here.x) * 2, i32(here.y) * 2);
   const texel = frame.shadowInfo.y;
   let highest = 0.;
-  let none = 0.;
+  let tallest = 0.;
   for (let y: i32 = 1 - FAR; y <= FAR; y++) {
     for (let x: i32 = 1 - FAR; x <= FAR; x++) {
       const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
       const up = textureLoad(cellTex, mid + vec2i(x, y), 0).x - ground;
       highest = select(highest, max(highest, up), reaches(up, far, texel));
-      none = select(none, max(none, up), reaches(up, far - FURTHER, texel));
+      tallest = select(tallest, max(tallest, up), reaches(up, far - FURTHER, texel));
     }
   }
   const split = 0.5 * highest;
@@ -88,7 +88,7 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   let cover = highest;
   let top = Heights.none();
   let low = Heights.none();
-  let noLow = 0.;
+  let lowTop = 0.;
   for (let y: i32 = 1 - FAR; y <= FAR; y++) {
     for (let x: i32 = 1 - FAR; x <= FAR; x++) {
       const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
@@ -99,12 +99,12 @@ export function casters(gid: builtin<"global_invocation_id">): void {
         const counts = reaches(up, far, texel);
         top = top.with(up, counts && up > split);
         low = low.with(up, counts && up <= split);
-        noLow = select(noLow, max(noLow, up), up <= split && reaches(up, far - LOW_FURTHER, texel));
+        lowTop = select(lowTop, max(lowTop, up), up <= split && reaches(up, far - LOW_FURTHER, texel));
       }
     }
   }
   const all: Casters = { high: ground + highest, cover: select(NONE, ground + cover, cover > 0. && g.y < 0.5), mean: ground + top.mean(), split: ground + split };
-  const under: LowCasters = { high: ground + low.high, mean: ground + low.mean(), noLow: ground + noLow, none: ground + none };
+  const under: LowCasters = { high: ground + low.high, mean: ground + low.mean(), lowTop: ground + lowTop, top: ground + tallest };
   textureStore(casterW, here, 0, vec4(all.high, all.cover, all.mean, all.split));
-  textureStore(casterW, here, 1, vec4(under.high, under.mean, under.noLow, under.none));
+  textureStore(casterW, here, 1, vec4(under.high, under.mean, under.lowTop, under.top));
 }

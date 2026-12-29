@@ -35,20 +35,20 @@ export class Casters {
 export class LowCasters {
   high: f32;     // the highest of them
   mean: f32;
-  noLow: f32;    // over this height there is none of them
-  none: f32;     // nor any other caster
+  lowTop: f32;   // over this height there is none of them
+  top: f32;      // nor any other caster
 
   static at(map: texture_2d_array<f32>, smp: sampler, uv: vec2): LowCasters {
     const c = textureSampleLevel(map, smp, uv, 1, 0.);
-    return { high: c.x, mean: c.y, noLow: c.z, none: c.w };
+    return { high: c.x, mean: c.y, lowTop: c.z, top: c.w };
   }
 }
-/** The light with the low casters. high: the share of the wide reads that no high caster hides, none: that no caster hides at all. both, clear: the same two of the narrow reads, both the one
+/** The light with the low casters. high: the share of the wide reads that no high caster hides, bare: that no caster hides at all. both, clear: the same two of the narrow reads, both the one
  *  with no caster at all. A texel of the map holds its highest caster alone, so a read that a high one hides does not tell of the low ones: the other reads do. Where all are hidden the wide
  *  ones stand in, and so the light keeps its mean */
-export function lightOf(high: f32, none: f32, both: f32, clear: f32): f32 {
+export function lightOf(high: f32, bare: f32, both: f32, clear: f32): f32 {
   const guess = GUESS * max(1. - clear / SURE, 0.);
-  return (high * both + guess * none) / max(clear + guess, 0.0001);
+  return (high * both + guess * bare) / max(clear + guess, 0.0001);
 }
 
 /** The reads for a question about the disc (Frame was.z). 0: the frame has another way for its shadow */
@@ -131,7 +131,7 @@ export class SunCone {
   light(n: u32, casters: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
     const c = Casters.at(casters, lin, this.spot.uv);
     const low = LowCasters.at(casters, lin, this.spot.uv);
-    if (low.none <= this.place) {
+    if (low.top <= this.place) {
       return { share: 1., reads: 0 };
     }
     if (c.cover > this.place) {
@@ -141,7 +141,7 @@ export class SunCone {
     const far = max(c.mean, 0.5 * (this.place + c.high));
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
     const pairs = n / 2;
-    const one = low.noLow <= this.place || c.split <= this.place;
+    const one = low.lowTop <= this.place || c.split <= this.place;
     const share = this.open(pairs, 0, pairs, far, select(c.split, mix(this.place, max(c.split, this.place), 0.5), one), map, smp);
     if (one || share <= 0.) {
       return { share: share, reads: n };
