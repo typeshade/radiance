@@ -16,6 +16,7 @@ export const viewOf = (t: Tex, p?: Part): View => !p ? (t as GPUTexture).createV
 /** views and samplers by name, for a draw of TypeShade's Device, which takes the browser's own objects */
 type Own<T> = { readonly [K in keyof T]: T[K] extends View ? GPUTextureView : GPUSampler };
 export const deviceOwn = <T extends { readonly [K in keyof T]: View | Smp }>(v: T): Own<T> => v as unknown as Own<T>;
+export const deviceBuffer = (b: Buf): GPUBuffer => b as GPUBuffer;
 
 /** a pipeline and the entries of its shader: it knows which names it reads. The browser makes it off the page's thread, and it is of use after `ready` */
 abstract class Step<P extends GPUComputePipeline | GPURenderPipeline> {

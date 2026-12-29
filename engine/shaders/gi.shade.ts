@@ -13,7 +13,7 @@
 //   sets of ways, so together they look into 864 evenly spread directions.
 import { terrainHeight, terrainHeightGrad } from "./lib-common.shade.ts";
 import { Inst, Part, voxelColour, voxelLeaf } from "./lib-plant.shade.ts";
-import { giRead, giFacing } from "./lib-gi.shade.ts";
+import { GiPlace, giRead, giFacing } from "./lib-gi.shade.ts";
 import { bits, byteOf, cubeIndex, cubePlace, hasBit } from "./math/bits.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
 import { Octahedral } from "./math/octahedral.shade.ts";
@@ -22,22 +22,18 @@ import { Quat } from "./math/quat.shade.ts";
 import { randomOf } from "./math/random.shade.ts";
 
 class Gi {
-  lo: array<vec4, 2>;   // per volume: xyz its lowest voxel, w metres a voxel
-  gi: vec4;             // x 1, y and z: metres a cell of the fine and the coarse volume, w: how far off a surface the light is read (cells)
-  mid0: vec4;           // the middles of the volumes
-  mid1: vec4;
   sun: vec4;            // xyz toward the sun
   sunCol: vec4;         // rgb the sun, w how strong the sky is
   sky: vec4;            // rgb the light of the sky (times its strength)
   shadow: mat4;         // world -> clip of the far shadow map
-  map: vec4;            // x: metres a texel of it, y: the depth bias, z: 1 there is a map. w: 1 some block is not filled yet
-  known: array<vec4u, 4>;   // a bit for each block of both volumes that was filled
+  map: vec4;            // x: metres a texel of it, y: the depth bias, z: 1 there is a map
   land: vec4;           // x: metres across the terrain, y: number of grounds, z: the share of the last round's light that the voxels take, w: how much less a cell takes of the cells round it (spread)
 }
 class Run {
   a: vec4u;             // what a dispatch works on (each entry says)
 }
 declare const u: uniform<Gi>;
+declare const giAt: uniform<GiPlace>;
 declare const run: uniform<Run>;
 declare const insts: storage<array<Inst>>;
 declare const parts: storage<array<Part>>;
@@ -60,7 +56,9 @@ declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 op
 declare const cells: storage<array<u32>>;
 declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: the share of its ways that is known, of the last: the share of leaves)
 declare const raw: storage<array<vec4u>>;
-declare const texels: storage<array<u32>, "read_write">;  // the texels, row by row, of one texture after the other: copied into the textures
+declare const texels: storage<array<u32>, "read_write">;  // all that the textures hold, layer by layer, one texture after the other: copied into them
+declare const wipes: storage<array<u32>>;     // the blocks to clear: volume << 8 | the block's place in the volume
+declare const accW: storage<array<u32>, "read_write">;    // acc, for the kernel that clears it
 declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
@@ -78,6 +76,8 @@ const ACC: u32 = 11;         // words of acc per voxel
 const UNIT: f32 = 1024.;     // of an area of a voxel's face
 const WORDS: u32 = 24;       // of rays per cell
 const CELLS: u32 = 131072;   // of a volume
+const LAYER: u32 = 2048;     // cells of a layer of it along z
+const TEXTURE: u32 = 270336; // texels of a texture: per volume its 64 layers, before them the last one again and after them the first
 const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
@@ -138,6 +138,28 @@ export function mean(): void {
   mats[run.a.x] = vec4(c / max(o, 0.001), o / 256.);
 }
 
+// ---- before a block is filled, and when it holds nothing any more
+@compute([128, 1, 1])
+export function wipe(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const b = wipes[wid.x];
+  for (let k = lid; k < 4096; k = k + 128) {
+    volW[b * 4096 + k] = 0;
+    lampW[b * 4096 + k] = 0;
+  }
+  for (let k = lid; k < 512; k = k + 128) {
+    cellW[b * 512 + k] = 0;
+  }
+  fullW[b * 128 + lid] = 0;
+}
+// the places of acc that resolve reads: as many groups as it has
+@compute([64, 1, 1])
+export function empty(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const k = ((wid.y * 64 + wid.x) * 64 + lid) * ACC;
+  for (let i: u32 = 0; i < ACC; i++) {
+    accW[k + i] = 0;
+  }
+}
+
 // ---- the scene into the voxels of the blocks at work
 // area (of a voxel's face) of a wall or of leaves at the place g (voxels) with the colour c and the normal n
 function put(b: vec4<i32>, at: u32, g: vec3, area: f32, leaf: f32, c: vec3, n: vec3): void {
@@ -172,7 +194,7 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
   const jb = jobs[run.a.x + wid.x];
   const to = jb.w & 255;
   const b = blocks[to];
-  const vs = u.lo[u32(b.w) >> 8].w;
+  const vs = giAt.lo[u32(b.w) >> 8].w;
   const p = parts[jb.z];
   // the plant's place and turn, then the part instance's in it. (Values, not the record: a name for the record would write to it)
   let ip: vec4 = insts[jb.y].p;
@@ -304,7 +326,7 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
 @compute([8, 8, 1])
 export function ground(gid: builtin<"global_invocation_id">): void {
   const b = blocks[gid.z];
-  const vs = u.lo[u32(b.w) >> 8].w;
+  const vs = giAt.lo[u32(b.w) >> 8].w;
   const ng = u32(u.land.y);
   for (let k: u32 = 0; k < 9; k++) {
     const g = vec2(f32(b.x), f32(b.z)) + vec2(f32(gid.x), f32(gid.y)) + (vec2(f32(k % 3), f32(k / 3)) + 0.5) / 3.;
@@ -358,7 +380,7 @@ export function resolve(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
   const all = wall + leaf;
   // (what lies under the terrain is not seen, and the terrain is not in the shadow map: it would take the sun)
   const v = b.xyz + vec3i(cubePlace(wid.x, 2) * 4 + cubePlace(lid, 2));
-  const deep = under(vec3f(v) + 0.5, u.lo[u32(b.w) >> 8].w) > 1.;
+  const deep = under(vec3f(v) + 0.5, giAt.lo[u32(b.w) >> 8].w) > 1.;
   if (lid < 2) {
     fullW[(u32(b.w) * 64 + wid.x) * 2 + lid] = bitsOf(((wid.y * 64 + wid.x) * 64 + lid * 32) * ACC);
   }
@@ -405,8 +427,8 @@ function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
   let t = 0.;       // metres
   let left = -log(max(randomOf(seed), 0.0000001));   // the optical depth that this way goes through
   for (let l = lv; l < 2; l++) {
-    const vs = u.lo[l].w;
-    const lo = vec3i(u.lo[l].xyz);
+    const vs = giAt.lo[l].w;
+    const lo = vec3i(giAt.lo[l].xyz);
     const g0 = p / vs;
     const inv = 1. / dd;
     let s = t / vs;
@@ -420,7 +442,7 @@ function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
       const m0 = full[(at >> 6) * 2];
       const m1 = full[(at >> 6) * 2 + 1];
       const empty = (m0 | m1) == 0;
-      if (empty && u.map.w > 0. && !known(at)) {
+      if (empty && giAt.dark.x > 0. && !known(at)) {
         return DIM;
       }
       const size: i32 = select(1, 4, empty);
@@ -459,10 +481,10 @@ function cast(lv: u32, p: vec3, d: vec3, seed: u32): u32 {
 // whether the block of the voxel at `at` (voxelAt) was filled
 function known(at: u32): bool {
   const b = at >> 12;
-  return hasBit(u.known[b >> 7][bits(b, 5, 2)], b & 31);
+  return hasBit(giAt.known[b >> 7][bits(b, 5, 2)], b & 31);
 }
 function solidAt(lv: u32, v: vec3<i32>): bool {
-  const q = v - vec3i(u.lo[lv].xyz);
+  const q = v - vec3i(giAt.lo[lv].xyz);
   if (q.x < 0 || q.y < 0 || q.z < 0 || q.x > 127 || q.y > 63 || q.z > 127) {
     return false;
   }
@@ -482,7 +504,7 @@ function wayOf(c: vec3<i32>, k: u32): vec3 {
 export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const b = blocks[run.a.x + wid.y];
   const lv = u32(b.w) >> 8;
-  const vs = u.lo[lv].w;
+  const vs = giAt.lo[lv].w;
   const li = wid.x * 64 + lid;
   const c = vec3<i32>(b.x >> 1, b.y >> 1, b.z >> 1) + vec3i(cubePlace(li, 3));
   const at = u32(b.w) * 512 + li;
@@ -620,10 +642,10 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
   }
   const at = brick * 64 + lid;
   const a = vol[at];
-  const lo = vec3i(u.lo[lv].xyz);
+  const lo = vec3i(giAt.lo[lv].xyz);
   const w = vec3i(wid * 4 + cubePlace(lid, 2));
   const v = lo + ((w - lo) & vec3<i32>(127, 63, 127));
-  const vs = u.lo[lv].w;
+  const vs = giAt.lo[lv].w;
   const p = (vec3f(v) + 0.5) * vs;
   const alb = albedoOf(a);
   let l = vec3(0.);
@@ -634,7 +656,7 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
     if (c > 0.) {
       l = u.sunCol.rgb * (c * sunAt(q + u.sun.xyz * (vs * 0.6), n, vs * 0.35));
     }
-    const g = giRead(q + n * (vs * 0.25), n, vec4(u.gi.xyz, 0.5), u.mid0.xyz, u.mid1.xyz, giA, giR, giG, giB, giSmp);
+    const g = giRead(q + n * (vs * 0.25), n, vec4(giAt.gi.xyz, 0.5), giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + giFacing(g, n) * (g.w * u.land.z));
   } else {
     // leaves, or a wall seen from all its sides: half of the light of the sun goes back and half on. The leaves of a voxel shade each other:
@@ -648,7 +670,7 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
       }
     }
     l = u.sunCol.rgb * (0.5 * lit);
-    const g = giRead(p, vec3(0.), u.gi, u.mid0.xyz, u.mid1.xyz, giA, giR, giG, giB, giSmp);
+    const g = giRead(p, vec3(0.), giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + g.j * (2. * g.w * u.land.z));
   }
   lampW[at] = Rgb9e5.pack(l);
@@ -664,7 +686,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   // the cell's place gives its ways (wayOf); its storage gives the place
   const b = gid.x >> 9;
   const w = vec3i(vec3u(b & 7, bits(b, 3, 2), b >> 5) * 8 + cubePlace(gid.x & 511, 3));
-  const lo = vec3i(u.lo[run.a.x].xyz) / 2;
+  const lo = vec3i(giAt.lo[run.a.x].xyz) / 2;
   const c = lo + ((w - lo) & vec3<i32>(63, 31, 63));
   let j = vec3(0.);
   let dr = vec3(0.);
@@ -735,8 +757,22 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   }
   const have = select(0.06, 1., open) * select(0., 1., s > 0.);
   const m = max(j, vec3(0.0000001));
-  texels[gid.x] = Rgb9e5.pack(j * (have / max(s, 0.0001)));
-  texels[gid.x + CELLS] = pack4x8snorm(vec4(dr / m.r, 1.) * have);
-  texels[gid.x + CELLS * 2] = pack4x8snorm(vec4(dg / m.g, 1.) * have);
-  texels[gid.x + CELLS * 3] = pack4x8snorm(vec4(db / m.b, thin / max(s, 0.0001)) * have);
+  const at0 = (lv * 66 + 1) * LAYER + gid.x;
+  const light = Rgb9e5.pack(j * (have / max(s, 0.0001)));
+  const red = pack4x8snorm(vec4(dr / m.r, 1.) * have);
+  const green = pack4x8snorm(vec4(dg / m.g, 1.) * have);
+  const blue = pack4x8snorm(vec4(db / m.b, thin / max(s, 0.0001)) * have);
+  show(at0, light, red, green, blue);
+  if (w.z == 63) {
+    show(at0 - CELLS, light, red, green, blue);
+  }
+  if (w.z == 0) {
+    show(at0 + CELLS, light, red, green, blue);
+  }
+}
+function show(at: u32, light: u32, red: u32, green: u32, blue: u32): void {
+  texels[at] = light;
+  texels[at + TEXTURE] = red;
+  texels[at + TEXTURE * 2] = green;
+  texels[at + TEXTURE * 3] = blue;
 }

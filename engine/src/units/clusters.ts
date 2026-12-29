@@ -194,7 +194,7 @@ export class ClusterRaster {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
-    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g); this.pagesVersion = this.assets.map(() => 0);
+    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.#slotWords = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g); this.pagesVersion = this.assets.map(() => 0);
     this.assets.forEach((a, ai) => a.pages.forEach((p) => this.deps.push(p.deps.map((d) => this.base[ai]! + d))));
     // the clustered models (scene model -> asset) and their draws (one per asset part of the model)
     const packed: Float32Array[] = [], runs: Float32Array[] = []; let nInst = 0;
@@ -312,12 +312,12 @@ export class ClusterRaster {
     for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
     this.eg.work.write(range.buffer, range.at, w);
     this.eg.work.write(this.#cbox, range.at / PAGE * BOX, box);
-    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.pagesVersion[ai]!++; this.#tableDirty = true;
+    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.pagesVersion[ai]!++; this.moves++; this.#tableDirty = true;
     return { g, range };
   }
   dropPage(r: PageRun): void {
     if ((this.slot[r.g] ?? -1) < 0) return;
-    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.#tableDirty = true;
+    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.moves++; this.#tableDirty = true;
   }
   /** the part values of the draws (lib-plant.shade.ts Part), one after another */
   #tight: ArrayBuffer; #partValues: Buf | null = null;
@@ -328,12 +328,18 @@ export class ClusterRaster {
   }
   /** which pages are usable, now (else `select` finds out) */
   settle(): void { if (this.#live && this.#tableDirty) this.#table(); }
+  /** for the light that follows the sun (units/gi-work.ts): the boxes of the clusters, 128 a page slot, and per page its slot + 1 when it is usable, or 0 */
+  get boxes(): Buf { return this.#cbox; }
+  get slotOf(): Buf { return this.#usableBuf; }
+  /** how often a page came or went; how often the table of the usable pages was made, and how often a page had left its slot then */
+  moves = 0; left = 0; get made(): number { return this.#tables; }
   /** `usable` and the table hold the pages that are here. Not so while the pipelines are made and pages come already */
   get settled(): boolean { return !this.#tableDirty; }
   #assetOf(g: number): number { let ai = 0; while (ai + 1 < this.base.length && this.base[ai + 1]! <= g) ai++; return ai; }
   /** whether a page is wanted now: all its dependencies usable */
   canWant(g: number): boolean { return this.deps[g]!.every((d) => this.usable[d] === 1); }
 
+  readonly #slotWords: Uint32Array;
   /** per draw: 1 when a usable page has triangle or card clusters of its part, 2 when one has voxel clusters */
   readonly #has: Uint8Array;
   /** by asset: its part of the table, and the slots of the usable pages it was made from */
@@ -346,9 +352,9 @@ export class ClusterRaster {
     for (let changed = true; changed;) { changed = false; for (let g = 0; g < G; g++) if (u[g] && this.deps[g]!.some((d) => !u[d])) { u[g] = 0; changed = true; } }
     // the pieces of an asset stay while its usable pages and their slots do: a page that comes in costs its own asset, not the scene
     this.assets.forEach((A, ai) => {
-      const b = this.base[ai]!, n = A.pages.length, was = this.#pieces[ai], sum = new Int32Array(n); let same = !!was;
-      for (let k = 0; k < n; k++) { sum[k] = u[b + k] && this.kept[b + k] ? this.slot[b + k]! + 1 : 0; if (same && was!.sum[k] !== sum[k]) same = false; }
-      if (same) return;
+      const b = this.base[ai]!, n = A.pages.length, was = this.#pieces[ai], sum = new Int32Array(n); let same = !!was, gone = false;
+      for (let k = 0; k < n; k++) { sum[k] = u[b + k] && this.kept[b + k] ? this.slot[b + k]! + 1 : 0; if (was && was.sum[k] !== sum[k]) { same = false; if (was.sum[k]) gone = true; } }
+      if (same) return; this.#slotWords.set(sum, b); if (gone) this.left++;
       const pages: TablePage[] = []; for (let k = 0; k < n; k++) if (sum[k]) { const pg = this.kept[b + k]!; pages.push({ slot: this.slot[b + k]!, rec: pg.rec, box: pg.box }); }
       const scan = scanPages(pages), child = (page: number) => ({ g: b + page, usable: u[b + page] === 1 }), models = new Map<number, Piece>(), libs = new Map<number, Piece>();
       this.models.forEach((M, j) => { if (M.asset !== ai) return; const want = new Set(M.parts); models.set(j, pieceOf(scan, (p) => want.has(p), child)); });
@@ -368,7 +374,7 @@ export class ClusterRaster {
     this.eg.work.write(this.#lpart, 0, lp);
     if (table.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(table.length + (table.length >> 1), this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
     if (table.length) this.eg.work.write(this.#ctable, 0, table);
-    this.eg.work.write(this.#cmodel, 0, cm); this.eg.work.write(this.#usableBuf, 0, u);
+    this.eg.work.write(this.#cmodel, 0, cm); this.eg.work.write(this.#usableBuf, 0, this.#slotWords);
     this.#tableDirty = false; this.#tables++;
   }
 

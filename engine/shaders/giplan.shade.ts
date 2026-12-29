@@ -11,6 +11,7 @@
 // - choose: one group. It compares the sums with what each block holds, and takes the first blocks within the work of the frame.
 // - list: the clusters of the chosen blocks, as jobs. next: how many groups the lists that were just written need.
 import { terrainHeight } from "./lib-common.shade.ts";
+import { GiPlace } from "./lib-gi.shade.ts";
 import { BLOCKS, Box, CLUSTER_COST, FILL_COST, SIDE, Stand, Sum, TRACE_COST, ballMeets, ballOf, blockAt, boxMeets, boxOf, clusterKey, follow as followed, highBlock, inCut, isAnew, isInside, keptAny, keyOf, lackOf, limitOf, lowBlock, partOf, placeOf } from "./lib-giplan.shade.ts";
 import { bits, hasBit } from "./math/bits.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
@@ -21,7 +22,7 @@ class Ask {
   ver: vec4u;    // the versions, from 1 on: x the pages, y the plants, z the light (the sun, the sky, the shadows), w the colours of the draws
   num: vec4u;    // x: entries of the tour, y: shapes, z: slots of plants, w: 1 when no voxel is drawn
   at: vec4u;     // where in `table` the tour, the models, the draws and the loose part instances start
-  look: vec4u;   // x: the version of the grounds' colours
+  look: vec4u;   // x: the version of the grounds' colours, y: how far off a surface the light is read (cells, the bits of an f32)
 }
 class Inst {
   p: vec4;
@@ -56,6 +57,7 @@ class Light {
   left: vec2u;
   items: u32;                 // the entries of `items`
   spare: u32;
+  all: vec4u;                 // since the start: x blocks filled, y blocks traced, w clusters that found no room among the jobs. z: the jobs of the last frame that had some
 }
 class Block {
   at: vec4<i32>;   // which block it is, w 1: there is one
@@ -119,6 +121,7 @@ declare const jobsW: storage<array<vec4u>, "read_write">;         // gi.shade.ts
 declare const atWork: storage<array<vec4<i32>>, "read_write">;    // gi.shade.ts blocks. A place for a filled block that is not used has w -1
 declare const workR: storage<array<vec4<i32>>>;
 declare const wipes: storage<array<u32>, "read_write">;           // the blocks to clear: volume << 8 | place
+declare const giW: storage<GiPlace, "read_write">;                // what the kernels of gi.shade.ts and the draws read of the volumes, in this frame
 declare const heightTex: texture_2d<f32>;
 
 const SHAPES: u32 = 4096;
@@ -533,6 +536,7 @@ let far: workgroup<array<f32, 512>>;       // how far off a block lies, in block
 let many: workgroup<array<u32, 512>>;      // the clusters in it
 let blank: workgroup<array<u32, 512>>;     // what stands in it and has no page here
 let order: workgroup<array<u32, 512>>;
+let weight: workgroup<array<u32, 512>>;
 let near: workgroup<array<u32, 512>>;      // 1: something is in a block next to it, or in itself
 let tally: workgroup<array<atomic<u32>, 10>>;
 let seenBits: workgroup<array<atomic<u32>, 16>>;
@@ -552,6 +556,7 @@ class Turn {
   early: u32;       // the picture waits for the light
   rest: u32;        // the frame belongs to the light alone
   room: u32;
+  sorts: u32;       // `order` is of use
 }
 
 const T_FILL: u32 = 0;
@@ -582,23 +587,42 @@ function weightOf(i: u32, traces: bool): u32 {
   const f = u32(flags[i]);
   return select(fillWeight(i, f), traceWeight(i, f), traces);
 }
-// the blocks of a thread with something to do, by weight and then by distance, into `order`
-function rank(lid: u32, traces: bool): void {
+// whether block a comes before block b: the heavier, then the nearer
+function isBefore(a: u32, b: u32): bool {
+  const w = u32(weight[a]);
+  const o = u32(weight[b]);
+  const d = f32(far[a]);
+  const e = f32(far[b]);
+  return w > o || (w == o && (d < e || (d == e && a < b)));
+}
+function lay(lid: u32, traces: bool): void {
   for (let i = lid; i < ALL; i = i + THREADS) {
-    const w = weightOf(i, traces);
-    if (w == 0) {
-      continue;
-    }
-    const d = far[i];
-    let at: u32 = 0;
-    for (let j: u32 = 0; j < ALL; j++) {
-      const o = weightOf(j, traces);
-      if (o > w || (o == w && (far[j] < d || (far[j] == d && j < i)))) {
-        at = at + 1;
+    weight[i] = weightOf(i, traces);
+    order[i] = i;
+  }
+}
+// a pair of `order` whose places differ by the bit `by`: pair n of 256, in runs of `run` that go up and down in turn
+function swap(n: u32, by: u32, run: u32): void {
+  const at = (n / by) * by * 2 + n % by;
+  const a = u32(order[at]);
+  const b = u32(order[at + by]);
+  if (isBefore(b, a) == ((at & run) == 0)) {
+    order[at] = b;
+    order[at + by] = a;
+  }
+}
+// all blocks into `order` (a bitonic sort). Those with nothing to do come last
+function sort(lid: u32): void {
+  for (let run: u32 = 2; run <= ALL; run = run * 2) {
+    for (let by = run / 2; by > 0; by = by / 2) {
+      workgroupBarrier();
+      if (turn.sorts != 0) {
+        swap(lid, by, run);
+        swap(lid + THREADS, by, run);
       }
     }
-    order[at] = i;
   }
+  workgroupBarrier();
 }
 function cornerOf(i: u32): vec3<i32> {
   return lightW.org[i / BLOCKS].xyz;
@@ -677,20 +701,25 @@ function settle(i: u32, n: u32): void {
     turn.stale[v] = 1;
   }
 }
-function takeFills(): void {
-  const fills = atomicLoad(tally[T_FILL]);
+// what kind of frame it is
+function begin(): void {
   const blind = atomicLoad(tally[T_BLIND]) != 0;
   const early = (lightW.shown == 0 || lightW.jump != 0) && (blind || atomicLoad(tally[T_FIRST]) != 0);
   // one kind of heavy work a frame, in turn while both wait. Every third frame at the latest belongs to the light alone
   const tracing = !blind && (early || lightW.last == 0) && atomicLoad(tally[T_TRACE]) != 0;
   const rest = !early && lightW.todo > 0 && lightW.wait >= 2;
-  const room = limitOf(select(ask.room.x, ask.room.y, tracing));
   turn.early = flag(early);
   turn.rest = flag(rest);
-  turn.room = room;
+  turn.room = limitOf(select(ask.room.x, ask.room.y, tracing));
   turn.guessed = lightW.guessed;
   turn.stale = vec2u(lightW.stale.x | atomicLoad(tally[T_LEFT]), lightW.stale.y | atomicLoad(tally[T_LEFT + 1]));
-  if (!rest && !tracing) {
+  turn.sorts = flag(!rest && !tracing && atomicLoad(tally[T_FILL]) != 0);
+}
+function takeFills(): void {
+  const fills = atomicLoad(tally[T_FILL]);
+  const blind = atomicLoad(tally[T_BLIND]) != 0;
+  const room = u32(turn.room);
+  if (turn.sorts != 0) {
     for (let k: u32 = 0; k < fills; k++) {
       const i = u32(order[k]);
       const n = u32(many[i]);
@@ -709,6 +738,7 @@ function takeFills(): void {
     turn.later = vec2u(turn.stale.x | turn.stale.y, turn.stale.y);
     turn.stale = vec2u(0, 0);
   }
+  turn.sorts = 0;
 }
 function traceLater(i: u32): void {
   const f = u32(flags[i]);
@@ -725,7 +755,7 @@ function traceLater(i: u32): void {
 }
 // whether something is in the blocks round block i
 function lookRound(i: u32): void {
-  if (!isSet(flags[i], RAYS)) {
+  if (turn.sorts == 0 || !isSet(flags[i], RAYS)) {
     return;
   }
   for (let k: u32 = 0; k < 27; k++) {
@@ -735,13 +765,16 @@ function lookRound(i: u32): void {
     }
   }
 }
+function mayTrace(): void {
+  turn.sorts = flag(turn.rest == 0 && turn.fill == 0 && atomicLoad(tally[T_BLIND]) == 0 && atomicLoad(tally[T_TRACES]) != 0);
+}
 function takeTraces(): void {
   const unseen = atomicLoad(tally[T_UNSEEN]);
   const traces = atomicLoad(tally[T_TRACES]);
   if (turn.settled != 0 && unseen == 0) {
     turn.guessed = 0;
   }
-  if (turn.rest != 0 || turn.fill > 0 || atomicLoad(tally[T_BLIND]) != 0) {
+  if (turn.sorts == 0) {
     return;
   }
   const pace = limitOf(ask.room.y);
@@ -827,9 +860,20 @@ function finish(): void {
   lightW.unseen = atomicLoad(tally[T_UNSEEN]);
   lightW.clears = clears;
   lightW.left = vec2u(atomicLoad(tally[T_FILL]) - turn.done, atomicLoad(tally[T_TRACES]) - turn.through);
+  lightW.all.x = lightW.all.x + turn.fill;
+  lightW.all.y = lightW.all.y + turn.trace;
   for (let k: u32 = 0; k < 4; k++) {
-    lightW.known[k] = vec4u(atomicLoad(seenBits[k * 4]), atomicLoad(seenBits[k * 4 + 1]), atomicLoad(seenBits[k * 4 + 2]), atomicLoad(seenBits[k * 4 + 3]));
+    const known = vec4u(atomicLoad(seenBits[k * 4]), atomicLoad(seenBits[k * 4 + 1]), atomicLoad(seenBits[k * 4 + 2]), atomicLoad(seenBits[k * 4 + 3]));
+    lightW.known[k] = known;
+    giW.known[k] = known;
   }
+  giW.gi = vec4(f32(flag(shown)), ask.room.z * 2., ask.room.w * 2., bitcast<f32>(ask.look.y));
+  giW.mid0 = lightW.mid[0];
+  giW.mid1 = lightW.mid[1];
+  for (let v: u32 = 0; v < 2; v++) {
+    giW.lo[v] = vec4(vec3(lightW.org[v].xyz) * SIDE, ask.room[v + 2]);
+  }
+  giW.dark = vec4(f32(flag(lightW.unseen > 0)), 0., 0., 0.);
   send(GO_LIST, flag(turn.jobs > 0) * ((min(atomicLoad(asked[1]), ITEMS) + 63) / 64), 1, 1);
   send(GO_GROUND, flag(turn.fill > 0) * 2, 2, turn.fill);
   send(GO_RESOLVE, flag(turn.fill > 0) * 64, turn.fill, 1);
@@ -846,8 +890,11 @@ export function choose(lid: builtin<"local_invocation_index">): void {
     weigh(i);
   }
   workgroupBarrier();
-  rank(lid, false);
-  workgroupBarrier();
+  if (lid == 0) {
+    begin();
+  }
+  lay(lid, false);
+  sort(lid);
   if (lid == 0) {
     takeFills();
   }
@@ -856,7 +903,11 @@ export function choose(lid: builtin<"local_invocation_index">): void {
     traceLater(i);
   }
   workgroupBarrier();
-  rank(lid, true);
+  if (lid == 0) {
+    mayTrace();
+  }
+  lay(lid, true);
+  sort(lid);
   for (let i = lid; i < ALL; i = i + THREADS) {
     lookRound(i);
   }
@@ -917,5 +968,11 @@ export function next(): void {
   lightW.items = n;
   send(GO_PARTS, lightW.moved * min(atomicLoad(asked[2]), CROWDS), 1, 1);
   send(GO_MARK, lightW.moved * ((n + 63) / 64), 1, 1);
-  send(GO_SPLAT, min(atomicLoad(asked[3]), JOBS), 1, 1);
+  const all = atomicLoad(asked[3]);
+  const jobs = min(all, JOBS);
+  if (all > 0) {
+    lightW.all.z = jobs;
+    lightW.all.w = lightW.all.w + (all - jobs);
+  }
+  send(GO_SPLAT, jobs, 1, 1);
 }

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { ENGINE, TYPESHADE_SRC } from '../../tools/env.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 import { follow, placeOf, stood, turn } from './gi.ts';
-import { GROUPS, ORDER, ROOM, SHAPES, SIZE, tablesOf, type GiScene } from './gi-work.ts';
+import { AT, GROUPS, ORDER, ROOM, SHAPES, SIZE, tablesOf, type GiScene } from './gi-work.ts';
 
 const lib = shaderFns('lib-giplan');
 const call = <T>(f: string, ...a: unknown[]): T => lib[f]!(...a) as T;
@@ -91,14 +91,16 @@ test('the tables name each page of each model, the shape of each draw, and the p
 
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 const file = ENGINE + '/shaders/giplan.shade.ts', text = readFileSync(file, 'utf8');
-interface Layout { readonly size?: number; readonly stride?: number }
+interface Layout { readonly size?: number; readonly stride?: number; readonly fields?: { readonly name: string; readonly offset: number }[] }
 const made = compile(text, { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } });
 test('the kernels compile, none binds more than eight storage buffers, and the unit knows their sizes', () => {
   expect(made.diagnostics.filter((d) => d.category === 'error').map((d) => d.message)).toEqual([]);
   const pack = packModule(made.module) as unknown as { bindings: { name: string; layout?: Layout }[]; entries: { name: string; bindings: { name: string }[] }[] }, layout = (n: string): Layout => pack.bindings.find((b) => b.name === n)!.layout!;
   const most = Object.fromEntries(pack.entries.map((e) => [e.name, e.bindings.filter((b) => b.name !== 'ask' && b.name !== 'heightTex').length]));
-  expect(most).toEqual({ follow: 3, cutCount: 5, cutStart: 3, cutFill: 6, enclose: 3, stand: 3, reach: 7, reachParts: 8, mark: 8, choose: 7, list: 8, next: 3 });
-  expect([layout('ask').size, layout('light').size, layout('shapes').stride, layout('forms').stride, layout('blocksW').stride]).toEqual([SIZE.ask, SIZE.light, SIZE.shape, SIZE.shape, SIZE.block]);
+  expect(most).toEqual({ follow: 3, cutCount: 5, cutStart: 3, cutFill: 6, enclose: 3, stand: 3, reach: 7, reachParts: 8, mark: 8, choose: 8, list: 8, next: 3 });
+  expect([layout('ask').size, layout('light').size, layout('shapes').stride, layout('forms').stride, layout('blocksW').stride, layout('giW').size]).toEqual([SIZE.ask, SIZE.light, SIZE.shape, SIZE.shape, SIZE.block, SIZE.place]);
+  // (what the CPU reads back)
+  const at = Object.fromEntries(layout('light').fields!.map((f) => [f.name, f.offset / 4])); for (const [n, k] of Object.entries(AT)) expect([n, at[n]]).toEqual([n, k]);
 });
 test('the unit and the shader agree on the lists and on where the groups of a kernel lie', () => {
   const number = (n: string): number => Number(new RegExp(`const ${n}: u32 = (\\d+);`).exec(text)![1]);

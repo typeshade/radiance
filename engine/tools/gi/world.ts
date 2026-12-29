@@ -90,13 +90,14 @@ export async function light(w: World) {
       }
     },
   };
-  const queue = { writeBuffer(b: Buf, _at: number, data: Uint32Array | Int32Array, _from = 0, n = data.length) { if (b.label === 'gi jobs') { jobs = Uint32Array.from(data.subarray(0, n)); jobN = n / 4; } if (b.label === 'gi values') last.known = Uint32Array.from(new Uint32Array(ArrayBuffer.isView(data) ? data.buffer : data, 15 * 64, 16)); if (b.label === 'gi blocks') blocks = Int32Array.from(data); } };
+  const queue = { writeBuffer(b: Buf, _at: number, data: Uint32Array | Int32Array, _from = 0, n = data.length ?? Infinity) { if (b.label === 'gi jobs') { jobs = Uint32Array.from(data.subarray(0, n)); jobN = n / 4; } if (b.label === 'gi place' && n > 4) last.known = Uint32Array.from(new Uint32Array(ArrayBuffer.isView(data) ? data.buffer : data, 6 * 64, 16)); if (b.label === 'gi blocks') blocks = Int32Array.from(data); } };
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue, querySet: () => null, nativeEncoder: () => enc };
   const eg = { raster, work: new Work(raster as unknown as RasterOps), buffer: (_n: number, _use: number, _a: string, _b: string, label: string): Buf => ({ label }) } as unknown as EngineGpu<'texprep'>;
   const field = (name: string, i: number, count = 1, type = 'f32') => ({ name, offset: i * 64, layout: count > 1 ? { kind: 'array', length: count, stride: 16, element: { kind: 'vector', type } } : { kind: 'vector', type: 'f32' } });
-  const u = { kind: 'struct', size: 1024, fields: [field('lo', 0, 2), field('known', 15, 4, 'u32'), ...['gi', 'mid0', 'mid1', 'sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i + 1))] };
-  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;
-  const tex = { tex: [{}, {}, {}, {}], views: {} } as unknown as GiTextures, any = {} as never;
+  const u = { kind: 'struct', size: 1024, fields: ['sun', 'sunCol', 'sky', 'shadow', 'map', 'land'].map((n, i) => field(n, i)) };
+  const giAt = { kind: 'struct', size: 1024, fields: [...['gi', 'mid0', 'mid1', 'dark'].map((n, i) => field(n, i)), field('lo', 4, 2), field('known', 6, 4, 'u32')] };
+  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: u }, { name: 'giAt', group: 0, binding: 1, layout: giAt }], entries: names.map((name) => ({ name, stage: 'compute', bindings: [] })) } as unknown as RasterPack;
+  const tex = { tex: [{}, {}, {}, {}], at: { label: 'gi place' }, views: {} } as unknown as GiTextures, any = {} as never;
   const g = new GiLight(eg, pack, w.mesh as unknown as MeshRaster, w.clusters as unknown as ClusterRaster, tex, { scene: sceneOf(w), heights: HEIGHTS, height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19 });
   await g.ready;
   const plan = (x: number, z: number, y = 8, sun: readonly [number, number, number] = [0, 1, 0]): void => g.plan({ eye: [x, y, z], sun, sunCol: [1, 1, 1], sky: [1, 1, 1] });

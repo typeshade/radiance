@@ -79,7 +79,7 @@ const stats = (l: readonly number[]): string => { const s = [...l].sort((a, b) =
   errors.push(...gpu.errors); d.close(); await eg.dispose();
   // today's plan, on a scene of its own
   if (num('cpu', 1)) {
-    const c = stage(spec, tiles), l = await light(c.w); l.g.clock.seen!(0.5, 1); l.g.clock.seen!(0.5, -1); const t = performance.now(); l.frame(3.3, 5.1, [0, 1, 0], 8.2); line(); line(`CPU, the first plan(): ${(performance.now() - t).toFixed(0)} ms`);
+    const c = stage(spec, tiles), l = await light(c.w); l.g.clock.seen!(0.5, 1, new Map()); l.g.clock.seen!(0.5, -1, new Map()); const t = performance.now(); l.frame(3.3, 5.1, [0, 1, 0], 8.2); line(); line(`CPU, the first plan(): ${(performance.now() - t).toFixed(0)} ms`);
     for (const end = performance.now() + 2 * O.s * 1000; performance.now() < end && !l.g.atRest;) l.frame(3.3, 5.1, [0, 1, 0], 8.2);
     line(`CPU: ${l.g.atRest ? 'all blocks are filled and traced' : `blocks left to fill and trace: ${l.g.stats.left}`} before the parts begin`);
     for (const p of PARTS) { const ms: number[] = [], end = performance.now() + O.s * 1000; let i = 0; for (; performance.now() < end && i < 600; i++) { const [x, z] = p.go(c, i), a = performance.now(); l.plan(x, z, 8.2); ms.push(performance.now() - a); } if (i % 2) p.go(c, i); line(`  ${wide(`CPU, today's plan(), ${p.name} (${i})`)}${stats(ms)}`); await new Promise((ok) => setTimeout(ok, 0)); }

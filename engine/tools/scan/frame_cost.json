@@ -4,7 +4,7 @@
     "loops": 6
   },
   "src/engine/open.ts": {
-    "made": 157,
+    "made": 152,
     "loops": 14
   },
   "src/engine/opening.ts": {
@@ -87,8 +87,12 @@
     "made": 15,
     "loops": 0
   },
+  "src/units/gi-work.ts": {
+    "made": 3,
+    "loops": 0
+  },
   "src/units/gi.ts": {
-    "made": 162,
+    "made": 150,
     "loops": 62
   },
   "src/units/meshes.ts": {
