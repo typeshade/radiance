@@ -99,7 +99,7 @@ function aroundAt(p: vec3, dir: vec3): vec3 {
   // (the crowns hide the sky under them, not over them)
   const at = p.xz / frame.ground.x + 0.5;
   const cover = textureSampleLevel(coverTex, lin, at, 0.).r * (1. - smoothstep(6., 22., p.y - terrainHeight(heightTex, p.xz, frame.ground.x)));
-  return mix(skyAir(frame, cover), g.rgb, g.w);
+  return mix(skyAir(frame, cover, giAt.gi.x), g.rgb, g.w);
 }
 @compute([8, 8, 1])
 export function fill(gid: builtin<"global_invocation_id">): void {
@@ -259,7 +259,7 @@ function airBefore(p: vec2, d: f32): vec4 {
   const t = t0 * exp(-max(thick * (1. - exp(max(-kk * rest, -60.))), 0.));
   // (the last slices may lie off the map while the way comes to it later: they do not know its light, the open sky and the sun do)
   const some = smoothstep(0.00002, 0.0002, w.a) * clamp(-over.x / (0.13 * air.grid.z), 0., 1.);
-  const around = mix(mix(skyAir(frame, 0.), w.rgb / all, some), max(w.rgb - was.rgb, vec3(0.)) / lost, own * some);
+  const around = mix(mix(skyAir(frame, 0., giAt.gi.x), w.rgb / all, some), max(w.rgb - was.rgb, vec3(0.)) / lost, own * some);
   const sun = mix(mix(1., f / all, some), max(f - sunAt(uv, air.grid.w - 3.), 0.) / lost, own * some);
   return airOf(way, w.rgb + around * (t1 - t2) + aroundOff(way / long) * (t0 - t1 + t2 - t), f + min(sun, 1.) * (t1 - t2), t);
 }

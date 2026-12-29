@@ -211,7 +211,7 @@ function groundAt(f: VOut): vec4 {
   const ndh = max(dot(n, h), 0.);
   const dd = ndh * ndh * (a2 - 1.) + 1.;
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * ndl;
-  let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * nra.w;
+  let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * nra.w;
   if (giAt.gi.x > 0.5) {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * nra.w, g.w);

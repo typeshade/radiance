@@ -74,7 +74,7 @@ type Ball = readonly [x: number, y: number, z: number, r: number];
 interface Volume { readonly vs: number; org: [number, number, number] | null; /** by place: what stands in it is known (it was filled, with pages of every model in it); to fill: 2 what stands in it, 1 its colours alone; to trace: 2 soon, 1 when all else is done; something is in it; its cells hold light; a draw in it had no colour yet; its block */ readonly seen: Uint8Array; readonly fill: Uint8Array; readonly trace: Uint8Array; readonly has: Uint8Array; readonly open: Uint8Array; readonly pale: Uint8Array; readonly at: Int32Array; /** the middle of what the textures show */ shown: [number, number, number] }
 interface Plan { readonly clear: readonly number[]; readonly fills: number; readonly jobs: number; readonly traces: number; /** the first of the light's steps, and how many (0: none) */ readonly step: number; readonly steps: number; /** COST; below 0: of tracing */ readonly work: number; readonly f: GiFrame }
 
-export interface GiFrame { readonly eye: readonly number[]; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[] }
+export interface GiFrame { /** what the volumes lie round (gi-focus.ts) */ readonly eye: ArrayLike<number>; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[] }
 /** the far shadow map: world -> clip, whether there is one, and its depth bias */
 export interface GiMap { readonly vp: ArrayLike<number>; readonly on: boolean; readonly bias: number }
 export interface GiOptions {
@@ -95,6 +95,8 @@ type Gpu = Record<'wipe' | 'empty', Kernel>;
 const PASSES = ['plan', 'fill', 'trace', 'light'] as const;
 /** pages that came wait so many frames for each other at most, with either plan */
 const CUTS = 12;
+/** the first number of GiPlace while the light is made (lib-gi.shade.ts NIGH) */
+const NIGH = 0.25;
 /** the units of work of the GPU (lib-giplan.shade.ts UNIT) in one of COST */
 const WORK = 30000;
 /** what stands for no light in the first numbers of GiPlace */
@@ -197,7 +199,7 @@ export class GiLight {
   /** what the plan on the CPU tells the draws (lib-gi.shade.ts GiPlace) */
   get values(): { gi: number[]; giMid0: number[]; giMid1: number[] } {
     const [a, b] = this.#vols;
-    return { gi: [this.on && this.#shown ? 1 : 0, a.vs * 2, b.vs * 2, this.tune.off], giMid0: [...a.shown, 0], giMid1: [...b.shown, 0] };
+    return { gi: [!this.on ? 0 : this.#shown ? 1 : NIGH, a.vs * 2, b.vs * 2, this.tune.off], giMid0: [...a.shown, 0], giMid1: [...b.shown, 0] };
   }
   /** nothing is left to do for the scene and the sun of now */
   get atRest(): boolean { return !this.on || (this.#work ? this.#calm : this.#live && this.#shown && this.#todo === 0 && !this.stats.left[0] && !this.stats.left[1]); }
@@ -341,7 +343,7 @@ export class GiLight {
     for (let z = Math.max(Z - 1, o[2]); z <= Math.min(Z + 1, o[2] + 7); z++) for (let y = Math.max(Y - 1, o[1]); y <= Math.min(Y + 1, o[1] + 3); y++) for (let x = Math.max(X - 1, o[0]); x <= Math.min(X + 1, o[0] + 7); x++) fn(placeOf(x, y, z));
   }
   /** the blocks with something to do by its weight, the heavier and then the nearer first */
-  #order(eye: readonly number[], of: (V: Volume, at: number) => number): { v: 0 | 1; at: number; d: number }[] {
+  #order(eye: ArrayLike<number>, of: (V: Volume, at: number) => number): { v: 0 | 1; at: number; d: number }[] {
     const l: { v: 0 | 1; at: number; d: number }[] = [];
     for (const v of [0, 1] as const) { const V = this.#vols[v], size = V.vs * SIDE; for (let at = 0; at < BLOCKS; at++) { const w = of(V, at); if (w) l.push({ v, at, d: Math.hypot(...axes.map((a) => V.at[at * 3 + a]! + 0.5 - eye[a]! / size)) + v * 2 - w * 100 }); } }
     return l.sort((a, b) => a.d - b.d);
