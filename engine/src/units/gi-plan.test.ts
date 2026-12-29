@@ -107,7 +107,7 @@ const finer = (did: readonly Did[]): { sets: Set<number>; steps: number; at: num
 test('once the light has gone its rounds each open block looks along eight sets of 32 other ways, then nothing runs. A sun or a block that changes starts it again', async () => {
   const w = world(), l = await light(w); all(w); w.land([[0, 2, 2], [1, -8, 6]]); const whole = { sets: new Set([SETS]), steps: GLIDE };
   const sure = async (did: Did[], rounds: number): Promise<void> => {
-    const f = finer(did); expect(f).toMatchObject(whole); expect(did.slice(f.at).every((d) => d.steps === 0)).toBe(true); expect(did[f.at]!.rounds).toBeGreaterThanOrEqual(rounds);
+    const f = finer(did); expect({ sets: f.sets, steps: f.steps }).toEqual(whole); expect(did.slice(f.at).every((d) => d.steps === 0)).toBe(true); expect(did[f.at]!.rounds).toBeGreaterThanOrEqual(rounds);
     expect(l.g.atRest).toBe(true); for (let i = 0; i < 40; i++) expect(await l.frame(0, 0, sun)).toBeNull(); expect(l.g.atRest).toBe(true); expect(l.faults).toEqual([]);
   }; let sun: [number, number, number] = [0, 1, 0]; await sure(await l.rest(0, 0), 8);
   // another sun, at rest: 8 rounds and all sets again. And one that moves on while the sets are at work
