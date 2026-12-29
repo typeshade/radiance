@@ -140,8 +140,8 @@ RTX 2080, 1920 x 1080, `aa=taa`, 2026-12-30, in turns with the others. Milliseco
 
 - The map of the casters takes 0.09 ms, and 0.11 in the deep view.
 - The rest is in the draws: 0.1 to 0.4 ms in the trunk view, and 0.63 to 0.67 in the deep view.
-- The number of reads costs nearly nothing. Two reads of the tiles and one of the shadow map, with no more sums, cost less than 0.1 ms.
-- The first version added 0.9 to 1.5 ms. Its reads stood in a loop, and each question waited for the one before. That was half of it. The sums before the reads were the other half: the place of the pixel, the noise and the matrices.
+- The number of reads costs nearly nothing. Two reads of the tiles and one of the shadow map, with no more sums, cost about 0.1 ms.
+- The first version added 0.9 to 1.5 ms. Its reads stood in a loop, and each question waited for the one before. Without that the draws take 0.77 ms less. Fewer sums before the reads (the place of the pixel, the matrices) take about 0.3 ms more away.
 - The time jumps with small changes of the code. One test with fewer sums than its neighbour took 1.3 ms more, in three runs.
 
 ## What was left out

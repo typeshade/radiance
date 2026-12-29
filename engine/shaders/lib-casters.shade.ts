@@ -155,8 +155,8 @@ export class SunCone {
   }
 }
 /** The share of the sun at the spot, for a surface with the normal n. map: the matrix of the shadow map. No read of it where no caster is near the light or where the casters hide all of it,
- *  ask.reads where all casters are of one group, else six more. All reads of a place start at once, with no loop and no step that waits for another: that is half of their time on the
- *  graphics card */
+ *  ask.reads where all casters are of one group, else six more. All reads of a place start at once, with no loop and no step that waits for another: on the graphics card
+ *  that is half of what the question costs */
 export function sunLight(spot: SunSpot, map: mat4, n: vec3, ask: SunAsk, casters: texture_2d_array<f32>, lin: sampler, shadows: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
   const c = Casters.at(casters, lin, spot.uv);
   const low = LowCasters.at(casters, lin, spot.uv);
