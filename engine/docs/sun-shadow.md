@@ -49,7 +49,7 @@ For each texel the pass does this:
 2. It looks at 16 depths over the disc of the sun. They tell how high the casters are that lie more than 8 m up the light.
 3. It takes 24 reads over the disc that the sun has at that height, for those casters alone. The reads weigh less toward the rim, down to nothing.
 4. It writes the share of the sun, and where the ground lies along the light.
-5. It writes a second layer, from the looks and reads that no high caster hides: the share of them with no caster above 0.12, 2, 4 and 6 m.
+5. It writes a second layer. Of the looks and reads that no high caster hides, it holds the share with no caster above 0.12, 2, 4 and 6 m.
 
 The way to the caster comes from its depth. This is the way of percentage closer soft shadows (Fernando 2005).
 
@@ -70,7 +70,8 @@ The four places of a step are a quarter turn apart (`shaders/math/quarters.shade
 
 A near map holds one depth for each texel, that of the caster nearest the sun. Where a crown hides all the reads, the maps do not know the low casters.
 There the second layer of the crown map stands in. Without it a trunk 2 m up, below a dense crown, gets 23 % too much light.
-The reads of step 3 count in that layer, because the lower part of a crown closes many of the holes that its upper part has. The first version left them out, and a rock in deep shade got light that is not there.
+The reads of step 3 count in that layer. The lower part of a crown closes many of the holes that its upper part has.
+The first version left those reads out, and a rock in deep shade got light that is not there.
 
 The crown map holds for places near the ground. From 5 to 6.5 m up the light it fades out, and higher up all casters count as low ones.
 So a leaf or a branch high in a crown has the filter of low casters. The squares of the crowns above it stay there.
