@@ -73,7 +73,7 @@ Changes from stage A, with reasons:
 ## In this repository (B2 step 0, 2026-12-16)
 
 The engine is its own folder: run `bun install --frozen-lockfile` once in `engine/` (the compiler `typeshade` at
-0fa40296, `@typescript/typescript-wasip1-wasm` 7.1.2, the build of TypeScript that the compiler starts under Bun, typescript 5.6.3,
+56c6005b, `@typescript/typescript-wasip1-wasm` 7.1.2, the build of TypeScript that the compiler starts under Bun, typescript 5.6.3,
 typescript 7.0.2 under the name `typescript7` for the type check, @webgpu/types 0.1.74, `engine/bun.lock`), then `cd engine && bun run check && bun test src`. The root
 `bun run check` does not run them. One folder stays outside git, named by one environment variable
 (`tools/env.ts`, `tools/env.cjs`):
@@ -83,8 +83,8 @@ typescript 7.0.2 under the name `typescript7` for the type check, @webgpu/types 
   run behind `tools/store_guard.ts` `withStore`: without the store each file shows one passing case
   "store absent (<file>): cases not run" and prints the reason. `bun run build` copies the store into
   `engine/out/site` once and writes the scene documents there (`tools/make_scenes.ts`).
-- The compiler is the engine's own dependency `typeshade` (`engine/package.json`, pin 0fa40296 since 2026-12-24,
-  before that c9197b4a and 49404d93). The root `package.json` keeps its own pin 6d6a979b: the newer compiler refuses seven names
+- The compiler is the engine's own dependency `typeshade` (`engine/package.json`, pin 56c6005b since 2026-12-29,
+  before that 0fa40296, c9197b4a and 49404d93). The root `package.json` keeps its own pin 6d6a979b: the newer compiler refuses seven names
   in the root's shaders (TS8099), and a root install compiles them, so a shared pin made CI red from 159d820 to
   09e71eb. The two pins move apart: `bun install` at the root is not needed for the engine.
   `tools/env.ts` names the sources `TYPESHADE_SRC` = `engine/node_modules/typeshade/src`. No environment
@@ -151,9 +151,10 @@ on the CPU (`groundAt`, `groundGrad`) and the GPU (`terrainHeightGrad`). Plants 
   (`POOL_SIZES`: 4 MiB desktop, 2 MiB laptop, 1 MiB phone), and at least the store's largest LOD rounded up to
   64 KiB pages. A range is first fit inside one chunk. A new chunk is made only when `canGrow` says the ledger
   stays inside the ceiling. An empty chunk is let go. Instances are in one `SlotPool` buffer of whole steps
-  (32,768 slots of 56 B on desktop), resized by a GPU copy. A resize binds every draw again, so the buffer grows
-  by half, or by what it needs where the ceiling refuses that. It gets smaller when it is more than twice as long
-  as the slots in use reach. A refusal is `PoolFull`: the manager keeps the
+  (32,768 slots of 56 B on desktop), resized by a GPU copy. On desktop the first buffer has 262,144 slots, or as
+  many as the scene has instances. A resize binds every draw again, so the buffer grows by half, or by what it
+  needs where the ceiling refuses that. It gets smaller when it is more than twice as long as the slots in use
+  reach. A refusal is `PoolFull`: the manager keeps the
   unit waiting, counts the need against the budget and evicts by its normal rule. A refusal is never the
   device's out-of-memory. Each range is in the ledger under its unit's owner. The slack is the external amount
   `pools`. `PagePool` (fixed 64 KiB slots, O(1) alloc and free, pages of at most half a slot share a slot in 32,

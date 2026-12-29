@@ -56,7 +56,10 @@ declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 op
 declare const cells: storage<array<u32>>;
 declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: the share of its ways that is known, of the last: the share of leaves)
 declare const raw: storage<array<vec4u>>;
-declare const texels: storage<array<u32>, "read_write">;  // all that the textures hold, layer by layer, one texture after the other: copied into them
+declare const giAW: texture_storage_3d<"rgba16float", "write">;   // the four textures that giA, giR, giG and giB read: `spread` writes them
+declare const giRW: texture_storage_3d<"rgba8snorm", "write">;
+declare const giGW: texture_storage_3d<"rgba8snorm", "write">;
+declare const giBW: texture_storage_3d<"rgba8snorm", "write">;
 declare const wipes: storage<array<u32>>;     // the blocks to clear: volume << 8 | the block's place in the volume
 declare const accW: storage<array<u32>, "read_write">;    // acc, for the kernel that clears it
 declare const giA: texture_3d<f32>;
@@ -76,8 +79,6 @@ const ACC: u32 = 11;         // words of acc per voxel
 const UNIT: f32 = 1024.;     // of an area of a voxel's face
 const WORDS: u32 = 24;       // of rays per cell
 const CELLS: u32 = 131072;   // of a volume
-const LAYER: u32 = 2048;     // cells of a layer of it along z
-const TEXTURE: u32 = 270336; // texels of a texture: per volume its 64 layers, before them the last one again and after them the first
 const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
@@ -765,22 +766,26 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   // (a cell of the coarse volume that was looked at and knows no light is dark. One that nobody has looked at has no weight: the rule stands in)
   const have = select(select(0., DARK, lv == 1 && cells[at] != 0), select(0.06, 1., open), s > 0.);
   const m = max(j, vec3(0.0000001));
-  const at0 = (lv * 66 + 1) * LAYER + gid.x;
-  const light = Rgb9e5.pack(j * (have / max(s, 0.0001)));
-  const red = pack4x8snorm(vec4(dr / m.r, 1.) * have);
-  const green = pack4x8snorm(vec4(dg / m.g, 1.) * have);
-  const blue = pack4x8snorm(vec4(db / m.b, thin / max(s, 0.0001)) * have);
-  show(at0, light, red, green, blue);
+  // The packed words and back: a float that a word holds goes into its texture as it is, whatever way the driver rounds. A direct store of a way may
+  // round another way than pack4x8snorm (an earlier benchmark on an RTX 2080). The light keeps the clamp of Rgb9e5, so no infinity and no NaN gets
+  // into the 16-bit floats, and a 16-bit float holds each number of Rgb9e5 exactly
+  const light = vec4(Rgb9e5.unpack(Rgb9e5.pack(j * (have / max(s, 0.0001)))), 1.);
+  const red = unpack4x8snorm(pack4x8snorm(vec4(dr / m.r, 1.) * have));
+  const green = unpack4x8snorm(pack4x8snorm(vec4(dg / m.g, 1.) * have));
+  const blue = unpack4x8snorm(pack4x8snorm(vec4(db / m.b, thin / max(s, 0.0001)) * have));
+  // a volume has its 64 layers along z, before them the last one again and after them the first (lib-gi.shade.ts placeIn). The coarse one comes after
+  const p = vec3<i32>(w.x, w.y, i32(lv) * 66 + 1 + w.z);
+  show(p, light, red, green, blue);
   if (w.z == 63) {
-    show(at0 - CELLS, light, red, green, blue);
+    show(vec3<i32>(p.x, p.y, p.z - 64), light, red, green, blue);
   }
   if (w.z == 0) {
-    show(at0 + CELLS, light, red, green, blue);
+    show(vec3<i32>(p.x, p.y, p.z + 64), light, red, green, blue);
   }
 }
-function show(at: u32, light: u32, red: u32, green: u32, blue: u32): void {
-  texels[at] = light;
-  texels[at + TEXTURE] = red;
-  texels[at + TEXTURE * 2] = green;
-  texels[at + TEXTURE * 3] = blue;
+function show(p: vec3<i32>, light: vec4, red: vec4, green: vec4, blue: vec4): void {
+  textureStore(giAW, p, light);
+  textureStore(giRW, p, red);
+  textureStore(giGW, p, green);
+  textureStore(giBW, p, blue);
 }
