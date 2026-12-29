@@ -5,8 +5,9 @@
 // for each texel of this map, which holds what the ground has there. It is made after the near map and read once by a pixel (lib-sun.shade.ts Crowns).
 // Layer 0:
 //   x        the share of the disc that is seen past the casters more than TALL metres up the light from the ground
-//   y        where the ground lies along the light, in metres from the eye.
-// Layer 1: of the places round it that no crown hides, the share with no caster more than 0.12, 2, 4 and 6 m up the light from the ground (OVER). It stands in for the low casters
+//   y        where the ground lies along the light, in metres from the eye
+//   z        how high those casters hang on average (metres up the light), 0: there is none.
+// Layer 1: of the places round it that no crown hides, the share with no caster more than 0.12 m and 1/4, 1/2 and 3/4 of TALL up the light from the ground (OVER). It stands in for the low casters
 // under a crown: the near map holds one depth a texel, that of the crown.
 import { Frame } from "./lib-common.shade.ts";
 import { Crown, TALL } from "./lib-sun.shade.ts";
@@ -27,7 +28,7 @@ const HALF = 0.004625;    // the tangent of half the sun's width
 const WIDEST = 34.;       // metres up the light: the widest edge is that of a caster so far up
 const LOOKS = 16;
 const READS = 24;
-const OVER = vec4(0.12, 2., 4., 6.);
+const OVER = vec4(0.12, 0.25 * TALL, 0.5 * TALL, 0.75 * TALL);
 // The reads weigh less toward the rim of the disc, down to nothing. With one weight for all of them a shadow begins with a step, and the eye finds it beside a deep shade.
 // So many times the disc of the sun is as wide as the sun itself (the mean square of the distance from the middle)
 const FADED = 1.2247;
@@ -115,8 +116,10 @@ export function crowns(gid: builtin<"global_invocation_id">): void {
     disc = disc.next();
   }
   let sun = 1.;
+  let mean = 0.;
   if (high > 0.) {
-    const r = FADED * HALF * min(up / high, WIDEST) / frame.shadowInfo.y;
+    mean = up / high;
+    const r = FADED * HALF * min(mean, WIDEST) / frame.shadowInfo.y;
     sun = 0.;
     disc = Disc.begin();
     for (let k: u32 = 0; k < READS; k++) {
@@ -133,6 +136,6 @@ export function crowns(gid: builtin<"global_invocation_id">): void {
       disc = disc.next();
     }
   }
-  textureStore(crownW, here, 0, vec4(sun, g.x - 0.5 / beam.metre, 0., 0.));
+  textureStore(crownW, here, 0, vec4(sun, g.x - 0.5 / beam.metre, mean, 0.));
   textureStore(crownW, here, 1, free / max(seen, 0.01));
 }

@@ -4,7 +4,7 @@
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
 import { Frame, windOffset } from "./lib-common.shade.ts";
 import { Quarters } from "./math/quarters.shade.ts";
-import { Crown, FIRST, TALL, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { Crown, DIM, EDGE, FIRST, SEAM, TALL, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
   right: vec4;    // the sun's axes over the map
@@ -78,7 +78,7 @@ class Before {
 /** the reads of the near maps that SunSpots seen and leaf take at a place: their conditions once more */
 function readsOf(spots: SunSpots, crown: Crown, leaf: bool): f32 {
   const part = crown.part();
-  if (part >= 1. && crown.sun <= 0.) {
+  if (crown.sun <= 0. && crown.under() || part >= 1. && crown.sun <= DIM) {
     return 0.;
   }
   if (leaf) {
@@ -89,7 +89,8 @@ function readsOf(spots: SunSpots, crown: Crown, leaf: bool): f32 {
     return 4.;
   }
   const clear = mix(1., spots.read(Quarters.of(FIRST), TALL - crown.over, shadowMap, shadowSmp), part);
-  return select(4., 8., part > 0.) + select(0., 8., clear > 0.5 && min(first, clear - first) > 0.);
+  const edge = smoothstep(0.5, 1., clear) * smoothstep(0., SEAM, min(first, clear - first)) * mix(1., crown.told(), part);
+  return select(4., 8., part > 0.) + select(0., 8., edge > EDGE);
 }
 
 interface Cast {
@@ -128,7 +129,7 @@ export function fsGround(f: Seen): vec4 {
     if (look.way.x > 10.5) {
       s = readsOf(spots, crown, look.way.x > 11.5) / 16.;
     } else if (look.way.x > 9.5) {
-      s = spots.soft({ sun: 1., over: TALL, uv: vec2(0.) }, crownTex, crownSmp, shadowMap, shadowSmp);
+      s = spots.soft({ sun: 1., over: TALL, uv: vec2(0.), wide: 0. }, crownTex, crownSmp, shadowMap, shadowSmp);
     } else if (look.way.x > 8.5) {
       s = spots.over(crown, vec2(3.2, 0.4) / frame.shadowInfo.w, vec2(-0.1, 0.4) / frame.shadowInfo.w, crownTex, crownSmp, shadowMap, shadowSmp);
     } else if (look.way.x > 7.5) {
