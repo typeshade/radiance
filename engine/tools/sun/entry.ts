@@ -53,19 +53,43 @@ async function draw(time: number, filters: readonly number[], slope = 0, wind = 
   return out;
 }
 const NAMES = ['four reads', 'spline', 'soft', 'leaf'], FILTERS = [0, 1, 2, 3], q = new URLSearchParams(location.search), frames = Number(q.get('frames') ?? FRAMES);
-/** the light of a picture, in the levels of a screen: from the shade to the sun */
-const LEVELS = 110, ALL = [...NAMES, 'over time'];
+/** The light of a picture, in the levels of a screen: from the shade to the sun. The steps of the narrow filter in a real forest are as large as with 200 (like) */
+const LEVELS = 200, ALL = [...NAMES, 'over time'];
+/** the changes from picture to picture, of light that has `levels` levels from the shade to the sun */
+class Steps {
+  last: Float32Array | null = null; step: Int16Array | null = null; sum = 0; square = 0; light = 0; n = 0; over = [0, 0, 0]; back = 0;
+  constructor(readonly levels: number) {}
+  add(a: Float32Array): void {
+    const step = new Int16Array(a.length), l = this.last, was = this.step, o = this.over;
+    for (let i = 0; i < a.length; i++) { this.light += a[i]!; if (!l) continue; const d = step[i] = Math.round(a[i]! * this.levels) - Math.round(l[i]! * this.levels), m = Math.abs(d); this.sum += m; this.square += m * m; this.n++; if (m >= 8) { o[0]!++; if (m >= 16) o[1]!++; if (m >= 32) o[2]!++; if (was && Math.abs(was[i]!) >= 8 && was[i]! * d < 0) this.back++; } }
+    this.step = l ? step : null; this.last = a;
+  }
+}
+/** Five places on the ground of a real forest (RTX 2080, msaa, wind, a still camera): of the changes with the narrow filter the share (%) of 8, 16 and 32 levels or more,
+ *  and rms, 8 or more, 16 or more of the versions ccf0e1b and ff760d3, as parts of the narrow filter's */
+const FOREST = { q: [1.00, 0.66, 0.23, 0.67, 1.38, 0.39, 0.78, 1.17, 0.82], r: [1.08, 0.70, 0.36, 0.41, 0.77, 0.07, 0.61, 1.51, 0.69], j: [1.38, 1.02, 0.62, 0.44, 1.69, 0.28, 0.56, 1.81, 0.81], g: [2.01, 1.53, 1.01, 0.35, 1.24, 0.14, 0.50, 1.99, 0.76], m: [2.32, 1.71, 1.06, 0.37, 1.19, 0.16, 0.52, 1.87, 0.71] };
+/** The page held against that forest. Its levels between sun and shade come from the narrow filter alone: those that give as many steps of 32 or more, for each step of 8 or
+ *  more, as the place has. draws: how many frames the engine draws while the wind stands (a tool that sets the time and reads when it can lets some go by) */
+async function like(frames: number): Promise<string[]> {
+  const at = [80, 100, 120, 140, 160, 180, 200, 220, 240], lines = ['against the forest: rms, 8 or more, 16 or more as parts of those of the narrow filter', '  place, levels, frames a step   ccf0e1b            ff760d3            now, on the ground now, on a leaf'], asked = [1, 7, 5, 2, 3];
+  setCasters(new Float32Array([...leaves(60, 0.05, 1), ...leaves(20, 2, 5), ...leaves(60, 8, 20)]));
+  for (const draws of [1, 2, 4]) {
+    const all = at.map((l) => asked.map(() => new Steps(l)));
+    for (let f = -4; f < frames; f++) { for (let k = 1; k < draws; k++) await draw(10 + f / 60, [2]); (await draw(10 + f / 60, asked)).forEach((a, k) => { if (f >= 0) for (const s of all) s[k]!.add(a); }); }
+    const parts = all.map((s) => s.map((x) => [Math.sqrt(x.square / s[0]!.square), x.over[0]! / s[0]!.over[0]!, x.over[1]! / s[0]!.over[1]!])), hard = all.map((s) => s[0]!.over[2]! / s[0]!.over[0]!), show = (a: readonly number[]): string => a.map((v) => v.toFixed(2)).join(' ').padEnd(18);
+    for (const [name, v] of Object.entries(FOREST)) { let b = 0; hard.forEach((h, i) => { if (Math.abs(h - v[2]! / v[0]!) < Math.abs(hard[b]! - v[2]! / v[0]!)) b = i; }); if (draws === 1) lines.push(`  ${name} device`.padEnd(33) + show(v.slice(3, 6)) + ' ' + show(v.slice(6))); lines.push(`  ${name} page, ${at[b]}, ${draws}`.padEnd(33) + parts[b]!.slice(1).map(show).join(' ')); }
+  }
+  return lines;
+}
 async function run() {
   let fault = false;
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
   for (const [name, n, lo, hi, wind, full] of [['low grass, 0.05 to 0.3 m', 60, 0.05, 0.3, 1, 0.45], ['closed leaves, 2 to 20 m', 90, 2, 20, 1, 1], ['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1, 0.45], ['low branches, 2 to 5 m', 60, 2, 5, 1, 0.45], ['crowns, 8 to 20 m', 60, 8, 20, 1, 0.45], ['a dense crown, 8 to 20 m', 240, 8, 20, 1, 0.45], ['a strong wind, 2 to 20 m', 60, 2, 20, 3, 0.45]] as const) {
-    setCasters(leaves(n, lo, hi, full)); const K = ALL.map(() => ({ last: null as Float32Array | null, step: null as Int16Array | null, sum: 0, light: 0, n: 0, over: [0, 0, 0], back: 0 })); line[name] = ALL.map(() => []); let slow: Float32Array | null = null, light = 0;
+    setCasters(leaves(n, lo, hi, full)); const K = ALL.map(() => new Steps(LEVELS)); line[name] = ALL.map(() => []); let slow: Float32Array | null = null, light = 0;
     for (let f = -4; f < frames; f++) {
       const now = await draw(10 + f / 60, [...FILTERS, TRUE], 0, wind), mean = now.pop()!; slow = slow ? slow.map((v, i) => v * 0.9 + now[1]![i]! * 0.1) : now[1]!; if (f < 0) continue; for (const v of mean) light += v;
       [...now, slow].forEach((a, k) => {
-        const s = K[k]!, step = new Int16Array(a.length); line[name]![k]!.push(a[at]!);
-        for (let i = 0; i < a.length; i++) { s.light += a[i]!; if (!s.last) continue; const d = step[i] = Math.round(a[i]! * LEVELS) - Math.round(s.last[i]! * LEVELS), m = Math.abs(d); s.sum += m; s.n++; if (m >= 8) { s.over[0]!++; if (m >= 16) s.over[1]!++; if (m >= 32) s.over[2]!++; if (s.step && Math.abs(s.step[i]!) >= 8 && s.step[i]! * d < 0) s.back++; } }
-        s.step = s.last ? step : null; s.last = a;
+        line[name]![k]!.push(a[at]!); K[k]!.add(a);
       });
     }
     // the four maps hold as much shade as the leaves cast
@@ -74,8 +98,9 @@ async function run() {
     first.forEach((v, i) => { if (v < 0.0005 || v > 0.9995) return; edge++; if (Math.min(v, 1 - v) < 0.02) rim.push(Math.abs(soft[i]! - v) * LEVELS); });
     // where the first reads are all but done the filter gives what they do: no hard line
     rim.sort((a, b) => a - b); const jump = rim[Math.floor(rim.length * 0.95)] ?? 0; if (jump > 4) { fault = true; lines.push('a hard line where the first reads agree:'); }
-    lines.push(`${name}: ${(100 * edge / first.length).toFixed(1)} % of the places are an edge, reads a place: ${(4 + 4 * edge / first.length).toFixed(1)}, the line where the first reads agree ${jump.toFixed(1)} levels, mean light ${(light / (N * N * frames)).toFixed(3)}`); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
+    lines.push(`${name}: ${(100 * edge / first.length).toFixed(1)} % of the places are an edge, reads a place: ${(4 + 8 * edge / first.length).toFixed(1)}, the line where the first reads agree ${jump.toFixed(1)} levels, mean light ${(light / (N * N * frames)).toFixed(3)}`); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
   }
+  if (q.has('like')) lines.push(...await like(frames));
   lines.push('a plane of voxels that nothing else shades: the least light on it (1: no acne)');
   for (const slope of [0, 0.5, 1, -0.5, -1, -2]) { setCasters(plane(slope)); for (let k = 0; k < 3; k++) await draw(0, [2], slope, 0); const a = await draw(0, FILTERS, slope, 0), m = a.map((v) => { let l = 1; for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) l = Math.min(l, v[y * N + x]!); return l; }); if (Math.min(...m.slice(2)) < Math.min(m[0]!, m[1]!) - 0.01) fault = true; lines.push(`  slope ${slope}: ${m.map((v, k) => `${NAMES[k]} ${v.toFixed(3)}`).join('  ')}`); }
   return { text: lines.join('\n') + (errors.length ? '\n' + errors.join('\n') : ''), errors, fault, pics, line, n: N };
