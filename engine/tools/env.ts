@@ -2,7 +2,7 @@
 // - ENGINE_STORE: the scene store (assets/catalog.json, assets/<asset>/..., scenes/<scene>/...), 57 MB of
 //   binary assets that stay out of git. Default D:/poc/forest/site.
 // - TYPESHADE_SRC (no environment variable): the compiler's src folder, the engine's own dependency
-//   `typeshade` (engine/package.json pin c9197b4a, installed by `bun install` in engine/).
+//   `typeshade` (its pin is in engine/package.json, installed by `bun install` in engine/).
 // - engine/out/ (git-ignored): site/ the shipped build with the store copied in and the scene documents,
 //   site_test/ the test build, report/ the measurements.
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
