@@ -215,9 +215,29 @@ After, kernels do that work, and the CPU writes the camera, the sun and two vers
 - The code of `GiLight.plan()` leaves the engine. A test keeps it as the reference: for one scene,
   the kernels and the reference give each block the same clusters.
 
-Not proven: the time of the kernels on a GPU, and the number of storage buffers on a phone. The step
-starts with a trial on the largest scene. If the light then costs more GPU time than today, the step
-stops, and the agent reports the numbers to the owner.
+The step started with a trial on a scene of the size of the largest one. The rule was: if the light then
+costs more GPU time than today, the step stops, and the agent reports the numbers to the owner. It
+stopped on 2026-12-29. The measurement was on an RTX 2080 with Chrome 159, in ms:
+
+| In each frame                  | The kernels, GPU, mean / longest | Today's `plan()`, CPU, mean / longest |
+| ------------------------------ | -------------------------------: | ------------------------------------: |
+| Nothing changes                |                      0.09 / 0.10 |                            0.02 / 0.2 |
+| A walk at 8 m/s                |                      0.53 / 2.17 |                            2.8 / 19.4 |
+| A page comes or goes           |                      1.58 / 2.04 |                            2.6 / 42.8 |
+| A tile of plants comes or goes |                      1.51 / 2.02 |                           12.6 / 31.4 |
+
+The first `plan()` of the scene takes about 2.2 s on the CPU. In a walk in the real forest the light of
+today takes about 0.65 ms of the GPU, in the frames that do work. An estimate for the light after the
+step is thus about 1.2 ms.
+
+The owner accepted a new limit (decision 12). It holds for the forest on the same desktop:
+
+- In a walk, the kernels of the plan take at most 0.6 ms of GPU time on average.
+- No frame runs `GiLight.plan()` on the CPU.
+- `plan()` leaves the engine only after a measurement in the forest shows both.
+
+Not proven: the time of the kernels on a phone or a slower GPU, and the number of storage buffers on a
+phone.
 
 ### 9. Workers and shared memory
 
@@ -512,6 +532,8 @@ its test is the start of the reference. Also, the work on the owner's desktop
    2026-12-28.
 10. **The structure of the shaders** (section 12), and the proof of step 10 that follows from it. Accepted on 2026-12-29.
 11. **Rule 4 of section 11**: the code of a frame makes nothing and has no loop over the scene. Accepted on 2026-12-29: "네".
+12. **The plan of the light may take 0.6 ms of GPU time in a walk** (section 8), for the time of the CPU
+    that goes. Accepted on 2026-12-29: "계속해줘". The limit of step 13 for the whole frame stays.
 
 ## Record
 
