@@ -7,12 +7,15 @@
 //   search      along two lines through each point, how high its surroundings rise over it on both sides (the known horizon search, with the
 //               light that a surface gets between the two horizons in closed form);
 //   soften      the mean over 4 x 4 texels of the same surface: the lines turn from texel to texel and come round in as many.
+//   sun         with shadow=history: the near shadow of the sun at each point, mixed with that of the last picture (docs/sun-shadow.md).
+import { Frame } from "./lib-common.shade.ts";
 import { nearCode, nearDepth, nearOpen } from "./lib-gi.shade.ts";
+import { KEPT, SunSpot, SunSpots, kept } from "./lib-sun.shade.ts";
 
 class Near {
   size: vec4;   // x, y: texels, z, w: pixels of the picture
   lens: vec4;   // x, y: tangent of half the field of view across and up, z, w: the near and the far plane
-  look: vec4;   // x: metres that are looked at, y: texels at most
+  look: vec4;   // x: metres that are looked at, y: texels at most, z: the part of the last picture in the sun's history
 }
 declare const near: uniform<Near>;
 declare const depthMs: texture_depth_multisampled_2d;
@@ -130,4 +133,75 @@ export function soften(gid: builtin<"global_invocation_id">): void {
     }
   }
   textureStore(dst, gid.xy, vec4(nearCode(sum / all, z), 0., 0., 1.));
+}
+
+declare const frame: uniform<Frame>;
+declare const shadowMap: texture_depth_2d_array;
+declare const shadowSmp: sampler_comparison;
+
+/** where the first of four samples lies in its pixel */
+const SAMPLE = vec2(0.375, 0.125);
+// the point of the world that a pixel shows, and its depth value. ss: where its sample lies in it
+function worldOf(q: vec2i, d: f32, ss: vec2): vec4 {
+  const at = (vec2f(q) + ss) / near.size.zw * vec2(2., -2.) + vec2(-1., 1.);
+  return vec4(frame.eye.xyz + awayOf(d) * (frame.camFwd.xyz + frame.camRight.xyz * at.x + frame.camUp.xyz * at.y), d);
+}
+function inside(q: vec2i): vec2i {
+  return clamp(q, vec2i(0, 0), vec2i(near.size.zw) - vec2i(1, 1));
+}
+function pointMs(q: vec2i): vec4 {
+  const i = inside(q);
+  return worldOf(i, textureLoad(depthMs, i, 0), SAMPLE);
+}
+function pointOne(q: vec2i): vec4 {
+  const i = inside(q);
+  return worldOf(i, textureLoad(depthOne, i, 0).x, vec2(0.5));
+}
+// Of the ways to the two neighbours the shorter one: the other may lead to another surface. A way of no length is the border's
+function side(before: vec3, after: vec3): vec3 {
+  const a = dot(before, before);
+  const b = dot(after, after);
+  return select(after, before, a > 0. && (a < b || b == 0.));
+}
+// The code of the near shadow at the middle of a texel, `off` pixels from the point m on the same surface. l, r, t and b: the neighbours of m.
+// 0: the history knows nothing there
+function sunAt(off: vec2, m: vec4, l: vec4, r: vec4, t: vec4, b: vec4): vec4 {
+  // (past the near map the draws read the far one)
+  if (m.w >= 1. || distance(m.xyz, frame.eye.xyz) > frame.shadowInfo.x) {
+    return vec4(0.);
+  }
+  const dx = side(m.xyz - l.xyz, r.xyz - m.xyz);
+  const dy = side(m.xyz - t.xyz, b.xyz - m.xyz);
+  const p = m.xyz + dx * off.x + dy * off.y;
+  const c = normalize(cross(dy, dx));
+  const n = c * select(-1., 1., dot(c, frame.eye.xyz - p) > 0.);
+  const spot = SunSpot.at(frame.shadow0, p, n, frame.shadowInfo.y, frame.shadowInfo.w, frame.fog.w, i32(frame.was.w));
+  let s = 1.;
+  if (spot.inside(frame.fog.w)) {
+    const wide = near.size.zw / KEPT;
+    const half = vec2(0.5, -0.5);
+    s = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3)
+      .across((frame.shadow0 * vec4(dx * wide.x, 0.)).xy * half, (frame.shadow0 * vec4(dy * wide.y, 0.)).xy * half, shadowMap, shadowSmp);
+  }
+  if (frame.near.w > 1.5) {
+    const was = kept(p, frame.nearProj, src);
+    s = mix(s, was.x, was.y * near.look.z);
+  }
+  return vec4(nearCode(s, dot(p - frame.eye.xyz, frame.camFwd.xyz)), 0., 0., 1.);
+}
+// the middle of a texel of the history, in pixels of the picture
+function placeKept(g: vec3u): vec2 {
+  return (vec2(f32(g.x), f32(g.y)) + 0.5) / KEPT * near.size.zw;
+}
+@compute([8, 8, 1])
+export function sun(gid: builtin<"global_invocation_id">): void {
+  const at = placeKept(gid);
+  const q = vec2i(at);
+  textureStore(dst, gid.xy, sunAt(at - vec2f(q) - SAMPLE, pointMs(q), pointMs(q - vec2i(1, 0)), pointMs(q + vec2i(1, 0)), pointMs(q - vec2i(0, 1)), pointMs(q + vec2i(0, 1))));
+}
+@compute([8, 8, 1])
+export function sunOne(gid: builtin<"global_invocation_id">): void {
+  const at = placeKept(gid);
+  const q = vec2i(at);
+  textureStore(dst, gid.xy, sunAt(at - vec2f(q) - 0.5, pointOne(q), pointOne(q - vec2i(1, 0)), pointOne(q + vec2i(1, 0)), pointOne(q - vec2i(0, 1)), pointOne(q + vec2i(0, 1))));
 }

@@ -158,6 +158,7 @@ const timesOf = (t: Timed | undefined): PassTimes | null => t ? t[0].pass(t[1]) 
 /** A list of work in the order the GPU does it. One pass of it is open at a time, so what it gives for a pass is the object of the last one */
 export class Commands {
   readonly #compute: ComputeWork; readonly #draws: RenderWork;
+  readonly #from = { texture: undefined as unknown as GPUTexture }; readonly #to = { texture: undefined as unknown as GPUTexture, origin: { x: 0, y: 0 } };
   constructor(private encoder: GPUCommandEncoder, private readonly ops: RasterOps, private readonly said: Said) {
     this.#compute = new ComputeWork(undefined as unknown as GPUComputePassEncoder); this.#draws = new RenderWork(undefined as unknown as GPURenderPassEncoder);
   }
@@ -184,6 +185,10 @@ export class Commands {
     this.encoder.copyTextureToTexture({ texture: from as GPUTexture, mipLevel: level }, { texture: to as GPUTexture, mipLevel: level, origin: [0, 0, layer] }, [...size]);
   }
   copyTexture(from: Tex, to: Tex, size: readonly [number, number]): void { this.encoder.copyTextureToTexture({ texture: from as GPUTexture }, { texture: to as GPUTexture }, [...size]); }
+  /** a texture into another, whose first row for it is `row` */
+  copyRows(from: Tex, to: Tex, size: readonly [number, number], row: number): void {
+    const a = this.#from, b = this.#to; a.texture = from as GPUTexture; b.texture = to as GPUTexture; b.origin.y = row; this.encoder.copyTextureToTexture(a, b, size);
+  }
   /** rows of `bytesPerRow` bytes from `offset` of a buffer into a level of a texture (undefined: its first) */
   fill(from: { readonly buffer: Buf; readonly offset: number; readonly bytesPerRow: number; readonly rowsPerImage: number }, to: Tex, level: number | undefined, size: readonly [number, number, number], layer?: number): void {
     this.encoder.copyBufferToTexture({ ...from, buffer: from.buffer as GPUBuffer }, { texture: to as GPUTexture, ...(level === undefined ? {} : { mipLevel: level }), ...(layer === undefined ? {} : { origin: [0, 0, layer] }) }, [...size]);

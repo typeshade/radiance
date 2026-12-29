@@ -2,6 +2,7 @@
 
 // The sun's shadow on a surface: the place in a shadow map, and the ways to read it. Each surface chooses its way (design record 0113, section 12).
 // The soft way is that of percentage closer soft shadows (Fernando 2005): the wider the higher the caster is, as the sun is no point.
+import { nearFind } from "./lib-gi.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
 
 /** The soft filter reads the four near maps (src/frame/near-maps.ts), each at a place of its own. First one read a map, FIRST texels from the place along
@@ -19,6 +20,15 @@ const CY = vec4(-1., 1., -1., 1.);
  *  little by little. Else all at once */
 export function nearPart(away: f32, split: f32, soft: bool): f32 {
   return select(select(1., 0., away > split), 1. - smoothstep(0.9 * split, split, away), soft);
+}
+
+/** The history of the near shadow (contact.shade.ts sun): its texels, and the row of nearTex where they begin. src/units/contact.ts has the same numbers */
+export const KEPT = vec2(1280., 720.);
+export const KEPT_ROW = 540.;
+/** The share of the sun at p in that history, as x, and as y whether it knows the surface of p. proj: world -> clip of the picture that it was made from */
+export function kept(p: vec3, proj: mat4, tex: texture_2d<f32>): vec2 {
+  const t = nearFind(p, proj, KEPT, KEPT_ROW, tex);
+  return vec2(t.x, select(0., 1., t.y > 0.02));
 }
 
 /** a place in a shadow map */
@@ -95,6 +105,13 @@ export class SunSpots {
   }
   soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     return this.pair(CX * FIRST, CY * FIRST, CX * -SECOND, CY * -SECOND, map, smp);
+  }
+  /** the reads that suit a pixel of these sides (parts of the map) */
+  across(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    if (max(dot(a, a), dot(b, b)) * this.size * this.size > 9.) {
+      return this.over(a, b, map, smp);
+    }
+    return this.soft(map, smp);
   }
   /** A pixel that spans many texels. a, b: its sides (parts of the map). The reads lie all over it */
   over(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {

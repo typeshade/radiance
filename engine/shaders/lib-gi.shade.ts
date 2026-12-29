@@ -145,16 +145,17 @@ export function nearDepth(c: f32): f32 {
 export function nearOpen(c: f32): f32 {
   return (c - floor(c / 256.) * 256.) / 255.;
 }
-// the openness of the point p. proj: world -> clip of the picture that tex was made from; near: x, y its texels, z how strong, w 1 when it is there
-export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>): f32 {
+// What a picture of texels made with nearCode says of the point p. proj: world -> clip of that picture, size: its texels, row: the first row of tex that
+// holds it. x: the number, y: how much of what is there belongs to the surface of p (0: nothing, and x says nothing)
+export function nearFind(p: vec3, proj: mat4, size: vec2, row: f32, tex: texture_2d<f32>): vec2 {
   const c = proj * vec4(p, 1.);
-  if (near.w < 0.5 || c.w < 0.1) {
-    return 1.;
+  if (c.w < 0.1) {
+    return vec2(0.);
   }
-  const at = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * near.xy - 0.5;
+  const at = (c.xy / c.w * vec2(0.5, -0.5) + 0.5) * size - 0.5;
   const i = floor(at);
-  if (i.x < -1. || i.y < -1. || i.x > near.x || i.y > near.y) {
-    return 1.;
+  if (i.x < -1. || i.y < -1. || i.x > size.x || i.y > size.y) {
+    return vec2(0.);
   }
   const f = at - i;
   // (the distances are compared as the texels hold them, as logarithms: a step is a share of the distance)
@@ -164,17 +165,22 @@ export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>):
   let all: f32 = 0.;
   for (let k: u32 = 0; k < 4; k++) {
     const o = vec2(f32(k & 1), f32(k >> 1));
-    const t = textureLoad(tex, vec2i(clamp(i + o, vec2(0.), near.xy - 1.)), 0).x;
+    const t = textureLoad(tex, vec2i(clamp(i + o, vec2(0.), size - 1.) + vec2(0., row)), 0).x;
     const s = mix(1. - f, f, o);
-    // (a texel of another surface says nothing: a place that was hidden is open)
+    // (a texel of another surface says nothing)
     const w = (s.x * s.y + 0.01) * clamp(2. - abs(floor(t / 256.) - own) * step, 0., 1.);
     sum = sum + w * nearOpen(t);
     all = all + w;
   }
-  if (all < 0.005) {
+  return vec2(sum / max(all, 0.0001), all);
+}
+// the openness of the point p. near: x, y the texels of the picture, z how strong, w over 0 when it is there. A place that was hidden is open
+export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>): f32 {
+  if (near.w < 0.5) {
     return 1.;
   }
-  return mix(1., sum / all, near.z);
+  const t = nearFind(p, proj, near.xy, 0., tex);
+  return select(mix(1., t.x, near.z), 1., t.y < 0.005);
 }
 // The share of the light that gets to a point which is this open: what stands close gives back light of its own, about as bright as the point's.
 // thin: the share of leaves round it. A leaf hides little, and the volumes have it as a mist, but in a depth picture it is as thick as a wall
