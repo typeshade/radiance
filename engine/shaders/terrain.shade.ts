@@ -79,8 +79,8 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const b = (map * vec4(dy, 0.)).xy * vec2(0.5, -0.5);
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
   if (soft) {
-    const spots = SunSpots.at(spot, world, n, frame.near0, frame.near1, frame.near2, frame.near3, frame.nearAt, frame.fog.w);
-    if (wide > 25.) {
+    const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
+    if (wide > 9.) {
       return spots.over(a, b, shadowMap, shadowSmp);
     }
     return spots.soft(shadowMap, shadowSmp);

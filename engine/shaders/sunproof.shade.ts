@@ -2,15 +2,13 @@
 
 // The proof of the soft shadow (tools/sun/build.ts): leaves of voxels over a flat ground, in the wind of the engine, through the engine's own
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
-import { randomOf } from "./math/random.shade.ts";
-import { evenTexels } from "./math/penumbra.shade.ts";
 import { Frame, windOffset } from "./lib-common.shade.ts";
-import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { FIRST, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
   right: vec4;    // the sun's axes over the map
-  up: vec4;       // w: 1 when a voxel takes a whole number of texels that stays (putSun with the soft shadow)
-  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one. y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
+  up: vec4;     
+  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one. y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
 }
 declare const frame: uniform<Frame>;
 declare const look: uniform<Look>;
@@ -28,12 +26,6 @@ export function vsLeaf(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   const k = vi % 6;
   const at = vec2(select(-1., 1., k == 1 || k == 2 || k == 4), select(-1., 1., k == 2 || k == 4 || k == 5)) * (a.w * 1.2247);
   const swung = windOffset(b.xyz, 0.8, b.w, 0.02, frame.eye.w, 0.15) * look.way.w;
-  if (look.up.w > 0.5) {
-    const c = frame.shadow0 * vec4(a.xyz + swung + frame.sun.xyz * a.w, 1.);
-    const t = evenTexels((c.xy * 0.5 + 0.5) * frame.shadowInfo.w, 2. * a.w * 1.2247 / frame.shadowInfo.y, vec2(randomOf(ii * 31 + 7), randomOf(ii * 31 + 19)));
-    const q = mix(t.xy, t.zw, max(sign(at), vec2(0.)));
-    return { clip: vec4(q / frame.shadowInfo.w * 2. - 1., c.z, 1.) };
-  }
   return { clip: frame.shadow0 * vec4(a.xyz + swung + frame.sun.xyz * a.w + look.right.xyz * at.x + look.up.xyz * at.y, 1.) };
 }
 
@@ -54,7 +46,14 @@ export function fsGround(f: Seen): vec4 {
   const spot = SunSpot.at(frame.shadow0, world, n, frame.shadowInfo.y, frame.shadowInfo.w, frame.fog.w, i32(frame.was.w));
   let s = 0.;
   if (look.way.x > 1.5) {
-    s = SunSpots.at(spot, world, n, frame.near0, frame.near1, frame.near2, frame.near3, frame.nearAt, frame.fog.w).soft(shadowMap, shadowSmp);
+    const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
+    if (look.way.x > 3.5) {
+      s = spots.read(vec4(-1., 1., 1., -1.) * FIRST, vec4(-1., 1., -1., 1.) * FIRST, shadowMap, shadowSmp);
+    } else if (look.way.x > 2.5) {
+      s = spots.leaf(shadowMap, shadowSmp);
+    } else {
+      s = spots.soft(shadowMap, shadowSmp);
+    }
   } else if (look.way.x > 0.5) {
     s = spot.spline(shadowMap, shadowSmp);
   } else {

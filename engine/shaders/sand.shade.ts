@@ -256,7 +256,7 @@ function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
     return 1.;
   }
   if (soft) {
-    return SunSpots.at(spot, world, n, frame.near0, frame.near1, frame.near2, frame.near3, frame.nearAt, frame.fog.w).soft(shadowMap, shadowSmp);
+    return SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3).soft(shadowMap, shadowSmp);
   }
   return spot.spline(shadowMap, shadowSmp);
 }

@@ -33,12 +33,12 @@ export class Frame {
   // the indirect light that follows the sun (docs/gi.md); where its volumes lie is lib-gi.shade.ts GiPlace
   nearProj: mat4;     // world -> clip of the picture that nearTex was made from (contact.shade.ts)
   near: vec4;         // x, y: the texels of nearTex, z: how strong it is, w: 1 when it is there
-  // the near shadow maps of the last four frames (src/frame/near-maps.ts): world -> clip of each, and the layer it is in
-  near0: mat4;
-  near1: mat4;
-  near2: mat4;
-  near3: mat4;
-  nearAt: vec4;
+  // the near shadow maps of the last four frames (src/frame/near-maps.ts). xy: how far a place lies from its place in the map of shadow0 (texels), z: how much
+  // deeper it is, w: the layer
+  near0: vec4;
+  near1: vec4;
+  near2: vec4;
+  near3: vec4;
 }
 
 // How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the

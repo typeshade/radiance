@@ -2,15 +2,18 @@
 
 // The sun's shadow on a surface: the place in a shadow map, and the ways to read it. Each surface chooses its way (design record 0113, section 12).
 // The soft way is that of percentage closer soft shadows (Fernando 2005): the wider the higher the caster is, as the sun is no point.
-import { SoftPair } from "./math/penumbra.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
 
-/** The soft filter reads the four near maps (src/frame/near-maps.ts), each with HALF texels to a side: about as sharp as the narrow spline.
- *  Where the casters are more than HIGH metres above the surface along the light, the reads of the maps lie up to APART texels from the place, each
- *  map's in a corner of its own. So the edge gets wider and takes no more reads. */
-const HALF = 2.;
-const APART = 1.25;
-const HIGH = 1.5;
+/** The soft filter reads the four near maps (src/frame/near-maps.ts), each at a place of its own. First one read a map, FIRST texels from the place along
+ *  both axes. Where they agree that all is sun or all is shade, that is the result. At an edge each map gives one read more, on the other side of the
+ *  place and SECOND texels from it. It reaches as far as the narrow filter, so a shadow is as dark at its contact. SEAM: the second reads come in over so
+ *  much of the first ones' light, so there is no line where the first ones begin to differ. tools/sun measures it, and docs/sun-shadow.md has the numbers. */
+export const FIRST = 0.75;
+const SECOND = 0.25;
+const SEAM = 0.1;
+/** the corner of each map */
+const CX = vec4(-1., 1., 1., -1.);
+const CY = vec4(-1., 1., -1., 1.);
 
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
  *  little by little. Else all at once */
@@ -24,13 +27,12 @@ export class SunSpot {
   ref: f32;      // the depth that a caster has to be under
   size: f32;     // texels a side of the map
   texel: f32;    // metres
-  deep: f32;     // metres from the depth 0 to 1
   layer: i32;
 
   /** The point world of a surface with the normal n, in the map with the matrix `map`. bias: the depth it is moved toward the sun */
   static at(map: mat4, world: vec3, n: vec3, texel: f32, size: f32, bias: f32, layer: i32): SunSpot {
     const c = map * vec4(world + n * (texel * 1.8), 1.);
-    return { uv: c.xy * vec2(0.5, -0.5) + 0.5, ref: c.z - bias, size: size, texel: texel, deep: 1. / length(vec3(map[0].z, map[1].z, map[2].z)), layer: layer };
+    return { uv: c.xy * vec2(0.5, -0.5) + 0.5, ref: c.z - bias, size: size, texel: texel, layer: layer };
   }
   /** whether the map holds the place: past it the sun is seen */
   inside(bias: f32): bool {
@@ -66,63 +68,40 @@ export class SunSpots {
   ref: vec4;     // the depth that a caster has to be under
   layer: vec4;
   size: f32;     // texels a side of a map
-  texel: f32;    // metres
-  deep: f32;     // metres from the depth 0 to 1
 
-  /** The place of `spot`, which is of the point world and its normal n, in the maps with the matrices m0 to m3. The filter reaches further along a
-   *  steep slope than four reads, and would find more of the slope itself: so the point is moved further along the normal */
-  static at(spot: SunSpot, world: vec3, n: vec3, m0: mat4, m1: mat4, m2: mat4, m3: mat4, layer: vec4, bias: f32): SunSpots {
-    const p = vec4(world + n * (spot.texel * 2.4), 1.);
-    const a = m0 * p;
-    const b = m1 * p;
-    const c = m2 * p;
-    const d = m3 * p;
-    return { u: (vec4(a.x, b.x, c.x, d.x) * 0.5 + 0.5) * spot.size, v: (0.5 - vec4(a.y, b.y, c.y, d.y) * 0.5) * spot.size, ref: vec4(a.z, b.z, c.z, d.z) - bias,
-      layer: layer, size: spot.size, texel: spot.texel, deep: spot.deep };
+  /** the place of `spot` in each of the maps, which lie n0 to n3 from its own (Frame near0) */
+  static at(spot: SunSpot, n0: vec4, n1: vec4, n2: vec4, n3: vec4): SunSpots {
+    return { u: spot.uv.x * spot.size + vec4(n0.x, n1.x, n2.x, n3.x), v: spot.uv.y * spot.size + vec4(n0.y, n1.y, n2.y, n3.y), ref: spot.ref + vec4(n0.z, n1.z, n2.z, n3.z),
+      layer: vec4(n0.w, n1.w, n2.w, n3.w), size: spot.size };
   }
-  /** The mean of the four maps, four reads in each. apart: how far from the place each map is read (texels, along both axes). over: only the
-   *  casters more than so many metres above the surface count */
-  mean(apart: f32, over: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const x = this.u + vec4(-1., 1., 1., -1.) * apart;
-    const y = this.v + vec4(-1., 1., -1., 1.) * apart;
-    let s = 0.;
-    for (let k: u32 = 0; k < 4; k++) {
-      const a = SoftPair.around(x[k], HALF);
-      const b = SoftPair.around(y[k], HALF);
-      const ref = this.ref[k] - over / this.deep;
-      const l = i32(this.layer[k]);
-      const p = vec4(a.at, b.at) / this.size;
-      s = s + b.w.x * (a.w.x * textureSampleCompareLevel(map, smp, p.xz, l, ref) + a.w.y * textureSampleCompareLevel(map, smp, p.yz, l, ref));
-      s = s + b.w.y * (a.w.x * textureSampleCompareLevel(map, smp, p.xw, l, ref) + a.w.y * textureSampleCompareLevel(map, smp, p.yw, l, ref));
+  /** One read a map, the mean of the four. dx, dy: how far from the place, by map (texels) */
+  read(dx: vec4, dy: vec4, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const x = (this.u + dx) / this.size;
+    const y = (this.v + dy) / this.size;
+    return 0.25 * (textureSampleCompareLevel(map, smp, vec2(x.x, y.x), i32(this.layer.x), this.ref.x) + textureSampleCompareLevel(map, smp, vec2(x.y, y.y), i32(this.layer.y), this.ref.y)
+      + textureSampleCompareLevel(map, smp, vec2(x.z, y.z), i32(this.layer.z), this.ref.z) + textureSampleCompareLevel(map, smp, vec2(x.w, y.w), i32(this.layer.w), this.ref.w));
+  }
+  /** a leaf: it moves itself, and is small on the screen. Four reads */
+  leaf(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return this.read(vec4(0.), vec4(0.), map, smp);
+  }
+  /** four reads at (ax, ay), and at an edge four more at (bx, by) */
+  pair(ax: vec4, ay: vec4, bx: vec4, by: vec4, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const first = this.read(ax, ay, map, smp);
+    if (first < 0.0005 || first > 0.9995) {
+      return first;
     }
-    return 0.25 * s;
+    return mix(first, this.read(bx, by, map, smp), 0.5 * clamp(min(first, 1. - first) / SEAM, 0., 1.));
   }
-  /** As wide as the casters are high. The widest filter comes first: it reads each texel that a narrower one may read, so a place that it finds
-   *  all in the sun or all in the shade is done after 16 reads. Another reads the same places once more, for the high casters alone: their share
-   *  of the shade sets the width. Then come 16 more reads where some casters are low.
-   *  (A comparison is the only read of the map that TypeShade has: Rule 10.5) */
   soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const s = this.mean(APART, 0., map, smp);
-    if (s < 0.0005 || s > 0.9995) {
-      return s;
-    }
-    const high = clamp((1. - this.mean(APART, HIGH, map, smp)) / (1. - s), 0., 1.);
-    if (high > 0.99) {
-      return s;
-    }
-    return this.mean(APART * high, 0., map, smp);
+    return this.pair(CX * FIRST, CY * FIRST, CX * -SECOND, CY * -SECOND, map, smp);
   }
-  /** 16 reads over a pixel that spans more texels than the filter, four in each map. a, b: its sides (parts of the map) */
+  /** A pixel that spans many texels. a, b: its sides (parts of the map). The reads lie all over it */
   over(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const least = 2. * HALF / this.size;
-    const p = a * max(1., least / max(length(a), 0.0000001));
-    const q = b * max(1., least / max(length(b), 0.0000001));
-    let s = 0.;
-    for (let i: u32 = 0; i < 16; i++) {
-      const k = i & 3;
-      const c = vec2(f32((i * 7) & 15), f32(i)) / 16. - 0.46875;
-      s = s + 0.0625 * textureSampleCompareLevel(map, smp, vec2(this.u[k], this.v[k]) / this.size + p * c.x + q * c.y, i32(this.layer[k]), this.ref[k]);
-    }
-    return s;
+    const p = a * this.size;
+    const q = b * this.size;
+    const s = vec4(-0.125, 0.375, -0.375, 0.125);
+    const t = vec4(-0.375, -0.125, 0.125, 0.375);
+    return this.pair(p.x * s + q.x * t, p.y * s + q.y * t, q.x * t - p.x * s, q.y * t - p.y * s, map, smp);
   }
 }

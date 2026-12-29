@@ -2,6 +2,7 @@
 // The wind goes on by 1/60 s from picture to picture and the camera stands still, so each change of a pixel is the wind's. The leaves move in the
 // picture too, so choose a view of the ground (floor), or a part of the picture that only shows ground.
 // usage (from engine/, after bun run build): node tools/sun/flicker.cjs [view floor] [WxH 1920x1080] [out folder] [x0,y0,x1,y1: the part, in shares 0 to 1] [query] [port 9127]
+// level: the mean of the part's pixels (green, 0 to 255).
 // AA=taa: the pictures of the temporal filter. TURN={} (or {"from":{"pos":[x,z],"yaw":0,"pitch":0}}): a quick turn and a quick walk instead, each picture against that of a camera that stands there: the
 // picture's number, the share of its pixels that differ by 8, 16 and 32 of 255 or more (%), and the largest difference.
 // PLAYWRIGHT_CORE, CHROME: as in tools/gi/run.cjs. It prints JSON and writes the first picture of each filter as raw RGBA.
@@ -16,7 +17,7 @@ const { chromium } = require(PLAYWRIGHT_CORE), { serve } = require('../serve.cjs
     await p.goto(`http://127.0.0.1:${port}/index.html?hooks=1&view=${view}&res=${res}&shot=1&time=10&aa=${process.env.AA || 'msaa'}&expo=1${query ? '&' + query : ''}`);
     await p.waitForFunction(() => window.__app && (window.__app.settled || window.__app.error), null, { timeout: 180000 });
     const r = await p.evaluate(async ({ part, frames, bench, turn }) => {
-      const e = window.__app.engine, seen = {}, W = window.__app; if (W.error) return { error: String(W.error) };
+      const edges = ['narrow', 'soft'], e = window.__app.engine, seen = {}, W = window.__app; if (W.error) return { error: String(W.error) };
       const median = (a) => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : null, b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
       const inside = (s) => part.map((v, i) => Math.round(v * (i & 1 ? s.h : s.w))), green = (s) => { const g = new Uint8Array(s.w * s.h); for (let i = 0; i < g.length; i++) g[i] = s.data[i * 4 + 1]; return g; };
       // one picture a step: the loop of the page waits, and each read draws a frame
@@ -24,7 +25,7 @@ const { chromium } = require(PLAYWRIGHT_CORE), { serve } = require('../serve.cjs
       if (turn) return await alone(async () => {
         // from rest, a quick turn (rad/s at 60 frames a second) or walk (m/s), and rest again. Each picture against that of a camera that stood there
         const v = turn.from ? { ...turn.from, pos: [turn.from.pos[0], e.groundAt(turn.from.pos[0], turn.from.pos[1]) + 1.7, turn.from.pos[1]] } : { pos: [...e.views[W.view].pos], yaw: e.views[W.view].yaw, pitch: e.views[W.view].pitch }, ways = { 'turn of 3 rad/s': [3, 0], 'turn of 6 rad/s': [6, 0], 'walk of 6 m/s': [0, 6] };
-        for (const [name, [spin, walk]] of Object.entries(ways)) for (const edge of ['narrow', 'soft']) {
+        for (const [name, [spin, walk]] of Object.entries(ways)) for (const edge of edges) {
           const N = 14, pose = (k) => { const t = Math.min(Math.max(k - 3, 0), 7) / 60, x = v.pos[0] + Math.sin(v.yaw) * walk * t, z = v.pos[2] - Math.cos(v.yaw) * walk * t; return { pos: [x, v.pos[1] + e.groundAt(x, z) - e.groundAt(v.pos[0], v.pos[2]), z], yaw: v.yaw + spin * t, pitch: v.pitch }; };
           e.setShadowEdge(edge); e.setTime(10); e.setCamera(pose(0)); for (let k = 0; k < 8; k++) await e.read();
           const moving = []; for (let k = 0; k < N; k++) { e.setCamera(pose(k)); moving.push(green(await e.read())); }
@@ -33,17 +34,17 @@ const { chromium } = require(PLAYWRIGHT_CORE), { serve } = require('../serve.cjs
         }
         return seen;
       });
-      for (const edge of ['narrow', 'soft']) {
-        e.setShadowEdge(edge); let last = null, was = null, n = 0, sum = 0, most = 0, back = 0; const over = [0, 0, 0], S = seen[edge] = { gpu: [], wall: [] };
+      for (const edge of edges) {
+        e.setShadowEdge(edge); let last = null, was = null, n = 0, level = 0, places = 0, sum = 0, most = 0, back = 0; const over = [0, 0, 0], S = seen[edge] = { gpu: [], wall: [] };
         await alone(async () => { for (let f = -4; f < frames; f++) {
-          e.setTime(10 + f / 60); const s = await e.read(), [x0, y0, x1, y1] = inside(s), g = green(s); if (f < 0) continue; if (!f) { S.size = [s.w, s.h]; S.picture = b64(s.data); }
+          e.setTime(10 + f / 60); const s = await e.read(), [x0, y0, x1, y1] = inside(s), g = green(s); if (f < 0) continue; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { level += g[y * s.w + x]; places++; } if (!f) { S.size = [s.w, s.h]; S.picture = b64(s.data); }
           const step = new Int16Array(g.length); if (last) for (let y = y0; y < y1; y++) for (let i = y * s.w + x0, to = y * s.w + x1; i < to; i++) { const d = step[i] = g[i] - last[i], m = Math.abs(d); sum += m; n++; if (m > most) most = m; if (m >= 8) { over[0]++; if (m >= 16) over[1]++; if (m >= 32) over[2]++; if (was && Math.abs(was[i]) >= 8 && was[i] * d < 0) back++; } }
           if (last) was = step; last = g;
         } });
-        const share = (v) => +(100 * v / n).toFixed(4); Object.assign(S, { over8Pct: share(over[0]), over16Pct: share(over[1]), over32Pct: share(over[2]), changeMean: +(sum / n).toFixed(4), changeMost: most, backPct: share(back) });
+        const share = (v) => +(100 * v / n).toFixed(4); Object.assign(S, { over8Pct: share(over[0]), over16Pct: share(over[1]), over32Pct: share(over[2]), changeMean: +(sum / n).toFixed(4), changeMost: most, level: +(level / places).toFixed(3), backPct: share(back) });
       }
       // in turns, so that a GPU that gets warm slows both
-      if (bench) { e.setTime(10); for (let k = 0; k < 4; k++) for (const edge of k & 1 ? ['soft', 'narrow'] : ['narrow', 'soft']) { e.setShadowEdge(edge); await e.bench(Math.min(bench, 20)); const t = await e.bench(bench); seen[edge].gpu.push(...t.gpu); seen[edge].wall.push(...t.wall); } }
+      if (bench) { e.setTime(10); for (let k = 0; k < 4; k++) for (const edge of k & 1 ? [...edges].reverse() : edges) { e.setShadowEdge(edge); await e.bench(Math.min(bench, 20)); const t = await e.bench(bench); seen[edge].gpu.push(...t.gpu); seen[edge].wall.push(...t.wall); } }
       for (const S of Object.values(seen)) { S.frames = S.gpu.length; S.gpu = median(S.gpu); S.wall = median(S.wall); } return seen;
     }, { part: part.split(',').map(Number), frames: Number(process.env.FRAMES || 60), bench: Number(process.env.BENCH ?? 150), turn: process.env.TURN ? JSON.parse(process.env.TURN) : null });
     fs.mkdirSync(out, { recursive: true }); for (const [k, s] of Object.entries(r)) if (s.picture) { fs.writeFileSync(`${out}/${k}_${s.size.join('x')}.rgba`, Buffer.from(s.picture, 'base64')); delete s.picture; }

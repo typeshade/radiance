@@ -47,7 +47,7 @@ import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, t
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
 import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
-import { NEAR_LAYERS, NearMaps } from '../frame/near-maps.ts';
+import { NEAR_LAYERS, NearMaps, fourMaps } from '../frame/near-maps.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -87,6 +87,8 @@ export interface OpenOptions {
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
     /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads); default: the tier's */
     readonly shadowEdge?: 'soft' | 'narrow';
+    /** setShadowEdge may ask for the soft shadow later (the test hooks): the shadow texture then has the layers for it, also with a narrow one (default: no) */
+    readonly shadowSwitch?: boolean;
     /** the picture's edges: 'taa' (one sample a pixel, gathered over the frames), 'msaa' (four samples), 'none' (one sample); default: the tier's */
     readonly smooth?: Smooth;
     /** 'taa' only: the side of the picture that is drawn over the side of the picture on the screen (1; 0.67 and 0.75 are of use) */
@@ -206,7 +208,7 @@ export interface Engine {
   setOcclusion(on: boolean | 'auto'): void;
   /** the shadow maps drawn in turn (the default), or both in every frame (an A/B) */
   setShadowTurns(on: boolean): void;
-  /** the near shadow as render.shadowEdge has it (an A/B in one page) */
+  /** the near shadow as render.shadowEdge has it (an A/B in one page, with render.shadowSwitch) */
   setShadowEdge(edge: 'soft' | 'narrow'): void;
   /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune, units/contact.ts Contact tune) */
   setGi(on: boolean, tune?: Partial<GiLight['tune'] & Contact['tune']>): void;
@@ -466,7 +468,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', undefined, gm.some((m) => m.alpha)));
   const DL = Math.max(man.detail.layers, 1);
   const gainTex = eg.layered({ size: [128, 128, DL], format: 'rg8unorm', mipLevelCount: 1 }, 'images', 'detail'), tileTex = eg.layered({ size: [128, 128, DL], format: 'rgba8unorm', mipLevelCount: 2 }, 'images', 'detail');
-  const SHN = tier.shadow, nearMaps = new NearMaps(tier.name !== 'phone' && (tier.soft > 0 || o.render?.shadowEdge === 'soft')), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
+  const SHN = tier.shadow, nearMaps = new NearMaps(fourMaps(tier, o.render?.shadowEdge, o.render?.shadowSwitch), SHN), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
   const coverTex = eg.texture({ size: [CN, CN], format: 'r8unorm' }, 'terrain', 'cover');
   const hzbDummy = eg.rawTexture({ size: [1, 1], format: 'r32float', usage: 4 /* TEXTURE_BINDING */, label: 'no pyramid' }, 4, 'culling', 'meshes');
   const smp = eg.aniso(8), smpTile = eg.sampler({ filter: 'linear', mipmapFilter: 'linear', address: 'repeat' }), shadowSmp = eg.sampler({ compare: 'less-equal', filter: 'linear' });
