@@ -622,7 +622,7 @@ function groundAt(f: VOut): vec4 {
   const bend = (slope - grit) * mix(0.5, 0.4, far) + grit * mix(0.8, 0.15, far);
   const fold = normalize(vec3(ng.x / ng.y - bend.x, 1., ng.z / ng.y - bend.y));
   const deepIn = mix(open, 1., 0.75 * far);
-  let amb = shadeLight(soft, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * shut;
+  let amb = shadeLight(soft, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * shut;
   let shone = vec3(0.);
   if (giAt.gi.x > 0.5) {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);

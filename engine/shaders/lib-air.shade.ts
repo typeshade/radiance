@@ -3,7 +3,7 @@
 // The air of a scene (docs/air.md): the medium itself, and the light that every place in it gets. air.shade.ts makes the volumes from these
 // functions, and its reference walks each pixel's way with the same ones.
 import { Frame, shadeLight } from "./lib-common.shade.ts";
-import { GCX, GCY, GCZ } from "./lib-gi.shade.ts";
+import { insideFar, insideOf, placeIn } from "./lib-gi.shade.ts";
 import { valueNoise3 } from "./math/noise.shade.ts";
 
 export class Air {
@@ -52,14 +52,6 @@ export function phaseOf(c: f32, g: f32): f32 {
   return 0.25 * mix((1. - g * g) / (e * sqrt(e)), 1., 0.35);
 }
 
-/** how far inside the volume the place is (lib-gi.shade.ts) */
-function insideOf(p: vec3, mid: vec3, cell: f32): f32 {
-  const d = vec3(GCX, GCY, GCZ) * 0.5 - abs(p - mid) / cell - 1.;
-  return clamp(min(min(d.x, d.y), d.z) * 0.5, 0., 1.);
-}
-function placeIn(p: vec3, lv: f32): vec3 {
-  return vec3(p.x / GCX, p.y / GCY, (fract(p.z / GCZ) * GCZ + 1. + lv * (GCZ + 2.)) / (2. * GCZ + 4.));
-}
 /** The light that comes to a place in the air from every side but the sun's (the mean over all directions): of the volumes of the indirect light where
  *  they know the place (rgb over a), a: how well they do */
 export function giAir(p: vec3, gi: vec4, mid0: vec3, mid1: vec3, lightTex: texture_3d<f32>, redTex: texture_3d<f32>, smp: sampler): vec4 {
@@ -73,7 +65,7 @@ export function giAir(p: vec3, gi: vec4, mid0: vec3, mid1: vec3, lightTex: textu
   }
   const have = min(w * 4., 1.);
   if (have < 1.) {
-    const k = insideOf(p, mid1, gi.z) * (1. - have);
+    const k = insideFar(p, mid1, gi.z) * (1. - have);
     if (k > 0.) {
       const uv = placeIn(p / gi.z, 1.);
       a = a + textureSampleLevel(lightTex, smp, uv, 0.).rgb * k;
@@ -82,7 +74,8 @@ export function giAir(p: vec3, gi: vec4, mid0: vec3, mid1: vec3, lightTex: textu
   }
   return vec4(a / max(w, 0.0001), min(w * 4., 1.));
 }
-/** the same light where no volume knows it: the mean of the light by rule over all directions (lib-common.shade.ts). cover: how much of the sky the crowns hide */
-export function skyAir(frame: Frame, cover: f32): vec3 {
-  return shadeLight(vec3(0.), frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.);
+/** the same light where no volume knows it: the mean of the light by rule over all directions (lib-common.shade.ts). cover: how much of the sky the crowns hide,
+ *  gi: GiPlace.gi.x */
+export function skyAir(frame: Frame, cover: f32, gi: f32): vec3 {
+  return shadeLight(vec3(0.), frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., gi);
 }

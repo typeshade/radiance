@@ -47,7 +47,7 @@ test('no way is traced before the coarse volume is filled, and the light shows a
   const w = world(), l = await light(w); PAGES.forEach((_, g) => w.page(g, true)); w.land([[0, 2, 2], [1, -20, 10]]);
   let i = 0; for (; !l.g.stats.traces && i < 5000; i++) { l.frame(0, 0); if (!l.g.stats.traces) expect(l.g.stats.rounds).toBe(0); }
   // (the fine volume may still wait then: at most its own 256 blocks)
-  expect(l.g.stats.traces).toBeGreaterThan(0); expect(l.g.stats.unseen).toBeLessThanOrEqual(256); expect(l.g.values.gi[0]).toBe(0);
+  expect(l.g.stats.traces).toBeGreaterThan(0); expect(l.g.stats.unseen).toBeLessThanOrEqual(256); expect(l.g.values.gi[0]).toBe(0.25);   // (NIGH of lib-gi.shade.ts: on its way, and the draws take it above a half)
   l.rest(0, 0); expect(l.g.stats.unseen).toBe(0); expect(l.g.values.gi[0]).toBe(1);
 });
 
