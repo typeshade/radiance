@@ -3,6 +3,7 @@
 // The proof of the soft shadow (tools/sun/build.ts): leaves of voxels over a flat ground, in the wind of the engine, through the engine's own
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
 import { randomOf } from "./math/random.shade.ts";
+import { evenTexels } from "./math/penumbra.shade.ts";
 import { Frame, windOffset } from "./lib-common.shade.ts";
 import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
@@ -29,8 +30,8 @@ export function vsLeaf(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   const swung = windOffset(b.xyz, 0.8, b.w, 0.02, frame.eye.w, 0.15) * look.way.w;
   if (look.up.w > 0.5) {
     const c = frame.shadow0 * vec4(a.xyz + swung + frame.sun.xyz * a.w, 1.);
-    const n = floor(vec2(2. * a.w * 1.2247 / frame.shadowInfo.y) + vec2(randomOf(ii * 31 + 7), randomOf(ii * 31 + 19)));
-    const q = floor((c.xy * 0.5 + 0.5) * frame.shadowInfo.w - 0.5 * n + 0.5) + n * max(sign(at), vec2(0.));
+    const t = evenTexels((c.xy * 0.5 + 0.5) * frame.shadowInfo.w, 2. * a.w * 1.2247 / frame.shadowInfo.y, vec2(randomOf(ii * 31 + 7), randomOf(ii * 31 + 19)));
+    const q = mix(t.xy, t.zw, max(sign(at), vec2(0.)));
     return { clip: vec4(q / frame.shadowInfo.w * 2. - 1., c.z, 1.) };
   }
   return { clip: frame.shadow0 * vec4(a.xyz + swung + frame.sun.xyz * a.w + look.right.xyz * at.x + look.up.xyz * at.y, 1.) };

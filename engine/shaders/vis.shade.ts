@@ -25,6 +25,7 @@ import { bits, cubePlace, hasBit, nthBit } from "./math/bits.shade.ts";
 import { shorts3, unorm } from "./math/packed.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
 import { randomOf } from "./math/random.shade.ts";
+import { evenTexels } from "./math/penumbra.shade.ts";
 
 class Xform {
   rx: vec4;      // rows of the matrix from a cluster's grid to the world
@@ -436,9 +437,9 @@ function putSun(b: u32, ix: u32, seed: u32, m: vec4u, rx: vec3, ry: vec3, rz: ve
   let to = ceil(p + h - 0.5);
   if (frame.was.z > 0.5) {
     const r = (seed + bitcast<u32>(corner[b].w) + ix) * 31;
-    const n = floor(2. * h + vec2(randomOf(r + 7), randomOf(r + 19)));
-    from = floor(p - 0.5 * n + 0.5);
-    to = from + n;
+    const t = evenTexels(p, 2. * h, vec2(randomOf(r + 7), randomOf(r + 19)));
+    from = t.xy;
+    to = t.zw;
   }
   const a = max(from, vec2(0.));
   const e = min(to, size);

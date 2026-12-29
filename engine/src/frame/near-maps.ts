@@ -25,7 +25,7 @@ class Drawn {
       && Math.hypot(m.sun[0]! - this.sun[0]!, m.sun[1]! - this.sun[1]!, m.sun[2]! - this.sun[2]!) <= SUNNED;
   }
 }
-const copy = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < to.length; i++) to[i] = from[i]!; };
+const copy = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 16; i++) to[i] = from[i]!; }, copy3 = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 3; i++) to[i] = from[i]!; };
 
 export class NearMaps {
   readonly #maps = [new Drawn(), new Drawn(), new Drawn(), new Drawn()];
@@ -43,12 +43,12 @@ export class NearMaps {
   /** a frame begins. all: it reads four maps. Else there is one map, in the first layer */
   begin(all: boolean): void {
     if (all && this.many) { this.#at = (this.#at + 1) % 4; return; }
-    this.#at = 0; for (const m of this.#maps) m.have = false;
+    this.#at = 0; for (let k = 0; k < 4; k++) this.#maps[k]!.have = false;
   }
   /** the newest map has the matrix vp, for the picture of cam (f, u: its view and its up) under the sun, with the leaves of `time` */
   drawn(vp: ArrayLike<number>, cam: Camera, f: readonly number[], u: readonly number[], sun: ArrayLike<number>, time: number): void {
     const m = this.#maps[this.#at]!, v = this.values;
-    m.have = true; m.time = time; m.fov = cam.fov; m.aspect = cam.aspect; m.height = cam.height; copy(m.vp, vp); copy(m.pos, cam.pos); copy(m.f, f); copy(m.u, u); copy(m.sun, sun);
+    m.have = true; m.time = time; m.fov = cam.fov; m.aspect = cam.aspect; m.height = cam.height; copy(m.vp, vp); copy3(m.pos, cam.pos); copy3(m.f, f); copy3(m.u, u); copy3(m.sun, sun);
     for (let k = 0; k < 4; k++) {
       const own = this.#maps[k]!, ok = own.serves(m); if (!ok) own.have = false;   // (a map once out of the picture may lack what came in since)
       copy(k === 0 ? v.near0 : k === 1 ? v.near1 : k === 2 ? v.near2 : v.near3, ok ? own.vp : m.vp); v.nearAt[k] = layerOf(ok ? k : this.#at);

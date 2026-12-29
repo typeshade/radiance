@@ -32,3 +32,14 @@ test('nearPart: narrow, the far map takes over at the split, as it did. Soft, li
   expect([0, 27, 30, 60].map((a) => part(a, true))).toEqual([1, 1, 0, 0]); expect(part(28.5, true)).toBeCloseTo(0.5, 6);
   for (let a = 26; a < 31; a += 0.02) expect(Math.abs(part(a, true) - part(a + 0.02, true))).toBeLessThan(0.011);
 });
+test('a voxel takes the same whole number of texels wherever it is, round its middle, and in the mean its true width', () => {
+  const texelsOf = (x: number, width: number, r: number): number[] => soft['evenTexels']!([x, 7], width, [r, 0.5]) as number[];
+  for (const width of [0.3, 1, 1.22, 2.7]) {
+    let mean = 0;
+    for (let k = 0; k < 100; k++) {
+      const r = (k + 0.5) / 100, n = texelsOf(5, width, r)[2]! - texelsOf(5, width, r)[0]!; mean += n / 100; expect(Math.abs(n - width)).toBeLessThan(1);
+      for (let x = 5; x < 7; x += 0.037) { const [a, , b] = texelsOf(x, width, r) as [number, number, number]; expect(b - a).toBe(n); expect(Math.abs((a + b) / 2 - x)).toBeLessThanOrEqual(0.5 + 1e-6); }
+    }
+    expect(mean).toBeCloseTo(width, 1);
+  }
+});
