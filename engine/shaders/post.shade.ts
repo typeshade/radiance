@@ -273,10 +273,11 @@ export function blend(p: builtin<"position">): vec4 {
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
   const level = clamp(log2(held) + up, 0., 3.);
   // (the rounding of the light's format moves a colour that is nearly white, and its strongest channel hardly at all: that one is held closer)
-  const off2 = (0.002 + calm) * room * room;
-  const top2 = strongest(hc * hc);
-  const was2 = hc * hc * mix(clamp(top2, low - off2, high + off2) / max(top2, 0.0001), 1., post.hide.w);
-  return stored(kept(whole(mix(was2, cur, w), mix(strongest(was2), strongest(cur), w))), p.xy, level / 3.);
+  const slack = (0.002 + calm) * room * room;
+  const old = hc * hc;
+  const top = strongest(old);
+  const past = old * mix(clamp(top, low - slack, high + slack) / max(top, 0.0001), 1., post.hide.w);
+  return stored(kept(whole(mix(past, cur, w), mix(strongest(past), strongest(cur), w))), p.xy, level / 3.);
 }
 
 @fragment
