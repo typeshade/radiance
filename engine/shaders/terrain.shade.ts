@@ -9,7 +9,7 @@ import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
-import { randomAt } from "./math/random.shade.ts";
+import { Patch, Tiling } from "./algorithm/tiling.shade.ts";
 
 class Ground {
   scale: vec4;   // metres one repeat of each of the four ground textures covers
@@ -113,6 +113,67 @@ function sunShadow(world: vec3, n: vec3, dx: vec3, dy: vec3): f32 {
   return mix(1., s, frame.sun.w);
 }
 
+/** What the ground is made of at a place, before the light: a sum that each layer adds to. */
+class Soil {
+  color: vec3;
+  slope: vec2;     // the normal's x and y: x east, y north (the picture's right and up)
+  matter: vec2;    // roughness, occlusion
+  whole: f32;      // the shares of the patches in it
+  lead: Patch;     // the patch with the largest share
+  top: i32;        // its layer
+
+  static none(): Soil {
+    return { color: vec3(0.), slope: vec2(0.), matter: vec2(0.), whole: 0., lead: { uv: vec2(0.), turn: vec2(1., 0.), share: 0. }, top: 0 };
+  }
+  /** one layer of the ground, its pictures laid so that no repeat shows. dpx, dpy: a pixel's steps on the ground (m) */
+  static of(layer: i32, place: vec2, dpx: vec2, dpy: vec2): Soil {
+    const metres = ground.scale[layer];
+    const tiling = Tiling.at(place / metres, u32(layer));
+    const calm = Tiling.calm(dpx / metres, dpy / metres) / metres;
+    let mean = vec3(0.);
+    if (tiling.mixed()) {
+      mean = textureSampleLevel(colorTex, smp, vec2(0.), layer, 16.).rgb;   // (its last level: one texel)
+    }
+    let soil = Soil.none();
+    tiling.each((patch) => { soil.read(patch, layer, dpx * calm, dpy * calm, mean); });
+    return soil;
+  }
+  /** Adds what one patch of a layer's pictures shows. dx, dy: a pixel's steps, in repeats. mean: the mean colour of the picture. */
+  read(patch: Patch, layer: i32, dx: vec2, dy: vec2, mean: vec3): void {
+    const across = patch.onto(dx);
+    const down = patch.onto(dy);
+    const color = textureSampleGrad(colorTex, smp, patch.uv, layer, across, down).rgb;
+    let n = textureSampleGrad(nraTex, smp, patch.uv, layer, across, down);
+    // a 1 x 1 roTex: nraTex holds all four planes (rgba8, or BC7); else the normal and the roughness, occlusion are two BC5
+    if (textureDimensions(roTex, 0).x > 1) {
+      n = vec4(n.xy, textureSampleGrad(roTex, smp, patch.uv, layer, across, down).xy);
+    }
+    const share = patch.share * Tiling.standsOut(color, mean);
+    this.color += color * share;
+    this.slope += Soil.turnedBack(patch, (n.xy * 255. - 128.) / 127.5) * share;
+    this.matter += n.zw * share;
+    this.whole += share;
+    if (share > this.lead.share) {
+      this.lead = { uv: patch.uv, turn: patch.turn, share: share };
+    }
+  }
+  /** Adds a layer, the number `from`, that covers `cover` of the ground here. */
+  lay(layer: Soil, from: i32, cover: f32): void {
+    const share = cover / layer.whole;
+    this.color += layer.color * share;
+    this.slope += layer.slope * share;
+    this.matter += layer.matter * share;
+    if (layer.lead.share * share > this.lead.share) {
+      this.lead = { uv: layer.lead.uv, turn: layer.lead.turn, share: layer.lead.share * share };
+      this.top = from;
+    }
+  }
+  /** the slope that a patch of the picture shows, on the ground. (The picture's v runs down, and its slope's y points up) */
+  static turnedBack(patch: Patch, slope: vec2): vec2 {
+    return patch.back(slope * vec2(1., -1.)) * vec2(1., -1.);
+  }
+}
+
 function groundAt(f: VOut): vec4 {
   const p = f.world.xz;
   const dpx = dpdx(p) * frame.jit.w;
@@ -138,41 +199,24 @@ function groundAt(f: VOut): vec4 {
   }
   const m1 = cov.y;
   const m2 = cov.z;
-  // the heaviest layer carries the analytic detail
-  let top = 0;
-  let wtop = w.x;
-  if (w.y > wtop) { top = 1; wtop = w.y; }
-  if (w.z > wtop) { top = 2; wtop = w.z; }
-  if (w.w > wtop) { top = 3; wtop = w.w; }
-
-  let col = vec3(0.);
-  let nra = vec4(0.);
-  // far away the repeat of a ground texture shows as a pattern: mix in the same texture at a larger, turned scale
-  const farMix = smoothstep(25., 130., distance(f.world, frame.eye.xyz)) * 0.75;
-  // a 1 x 1 roTex: nraTex holds all four planes (rgba8, or BC7); else the normal and the roughness, occlusion are two BC5
-  const all4 = textureDimensions(roTex, 0).x < 2;
+  let soil = Soil.none();
   for (let i = 0; i < nl; i++) {
-    const uv = p / ground.scale[i];
-    const dx = dpx / ground.scale[i];
-    const dy = dpy / ground.scale[i];
-    const near = textureSampleGrad(colorTex, smp, uv, i, dx, dy).rgb;
-    const wide = textureSampleGrad(colorTex, smp, vec2(uv.x * 0.23 - uv.y * 0.11, uv.y * 0.23 + uv.x * 0.11), i,
-                                   vec2(dx.x * 0.23 - dx.y * 0.11, dx.y * 0.23 + dx.x * 0.11), vec2(dy.x * 0.23 - dy.y * 0.11, dy.y * 0.23 + dy.x * 0.11)).rgb;
-    col = col + mix(near, wide, farMix) * w[i];
-    const ns = textureSampleGrad(nraTex, smp, uv, i, dx, dy);
-    const rs = textureSampleGrad(roTex, smp, uv, i, dx, dy);
-    nra = nra + select(vec4(ns.xy, rs.xy), ns, all4) * w[i];
+    // (a layer of less than half a code does not show)
+    if (w[i] > 0.002) { soil.lay(Soil.of(i, p, dpx, dpy), i, w[i]); }
   }
-  let nxy = (nra.xy * 255. - 128.) / 127.5;
+  let col = soil.color;
+  let nxy = soil.slope;
+  // the patch that shows most carries the analytic detail
+  const lead = soil.lead;
+  const top = soil.top;
 
   const size = ground.dt.w;
-  const sc = ground.scale[top];
-  const uvt = p / sc * size;
-  const rho = log2(max(max(length(dpx), length(dpy)) / sc * size, 0.00000001));
-  const wgt = clamp(-rho, 0., 1.) * wtop;
+  const uvt = lead.uv * size;
+  const rho = log2(max(max(length(dpx), length(dpy)) / ground.scale[top] * size, 0.00000001));
+  const wgt = clamp(-rho, 0., 1.) * lead.share;
   let shown = vec3(0.);
   if (frame.opts.x > 0.5 && wgt > 0. && ground.dl[top] >= 0.) {
-    const uv = p / sc;
+    const uv = lead.uv;
     const q = 0.25 / size;
     const c0 = textureSampleLevel(colorTex, smp, uv, top, 0.).rgb;
     const n0 = textureSampleLevel(nraTex, smp, uv, top, 0.).xy;
@@ -195,9 +239,9 @@ function groundAt(f: VOut): vec4 {
     const dn = vec2(dot(ground.mixes[top * 5 + 3], nf), dot(ground.mixes[top * 5 + 4], nf)) * (gain.y * ground.det1[top]);
     shown = dc;
     col = clamp(col + wgt * (c0 - ca + dc), vec3(0.), vec3(1.));
-    nxy = nxy + wgt * ((n0 - na) * 2. + dn);
+    nxy = nxy + wgt * Soil.turnedBack(lead, (n0 - na) * 2. + dn);
   }
-  // large patches of lighter and darker ground, so the repeat of the textures does not show from above
+  // large patches of lighter and darker ground, as light and damp vary over a forest floor
   const macro = 0.5 + 0.45 * valueNoise(p * 0.13 + 5.) * valueNoise(p * 0.031 + 9.);
   // moss: green where the ground stays damp, most under the crowns
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;
@@ -215,26 +259,26 @@ function groundAt(f: VOut): vec4 {
   const V = normalize(frame.eye.xyz - f.world);
   const ndl = max(dot(n, L), 0.);
   const lit = sunShadow(f.world, ng, dpdx(f.world), dpdy(f.world)) * (1. - 0.85 * cover * shadowEnd(frame.shadow1, f.world));
-  const rough = max(nra.z, 0.08);
+  const rough = max(soil.matter.x, 0.08);
   const h = normalize(L + V);
   const a2 = rough * rough * rough * rough;
   const ndh = max(dot(n, h), 0.);
   const dd = ndh * ndh * (a2 - 1.) + 1.;
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * ndl;
-  let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * nra.w;
+  let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * soil.matter.y;
   if (giAt.gi.x > 0.5) {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
-    amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * nra.w, g.w);
+    amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * soil.matter.y, g.w);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   rgb = applyFog(rgb, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
   if (frame.opts.y > 31.5) {
-    rgb = applyFog(albedo * nra.w, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)) - applyFog(vec3(0.), f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
+    rgb = applyFog(albedo * soil.matter.y, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover)) - applyFog(vec3(0.), f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
   }
   let outc = lightOut(rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
-  if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(lit * nra.w); }
+  if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(lit * soil.matter.y); }
   // the streak hunt (debug=4..8): the value noise terms and the vertex normal, each alone
   if (frame.opts.y > 3.5 && frame.opts.y < 4.5) { outc = vec3(macro); }
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = vec3(m1); }
@@ -251,16 +295,8 @@ function groundAt(f: VOut): vec4 {
     const lb = log2(max(length(dpy) * tx, 1e-6));
     outc = vec3(clamp(max(la, lb) / 10., 0., 1.), clamp(max(la, lb) / 10., 0., 1.) * select(1., 0., abs(la - lb) > 2.), clamp(max(la, lb) / 10., 0., 1.) * select(1., 0., abs(la - lb) > 2.));
   }
-  if (frame.opts.y > 10.5 && frame.opts.y < 11.5) { outc = vec3(fract(p / ground.scale[top]), 0.); }
-  if (frame.opts.y > 11.5 && frame.opts.y < 12.5) { outc = textureSampleLevel(colorTex, smp, p / ground.scale[top], top, 0.).rgb; }
-  // the repeat test (debug=16): the heaviest layer's albedo with each repeat of its texture shifted by a random offset
-  // (seams at the repeat's edges); a pattern that the repeat makes does not line up from one repeat to the next
-  if (frame.opts.y > 15.5 && frame.opts.y < 16.5) {
-    const ut = p / ground.scale[top];
-    const cell = floor(ut);
-    const sh = vec2(randomAt(cell), randomAt(cell + vec2(17., 31.)));
-    outc = textureSampleGrad(colorTex, smp, ut + sh, top, dpx / ground.scale[top], dpy / ground.scale[top]).rgb;
-  }
+  if (frame.opts.y > 10.5 && frame.opts.y < 11.5) { outc = vec3(fract(lead.uv), 0.); }
+  if (frame.opts.y > 11.5 && frame.opts.y < 12.5) { outc = textureSampleLevel(colorTex, smp, lead.uv, top, 0.).rgb; }
   // the heaviest layer's texture as it is on the GPU (debug=17): finest resident level, laid flat on the screen, one
   // texel 4 x 4 pixels of the picture's corner (a texture of 128 texels repeats every 512 pixels)
   // debug=18 + L: level L the same way, one texel 4 x 2^L pixels (the texture still repeats every 512 pixels)
@@ -275,7 +311,7 @@ function groundAt(f: VOut): vec4 {
   }
   // the drawn ground's position, for a read-back against the CPU's groundAt (debug=13 x, 14 z, 15 y): a value v in 0..1
   // in 16 bits, r = b = floor(v * 255) / 255, g = fract(v * 255); x and z as x / size + 0.5, y as (y + 512) / 1024
-  if (frame.opts.y > 27.5) { outc = select(vec3(0.), logCoded(select(rgb, amb / max(nra.w, 0.01), frame.opts.y < 30.5)), frame.opts.y > 29.5); }   // 28 (mask): the plants alone show, so a picture gives their coverage
+  if (frame.opts.y > 27.5) { outc = select(vec3(0.), logCoded(select(rgb, amb / max(soil.matter.y, 0.01), frame.opts.y < 30.5)), frame.opts.y > 29.5); }   // 28 (mask): the plants alone show, so a picture gives their coverage
   if (frame.opts.y > 12.5 && frame.opts.y < 15.5) {
     let v = clamp((f.world.y + 512.) / 1024., 0., 1.);
     if (frame.opts.y < 13.5) { v = clamp(f.world.x / frame.ground.x + 0.5, 0., 1.); }

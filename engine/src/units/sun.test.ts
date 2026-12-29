@@ -12,11 +12,19 @@ test('nearPart: narrow, the far map takes over at the split, as it did. Soft, li
   for (let a = 26; a < 31; a += 0.02) expect(Math.abs(part(a, true) - part(a + 0.02, true))).toBeLessThan(0.011);
 });
 
-const TALL = 8, crown = (over: number, light = 1) => ({ sun: light, over, uv: [0, 0] });
+const TALL = 6, crown = (over: number, light = 1) => ({ sun: light, over, uv: [0, 0], wide: 1 });
 test('Crown part: all of the map near the ground, none of it where a caster that it counts may lie below the place, and no step between', () => {
   const part = (over: number): number => sun['Crown_part']!(crown(over)) as number;
-  expect([-1, 0, 5, 6.5, 30].map(part)).toEqual([1, 1, 1, 0, 0]);
-  for (let h = 4; h < TALL; h += 0.02) { expect(part(h)).toBeGreaterThanOrEqual(part(h + 0.02)); expect(part(h) - part(h + 0.02)).toBeLessThan(0.03); }
+  expect([-1, 0, 4.8, 5.83, 30].map(part)).toEqual([1, 1, 1, 0, 0]);
+  for (let h = 3; h < TALL; h += 0.02) { expect(part(h)).toBeGreaterThanOrEqual(part(h + 0.02)); expect(part(h) - part(h + 0.02)).toBeLessThan(0.04); }
+  // (where the crowns hang low the filter of the low casters does as well)
+  expect(sun['Crown_part']!({ ...crown(0), wide: 0 })).toBe(0);
+});
+
+test('Crown told: the reads of the near maps count for nothing in a dim light, for all from 0.6 of the sun on, and for more and more between', () => {
+  const told = (light: number): number => sun['Crown_told']!(crown(0, light)) as number;
+  expect([0, 0.04, 0.08].map(told)).toEqual([0, 0, 0]); expect([0.6, 1].map(told)).toEqual([1, 1]);
+  for (let s = 0; s < 1; s += 0.01) { const d = told(s + 0.01) - told(s); expect(d).toBeGreaterThanOrEqual(0); expect(d).toBeLessThan(0.04); }
 });
 
 test('Crown shift: the texels of the map stand still in the world, wherever the near map lies', () => {
@@ -36,7 +44,7 @@ test('Crown open: all the light with no low caster, less with more of them, and 
   for (const solid of [true, false]) {
   const open = (free: number[], over: number): number => sun['Crown_open']!(free, over, solid) as number;
   for (let h = 0; h <= TALL; h += 0.1) expect(open([1, 1, 1, 1], h)).toBeCloseTo(1, 9);
-  expect(open([0, 0, 0, 0], 0)).toBe(0); expect(open([0.4, 0.6, 0.8, 1], 0)).toBeCloseTo(0.4, 9); expect(open([0.4, 0.6, 0.8, 1], 6)).toBeCloseTo(1, 9); expect(open([0, 0, 0, 0], TALL)).toBe(1);
+  expect(open([0, 0, 0, 0], 0)).toBe(0); expect(open([0.4, 0.6, 0.8, 1], 0)).toBeCloseTo(0.4, 9); expect(open([0.4, 0.6, 0.8, 1], 0.75 * TALL)).toBeCloseTo(1, 9); expect(open([0, 0, 0, 0], TALL)).toBe(1);
   for (let h = 0; h < TALL; h += 0.01) expect(Math.abs(open([0.4, 0.6, 0.8, 0.9], h) - open([0.4, 0.6, 0.8, 0.9], h + 0.01))).toBeLessThan(0.02);
   }
 });

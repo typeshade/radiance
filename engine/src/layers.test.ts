@@ -96,12 +96,25 @@ test('shaders/math/ imports only its own files and TypeShade', () => {
   expect(bad).toEqual([]);
 });
 
+/** the modules that a shader of shaders/algorithm/ names and that are not in it, in shaders/math/ or in TypeShade */
+const outsideAlgorithm = (src: string): string[] => outsideMath(src).filter((s) => !/^\.\.\/math\/[\w-]+\.shade\.ts$/.test(s));
+
+// Verifies: Design 0113.12
+test('shaders/algorithm/ imports only its own files, shaders/math/ and TypeShade', () => {
+  expect(outsideAlgorithm('import { a } from "./tiling.shade.ts";\nimport { b } from "../math/bits.shade.ts";\nimport { c } from "typeshade/random";')).toEqual([]);
+  const wrong = ['../lib-common.shade.ts', '../math/deep/x.shade.ts', '../mathx/a.shade.ts', '../../src/scene/math.ts'];
+  expect(outsideAlgorithm(wrong.map((w) => `import { a } from "${w}";`).join('\n'))).toEqual(wrong);
+  const own = readdirSync('shaders/algorithm');
+  expect(own.length).toBeGreaterThan(0);
+  expect(own.flatMap((f) => outsideAlgorithm(readFileSync(`shaders/algorithm/${f}`, 'utf8')).map((s) => `${f} imports ${s}`))).toEqual([]);
+});
+
 /** what a shader holds of a program's memory: a binding (`declare const`), and the memory that a workgroup shares */
 const memoryOf = (src: string): string[] => codeOf(src).match(/\bdeclare\s+\w+\s+\w+|\blet\s+\w+\s*:\s*workgroup\b/g) ?? [];
 
 // Verifies: Design 0113.12
-test('shaders/math/ knows numbers only: it declares no binding and no shared memory', () => {
+test('shaders/math/ and shaders/algorithm/ declare no binding and no shared memory', () => {
   expect(memoryOf('// declare const a: uniform<f32>;\nexport function f(x: f32): f32 { let y: f32 = x; return y; }')).toEqual([]);
   expect(memoryOf('declare const zz: uniform<f32>;\nexport declare const t: texture_2d<f32>;\nlet w: workgroup<u32>;')).toEqual(['declare const zz', 'declare const t', 'let w: workgroup']);
-  expect(readdirSync('shaders/math').flatMap((f) => memoryOf(readFileSync(`shaders/math/${f}`, 'utf8')).map((m) => `${f}: ${m}`))).toEqual([]);
+  expect(['math', 'algorithm'].flatMap((d) => readdirSync(`shaders/${d}`).flatMap((f) => memoryOf(readFileSync(`shaders/${d}/${f}`, 'utf8')).map((m) => `${d}/${f}: ${m}`)))).toEqual([]);
 });

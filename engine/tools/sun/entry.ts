@@ -52,6 +52,7 @@ const partB = d.createBuffer({ size: 16, usage: 64 });
 const TRUE = 6;
 /** how the rays of the sun go (sunproof.shade.ts Rule) */
 const rule = { rays: 1, steps: 4, turn: 0, solid: 0, x: 0, z: 0, top: 34, blur: 0 };
+let fault = false;
 /** the light on the picture's places at a time of the wind, by filter. The soft one has the maps of the last frames */
 const rings = [new NearMaps(false, S), new NearMaps(false, S), new NearMaps(true, S)];
 async function draw(time: number, filters: readonly number[], slope = 0, wind = 1, held = false): Promise<Float32Array[]> {
@@ -142,13 +143,20 @@ function rim(a: Float32Array): number {
   const all: number[] = [], cell = 100 * WIDE / N; for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) { const v = a[y * N + x]!; all.push(Math.hypot(a[y * N + x + 1]! - v, a[(y + 1) * N + x]! - v) / (v + 0.01) / cell * 100); }
   all.sort((p, q) => q - p); return all.slice(0, all.length / 100).reduce((p, v) => p + v, 0) / Math.floor(all.length / 100);
 }
+/** the borders of squares: the share (%) of the places where the light goes by 6 levels of 255 or more from one place to the next, and the exact one by less than 3 */
+function borders(a: Float32Array, truth: Float32Array): number {
+  let n = 0; const step = (p: Float32Array, i: number): number => 255 * Math.max(Math.abs(p[i + 1]! - p[i]!), Math.abs(p[i + N]! - p[i]!));
+  for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) if (step(a, y * N + x) >= 6 && step(truth, y * N + x) < 3) n++; return 100 * n / (N - 1) ** 2;
+}
+/** The most borders (%) in the light of a dim crown: the version da74b41 had 2.1 and 2.9 % in the scenes `ground plants` and `5 to 25 m`, and the eye found the squares */
+const BORDERS = 1.5;
 const mean = (a: Float32Array): number => a.reduce((s, v) => s + v, 0) / a.length;
 const off = (a: Float32Array, b: Float32Array): number => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]!) ** 2, 0) / a.length) * LEVELS;
 const readsOf = (soft: Float32Array, leaf: Float32Array): string => `reads a place: soft ${(16 * soft.reduce((s, v) => s + v, 0) / soft.length).toFixed(1)}, a leaf ${(16 * leaf.reduce((s, v) => s + v, 0) / leaf.length).toFixed(1)}`;
 /** the scenes of the crowns' squares: their casters, and how far (m) the ground lies below the picture */
 const SETS = (): [string, Float32Array<ArrayBuffer>, number?][] => {
   const up = 1 / sun[1]!, high = leaves(130, 15, 33, 0.45, 0.0735), both = (a: Float32Array): Float32Array<ArrayBuffer> => new Float32Array([...high, ...a]);
-  return [['branches 1 to 5 m below a dense crown', both(leaves(40, 1, 5, 0.45, 0.0735, 11))], ['the same on a trunk 2 m up', both(leaves(40, 1, 5, 0.45, 0.0735, 11)), 2], ['branches 1 to 5 m on a trunk 2 m up', leaves(40, 1, 5, 0.45, 0.0735, 11), 2], ['ground plants below a dense crown', both(leaves(60, 0.2, 1, 0.45, 0, 11))], ['crown squares, 8 to 20 m', leaves(26, 8 * up, 20 * up, 0.45, 0.0735)], ['crown squares, 8 to 12 m', leaves(20, 8 * up, 12 * up, 0.45, 0.0735)], ['crown squares, 18 to 22 m', leaves(20, 18 * up, 22 * up, 0.45, 0.0735)], ['a dense crown of squares', leaves(130, 8 * up, 20 * up, 0.45, 0.0735)], ['crown 20 m up the light', leaves(20, 19, 21, 0.45, 0.0735)], ['crown 26 m up the light', leaves(20, 25, 27, 0.45, 0.0735)], ['crown 33 m up the light', leaves(20, 32, 34, 0.45, 0.0735)], ['a dense crown, 15 to 33 m up the light', leaves(130, 15, 33, 0.45, 0.0735)], ['a closed crown, 15 to 33 m up the light', leaves(420, 15, 33, 0.45, 0.0735)], ['squares 4 to 6 m', leaves(20, 4 * up, 6 * up, 0.45, 0.0735)],
+  return [['branches 1 to 5 m below a dense crown', both(leaves(40, 1, 5, 0.45, 0.0735, 11))], ['the same on a trunk 2 m up', both(leaves(40, 1, 5, 0.45, 0.0735, 11)), 2], ['branches 1 to 5 m on a trunk 2 m up', leaves(40, 1, 5, 0.45, 0.0735, 11), 2], ['ground plants below a dense crown', both(leaves(60, 0.2, 1, 0.45, 0, 11))], ['crown squares, 8 to 20 m', leaves(26, 8 * up, 20 * up, 0.45, 0.0735)], ['crown squares, 8 to 12 m', leaves(20, 8 * up, 12 * up, 0.45, 0.0735)], ['crown squares, 18 to 22 m', leaves(20, 18 * up, 22 * up, 0.45, 0.0735)], ['a dense crown of squares', leaves(130, 8 * up, 20 * up, 0.45, 0.0735)], ['crown 20 m up the light', leaves(20, 19, 21, 0.45, 0.0735)], ['crown 26 m up the light', leaves(20, 25, 27, 0.45, 0.0735)], ['crown 33 m up the light', leaves(20, 32, 34, 0.45, 0.0735)], ['a dense crown, 15 to 33 m up the light', leaves(130, 15, 33, 0.45, 0.0735)], ['a closed crown, 15 to 33 m up the light', leaves(420, 15, 33, 0.45, 0.0735)], ['a dim crown, 3 to 20 m', leaves(300, 3 * up, 20 * up, 0.45, 0.0735)], ['branches 3 to 7 m below a dim crown', new Float32Array([...leaves(200, 9 * up, 20 * up, 0.45, 0.0735), ...leaves(60, 3 * up, 7 * up, 0.45, 0.0735, 11)])], ['ground plants below a dim crown', new Float32Array([...leaves(200, 9 * up, 20 * up, 0.45, 0.0735), ...leaves(60, 0.2, 1, 0.45, 0, 11)])], ['a dim crown, 5 to 25 m', leaves(190, 5, 25, 0.45, 0.0735)], ['a dim crown from below 8 m to above, 5 to 10 m', leaves(260, 5, 10, 0.45, 0.0735)], ['squares 4 to 6 m', leaves(20, 4 * up, 6 * up, 0.45, 0.0735)],
     ['a crown over low grass', new Float32Array([...leaves(20, 8 * up, 20 * up, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['a high crown over low grass', new Float32Array([...leaves(60, 15, 33, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['low grass', leaves(60, 0.05, 0.3)], ['ground plants, 0.2 to 1 m', leaves(60, 0.2, 1)]];
 };
 /** more scenes for the rays: places far up from the ground, with casters over them and under them */
@@ -157,8 +165,10 @@ async function squares(pics: Record<string, number[]>): Promise<string[]> {
   const lines = ['squares: how far the light is off the exact shadow of round leaves, and of the squares themselves (rms, levels); the share of the outline along the map\'s axes; the steepest hundredth (levels a cm); mean light'];
   const sets = SETS();
   for (const [name, a, below = 0] of sets) {
+    if (!name.includes(q.get('only') ?? '')) continue;
     setCasters(a); drop = below; const ask = [1, 8, 2, 3, 10, 9, 11, 12]; for (let k = 0; k < 3; k++) await draw(k / 60, [8], 0, 0); const got = await draw(3 / 60, ask, 0, 0), truth = exact(a, true), own = exact(a, false);
-    lines.push(`${name}: ${readsOf(got[6]!, got[7]!)}`); [['exact, round', truth], ['exact, squares', own], ['spline', got[0]!], ['soft before', got[1]!], ['soft', got[2]!], ['leaf', got[3]!], ['no crown map', got[4]!], ['far pixel', got[5]!]].forEach(([n, p]) => { const l = p as Float32Array, [along, steep] = outline(l); lines.push(`  ${(n as string).padEnd(15)} off round ${off(l, truth).toFixed(1).padStart(5)}  off squares ${off(l, own).toFixed(1).padStart(5)}  along the axes ${along.toFixed(3)}  steepest ${steep.toFixed(1).padStart(5)}  mean ${(l.reduce((s, v) => s + v, 0) / l.length).toFixed(3)}  rim ${rim(l).toFixed(1).padStart(5)}`); pics[`squares ${name.replaceAll(',', '')} ${(n as string).replace(',', '')}`] = Array.from(l, (v) => Math.round(v * 255)); });
+    if (/ dim /.test(name) && !name.includes('5 to 10 m') && borders(got[2]!, truth) > BORDERS) { fault = true; lines.push('the squares of the crowns show in a dim light:'); }
+    lines.push(`${name}: ${readsOf(got[6]!, got[7]!)}`); [['exact, round', truth], ['exact, squares', own], ['spline', got[0]!], ['soft before', got[1]!], ['soft', got[2]!], ['leaf', got[3]!], ['no crown map', got[4]!], ['far pixel', got[5]!]].forEach(([n, p]) => { const l = p as Float32Array, [along, steep] = outline(l); lines.push(`  ${(n as string).padEnd(15)} off round ${off(l, truth).toFixed(1).padStart(5)}  off squares ${off(l, own).toFixed(1).padStart(5)}  along the axes ${along.toFixed(3)}  steepest ${steep.toFixed(1).padStart(5)}  mean ${(l.reduce((s, v) => s + v, 0) / l.length).toFixed(3)}  rim ${rim(l).toFixed(1).padStart(5)}  borders ${borders(l, truth).toFixed(2)}`); pics[`squares ${name.replaceAll(',', '')} ${(n as string).replace(',', '')}`] = Array.from(l, (v) => Math.round(v * 255)); });
   }
   drop = 0; return lines;
 }
@@ -216,7 +226,6 @@ async function moving(ways: readonly Way[], pick: string, walk: boolean): Promis
   Object.assign(rule, { x: 0 }); drop = 0; return lines;
 }
 async function run() {
-  let fault = false;
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
   if (q.has('moving')) { const l = await moving([{ name: 'narrow', filter: 1 }, { name: 'crown map', filter: 2 }, cone(4), cone(2)], q.get('moving')!, q.has('walk')); return { text: ['', '', ...l, ...errors].join('\n'), errors, fault, pics, line, n: N }; }
   if (q.has('rays')) { const l = await rays(PLAIN, pics, q.get('rays')!); return { text: l.concat(errors).join('\n'), errors, fault, pics, line, n: N }; }

@@ -46,10 +46,10 @@ It is made from the four near maps of the frame and holds nothing of an earlier 
 For each texel the pass does this:
 
 1. It finds the ground: the place where the light through the texel meets the height map.
-2. It looks at 16 depths over the disc of the sun. They tell how high the casters are that lie more than 8 m up the light.
+2. It looks at 16 depths over the disc of the sun. They tell how high the casters are that lie more than 6 m up the light.
 3. It takes 24 reads over the disc that the sun has at that height, for those casters alone. The reads weigh less toward the rim, down to nothing.
-4. It writes the share of the sun, and where the ground lies along the light.
-5. It writes a second layer. Of the looks and reads that no high caster hides, it holds the share with no caster above 0.12, 2, 4 and 6 m.
+4. It writes the share of the sun, where the ground lies along the light, and how high those casters hang on average.
+5. It writes a second layer. Of the looks and reads that no high caster hides, it holds the share with no caster above 0.12, 1.5, 3 and 4.5 m.
 
 The way to the caster comes from its depth. This is the way of percentage closer soft shadows (Fernando 2005).
 
@@ -57,12 +57,20 @@ The texels of the map stand still in the world. The near map moves by half a tex
 
 ### The light of a place
 
-The light is the product of two shares: the crown map's, and that of the casters below 8 m. The second one comes from the near maps:
+The light is the product of two shares: the crown map's, and that of the casters below 6 m. The second one comes from the near maps:
 
-1. A place that the crowns shade fully takes no reads.
+1. A place with 8 % of the sun or less past the crowns takes no reads. The second layer gives the share of the low casters there.
 2. Each map gives one read, 1.2 texels from the place, in a corner of its own. Where all four see the sun, the light is that of the crown map.
-3. Else the same four places are read for the casters above 8 m alone. The share of low casters is the first result divided by this one.
+3. Else the same four places are read for the casters above 6 m alone. The share of low casters is the first result divided by this one, mixed with that of the second layer.
 4. At the edge of a low caster each map gives two reads more, 0.4 and 0.7 texels from the place. The result is the mean of the twelve.
+
+At 8 % of the sun the share comes from the second layer alone. With more sun that layer counts for less, and from 60 % on for nothing (`Crown.told`).
+Four reads tell little of what the disc of the sun sees past a crown. In the version da74b41 they counted alone, down to the dimmest light.
+Beside each square of a crown a read found a lower caster, and the light fell to nothing there. So a dim patch of light showed the squares as tiles with dark seams.
+The price is that a low plant in such a dim light has a shadow without an outline.
+
+The filter of the low casters is as wide as the edge of a caster 9 m up. Where the casters above 6 m hang at 7 m on average, the reads of the near maps serve for them too.
+From there to 12 m the crown map takes over.
 
 At a low plant the filter is as wide as before (`1b0498d`), so a contact shadow is as dark and as sharp. A narrower one shows the texels.
 The further reads come in little by little over the first 12 % of the light. Without that the edge has a hard line where the first reads agree.
@@ -74,7 +82,7 @@ On the ground and on a trunk it gives the share a little above the place. On a l
 The reads of step 3 count in that layer. The lower part of a crown closes many of the holes that its upper part has.
 The first version left those reads out, and a rock in deep shade got light that is not there.
 
-The crown map holds for places near the ground. From 5 to 6.5 m up the light it fades out, and higher up all casters count as low ones.
+The crown map holds for places near the ground. From 4.8 to 5.8 m up the light it fades out, and higher up all casters count as low ones.
 So a leaf or a branch high in a crown has the filter of low casters. The squares of the crowns above it stay there.
 
 Light up to 0.4 % of the sun counts as none, so a place in deep shade takes no reads. From there the light rises with no step (`Crown.lightOf`), and at 4 % of the sun it lacks a hundredth of itself.
@@ -88,29 +96,40 @@ Over the last 3 m before 30 m the near maps and the far one are mixed, and both 
 
 | Reads of the near maps | narrow | soft of `1b0498d` | soft |
 | --- | --- | --- | --- |
-| all in the shade of crowns | 4 (8 on far slopes) | 4 | 0 |
+| 8 % of the sun or less past the crowns | 4 (8 on far slopes) | 4 | 0 |
 | all in the sun | 4 (8 on far slopes) | 4 | 4 |
 | a low caster hides all, or a crown hides a part | 4 | 4 to 12 | 8 |
 | the edge of a low caster | 4 | 12 | 16 |
 | high in a crown: no edge, and an edge | 4 | 4, 12 | 4, 12 |
+| no crown there: a low caster hides all, and the edge of one | 4 | 4, 12 | 4, 12 |
 | a leaf | 4 | 4 | 0 or 4 |
 
-A place with the soft filter also takes one read of the crown map, and a second one where a crown hides a part.
+A place with the soft filter also takes one read of the crown map. It takes a second one where the crowns let less than 60 % of the sun through.
 A pixel of the ground that spans many texels took 8 reads at an edge. It has the numbers of the last column now.
 
-On the test page a place takes 5.2 to 12.4 reads of the near maps on average, and 3.1 below a closed crown. The narrow filter takes 4 there. `node tools/sun/run.cjs` prints the number for each scene:
+`node tools/sun/run.cjs` prints how many reads of the near maps a place takes on average. The narrow filter takes 4. The first number is that of da74b41:
 
 | Casters | Reads, ground and trunks | Reads, a leaf |
 | --- | --- | --- |
-| Crowns, 8 to 20 m up the light | 5.4 | 4.0 |
-| A dense crown, 8 to 20 m | 7.7 | 3.9 |
-| A closed crown, 15 to 33 m | 3.1 | 1.6 |
-| Branches 1 to 5 m up below a dense crown | 9.1 | 4.0 |
-| Branches 1 to 5 m up, seen on a trunk with no crown | 12.4 | 4.0 |
-| Low grass | 7.7 | 4.0 |
-| Ground plants, 0.2 to 1 m | 9.2 | 4.0 |
+| Crowns, 8 to 20 m up the light | 5.4, 5.4 | 4.0, 4.0 |
+| A dense crown, 8 to 20 m | 7.7, 5.8 | 3.9, 3.0 |
+| A closed crown, 15 to 33 m | 3.1, 0.2 | 1.6, 0.1 |
+| A dim crown, 5 to 25 m | 7.9, 3.8 | 3.7, 1.9 |
+| Ground plants below a dim crown | 6.9, 3.6 | 3.3, 1.7 |
+| Branches 1 to 5 m up below a dense crown | 9.1, 7.1 | 4.0, 3.1 |
+| Branches 1 to 5 m up, seen on a trunk with no crown | 12.4, 10.1 | 4.0, 4.0 |
+| Low grass | 7.7, 6.3 | 4.0, 4.0 |
+| Ground plants, 0.2 to 1 m | 9.2, 7.2 | 4.0, 4.0 |
 
-The GPU time of the pass and of these reads is not measured on this version yet.
+The GPU time is measured for the version da74b41 only: RTX 2080, 1920x1080, 2026-12-29, five rounds in turns, medians in ms.
+
+| View | `b4`, main as of that day | da74b41, soft | da74b41, narrow | Main pass, in that order | Crown pass |
+| --- | --- | --- | --- | --- | --- |
+| deep | 25.27 | 26.18 | 24.85 | 10.39, 11.21, 10.25 | 0.14 |
+| trunk | 21.24 | 21.93 | 21.00 | 8.52, 8.68, 7.79 | 0.13 |
+| glade | 20.07 | 20.20 | 19.72 | 8.36, 8.06, 7.55 | 0.08 |
+
+One view varies by 1 to 2 ms between the rounds. The phone has no cost in the main pass. The version of now takes fewer reads, and its time is not measured yet.
 
 ### The numbers
 
@@ -120,27 +139,41 @@ On 2026-12-29, with a software GPU, wind off, and 200 levels between sun and sha
 
 | Casters | Off | Steepest | Steepest, exact | Mean light, now | Mean light, exact |
 | --- | --- | --- | --- | --- | --- |
-| Crowns, 8 to 12 m up the light | 17.6, 10.0, 10.8 | 46.9, 37.0, 20.3 | 24.9 | 0.883 | 0.882 |
+| Crowns, 8 to 12 m up the light | 17.6, 10.0, 10.8 | 46.9, 37.0, 20.4 | 24.9 | 0.883 | 0.882 |
 | Crowns, 8 to 20 m | 27.9, 21.0, 8.8 | 47.0, 37.5, 18.2 | 21.6 | 0.852 | 0.850 |
 | A crown, 20 m | 28.9, 22.7, 6.3 | 46.9, 37.0, 13.0 | 14.7 | 0.884 | 0.882 |
-| A crown, 26 m | 35.5, 30.0, 4.9 | 46.9, 37.0, 9.9 | 11.2 | 0.884 | 0.882 |
-| A crown, 33 m | 39.9, 35.0, 4.6 | 46.9, 37.0, 8.0 | 9.5 | 0.884 | 0.881 |
-| A dense crown, 8 to 20 m | 39.0, 29.8, 15.5 | 47.0, 41.3, 15.8 | 22.9 | 0.258 | 0.253 |
+| A crown, 26 m | 35.5, 30.0, 4.8 | 46.9, 37.0, 9.9 | 11.2 | 0.884 | 0.882 |
+| A crown, 33 m | 39.9, 35.0, 4.7 | 46.9, 37.0, 8.4 | 9.5 | 0.885 | 0.881 |
+| A dense crown, 8 to 20 m | 39.0, 29.8, 15.6 | 47.0, 41.3, 15.8 | 22.9 | 0.258 | 0.253 |
 | A dense crown, 15 to 33 m | 44.8, 36.6, 13.2 | 47.0, 41.3, 12.0 | 16.0 | 0.260 | 0.253 |
-| Branches 1 to 5 m up below that crown | 34.8, 28.0, 18.8 | 46.6, 39.4, 27.4 | 62.2 | 0.151 | 0.148 |
-| The same on a trunk, 2 m up | 34.8, 28.0, 19.4 | 46.6, 39.4, 26.8 | 62.2 | 0.145 | 0.148 |
-| Ground plants below that crown | 41.1, 34.8, 22.6 | 46.5, 41.4, 24.3 | 105.5 | 0.216 | 0.218 |
-| A high crown over low grass | 50.8, 43.5, 27.8 | 72.3, 68.3, 55.7 | 163.4 | 0.507 | 0.507 |
+| Branches 1 to 5 m up below that crown | 34.8, 28.0, 19.2 | 46.6, 39.4, 26.4 | 62.2 | 0.151 | 0.148 |
+| The same on a trunk, 2 m up | 34.8, 28.0, 22.8 | 46.6, 39.4, 19.2 | 62.2 | 0.149 | 0.148 |
+| Ground plants below that crown | 41.1, 34.8, 22.5 | 46.5, 41.4, 23.1 | 105.5 | 0.216 | 0.218 |
+| A high crown over low grass | 50.8, 43.5, 27.8 | 72.3, 68.3, 55.2 | 163.4 | 0.508 | 0.507 |
 | Squares, 4 to 6 m up | 13.2, 11.0, 10.8 | 46.9, 37.0, 35.3 | 50.3 | 0.883 | 0.882 |
-| Low grass | 47.7, 47.9, 47.5 | 102.2, 94.0, 93.4 | 212.9 | 0.910 | 0.926 |
-| Ground plants, 0.2 to 1 m | 37.6, 39.0, 38.2 | 45.3, 35.7, 36.5 | 219.2 | 0.869 | 0.883 |
+| Low grass | 47.7, 47.9, 47.5 | 102.2, 94.0, 93.6 | 212.9 | 0.910 | 0.926 |
+| Ground plants, 0.2 to 1 m | 37.6, 39.0, 38.2 | 45.3, 35.7, 36.9 | 219.2 | 0.869 | 0.883 |
+
+The next table counts the borders of squares in a dim light. A border is a step of 6 levels of 255 or more between two places. The exact light has a step of less than 3 there.
+The numbers are shares of all places. The page ends with a fault if one of the first four rows is over 1.5 %.
+
+| Casters | narrow, % | da74b41, % | now, % |
+| --- | --- | --- | --- |
+| A dim crown, 3 to 20 m | 4.19 | 1.09 | 0.51 |
+| Branches 3 to 7 m up below a dim crown | 5.54 | 0.86 | 0.10 |
+| Ground plants below a dim crown | 8.40 | 2.12 | 0.84 |
+| A dim crown, 5 to 25 m | 4.99 | 2.85 | 1.34 |
+| A dim crown, 5 to 10 m | 2.42 | 4.84 | 4.32 |
 
 The limits:
 
 - The edge of a crown 8 to 12 m up is a little too soft. The weights of the disc make it wider than the sun.
-- Casters less than 8 m up the light keep the filter of before. Squares that hang 4 to 6 m up still show as squares.
-- The narrow filter leaves less light in full shade: 0.01 to 0.02 levels of 255, not 0.05 to 0.09 (version B below).
-- The map knows one ground, that of the height map. A rock or a log has the crown map's light up to 5 m up the light, and it fades out above.
+- Casters less than 6 m up the light keep the filter of before. Squares that hang 4 to 6 m up still show as squares.
+- The narrow filter leaves less light in full shade: 0.00 to 0.02 levels of 255, not 0.06 to 0.12 (da74b41 below).
+- Where the sun stands under 30 degrees, the light may meet a slope at no sure place. The crown map does without those places, and they have the filter of the low casters.
+  A calculation gives 0.4 % of the forest at 30 degrees and 4 % at 15.
+- The crown map takes 16.8 MB, and the ground shader has 15 of the 16 sampled textures that a device must allow.
+- The map knows one ground, that of the height map. A rock or a log has the crown map's light up to 4.8 m up the light, and it fades out above.
 - The low shade under a full crown is a guess from the places round it.
 
 What was tried on the way:
@@ -164,31 +197,24 @@ One read of each map splits a large step into smaller ones. More reads split it 
 ### The light against the sun's disc
 
 The narrow filter was drawn for 48 directions of the sun, spread over its disc. The mean of the 48 pictures is the reference. It holds the squares of the crowns too, but blurred by the sun.
-The pictures show the share of the sun, from 0 to 255, on an RTX 2080 on 2026-12-29. The ground is seen from 1.7 m up. The trunk is seen from near.
-There are two versions of the crown map: A counts the looks alone in the second layer, and B (`da508b7`) the 24 reads too.
+The pictures show the share of the sun, from 0 to 255, on an RTX 2080 on 2026-12-29. The ground and the glade are seen from 1.7 m up. The trunk is seen from near.
+The columns are the version da74b41 and the narrow filter. The version of now is not measured there yet.
 
-| | A | B | narrow |
-| --- | --- | --- | --- |
-| Ground: mean light against the reference | -2.5 % | -5.9 % | -0.9 % |
-| Ground: root mean square of the difference | 5.63 | 5.62 | 20.58 |
-| Trunk: mean light | +0.2 % | -0.6 % | +0.3 % |
-| Trunk: root mean square of the difference | 4.28 | 4.27 | 11.94 |
-| Light where the reference has none | 0.18 to 0.20 | 0.05 to 0.09 | 0.01 to 0.02 |
+| | da74b41 | narrow |
+| --- | --- | --- |
+| Ground: mean light against the reference | -3.4 % | -0.9 % |
+| Ground: root mean square of the difference | 5.61 | 20.58 |
+| Trunk: mean light | +0.2 % | +0.3 % |
+| Trunk: root mean square | 4.28 | 11.94 |
+| Glade: mean light | -1.3 % | -2.2 % |
+| Glade: root mean square | 10.37 | 17.25 |
+| Light where the reference has none: ground, trunk, glade | 0.109, 0.056, 0.123 | 0.010, 0.020, 0.000 |
+| Glade: borders of squares, as above | 1.94 % | 1.77 % |
 
-So the soft filter is about three times nearer to the reference than the narrow one. The table does not hold for the version of now, which is not measured yet.
+So the root mean square is 3.7, 2.8 and 1.7 times smaller than with the narrow filter. The ground and the trunk show no squares. The glade shows faint tiles of 9 cm in its dim patches of light.
+The version of now is made against these tiles.
 
-A has half a level or more above B at 18 % of the pixels of the ground. They are the dim rims of the patches of light and the shade of plants. The mean of the reference there lies between A and B:
-
-| A minus B, levels | Part of the ground | Reference | A | B |
-| --- | --- | --- | --- | --- |
-| 0.7 to 1.5 | 11.1 % | 7.70 | 8.10 | 7.10 |
-| 1.5 to 3 | 5.8 % | 6.67 | 7.92 | 5.61 |
-| more than 3 | 1.3 % | 8.15 | 9.40 | 4.54 |
-
-So A lets false light in there, and B loses some that is true. But both also took 0.4 % of the sun off all light, up to one level. The version of now is B without that loss.
-A calculation from the pictures of B puts its mean light at 1 to 3 % less than the reference. With A in place of B it is 1 to 3 % more, and the deep shade has the false light.
-
-The rest is in the deep shade. More than half of the ground (58 %) has no light in B, and the reference has 0.34 levels there on average. That is 2.4 % of the light of the view.
+The ground lacks light mostly in the deep shade. 57 % of it has no light in da74b41, and the reference has 0.32 levels there on average. That is 2.2 % of the light of the view.
 A part of it is the light below 0.4 % of the sun, which counts as none. That is the price of a shade that takes no reads.
 
 On a trunk the narrow filter shows sharp bands, and the soft one does not. Their casters hang more than 8 m up the light, so their edges are wide in the sun too.
@@ -250,19 +276,19 @@ On 2026-12-29, with a software GPU and 60 frames, the narrow spline / the soft f
 
 | Casters | 8 or more, % | 16 or more, % | 32 or more, % | Mean | Back, % |
 | --- | --- | --- | --- | --- | --- |
-| Low grass, 0.05 to 0.3 m | 1.87 / 3.72 / 3.78 | 1.40 / 0.77 / 0.76 | 0.91 / 0.07 / 0.08 | 0.77 / 0.65 / 0.67 | 0.13 / 0.22 / 0.23 |
-| Ground plants, 0.2 to 1 m | 2.42 / 4.91 / 4.97 | 1.80 / 0.89 / 0.89 | 1.15 / 0.05 / 0.05 | 0.96 / 0.84 / 0.86 | 0.13 / 0.29 / 0.29 |
-| Low branches, 2 to 5 m | 2.22 / 4.55 / 4.59 | 1.64 / 0.79 / 0.79 | 1.05 / 0.04 / 0.05 | 0.87 / 0.78 / 0.80 | 0.10 / 0.24 / 0.25 |
-| Crowns, 8 to 20 m | 1.59 / 3.44 / 1.24 | 1.18 / 0.61 / 0.12 | 0.75 / 0.03 / 0.02 | 0.63 / 0.59 / 0.58 | 0.07 / 0.15 / 0.03 |
-| Closed leaves, 2 to 20 m | 2.19 / 4.50 / 2.79 | 1.61 / 0.61 / 0.47 | 1.01 / 0.02 / 0.04 | 0.84 / 0.75 / 0.81 | 0.07 / 0.12 / 0.06 |
-| A dense crown, 8 to 20 m | 4.19 / 8.90 / 2.50 | 3.12 / 1.62 / 0.06 | 1.99 / 0.10 / 0.00 | 1.66 / 1.53 / 1.37 | 0.19 / 0.43 / 0.05 |
-| A strong wind, 2 to 20 m | 5.27 / 9.10 / 7.09 | 3.96 / 2.17 / 1.71 | 2.55 / 0.09 / 0.20 | 2.12 / 1.58 / 1.63 | 0.56 / 0.87 / 0.63 |
+| Low grass, 0.05 to 0.3 m | 1.87 / 3.72 / 3.79 | 1.40 / 0.77 / 0.77 | 0.91 / 0.07 / 0.09 | 0.77 / 0.65 / 0.67 | 0.13 / 0.22 / 0.23 |
+| Ground plants, 0.2 to 1 m | 2.42 / 4.91 / 4.98 | 1.80 / 0.89 / 0.89 | 1.15 / 0.05 / 0.05 | 0.96 / 0.84 / 0.86 | 0.13 / 0.29 / 0.29 |
+| Low branches, 2 to 5 m | 2.22 / 4.55 / 4.61 | 1.64 / 0.79 / 0.79 | 1.05 / 0.04 / 0.06 | 0.87 / 0.78 / 0.80 | 0.10 / 0.24 / 0.25 |
+| Crowns, 8 to 20 m | 1.59 / 3.44 / 1.42 | 1.18 / 0.61 / 0.14 | 0.75 / 0.03 / 0.02 | 0.63 / 0.59 / 0.59 | 0.07 / 0.15 / 0.04 |
+| Closed leaves, 2 to 20 m | 2.19 / 4.50 / 2.70 | 1.61 / 0.61 / 0.36 | 1.01 / 0.02 / 0.02 | 0.84 / 0.75 / 0.79 | 0.07 / 0.12 / 0.06 |
+| A dense crown, 8 to 20 m | 4.19 / 8.90 / 2.54 | 3.12 / 1.62 / 0.07 | 1.99 / 0.10 / 0.00 | 1.66 / 1.53 / 1.38 | 0.19 / 0.43 / 0.05 |
+| A strong wind, 2 to 20 m | 5.27 / 9.10 / 7.24 | 3.96 / 2.17 / 1.55 | 2.55 / 0.09 / 0.13 | 2.12 / 1.58 / 1.61 | 0.56 / 0.87 / 0.64 |
 
-The page ends with a fault for acne and for a mean light that is off by more than 1 %. A hard line where the first reads agree is a fault too. This run had no fault.
+The page ends with a fault for acne and for a mean light that is off by more than 1 %. A hard line where the first reads agree is a fault too, and so are the borders of squares in a dim light. This run had no fault.
 
-So crowns flicker less than with the narrow filter: steps of 8 or more are 22 to 40 % fewer. Low plants flicker as before.
+So crowns flicker less than with the narrow filter: steps of 8 or more are 11 to 39 % fewer. Low plants flicker as before.
 There, against the narrow filter, steps of 32 or more are all but gone, and those of 16 or more are about half as many. Those of 8 or more are up to twice as many.
-In a strong wind steps of 32 or more are twice as many as with `1b0498d`, at 0.2 % of the places.
+In a strong wind steps of 32 or more are 1.4 times as many as with `1b0498d`, at 0.13 % of the places.
 
 ### What did not help enough
 
