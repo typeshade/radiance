@@ -576,10 +576,18 @@ its test is the start of the reference. Also, the work on the owner's desktop
   tests keep a smaller one, with no state from frame to frame. It says what each block holds. The order of
   the blocks and the work of a frame are rules of their own (`engine/tools/gi/rules.ts`). The same tests run the
   kernels on the CPU, and the page `proof` runs them on a device.
-- **Step 5, the grid and the detail of section 10, built on 2026-12-29.** At rest a cell looks along 256 other
-  ways, and the draws read a mean over half a cell. On the shader's own code the error of the light on the
-  ground falls from 9.5 % to 3.6 % for cells of 0.5 m, and from 14.8 % to 3.9 % for cells of 2 m. The shade of
-  what stands close by also holds the way of the open part. The GPU time and the real forest are not measured yet.
+- **Step 5, the grid of section 10, built on 2026-12-29.** At rest a cell looks along 256 other ways. On the
+  shader's own code the error of the light on the ground falls from 9.5 % to 2.8 % for cells of 0.5 m, and from
+  14.8 % to 3.1 % for cells of 2 m. On an RTX 2080 the blotches in the dense wood were clearly less. Against a path
+  tracer the light went from 1.35 to 1.18 at 20 m, from 0.91 to 0.89 at 24 m, and from 1.16 to 1.15 in the glade.
+- **Deviation, open.** Section 10 asks for a smoother filter in the draws. A mean over half a cell was measured
+  on the RTX 2080 at `90469ca`. The main pass took 0.59 to 1.25 ms more at 1280 x 720, and 1.51 to 3.14 ms more at
+  2560 x 1440. The limits were 0.3 and 0.8 ms. The draws read each texture one time again. The 256 ways alone
+  make the bends at the cells 0.27 and 0.48 times as large.
+- **Deviation, open.** Section 10 asks for the direction of what is open from the depth of the picture. It was
+  built and measured. The shade at the feet of trunks looked nearly the same, so it left. The share that the
+  search finds near a corner is too open, and that is the larger error.
 - **Deviation, open.** Section 10 says that a cell takes other ways in each round. It takes them one time, after
-  the rounds. A round then costs as much as before, and the light at first is as good as before at the same time.
+  the rounds. The light at first is as good as before, at most 0.4 s later. After a sun step the
+  sets took 1.3 ms a frame. They now take 0.45 of the time for traces, over about twice as many frames.
 - **Validation.** Does not yet apply.

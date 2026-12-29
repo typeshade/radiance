@@ -59,29 +59,29 @@ The sides of the coarse volume fade over 8 m, about the width of a crown. Its fl
 Outside the volumes, and in a block that waits for its ways, the draws take the light by rule (`shadeLight` in `lib-common.shade.ts`). It reads the cover map.
 
 - With `gi=0` it has the numbers that were chosen for a picture without volumes. Under crowns these are far brighter than the volumes.
-- With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
+- With `gi=1` the share of the open sky under a cover c is `0.01 + 0.99 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
 
 **The number 6.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
 
 - Light from all sides crosses a layer on longer ways than light from above. For a flat layer the factor is 1.66 (the known diffusivity factor).
 - A crown is deeper than the cover map says. The map gives the middle of a canopy tree the depth 0.9.
 
-The power is a fit on the software GPU: 3,852 places on the ground of a dense forest and of a glade in it. The target is the light of the settled volumes, corrected toward the path tracer:
+The power is a fit on the software GPU: 3,852 places on the ground of a dense forest and of a glade in it. The first target was 1.46 times the volumes under closed crowns, and the volumes divided by 1.21 in the glade. These factors came from the desktop, before the volumes got their present light.
 
-- Under closed crowns the target is 1.46 times the volumes. On the desktop the volumes had 0.85 and 0.55 times the light of the path tracer, from 24 m and from 20 m.
-- In the glade the target is the volumes divided by 1.21, from the same comparison.
+**The target now.** The desktop has the volumes at 1.18 and 0.89 times the path tracer under the crowns, and at 1.15 in the glade. The same formula gives 0.98 under the crowns. So the target is the light of the volumes as it is, and the light does not change much when they take over.
 
-At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
+| least share, power | under the crowns | darkest tenth | glade |
+|---|---|---|---|
+| 0.02, 6 (before) | +0.54 stops | +1.20 | -0.15 |
+| 0.01, 6 (now) | +0.40 | +1.03 | -0.27 |
+| 0.01, 7 | +0.06 | +0.70 | -0.56 |
+| 0.02, 7 | +0.24 | +0.92 | -0.41 |
 
-**What the rule cannot do.** Two causes of its error are in the rule itself:
+A power of 7 makes the glade too dark. The limit is 0.3 stops.
 
-- Under closed crowns the target is 1.46 times the volumes. So the light falls when the volumes take over after a jump. At the power 6 the rule is 0.54 stops over the volumes of the test forest.
-- The factor 1.46 comes from 0.85 and 0.55. After #187 the desktop gave 0.92 and 1.35 at the same two places. The same formula then gives 0.90. So the factor is out of date.
-- For a cover of more than 0.6 the share lies between 0.020 and 0.024. So the rule gives one light to all dense places. The darkest places get as much as the mean one.
+**The least share, 0.01.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open. The rule adds two lights under closed crowns, that of the sky and the sunlight that comes through. Each has the least share, and there they are about as strong. With 0.02 the two made 0.0126, which is twice the measured light. With 0.01 they make 0.0063.
 
-**The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
-
-The power 7 brings the rule to 0.24 stops over the volumes under the crowns, and to 0.41 stops under them in the glade. It is not changed yet. First a desktop must say whether the 1.35 at 20 m is the light of the volumes alone.
+**What the rule cannot do.** For a cover of more than 0.6 it gives nearly one light to all dense places. After a jump the desktop had 5.9 times the path tracer at 20 m and 2.0 times at 24 m, with the least share of 0.02. The new share can halve this at most. The rest goes when the volumes take over, within 1 s.
 
 ## The order of the work
 
@@ -114,25 +114,31 @@ A frame fills or traces, never both. How much it does follows the measured time 
 
 A cell keeps what its 32 ways meet, and the 32 ways are always the same. So the error of a cell stayed at its place in the world, and the ground showed the cells.
 
-- When the rounds are done, each open cell looks along 8 sets of 32 other ways (kernel `finer`). A frame gives a set to 24 blocks at most, by the same measured time as the traces.
+- When the rounds are done, each open cell looks along 8 sets of 32 other ways (kernel `finer`). A frame gives a set to 10 blocks at most.
 - What these ways find is added up in the buffer `more`, 16 bytes a cell. The ways are not kept.
 - When all blocks have all sets, the light goes to what they say in 32 steps, one a frame. So the picture changes with no jump. Then nothing runs.
 - The buffer `mend` keeps the difference to the 32 ways, 16 bytes a cell (`shaders/lib-gifine.shade.ts`). `gather` puts it on the light of each round.
 - **Another sun.** How much of the sky a cell sees depends on the place alone. That part of the difference stays. The part that belongs to the last light goes away in the 8 rounds that follow a change. Then the cells look again.
 - **Another block.** A block that leaves loses its difference. After each fill or trace all cells look again when the rounds are done.
-- For 320 to 448 open blocks the sets take 112 to 152 frames on a fast GPU, and the steps 32 more. That is about 3 s at 60 frames a second. A GPU with no clock gives 4 blocks a frame, and needs about 15 s.
+- Nobody waits for the sets, so they take 0.45 of the time that a frame may give to traces (`CALM` in `giplan.shade.ts`). At the full time they took 1.3 ms a frame on an RTX 2080, for 176 to 257 frames.
 - `atRest` waits for the other ways. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
-
-A cell with all its ways takes less of the cells round it (1.4 in place of 0.8 in `spread`), because it needs their mean less.
 
 The test `src/units/gi-ground.test.ts` runs the shader's own code over a made dense wood, against 1,024 ways a cell. The error is the standard deviation of the ratio.
 
 | cells | 32 ways | 256 ways |
 |---|---|---|
-| 0.5 m | 9.5 % | 3.6 % |
-| 2 m | 14.8 % | 3.9 % |
+| 0.5 m | 9.5 % | 2.8 % |
+| 2 m | 14.8 % | 3.1 % |
 
-**The read of the draws.** The slope of a linear read breaks at the middle of each cell. `giRead` takes the mean of the linear reads over a box of half a cell along the surface. The box has at most two parts on an axis, and one linear read gives the exact mean of a part. That is 2.25 reads of each texture on average on a level surface, and 4 at most. The box does not reach through the surface, so a wall lets no more light through than before.
+**The read of the draws.** A draw reads each of the four textures one time, with the linear filter. Its slope breaks at the middle of each cell, and the size of the break follows the error of the cells. With 256 ways the bends at the cells fall from 0.149 to 0.041 for cells of 0.5 m, and from 0.188 to 0.090 for cells of 2 m. So no smoother filter is needed.
+
+Three things were tried and left:
+
+- A mean over a box of half a cell in the draws. It took 2.25 reads of each texture on average. On an RTX 2080 the main pass took 0.6 to 1.3 ms more at 1280 x 720, and 1.5 to 3.1 ms more at 2560 x 1440.
+- A smaller share of the cells round a cell in `spread` (1.4 in place of 0.8). It gave more error (3.6 % and 3.9 %) and larger bends (0.092 and 0.153).
+- The way of the open part from the depth of the picture (see The shade of what stands close by).
+
+**On the desktop.** An RTX 2080 ran the real forest at `90469ca` against `32d4d70`. The blotches in the dense wood were clearly less. Against a path tracer the light went from 1.35 to 1.18 at 20 m, from 0.91 to 0.89 at 24 m, and from 1.16 to 1.15 in the glade.
 
 ## The textures of the cells
 
@@ -149,14 +155,9 @@ of GPU memory. `spread` binds 4 storage textures, which is the default limit of 
 
 ## The shade of what stands close by
 
-`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result changes the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
+`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
 
-It holds two things in a texel of `rg32float`:
-
-- How open the point is, with its distance from the eye. The light is multiplied by the share.
-- How far the mean way to the open part lies from the normal (`tiltCode`). The draws read the light of the cell in that way (`nearWay`). So the foot of a wall takes its light from the open side.
-
-The mean way comes from the same two horizons as the share, in closed form. What the two lines alone would turn is taken off, so a surface with nothing close by keeps its normal. The test `src/units/contact.test.ts` looks at a corner in light from one side. With the true share, the error falls from 0.11 to 0.17 stops down to 0.06 to 0.11 stops. The share itself is still too open near a corner, because the search takes three steps on a side.
+The search also gave the mean way to what is open for a time, and the draws read the light of the cell in that way. With the true share, the error at a corner fell from 0.11 to 0.17 stops down to 0.06 to 0.11 stops. The share of the search is too open near a corner, and that error is larger. On the desktop the feet of the trunks looked the same as before. So it left.
 
 ## Fine relief in the shade
 
