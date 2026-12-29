@@ -59,7 +59,7 @@ Outside the volumes, and in a block that waits for its ways, the draws take the 
 - Light from all sides crosses a layer on longer ways than light from above. For a flat layer the factor is 1.66 (the known diffusivity factor).
 - A crown is deeper than the cover map says. The map gives the middle of a canopy tree the depth 0.9.
 
-The power is a fit on the software GPU: 3,700 places on the ground of a dense forest and of a glade in it. The target is the light of the settled volumes, corrected toward the path tracer:
+The power is a fit on the software GPU: 3,852 places on the ground of a dense forest and of a glade in it. The target is the light of the settled volumes, corrected toward the path tracer:
 
 - Under closed crowns the target is 1.46 times the volumes. On the desktop the volumes had 0.85 and 0.55 times the light of the path tracer, from 24 m and from 20 m.
 - In the glade the target is the volumes divided by 1.21, from the same comparison.
