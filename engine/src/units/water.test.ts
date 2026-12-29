@@ -55,6 +55,13 @@ test('the mean share is within 0.05 of a sum over the ripples that the eye sees'
     expect(Math.abs(num('mirroredMean', water({ variance: sigma * sigma }), eye[1]) - sum / seen)).toBeLessThan(0.05);
   }
 });
+test('the mean share has the numbers of the published fit', () => {
+  // R + (1 - R) (1 - c)^(5 exp(-2.69 s)) / (1 + 22.7 s^1.5), with R = (0.33 / 2.33)^2
+  for (const [sigma, rise] of [[0.1, 10], [0.1, 20], [0.2, 10], [0.2, 20]] as const) {
+    const low = (0.33 / 2.33) ** 2, want = low + (1 - low) * (1 - Math.sin(rise * RAD)) ** (5 * Math.exp(-2.69 * sigma)) / (1 + 22.7 * sigma ** 1.5);
+    expect(num('mirroredMean', water({ variance: sigma * sigma }), Math.sin(rise * RAD))).toBeCloseTo(want, 9);
+  }
+});
 
 test('the light that is left after 0, 1 and 2 m is that of the formula, with both what is absorbed and what is sent back', () => {
   const w = water({ scatter: SPRING });
@@ -107,6 +114,12 @@ test('the glint is finite and not negative at each angle, and 0 for a sun that i
   expect(lit).toBeGreaterThan(50);
   // (an eye and a sun in opposite directions have no direction in the middle)
   for (const [eye, sun] of [[[1, 0, 0], [-1, 0, 0]], [[0, -1, 0], [0, 1, 0]]]) expect(num('glint', water(), UP, eye, sun)).toBe(0);
+});
+test('with no ripple the glint has the least variance, and is never brighter than the disc of the sun in a flat mirror', () => {
+  const peak = (rise: number): number => num('glint', water(), UP, dir(rise, 180), dir(rise));
+  // (at 20 degrees no ripple hides another, so the peak is F / (2 v) / (4 sin(rise)))
+  expect(Math.abs(peak(20) / (fresnel(20 * RAD) / (2 * 0.00002) / (4 * Math.sin(20 * RAD))) - 1)).toBeLessThan(0.001);
+  for (const rise of [0.5, 2, 4]) expect(Math.abs(peak(rise) / (fresnel(rise * RAD) / 0.004675 ** 2) - 1)).toBeLessThan(1e-6);
 });
 test('the glint is brightest where a flat surface mirrors the sun', () => {
   const w = water({ variance: 0.002 }), at = (rise: number, turn: number): number => num('glint', w, UP, dir(rise, turn), dir(40));

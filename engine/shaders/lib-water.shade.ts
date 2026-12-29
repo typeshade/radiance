@@ -11,6 +11,8 @@ export const WATER_INDEX = 1.33;
 /** The least variance that the glint is made with. A mirror with no ripple would show the sun as a point with no size. The ocean demo chose the number:
  *  a deviation of 0.26 degrees */
 const LEAST_VARIANCE = 0.00002;
+/** The radius of the sun in the sky (radians) */
+const SUN_RADIUS = 0.004675;
 
 /** How much surface the ripples hide from a direction, for each part that they show (the Lambda of Smith 1967, as Bruneton, Neyret and Holzschuch 2010 use it).
  *  cosine: of the angle between the direction and the normal, variance: of the slope along one axis. The 2.319 and 1.52 are an approximation of erfc(a),
@@ -60,7 +62,8 @@ export class Water {
   }
   /** The light that `way` metres of water send back along the view, for a light of 1 just below a level surface. The light crosses the water down to each
    *  place, and up again. viewDown, lightDown: how steeply the view and the light go down in the water (the sine of the angle to the surface, after the
-   *  refraction). The shares that cross the surface are the caller's.
+   *  refraction). The caller brings the light through the surface. Down: times 1 less the mirrored share, and times the sine of the light's angle in the air
+   *  over lightDown, because the beam gets wider. Up: times 1 less the mirrored share, over index * index.
    *  `scatter` has only the light that is sent back. So the phase function has no forward lobe: it is even over the half of the directions that go
    *  back, 1 / (2 pi), and 0.5 times pi. This assumes one scattering, and a view and a light that both go down */
   sentBack(way: f32, viewDown: f32, lightDown: f32): vec3 {
@@ -70,7 +73,8 @@ export class Water {
   }
 
   /** The light of the sun that the ripples smaller than a pixel mirror to the eye, for a sun of 1 (Bruneton, Neyret and Holzschuch 2010): the share of the
-   *  ripples that stand right for it, less what other ripples hide. toEye, sun: the directions to them, of length 1 */
+   *  ripples that stand right for it, less what other ripples hide. It is at most what a flat mirror shows of the sun's disc. That is still up to
+   *  46,000 for a low sun, so the caller limits what it writes into a target of half floats. The normal faces the eye. toEye, sun: the directions to them, of length 1 */
   glint(normal: vec3, toEye: vec3, sun: vec3): f32 {
     const middle = toEye + sun;
     const size = max(length(middle), 0.0001);
@@ -86,6 +90,7 @@ export class Water {
     const density = exp(-0.5 * dot(slope, slope) / variance) / (2. * variance);   // (times pi)
     const cosEye = max(dot(toEye, normal), 0.01);
     const masking = 1. + smithLambda(cosEye, variance) + smithLambda(cosSun, variance);
-    return this.mirrored(dot(toEye, middle) / size) * density / (4. * up ** 4. * cosEye * masking);
+    const disc = 1. / (SUN_RADIUS * SUN_RADIUS);   // (a sun of 1 over the solid angle of its disc, times pi)
+    return this.mirrored(dot(toEye, middle) / size) * min(density / (4. * up ** 4. * cosEye * masking), disc);
   }
 }
