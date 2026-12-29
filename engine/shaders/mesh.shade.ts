@@ -4,8 +4,7 @@
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion, PLANT_MOVES } from "./lib-common.shade.ts";
-import { coneReads, sunLight } from "./lib-casters.shade.ts";
-import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
@@ -37,7 +36,6 @@ declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
 declare const giB: texture_3d<f32>;
 declare const nearTex: texture_2d<f32>;       // what stands close by each point of the last picture (contact.shade.ts)
-declare const crownTex: texture_2d_array<f32>;      // what the crowns let through of the sun (crowns.shade.ts)
 declare const giSmp: sampler;                 // trilinear, repeat
 // the four planes (normal x, normal y, roughness, occlusion) from a sample of nraTex and one of roTex at the same
 // place: with block compression the normal is one BC5 image and roughness and occlusion another (units/ground.ts);
@@ -660,6 +658,12 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
 // Share of the sun that reaches the point (lib-sun.shade.ts). leaf: the soft filter takes one read a map. spline: without the soft filter, near the eye the reads go
 // through a cubic B-spline, so a texel does not show as a square.
 function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far: bool, soft: bool): f32 {
+  if (soft && !leaf && frame.near.w > 1.5) {
+    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex);
+    if (k.y > 0.5) {
+      return k.x;
+    }
+  }
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
   let map = frame.shadow0;
   if (far) {
@@ -671,15 +675,10 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far
   }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
-    const reads = coneReads(frame.was.z);
-    if (reads > 0) {
-      return sunLight(spot, spots, map, n, { reads: select(reads, 4, leaf), parts: !leaf, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).sun();
-    }
-    const crown = Crown.at(spot, crownTex, giSmp);
     if (leaf) {
-      return spots.leaf(crown, crownTex, giSmp, shadowMap, shadowSmp);
+      return spots.leaf(shadowMap, shadowSmp);
     }
-    return spots.soft(crown, crownTex, giSmp, shadowMap, shadowSmp);
+    return spots.soft(shadowMap, shadowSmp);
   }
   // (where a texel is under one and a half pixels wide its square does not show)
   if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {

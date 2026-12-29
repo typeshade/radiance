@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 
-const [bit, disc, noise, oct, packed, quat, quarters, random, spline] = ['bits', 'disc', 'noise', 'octahedral', 'packed', 'quat', 'quarters', 'random', 'spline'].map((n) => shaderFns('math/' + n));
+const [bit, noise, oct, packed, quat, random, spline] = ['bits', 'noise', 'octahedral', 'packed', 'quat', 'random', 'spline'].map((n) => shaderFns('math/' + n));
 // (the compiler gives a generic function for the types it is called with, so this names them)
 const ease = shaderFns('math/noise.trial', `"use typeshade";
 import { eased, eased5 } from "./noise.shade.ts";
@@ -127,18 +127,6 @@ test('octahedral: two fields of a word hold a direction as well as their steps a
   }
 });
 
-test('disc: the places are a golden angle apart and even over the disc: their middle is its middle, and their mean square is half', () => {
-  for (const n of [16, 24]) {
-    let d = disc!['Disc_begin']!() as unknown, sum = [0, 0], square = 0, last = 0;
-    for (let k = 0; k < n; k++) {
-      const p = vec(disc, 'Disc_at', d, k, n), r = Math.hypot(...p), turn = Math.atan2(p[1]!, p[0]!);
-      expect(r).toBeCloseTo(Math.sqrt((k + 0.5) / n), 6); if (k) expect(((turn - last) / (2 * Math.PI) + 2) % 1).toBeCloseTo((3 - Math.sqrt(5)) / 2, 6);
-      sum = [sum[0]! + p[0]! / n, sum[1]! + p[1]! / n]; square += r * r / n; last = turn; d = disc!['Disc_next']!(d);
-    }
-    expect(square).toBeCloseTo(0.5, 6); expect(Math.hypot(...sum)).toBeLessThan(0.05);
-  }
-});
-
 test('quat: known turns, and the turn of a matrix about any axis', () => {
   const quarter = turn('aboutY', Math.PI / 2);
   near(vec(quat, 'Quat_rotate', quarter, [0, 0, 1]), [1, 0, 0]); near(vec(quat, 'Quat_rotate', quarter, [1, 0, 0]), [0, 0, -1]); near(vec(quat, 'Quat_rotate', quarter, [0, 7, 0]), [0, 7, 0]);
@@ -228,22 +216,6 @@ test('noise: each 3 x 3 pixels of the interleaved noise hold low and high number
   }
 });
 
-test('quarters: four places a quarter turn apart, and spread over a parallelogram none lies before another along a side', () => {
-  type Four = { x: number[]; y: number[] };
-  const of = (p: number[]): Four => quarters!['Quarters_of']!(p) as Four, over = (q: Four, a: number[], b: number[], mirrored: boolean): Four => quarters!['Quarters_over']!(q, a, b, mirrored) as Four;
-  for (let k = 0; k < 50; k++) {
-    const p = [part() * 4 - 2, part() * 4 - 2] as [number, number], q = of(p), has = (x: number, y: number): boolean => [0, 1, 2, 3].some((i) => q.x[i] === x && q.y[i] === y);
-    expect(has(p[0], p[1]) && has(-p[1], p[0]) && has(-p[0], -p[1]) && has(p[1], -p[0])).toBe(true);
-    // places 0 and 1 lie across from each other, and 2 and 3 do
-    expect([q.x[0]! + q.x[1]!, q.y[0]! + q.y[1]!, q.x[2]! + q.x[3]!, q.y[2]! + q.y[3]!]).toEqual([0, 0, 0, 0]);
-  }
-  const eighths = (v: number[]): number[] => [...v].sort((a, b) => a - b), all = [-0.375, -0.125, 0.125, 0.375], none = of([0, 0]), sets = [false, true].map((t) => over(none, [1, 0], [0, 1], t));
-  for (const q of sets) { expect(eighths(q.x)).toEqual(all); expect(eighths(q.y)).toEqual(all); }
-  expect(new Set(sets.flatMap((q) => q.x.map((x, i) => `${x} ${q.y[i]}`))).size).toBe(8);
-  const at = of([1, 0.5]), moved = over(at, [2, 1], [-1, 3], true), flat = sets[1]!;
-  near(moved.x, at.x.map((x, i) => x + 2 * flat.x[i]! - flat.y[i]!)); near(moved.y, at.y.map((y, i) => y + flat.x[i]! + 3 * flat.y[i]!));
-});
-
 test('spline: Catmull-Rom passes through the samples and is exact for a parabola, its slope too', () => {
   expect(vec(spline, 'catmullRom', 0)).toEqual([0, 1, 0, 0]); expect(vec(spline, 'catmullRom', 1)).toEqual([0, 0, 1, 0]);
   for (let t = 0; t <= 1; t += 0.05) {
@@ -266,7 +238,7 @@ test('spline: four filtered reads at the taps are the cubic B-spline over sixtee
 
 test('each function gives what the shaders had at commit 738348b, before they shared it', () => {
   const was = JSON.parse(readFileSync('src/units/shader-math.values.json', 'utf8')) as Record<string, [unknown[], unknown][]>;
-  const { level3, smooth3 } = ease, all = Object.assign({ level3, smooth3 }, bit, disc, noise, oct, packed, quat, quarters, random, spline) as Lib;
+  const { level3, smooth3 } = ease, all = Object.assign({ level3, smooth3 }, bit, noise, oct, packed, quat, random, spline) as Lib;
   const flat = (x: unknown): number[] => typeof x === 'number' ? [x] : Object.values(x as object).flatMap(flat);
   for (const [f, rows] of Object.entries(was)) for (const [args, out] of rows) {
     const now = flat(all[f]!(...args)), then = flat(out);
@@ -276,5 +248,5 @@ test('each function gives what the shaders had at commit 738348b, before they sh
   }
   // each function of the folder is in the table, but the ones that a test above holds alone
   const own = Object.keys(all).filter((f) => !(f in was)).sort();
-  expect(own).toEqual(['Disc_at', 'Disc_begin', 'Disc_next', 'Disc_turned', 'Quarters_of', 'Quarters_over', 'Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform', 'wound']);
+  expect(own).toEqual(['Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform']);
 });

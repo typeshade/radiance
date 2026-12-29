@@ -1,22 +1,13 @@
 // The cone of the sun and the map of the casters (shaders/lib-casters.shade.ts, casters.shade.ts), run on the CPU. What needs a shadow map is in tools/sun.
 // Verifies: Design 0113.12
 import { expect, test } from 'bun:test';
-import { edgeFor, edgeValue, fourMaps } from '../frame/near-maps.ts';
-import { cellsOf } from './casters.ts';
+import { cellsOf, pictureIn } from './casters.ts';
+import { turnOf } from './contact.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 
-const lib = shaderFns('lib-casters'), map = shaderFns('casters'), disc = shaderFns('math/disc');
-const texel = 0.031, spots = { u: [0, 0, 0, 0], v: [0, 0, 0, 0], ref: [0.5, 0.5, 0.5, 0.5], layer: [0, 2, 3, 4], size: 2048, metre: 0.005 };
-const cone = (place: number) => ({ spots, uv: [0, 0], texel, tilt: [0, 0], over: 0, place, a: [0, 0], b: [0, 0] });
-
-test('the switch: the draws know the edge by one number, and the cone reads that less one. Without the temporal filter the soft edge stands in', () => {
-  const reads = (edge: 'soft' | 'narrow' | 'rays' | 'rays2', gathered: boolean): number => lib['coneReads']!(edgeValue(edge, gathered)) as number;
-  expect([reads('rays', true), reads('rays2', true), reads('soft', true), reads('narrow', true)]).toEqual([8, 16, 0, 0]);
-  expect([edgeValue('rays', false), edgeValue('rays2', false), edgeValue('soft', false), edgeValue('narrow', false)]).toEqual([1, 1, 1, 0]);
-  const own = (soft: number, gathered: boolean): number => edgeValue(edgeFor({ soft }), gathered);
-  expect([own(1, true), own(1, false), own(0, true), own(0, false)]).toEqual([9, 1, 0, 0]); expect(edgeFor({ soft: 1 }, 'soft')).toBe('soft');
-  expect([fourMaps({ name: 'desktop', soft: 1 }, 'rays'), fourMaps({ name: 'phone', soft: 0 }, 'rays')]).toEqual([true, false]);
-});
+const lib = shaderFns('lib-casters'), map = shaderFns('casters');
+const texel = 0.031, spots = { u: [0, 0, 0, 0], v: [0, 0, 0, 0], ref: [0.5, 0.5, 0.5, 0.5], layer: [0, 2, 3, 4], size: 2048 };
+const cone = (place: number, turn = 0.0175, out = 0.5) => ({ spots, uv: [0, 0], texel, tilt: [0, 0], over: 0, metre: 0.005, place, turn, out, a: [0, 0], b: [0, 0] });
 
 test('SunCone radius: the edge is as wide as the disc of the sun is over the way to the caster, and a caster close by keeps the grid from showing', () => {
   const radius = (place: number, mean: number): number => lib['SunCone_radius']!(cone(place), mean) as number;
@@ -44,6 +35,11 @@ test('SunCone ring: the fours of a question lie evenly over the disc, each four 
   }
 });
 
+test('SunCone ring with turns: over the frames the reads of a texel lie evenly over the whole disc', () => {
+  let square = 0, x = 0, y = 0, n = 0, inner = 0; for (let f = 0; f < 200; f++) { const [turn, out] = turnOf(f); for (let k = 0; k < 2; k++) { const q = lib['SunCone_ring']!(cone(0, turn / 4, out), k, 2, [0, 0.125][k]!, 1) as { x: ArrayLike<number>; y: ArrayLike<number> }; for (let i = 0; i < 4; i++) { const r = Math.hypot(q.x[i]!, q.y[i]!); square += r * r; x += Math.abs(q.x[i]!); y += Math.abs(q.y[i]!); if (r < 0.5) inner++; n++; expect(r).toBeLessThanOrEqual(1); } } }
+  expect(square / n).toBeCloseTo(0.5, 1); expect(inner / n).toBeCloseTo(0.25, 1); expect(x / y).toBeCloseTo(1, 1);
+});
+
 test('Told sun: the high casters leave a share, and the low ones that part of it which the reads past the high ones have. Where none is past them the low ones take nothing', () => {
   const sun = (high: number, free: number, clear: number): number => lib['Told_sun']!({ high, free, clear, reads: 0 }) as number;
   expect(sun(0.4, 1, 1)).toBeCloseTo(0.4, 9); expect(sun(0.4, 0.25, 1)).toBeCloseTo(0.1, 2); expect(sun(0.4, 0, 0)).toBeCloseTo(0.4, 9); expect(sun(0, 0, 1)).toBe(0);
@@ -60,12 +56,14 @@ test('casters reaches: a caster counts as far off as the disc of the sun lies at
   expect(reaches(0.1, 1.4)).toBe(true); expect(reaches(0.1, 3)).toBe(false); expect(reaches(-0.1, 0)).toBe(false); expect(reaches(30, 5.9)).toBe(true); expect(reaches(30, 6.1)).toBe(false);
 });
 
+test('pictureIn: the part of the map that holds the eye and the corners of the picture, in whole groups', () => {
+  // (a map 64 m wide over the origin, the sun straight above, the eye looks along x)
+  const map = [1 / 32, 0, 0, 0, 0, 0, -1 / 200, 0, 0, -1 / 32, 0, 0, 0, 0, 0.5, 1], out = { first: [0, 0], groups: [0, 0] };
+  pictureIn(out, map, [0, 2, 0], [0, 0, 1], [0, 0.5, 0], [1, 0, 0], 30, 512); const at = (k: number, uv: number): boolean => uv * 512 >= out.first[k]! && uv * 512 <= out.first[k]! + out.groups[k]! * 8;
+  expect([at(0, 0.5), at(0, 0.5 + 30 / 64), at(1, 0.5 - 30 / 64), at(1, 0.5 + 30 / 64)]).toEqual([true, true, true, true]); expect(at(0, 0.4)).toBe(false); expect(out.first.every((v) => v % 8 === 0)).toBe(true);
+});
+
 test('cellsOf: the cells under the tiles of the part, and a group more on each side where the map goes on', () => {
   const of = (first: number, groups: number) => { const out = { first: [0, 0], groups: [0, 0] }; cellsOf(out, { first: [first, first], groups: [groups, groups] }, 1024); return [out.first[0], out.groups[0]]; };
   expect(of(80, 3)).toEqual([152, 8]); expect(of(0, 2)).toEqual([0, 5]); expect(of(496, 2)).toEqual([984, 5]); expect(of(0, 64)).toEqual([0, 128]); expect(of(40, 0)).toEqual([72, 0]);
-});
-
-test('Disc wound: places that are even over the disc', () => {
-  let square = 0; const mid = [0, 0], n = 400; for (let k = 0; k < n; k++) { const p = Array.from(disc['wound']!((k + 0.5) / n, 5) as number[]); mid[0]! += p[0]! / n; mid[1]! += p[1]! / n; square += (p[0]! ** 2 + p[1]! ** 2) / n; }
-  expect(square).toBeCloseTo(0.5, 3); expect(Math.hypot(...mid)).toBeLessThan(0.05);
 });

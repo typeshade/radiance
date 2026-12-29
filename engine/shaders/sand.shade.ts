@@ -9,8 +9,7 @@
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
-import { coneReads, sunLight } from "./lib-casters.shade.ts";
-import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { eased5, valueNoise } from "./math/noise.shade.ts";
@@ -45,7 +44,6 @@ declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
 declare const giB: texture_3d<f32>;
 declare const nearTex: texture_2d<f32>;
-declare const crownTex: texture_2d_array<f32>;         // what the crowns let through of the sun (crowns.shade.ts)
 declare const giSmp: sampler;
 declare const coverTex: texture_2d<f32>;
 declare const heightTex: texture_2d<f32>;
@@ -249,6 +247,12 @@ interface VOut {
 }
 /** the share of the sun, by one shadow map */
 function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
+  if (soft && frame.near.w > 1.5) {
+    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex);
+    if (k.y > 0.5) {
+      return k.x;
+    }
+  }
   let map = frame.shadow0;
   if (far) {
     map = frame.shadow1;
@@ -258,12 +262,7 @@ function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
     return 1.;
   }
   if (soft) {
-    const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
-    const reads = coneReads(frame.was.z);
-    if (reads > 0) {
-      return sunLight(spot, spots, map, n, { reads: reads, parts: true, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).sun();
-    }
-    return spots.soft(Crown.at(spot, crownTex, giSmp), crownTex, giSmp, shadowMap, shadowSmp);
+    return SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3).soft(shadowMap, shadowSmp);
   }
   return spot.spline(shadowMap, shadowSmp);
 }

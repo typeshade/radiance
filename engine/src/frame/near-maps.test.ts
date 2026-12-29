@@ -34,9 +34,9 @@ test('in a quick turn a map is read only while the wider picture it was drawn fo
   for (const speed of [1, 3, 6]) { const m = new NearMaps(true, SIZE); for (let n = 1; n <= 40; n++) { const yaw = (k: number): number => speed * Math.min(Math.max(k - 10, 0), 20) / 60; frame(m, n, { yaw: yaw(n) }); for (const k of read(m)) expect(Math.abs(yaw(n) - yaw(k))).toBeLessThanOrEqual(TURNED + 1e-9); } expect(m.read).toBe(4); }
 });
 test('the texture has the layers for four maps only where the soft edge may be drawn', () => {
-  const desktop = { name: 'desktop', soft: 1 }, phone = { name: 'phone', soft: 0 };
-  expect([fourMaps(desktop), fourMaps(desktop, 'soft'), fourMaps(desktop, 'narrow'), fourMaps(desktop, 'narrow', true)]).toEqual([true, true, false, true]);
-  expect([fourMaps(phone), fourMaps(phone, 'soft'), fourMaps(phone, 'narrow', true)]).toEqual([false, false, false]);
+  const desktop = { name: 'desktop' }, phone = { name: 'phone' };
+  expect([fourMaps(desktop, 'rays'), fourMaps(desktop, 'history'), fourMaps(desktop, 'soft'), fourMaps(desktop, 'narrow'), fourMaps(desktop, 'narrow', true)]).toEqual([true, true, true, false, true]);
+  expect([fourMaps(phone, 'rays'), fourMaps(phone, 'history'), fourMaps(phone, 'soft'), fourMaps(phone, 'narrow', true)]).toEqual([false, false, false, false]);
 });
 test('one map, in the first layer, for the narrow filter and for a texture of two layers', () => {
   const a = new NearMaps(true, SIZE), b = new NearMaps(false, SIZE), at = cam(), v = basis(0, 0);

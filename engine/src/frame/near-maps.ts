@@ -30,14 +30,10 @@ class Drawn {
 }
 const copy = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 16; i++) to[i] = from[i]!; }, copy3 = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 3; i++) to[i] = from[i]!; };
 
-/** the edge of the near shadow: narrow (one filter), soft (the crowns as wide as the sun makes them), rays (every caster so; it needs the temporal filter), rays2 (the same with twice the reads for the high casters) */
-export type ShadowEdge = 'soft' | 'narrow' | 'rays' | 'rays2';
-/** the edge that is asked for, or the tier's own: rays on a desktop and a laptop, narrow on a phone */
-export const edgeFor = (tier: { readonly soft: number }, asked?: ShadowEdge): ShadowEdge => asked ?? (tier.soft > 0 ? 'rays' : 'narrow');
-/** what the shaders get for it (Frame was.z): 0, 1, or one more than the reads (lib-casters.shade.ts coneReads) */
-export const edgeValue = (edge: ShadowEdge, gathered: boolean): number => (edge === 'narrow' ? 0 : edge === 'soft' || !gathered ? 1 : edge === 'rays' ? 9 : 17);
-/** whether the shadow texture has the layers for four near maps: for the soft edge, asked for or the tier's, and where the edge may change later. A phone has one map */
-export const fourMaps = (tier: { readonly name: string; readonly soft: number }, edge?: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || (edge ? edge !== 'narrow' : tier.soft > 0));
+/** how the near shadow is read: one narrow filter, four maps, four maps and the mean with the pictures before (units/contact.ts), or that with every caster as wide as the sun makes it (docs/sun-rays.md) */
+export type ShadowEdge = 'soft' | 'narrow' | 'history' | 'rays';
+/** whether the shadow texture has the layers for four near maps: for each edge but the narrow one, and where the edge may change later. A phone has one map */
+export const fourMaps = (tier: { readonly name: string }, edge: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || edge !== 'narrow');
 
 export class NearMaps {
   readonly #maps = [new Drawn(), new Drawn(), new Drawn(), new Drawn()];

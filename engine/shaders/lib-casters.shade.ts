@@ -67,15 +67,12 @@ export class Told {
   }
 }
 
-/** The reads for a question about the disc (Frame was.z). 0: the frame has another way for its shadow */
-export function coneReads(edge: f32): u32 {
-  return select(0, u32(edge - 0.5), edge > 1.5);
-}
-
 /** Who asks for the light of a place */
 export class SunAsk {
   reads: u32;    // for the high casters: 4, 8 or 16
   parts: bool;   // whether the two groups are asked apart. Without it the low casters have an edge as wide as the high ones: enough for a leaf
+  turn: f32;     // how far the reads are turned (parts of a quarter), and how far out each lies in its ring (0 to 1)
+  out: f32;
   a: vec2;       // the sides of what the pixel spans (parts of the map). 0: it is small
   b: vec2;
 }
@@ -92,8 +89,11 @@ const MANY = 3.6;
 const TENT = 10.7;
 // The reads of the tiles lie at least so many texels from the middle: the four of them hide the squares
 const ROUND = 2.2;
-// The direction of the first reads (parts of a turn): along no axis of the map
-const START = 0.07;
+
+/** the depth of a metre along the light, in the map with this matrix */
+function metreOf(map: mat4): f32 {
+  return length(vec3(map[0].z, map[1].z, map[2].z));
+}
 
 /** The cone from a place to the sun's disc */
 export class SunCone {
@@ -102,13 +102,17 @@ export class SunCone {
   texel: f32;    // of the shadow map (metres)
   tilt: vec2;    // how much nearer to the sun the surface gets along the map's u and v (depth a texel). What lies below it there hides nothing of the sun: a trunk does not shade itself
   over: f32;     // how much nearer to the sun than the surface the spot lies already, at least (depth)
+  metre: f32;    // the depth of a metre along the light
   place: f32;    // the height of the place
+  turn: f32;     // as in SunAsk
+  out: f32;
   a: vec2;       // the sides of the pixel (texels)
   b: vec2;
 
   /** map, n: the matrix of the map, and the normal of the surface */
   static at(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk): SunCone {
-    return { spots: spots, uv: spot.uv, texel: spot.texel, tilt: SunCone.along(map, n) / spot.size, over: SunCone.above(map, n, spot.texel), place: (0.5 - spot.ref) / spot.metre, a: ask.a * spot.size, b: ask.b * spot.size };
+    const metre = metreOf(map);
+    return { spots: spots, uv: spot.uv, texel: spot.texel, tilt: SunCone.along(map, n) / spot.size, over: SunCone.above(map, n, spot.texel), metre: metre, place: (0.5 - spot.ref) / metre, turn: 0.25 * ask.turn, out: ask.out, a: ask.a * spot.size, b: ask.b * spot.size };
   }
   /** How much nearer to the sun a surface with the normal n gets along the map's u and v. The map is as wide as it is high */
   static along(map: mat4, n: vec3): vec2 {
@@ -133,11 +137,11 @@ export class SunCone {
   /** The k-th four of `fours` that lie evenly over the disc (texels). Each four lies on a ring of its own, turned from the last. turn: how far (parts of a turn), r: from the middle of the disc
    *  to its rim */
   ring(k: u32, fours: u32, turn: f32, r: f32): Quarters {
-    return Quarters.of(Disc.turned(START + turn).at(k, fours) * r).over(this.a, this.b, (k & 1) == 1);
+    return Quarters.of(Disc.turned(this.turn + turn).within(k, this.out, fours) * r).over(this.a, this.b, (k & 1) == 1);
   }
   /** four reads, one of each map: the share with no caster more than `up` (depth) over the spot, and none over the surface */
   read(at: Quarters, up: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    return this.spots.past(at, max(vec4(up), at.x * this.tilt.x + at.y * this.tilt.y - this.over), map, smp);
+    return this.spots.raised(max(vec4(up), at.x * this.tilt.x + at.y * this.tilt.y - this.over)).read(at.x, at.y, map, smp);
   }
   /** the light of the place, by the casters round it */
   light(n: u32, parts: bool, c: Casters, casters: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): Told {
@@ -145,7 +149,7 @@ export class SunCone {
     const far = mix(this.place, max(c.mean, 0.5 * (this.place + c.top)), NARROW);
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
     const low = select(0., smoothstep(0., 0.5, c.some) * smoothstep(0., 0.2, c.lowTop - this.place), parts);
-    const split = max(c.split - this.place, 0.) * this.spots.metre;
+    const split = max(c.split - this.place, 0.) * this.metre;
     const above = select(0., split * mix(0.5, 1., low), parts);
     const r = this.radius(far);
     const fours = n / 4;
@@ -161,7 +165,7 @@ export class SunCone {
     }
     // A wide disc has more texels than there are reads, and each hole between two leaves would show as many small spots. There the tiles tell how much of them is open
     const wide = smoothstep(FEW, MANY, r) * smoothstep(0., 1., c.split - this.place);
-    const off = Disc.turned(START).way * (max(sqrt(0.5 * max(r * r - TENT, 0.)), ROUND) / this.spots.size);
+    const off = Disc.turned(this.turn).way * (max(sqrt(0.5 * max(r * r - TENT, 0.)), ROUND) / this.spots.size);
     const by = vec2(-off.y, off.x);
     const open = 0.25 * (openAt(casters, lin, this.uv + off) + openAt(casters, lin, this.uv - off) + openAt(casters, lin, this.uv + by) + openAt(casters, lin, this.uv - by));
     share = mix(share, open.x, wide);
@@ -187,7 +191,7 @@ export class SunCone {
  *  that is half of what the question costs */
 export function sunLight(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk, casters: texture_2d_array<f32>, lin: sampler, shadows: texture_depth_2d_array, smp: sampler_comparison): Told {
   const c = Casters.at(casters, lin, spot.uv);
-  const place = (0.5 - spot.ref) / spot.metre;
+  const place = (0.5 - spot.ref) / metreOf(map);
   if (c.top <= place) {
     return Told.of(1., 0.);
   }

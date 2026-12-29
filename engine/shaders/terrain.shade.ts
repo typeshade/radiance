@@ -4,8 +4,7 @@
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
-import { coneReads, sunLight } from "./lib-casters.shade.ts";
-import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
@@ -44,7 +43,6 @@ declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
 declare const giB: texture_3d<f32>;
 declare const nearTex: texture_2d<f32>;       // what stands close by each point of the last picture (contact.shade.ts)
-declare const crownTex: texture_2d_array<f32>;      // what the crowns let through of the sun (crowns.shade.ts)
 declare const giSmp: sampler;                 // trilinear, repeat
 declare const coverTex: texture_2d<f32>;      // how much of the sky the crowns above a place hide, over the whole map
 declare const heightTex: texture_2d<f32>;     // the scene's height samples, metres (lib-common terrainHeight)
@@ -67,6 +65,12 @@ export function vs(vi: builtin<"vertex_index">): VOut {
 
 // dx, dy: how the point moves from a pixel to the next
 function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: bool): f32 {
+  if (soft && frame.near.w > 1.5) {
+    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex);
+    if (k.y > 0.5) {
+      return k.x;
+    }
+  }
   let map = frame.shadow0;
   if (far) {
     map = frame.shadow1;
@@ -81,16 +85,7 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const b = (map * vec4(dy, 0.)).xy * vec2(0.5, -0.5);
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
   if (soft) {
-    const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
-    const reads = coneReads(frame.was.z);
-    if (reads > 0) {
-      const sides = select(0., 1., wide > 9.);
-      return sunLight(spot, spots, map, n, { reads: reads, parts: true, a: a * sides, b: b * sides }, crownTex, giSmp, shadowMap, shadowSmp).sun();
-    }
-    if (wide > 9.) {
-      return spots.over(Crown.at(spot, crownTex, giSmp), a, b, crownTex, giSmp, shadowMap, shadowSmp);
-    }
-    return spots.soft(Crown.at(spot, crownTex, giSmp), crownTex, giSmp, shadowMap, shadowSmp);
+    return SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3).across(a, b, shadowMap, shadowSmp);
   }
   if (wide > 2.) {
     return spot.over(a, b, shadowMap, shadowSmp);
