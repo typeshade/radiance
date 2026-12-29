@@ -10,7 +10,7 @@
 //   sun         with shadow=history: the near shadow of the sun at each point, mixed with that of the last picture (docs/sun-shadow.md).
 import { Frame } from "./lib-common.shade.ts";
 import { nearCode, nearDepth, nearOpen } from "./lib-gi.shade.ts";
-import { KEPT, SunSpot, SunSpots, kept, keptCode } from "./lib-sun.shade.ts";
+import { KEPT, KEPT_ROW, SunSpot, SunSpots, kept, keptCode } from "./lib-sun.shade.ts";
 
 class Near {
   size: vec4;   // x, y: texels, z, w: pixels of the picture
@@ -22,6 +22,8 @@ declare const depthMs: texture_depth_multisampled_2d;
 declare const depthOne: texture_2d<f32>;
 declare const src: texture_2d<f32>;
 declare const dst: texture_storage_2d<"r32float", "write">;
+/** the sun's history once more, for the next picture's: the draws hold `dst`, and a kernel cannot read what it writes */
+declare const again: texture_storage_2d<"r32float", "write">;
 
 function pixelOf(g: vec3u): vec2i {
   return vec2i((vec2(f32(g.x), f32(g.y)) + 0.5) / near.size.xy * near.size.zw);
@@ -186,10 +188,14 @@ function sunAt(q: vec2i, ss: vec2, off: vec2, m: f32, x: vec2, y: vec2): vec4 {
       .across((frame.shadow0 * vec4(dx * texel.x, 0.)).xy * half, (frame.shadow0 * vec4(dy * texel.y, 0.)).xy * half, shadowMap, shadowSmp);
   }
   if (frame.near.w > 1.5) {
-    const was = kept(p, n, frame.nearProj, src);
+    const was = kept(p, n, 0., frame.nearProj, src);
     s = mix(s, was.x, was.y * near.look.z);
   }
   return vec4(keptCode(s, dot(p - frame.eye.xyz, frame.camFwd.xyz), n), 0., 0., 1.);
+}
+function keep(at: vec2u, code: vec4): void {
+  textureStore(dst, at + vec2u(0, u32(KEPT_ROW)), code);
+  textureStore(again, at, code);
 }
 // the middle of a texel of the history, in pixels of the picture
 function placeKept(g: vec3u): vec2 {
@@ -202,7 +208,7 @@ export function sun(gid: builtin<"global_invocation_id">): void {
   const m = shareMs(q);
   const x = slope(shareMs(q - vec2i(2, 0)), shareMs(q - vec2i(1, 0)), m, shareMs(q + vec2i(1, 0)), shareMs(q + vec2i(2, 0)));
   const y = slope(shareMs(q - vec2i(0, 2)), shareMs(q - vec2i(0, 1)), m, shareMs(q + vec2i(0, 1)), shareMs(q + vec2i(0, 2)));
-  textureStore(dst, gid.xy, sunAt(q, SAMPLE, at - vec2f(q) - SAMPLE, m, x, y));
+  keep(gid.xy, sunAt(q, SAMPLE, at - vec2f(q) - SAMPLE, m, x, y));
 }
 @compute([8, 8, 1])
 export function sunOne(gid: builtin<"global_invocation_id">): void {
@@ -211,5 +217,5 @@ export function sunOne(gid: builtin<"global_invocation_id">): void {
   const m = shareOne(q);
   const x = slope(shareOne(q - vec2i(2, 0)), shareOne(q - vec2i(1, 0)), m, shareOne(q + vec2i(1, 0)), shareOne(q + vec2i(2, 0)));
   const y = slope(shareOne(q - vec2i(0, 2)), shareOne(q - vec2i(0, 1)), m, shareOne(q + vec2i(0, 1)), shareOne(q + vec2i(0, 2)));
-  textureStore(dst, gid.xy, sunAt(q, vec2(0.5), at - vec2f(q) - 0.5, m, x, y));
+  keep(gid.xy, sunAt(q, vec2(0.5), at - vec2f(q) - 0.5, m, x, y));
 }

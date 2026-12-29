@@ -4,7 +4,7 @@
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
-import { SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
+import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
@@ -65,6 +65,12 @@ export function vs(vi: builtin<"vertex_index">): VOut {
 
 // dx, dy: how the point moves from a pixel to the next
 function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: bool): f32 {
+  if (soft && frame.near.w > 1.5) {
+    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex);
+    if (k.y > 0.5) {
+      return k.x;
+    }
+  }
   let map = frame.shadow0;
   if (far) {
     map = frame.shadow1;
@@ -72,12 +78,6 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const spot = SunSpot.at(map, world, n, select(frame.shadowInfo.y, frame.shadowInfo.z, far), frame.shadowInfo.w, frame.fog.w, select(i32(frame.was.w), 1, far));
   if (!spot.inside(frame.fog.w)) {
     return 1.;
-  }
-  if (soft && frame.near.w > 1.5) {
-    const k = kept(world, n, frame.nearProj, nearTex);
-    if (k.y > 0.5) {
-      return k.x;
-    }
   }
   // Far slopes seen from low: a pixel spans many texels one way, and a few reads in its middle leave dots along a shadow's
   // edge. Eight reads over what the pixel spans (a, b: its sides in the map).

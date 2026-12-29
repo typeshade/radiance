@@ -24,7 +24,7 @@ function history(eye: readonly [number, number, number], pitch: number, seen: (d
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const a = ((x + 0.5) / W * 2 - 1) * t * W / H, b = (1 - (y + 0.5) / H * 2) * t, [s, z, n] = seen([0, 1, 2].map((k) => B.f[k]! + B.r[k]! * a + B.u[k]! * b)); tex.texels[(NEAR[1] + y) * W + x] = z > 0 ? code(s, z, n) : 0;
   }
-  const was = clipOf(B.r, B.u, B.f, eye, 1, W / H); return (p: readonly number[], n: readonly number[]): number[] => sun['kept']!(p, n, was, tex) as number[];
+  const was = clipOf(B.r, B.u, B.f, eye, 1, W / H); return (p: readonly number[], n: readonly number[]): number[] => sun['kept']!(p, n, NEAR[1], was, tex) as number[];
 }
 
 test('the history knows the shadow of a surface where it was, and nothing of another surface or of what was not in the picture', () => {
@@ -47,10 +47,10 @@ test('the ground behind a low plant does not take the shadow of the plant, and f
   const own = at([0, 0.05, -3], front); expect(own[1]).toBe(1); expect(own[0]!).toBeLessThan(0.01);
 });
 
-test('a texel of the history gives its share back and its distance within 0.3 mm at 1 m and 9 mm at 30 m, for a normal of any way', () => {
+test('a texel of the history gives its share back and its distance within 0.4 mm at 1 m and 2 mm at 30 m, for a normal of any way', () => {
   const code = sun['keptCode']! as (s: number, z: number, n: readonly number[]) => number;
   for (const n of [[1, 0, 0], [-0.6, 0.5, -0.62], [0, 1, 0], [0.1, -0.99, 0.1], [0, 0.6, 0.8], [0.2, 0.3, -0.93]]) for (const z of [0.2, 1, 3.3, 30]) for (const s of [0, 0.5, 1]) {
     const c = code(s, z, n), v = Math.abs(c); expect(Number.isInteger(c)).toBe(true); expect(v).toBeLessThan(2 ** 24); expect(Math.fround(c)).toBe(c); expect(v % 256 / 255).toBeCloseTo(s, 2);
-    expect(Math.abs(2 ** (Math.floor(v / 1024) / 16383 * 9 - 3) / z - 1)).toBeLessThan(0.0003); expect(n[Math.floor(v / 256) % 4]! * Math.sign(c)).toBeGreaterThan(0.577);
+    expect(Math.abs(32 * (Math.floor(v / 1024) / 16383) ** 2 - z)).toBeLessThan(0.0004 * Math.sqrt(z)); expect(n[Math.floor(v / 256) % 4]! * Math.sign(c)).toBeGreaterThan(0.577);
   }
 });

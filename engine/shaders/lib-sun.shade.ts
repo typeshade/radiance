@@ -25,62 +25,62 @@ export function nearPart(away: f32, split: f32, soft: bool): f32 {
 
 /** The history of the near shadow (contact.shade.ts sun): its texels, and the row of nearTex where they begin. src/units/contact.ts has the same numbers */
 export const KEPT = vec2(1280., 720.);
-export const KEPT_ROW = 540.;
+export const KEPT_ROW = 540;
 /** How far off the plane of a surface a texel of the history may lie and still be of it: all of it counts up to so many metres, and a share of the distance
  *  from the eye more. At twice that nothing counts */
 const OFF = 0.002;
 const OFF_FAR = 0.0006;
 /** the least part of the four texels that must be of the surface */
 const ENOUGH = 0.5;
-/** A texel of the history as a whole number under 2^24 with a sign: the distance z from the eye (14 bits, a logarithm from 1/8 to 64 m), the axis of the world
- *  that the normal n lies next to (its side is the sign), and the share s of the sun in 255 steps. 0 is a texel that knows nothing */
+/** the distance that the code of a texel ends at (m): the near map ends before it */
+const LAST = 32.;
+/** A texel of the history as a whole number under 2^24 with a sign: the root of the distance z from the eye (14 bits), the axis of the world that the normal n
+ *  lies next to (its side is the sign), and the share s of the sun in 255 steps. 0 is a texel that knows nothing */
 export function keptCode(s: f32, z: f32, n: vec3): f32 {
   const a = abs(n);
   const axis = select(select(2., 1., a.y >= a.z), 0., a.x >= a.y && a.x >= a.z);
   const way = select(select(n.z, n.y, axis == 1.), n.x, axis == 0.);
-  const far = clamp(floor((log2(max(z, 0.13)) + 3.) / 9. * 16383. + 0.5), 1., 16383.);
+  const far = clamp(floor(sqrt(z / LAST) * 16383. + 0.5), 1., 16383.);
   return (far * 1024. + axis * 256. + floor(clamp(s, 0., 1.) * 255. + 0.5)) * select(-1., 1., way > 0.);
 }
-/** The share of the sun at p in that history, as x, and as y whether it knows the surface of p. n: the normal there, of length 1. proj: world -> clip of the
- *  picture that it was made from. The test is that of the temporal filters of light (SVGF, ReBLUR): how far each old point lies off the plane of the surface.
+/** The share of the sun at p in that history, as x, and as y whether it knows the surface of p. n: the normal there, of length 1. first: the row of tex that it begins at.
+ *  proj: world -> clip of the picture that it was made from. The test is that of the temporal filters of light (SVGF, ReBLUR): how far each old point lies off the plane of the surface.
  *  A difference of depth would take a low plant for the ground behind it. Where two surfaces meet the points lie on both planes, so the normals count too */
-export function kept(p: vec3, n: vec3, proj: mat4, tex: texture_2d<f32>): vec2 {
+export function kept(p: vec3, n: vec3, first: f32, proj: mat4, tex: texture_2d<f32>): vec2 {
   const c = proj * vec4(p, 1.);
-  if (c.w < 0.1) {
-    return vec2(0.);
-  }
   const flat = c.xy / c.w;
-  const at = (flat * vec2(0.5, -0.5) + 0.5) * KEPT - 0.5;
-  const i = floor(at);
-  if (i.x < -1. || i.y < -1. || i.x > KEPT.x || i.y > KEPT.y) {
+  const at = flat * (KEPT * vec2(0.5, -0.5)) + (KEPT * 0.5 - 0.5);
+  if (c.w < 0.1 || at.x < -1. || at.y < -1. || at.x >= KEPT.x || at.y >= KEPT.y) {
     return vec2(0.);
   }
+  const i = floor(at);
   const f = at - i;
-  // the plane along the way from the eye through a place of that picture: `lean` for each metre of depth. The rows of proj are the axes of the camera
+  const lo = max(i, vec2(0.));
+  const hi = min(i + 1., KEPT - 1.);
+  const row = lo.y + first;
+  const next = hi.y + first;
+  const t = vec4(textureLoad(tex, vec2i(vec2(lo.x, row)), 0).x, textureLoad(tex, vec2i(vec2(hi.x, row)), 0).x, textureLoad(tex, vec2i(vec2(lo.x, next)), 0).x, textureLoad(tex, vec2i(vec2(hi.x, next)), 0).x);
+  // the plane along the way from the eye through a place of that picture, for each metre of depth: `mid` in its middle and `lean` more to its edges. The rows
+  // of proj are the axes of the camera
   const m = proj * vec4(n, 0.);
   const side = vec3(proj[0].x, proj[1].x, proj[2].x);
   const up = vec3(proj[0].y, proj[1].y, proj[2].y);
   const lean = m.xy / vec2(dot(side, side), dot(up, up));
-  const own = c.w * (m.w + dot(flat, lean));
-  const reach = OFF + OFF_FAR * c.w;
-  let sum: f32 = 0.;
-  let all: f32 = 0.;
-  for (let k: u32 = 0; k < 4; k++) {
-    const o = vec2(f32(k & 1), f32(k >> 1));
-    const g = clamp(i + o, vec2(0.), KEPT - 1.);
-    const t = textureLoad(tex, vec2i(g + vec2(0., KEPT_ROW)), 0).x;
-    const s = mix(1. - f, f, o);
-    const v = abs(t);
-    const z = exp2(floor(v / 1024.) / 16383. * 9. - 3.);
-    const axis = floor(v / 256.) - floor(v / 1024.) * 4.;
-    const near = select(select(n.z, n.y, axis == 1.), n.x, axis == 0.) * sign(t);
-    const off = z * (m.w + dot((g + 0.5) / KEPT * vec2(2., -2.) + vec2(-1., 1.), lean)) - own;
-    // (the main axis of a normal has 0.58 of it at least. A texel that holds nothing has near = 0)
-    const w = select(0., s.x * s.y * clamp(2. - abs(off) / reach, 0., 1.), near > 0.45);
-    sum = sum + w * (v - floor(v / 256.) * 256.) / 255.;
-    all = all + w;
-  }
-  return vec2(sum / max(all, 0.0001), select(0., 1., all > ENOUGH));
+  const step = lean * (vec2(2., -2.) / KEPT);
+  const own = m.w + dot(flat, lean);
+  const code = abs(t);
+  const whole = floor(code / 256.);
+  const far = floor(code / 1024.);
+  const axis = whole - far * 4.;
+  // (a texel lies less than one from `at`, so the plane there is that at p and so many steps more)
+  const dx = vec4(lo.x, hi.x, lo.x, hi.x) - at.x;
+  const dy = vec4(lo.y, lo.y, hi.y, hi.y) - at.y;
+  const off = far * far * (LAST / (16383. * 16383.)) * (own + dx * step.x + dy * step.y) - c.w * own;
+  const near = select(select(vec4(n.z), vec4(n.y), axis == vec4(1.)), vec4(n.x), axis == vec4(0.)) * sign(t);
+  // (the main axis of a normal has 0.58 of it at least. A texel that holds nothing has near = 0)
+  const w = select(vec4(0.), vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y) * clamp(2. - abs(off) * (1. / (OFF + OFF_FAR * c.w)), vec4(0.), vec4(1.)), near > vec4(0.45));
+  const all = dot(w, vec4(1.));
+  return vec2(dot(w, code - whole * 256.) / (255. * max(all, 0.0001)), select(0., 1., all > ENOUGH));
 }
 
 /** a place in a shadow map */
