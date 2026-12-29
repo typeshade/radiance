@@ -180,9 +180,9 @@ export function applyFog(col: vec3, world: vec3, eye: vec3, sun: vec3, fog: vec4
 // gi: GiPlace.gi.x. Above 0 this light stands where the volumes of the indirect light end or are not ready, so it agrees with
 // them (skyShare): the numbers for gi = 0 were chosen for a picture without volumes, and under crowns they are far brighter.
 /** The share of the open sky's light that comes down to a place whose cover is c (docs/gi.md, The light by rule). The cover is 1 - exp(-s), and light
- *  from all sides crosses the crowns on longer ways than light from above: CROWN times s in the settled volumes. A real crown has holes, so a share
+ *  from all sides crosses the crowns on longer ways than light from above: CROWN times s. A real crown has holes, so a share
  *  of at least DEEP comes through the thickest ones */
-const CROWN: f32 = 4.3;
+const CROWN: f32 = 6.;
 const DEEP: f32 = 0.02;
 export function skyShare(c: f32): f32 {
   return mix(DEEP, 1., max(1. - c, 0.) ** CROWN);

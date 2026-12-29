@@ -52,14 +52,19 @@ The sides of the coarse volume fade over 8 m, about the width of a crown. Its fl
 Outside the volumes, and in a block that waits for its ways, the draws take the light by rule (`shadeLight` in `lib-common.shade.ts`). It reads the cover map.
 
 - With `gi=0` it has the numbers that were chosen for a picture without volumes. Under crowns these are far brighter than the volumes.
-- With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^4.3` (`skyShare`). It also cuts the sunlight that comes through the crowns.
+- With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
 
-**The number 4.3.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
+**The number 6.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
 
 - Light from all sides crosses a layer on longer ways than light from above. For a flat layer the factor is 1.66 (the known diffusivity factor).
 - A crown is deeper than the cover map says. The map gives the middle of a canopy tree the depth 0.9.
 
-The power is a fit to the settled volumes: 4,000 places on the ground of a dense forest and of a glade in it. The error of the rule there is smallest at 4.3. Its root mean square falls from 2.3 stops to 0.8 stops.
+The power is a fit on the software GPU: 3,700 places on the ground of a dense forest and of a glade in it. The target is the light of the settled volumes, corrected toward the path tracer:
+
+- Under closed crowns the target is 1.46 times the volumes. On the desktop the volumes had 0.85 and 0.55 times the light of the path tracer, from 24 m and from 20 m.
+- In the glade the target is the volumes divided by 1.21, from the same comparison.
+
+At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
 
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 
