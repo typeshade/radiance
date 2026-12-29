@@ -14,6 +14,7 @@ writeFileSync(OUT + '/tsconfig.check.json', JSON.stringify({
   extends: '../tsconfig.json',
   compilerOptions: { paths: { 'typeshade/runtime': [TYPESHADE_SRC + '/runtime.ts'], 'typeshade/compiler': [TYPESHADE_SRC + '/compiler.ts'] } },
   include: ['../src/**/*.ts', '../tools/**/*.ts', '../types/**/*.d.ts'],
+  exclude: ['../tools/**/*.shade.ts'],   // (the shader of tools/taa: the compiler reads it)
 }, null, 1));
 const tsc = ENGINE + '/node_modules/typescript7/bin/tsc';
 const r = Bun.spawnSync([process.execPath, tsc, '--noEmit', '-p', OUT + '/tsconfig.check.json'], { cwd: ENGINE, stdout: 'inherit', stderr: 'inherit' });

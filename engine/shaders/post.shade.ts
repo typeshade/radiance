@@ -15,12 +15,12 @@ class Post {
   back: mat4;    // clip space of this frame -> of the last one, both without their shift, for a point that stands still
   size: vec4;    // x, y: the picture on the screen (pixels), z, w: one over them
   src: vec4;     // x, y: the picture that is drawn, z, w: one over them
-  jit: vec4;     // xy: this frame's shift in drawn pixels (right, down), z: 1 when there is no history (a cut), w: this frame's place in the noise (0..1)
+  jit: vec4;     // xy: this frame's shift in drawn pixels (right, down), z: the least share of the four texels of the last picture that must hold a point, or it starts anew (keptOf. 1: no history, a cut), w: this frame's place in the noise (0..1)
   taa: vec4;     // x: the least weight of a frame, y: how far a colour of the history may be from the mean round the pixel (sigmas), z: how sharp the
-                 // current frame is read (post.ts), w: 1 a test: this frame alone
-  hide: vec4;    // x: a point was hidden in the last picture when what stood there moves this many pixels less or more in a frame than the point does, y: the weight of this frame beside such a surface,
+                 // current frame is read (post.ts), w: how many pixels a frame a nearer surface may go off the way of the pixel beside it, and the pixel goes with it. Under 0 a test: this frame alone
+  hide: vec4;    // x: the last picture holds nothing of a point where what stood there moves this many pixels less or more in a frame than the point does, y: the weight of this frame beside such a surface,
                  // z: how sharp the current frame is read where there is no history, w: 1 nothing in the picture has moved for a while: the history is not held to the colours of now
-  calm: vec4;    // x: how far a colour of the history may be from the colours of now at least, where nothing near moves, y: the motion (pixels a frame) at which that ends (post.ts),
+  calm: vec4;    // x: how far a colour of the history may be from the colours of now at least, where thin things are and nothing near moves, y: the motion (pixels a frame) at which that ends (post.ts),
                  // z: how much a pixel with little history takes from its neighbours on the screen, w: taa.y beside a place that a nearer thing left
   look: vec4;    // x: the share of the bloom in the picture, y: the strength of the colours (1: as they are; 0: the first tone curve, a test), z: the toe of that one, w: 1 the coded picture goes to the screen (a test)
   fine: vec4;    // x: the strength of the sharpening, y: 1 a picture that is enlarged (else a large number), z: how sharp the history is read
@@ -119,31 +119,62 @@ function historyAt(uv: vec2): vec3 {
   return clamp(s / n, vec3(0.), vec3(1.));
 }
 
+// The history from those of four texels of the drawn picture that hold the point (keptOf)
+function historyOf(first: vec2<i32>, share: vec4): vec3 {
+  return heldAt(first) * share.x + heldAt(first + vec2i(1, 0)) * share.y + heldAt(first + vec2i(0, 1)) * share.z + heldAt(first + vec2i(1, 1)) * share.w;
+}
+function heldAt(q: vec2<i32>): vec3 {
+  return textureLoad(history, vec2i(clamp((vec2(q) + 0.5) * post.src.zw * post.size.xy, vec2(0.), post.size.xy - 1.)), 0).rgb;
+}
+
 // The frames that a pixel of the history holds, in the two bits beside its colour: 1, 2, 4, 8 or more.
 function heldOf(a: f32): f32 {
   return exp2(floor(a * 3. + 0.5));
 }
 
-// Was the point in sight in the last picture? 2: no. The history there is of another surface when that picture's depth is nearer than the
-// point was, and that surface goes another way over the screen than the point: a stem close by uncovers the ground behind it. Where
-// both go the same way (a still camera, plants far away) nothing is uncovered. 1: it was, but such a surface lay next to it. 0: neither.
-// first: the lowest of the four texels round the place where the point was, hi: the last texel, was: that place and its depth (clip space),
-// size: screen pixels a unit of it, least: pixels
-export function leftBy(last: texture_2d<f32>, first: vec2<i32>, hi: vec2<i32>, back: mat4, ndc: vec2, was: vec3, size: vec2, least: f32): f32 {
-  let left: f32 = 0.;
+// What the last picture holds of a point, at the four texels round the place where the point was.
+class Kept {
+  share: vec4;   // how much each of them counts: lower left, right, upper left, right as the texels lie. 0: another surface lay there
+  thin: f32;     // 1: not all of what lay there or next to it is one surface
+  beside: f32;   // 1: a nearer surface that goes another way over the screen lay there or next to it
+}
+// A texel is of another surface when its depth is another one than the point's and what lay there goes another way over the screen than the point:
+// a stem close by uncovers the ground behind it, and a leaf passes over the ground. Where both go the same way (a still camera, plants far away) the
+// texel counts, whatever its depth: a leaf thinner than a pixel is in some of the frames, and the mean of all of them is right.
+// first: the lowest of the four texels, f: where the place lies between them (0..1), hi: the last texel, was: that place and its depth (clip space),
+// size: screen pixels a unit of it, least: how many pixels a frame another surface may go off the point's way, front: 1 when the pixel only goes with this
+// point and is of a farther surface itself: a farther texel counts then
+export function keptOf(last: texture_2d<f32>, first: vec2<i32>, f: vec2, hi: vec2<i32>, back: mat4, ndc: vec2, was: vec3, size: vec2, least: f32, front: f32): Kept {
+  let share = vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y);
+  let beside: f32 = 0.;
+  let thin: f32 = 0.;
+  const o0 = back * vec4(ndc, 0., 1.);     // (the matrix once: a depth goes along its third column)
+  const o1 = back[2];
+  const d0 = 1. - was.z;
   for (let j = -1; j < 3; j++) {
     for (let i = -1; i < 3; i++) {
       const z = textureLoad(last, clamp(first + vec2i(i, j), vec2i(0, 0), hi), 0).x;
-      if (1. - z > 1.05 * (1. - was.z)) {
-        const o = back * vec4(ndc, z, 1.);
+      const nearer = 1. - z > 1.05 * d0;
+      const farther = 1.05 * (1. - z) < d0;
+      const mid = i >= 0 && i < 2 && j >= 0 && j < 2;
+      if (nearer || farther) {
+        thin = 1.;
+      }
+      if (nearer || (mid && farther && front < 0.5)) {
+        const o = o0 + o1 * z;
         const away = (o.xy / o.w - was.xy) * size;
         if (dot(away, away) > least * least) {
-          left = max(left, select(1., 2., i >= 0 && i < 2 && j >= 0 && j < 2));
+          if (nearer) {
+            beside = 1.;
+          }
+          if (mid) {
+            share[i + 2 * j] = 0.;
+          }
         }
       }
     }
   }
-  return left;
+  return { share: share, thin: thin, beside: beside };
 }
 
 @fragment
@@ -193,41 +224,62 @@ export function blend(p: builtin<"position">): vec4 {
     }
   }
   const cur = cs / max(ws, 0.0001);                    // pressed, not coded
-  if (post.taa.w > 0.5) {
+  if (post.taa.w < 0.) {
     return stored(coded(textureLoad(hdr, clamp(near, vec2i(0, 0), hi), 0).rgb * eyeR[0]), p.xy, 0.);
   }
   // Where this point was in the last picture. At an edge the pixel moves with what is in front of it. On one surface it moves
   // with its own point: the motion of the next pixel, frame after frame, would carry the ground of a walk off its place.
   const own = clamp(near, vec2i(0, 0), hi);
   const z0 = textureLoad(depthOne, own, 0).x;
-  const edge = (1. - dn) > 1.05 * (1. - z0);
+  let edge = (1. - dn) > 1.05 * (1. - z0);
+  let ndc = ((vec2(qn) + 0.5 - post.jit.xy) * post.src.zw * 2. - 1.) * vec2(1., -1.);
+  let was = post.back * vec4(ndc, dn, 1.);
+  // (the history follows the stem, and the half of the pixel that is behind it goes another way. A little apart, this frame counts for more. Far
+  // apart, the pixel moves with its own point, and keptOf leaves out what the stem had covered)
+  let split: f32 = 0.;
+  if (edge) {
+    const o = post.back * vec4(ndc, z0, 1.);
+    const apart = length((o.xy / o.w - was.xy / was.w) * post.size.xy) * 0.5;
+    edge = apart <= post.taa.w;
+    split = select(0., min(apart, 1.), edge);
+  }
   if (!edge) {
     dn = z0;
     qn = own;
+    ndc = ((vec2(own) + 0.5 - post.jit.xy) * post.src.zw * 2. - 1.) * vec2(1., -1.);
+    was = post.back * vec4(ndc, z0, 1.);
   }
-  const ndc = ((vec2(qn) + 0.5 - post.jit.xy) * post.src.zw * 2. - 1.) * vec2(1., -1.);
-  const was = post.back * vec4(ndc, dn, 1.);
   const step = (was.xy / was.w - ndc + textureLoad(moved, qn, 0).xy) * vec2(0.5, -0.5);
   const from = uv + step;
-  const inside = post.jit.z < 0.5 && was.w > 0. && from.x > 0. && from.x < 1. && from.y > 0. && from.y < 1.;
+  const inside = post.jit.z < 0.999 && was.w > 0. && from.x > 0. && from.x < 1. && from.y > 0. && from.y < 1.;
+  if (!inside) {
+    return stored(kept(cw / ww), p.xy, 0.);
+  }
+  const there = from * post.src.xy - 0.5;
+  const old = keptOf(depthWas, vec2i(floor(there)), fract(there), hi, post.back, ndc, was.xyz / was.w, post.size.xy * 0.5, post.hide.x, select(0., 1., edge));
   // A thing that left one or two texels off did not hide the point, but it coloured the pixel there: the samples of an edge are a mix of
   // both sides. Such a history is held closer to the colours of now, or each frame of a walk leaves a line along the edge
-  const left = select(0., leftBy(depthWas, vec2i(floor(from * post.src.xy - 0.5)), hi, post.back, ndc, was.xyz / was.w, post.size.xy * 0.5, post.hide.x), inside);
-  const hidden = left > 1.5;
-  const beside = left > 0.5;
-  if (!inside || hidden) {
+  const beside = old.beside > 0.5;
+  const all = dot(old.share, vec4(1.));
+  if (all < post.jit.z) {
     return stored(kept(cw / ww), p.xy, 0.);
   }
   m1 = m1 / 9.;
   // (a leaf thinner than a pixel is not in all of the frames: nine samples of one colour do not say that it is gone. Where nothing
-  // moves, the history may lie off them)
+  // moves, the history may lie off them. On one surface it may not: there a shadow of a crown moves in the wind, and nothing says so)
   const go = step * post.size.xy;
-  const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))), 0., beside);
+  const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))) * old.thin, 0., beside);
   const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + 0.002 + calm;
   // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
   // that is held to it grows darker where leaves are seen before the sky)
   m1 = toYCoCg(sqrt(mp / 9.));
-  let h = sqrt(unkept(historyAt(from)));
+  let h = vec3(0.);
+  if (all > 0.999) {
+    h = historyAt(from);
+  } else {
+    h = historyOf(vec2i(floor(there)), old.share / all);
+  }
+  h = sqrt(unkept(h));
   if (abs(eyeR[1] - 1.) > 0.0005) {
     h = sqrt(pressed(unpressed(h * h) * eyeR[1]));                 // the last frame's exposure was another one
   }
@@ -242,13 +294,7 @@ export function blend(p: builtin<"position">): vec4 {
   // (between the texels of the history every reading takes some of its detail: there this frame counts for more)
   const g = fract(from * post.size.xy - 0.5);
   const off = 2. * dot(g, 1. - g);
-  // (and beside a stem that goes another way than what is behind it: the history follows the stem, and half of the pixel does not)
-  let split = 0.;
-  if (edge) {
-    const o = post.back * vec4(ndc, z0, 1.);
-    split = clamp(length((o.xy / o.w - was.xy / was.w) * post.size.xy) * 0.5, 0., 1.);
-  }
-  const w = (select(max(post.taa.x, 1. / (held + 1.)), post.taa.x, held > 7.5) + max(post.fine.w * off, post.hide.y * split)) * say;
+  const w = min((select(max(post.taa.x, 1. / (held + 1.)), post.taa.x, held > 7.5) + max(post.fine.w * off, post.hide.y * split)) * say, 1.);
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
   const level = clamp(log2(held) + up, 0., 3.);

@@ -1,4 +1,4 @@
-// What a thing that moved on left behind in the last picture (shaders/post.shade.ts leftBy): the shader's own code, run on the CPU.
+// What a thing that moved on left behind in the last picture (shaders/post.shade.ts keptOf): the shader's own code, run on the CPU.
 import { expect, test } from 'bun:test';
 import { TYPESHADE_SRC } from '../../tools/env.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
@@ -12,20 +12,32 @@ const W = 64, H = 36, EDGE = 32, B = basis(0, 0);
 const clip = (x: number): number[] => clipOf(B.r, B.u, B.f, [x, 0, 0], 1, W / H);
 /** the depth value of a point straight ahead */
 const depth = (m: number): number => { const c = clip(0), z = -m; return (c[10]! * z + c[14]!) / (c[11]! * z + c[15]!); };
+type Kept = { share: number[]; thin: number; beside: number };
 /** a rock `near` metres off over the texels left of EDGE of the last picture, before a wall `far` metres off; the camera went `walk` metres to its
- *  right since. What the point of the wall that lay at the texel x then had round it */
-function left(x: number, near: number, far: number, walk: number): number {
-  const t = new CpuTexture(W, H, 'r32float'); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) t.texels[j * W + i] = depth(i < EDGE ? near : far);
-  const back = mul4(clip(0), invert4(clip(walk))), at = [(x + 0.5) / W * 2 - 1, 0], now = mul4(clip(walk), invert4(clip(0))), p = [0, 1, 2, 3].map((r) => now[r]! * at[0]! + now[8 + r]! * depth(far) + now[12 + r]!);
-  return lib['leftBy']!(t, [x, 18], [W - 1, H - 1], back, [p[0]! / p[3]!, 0], [at[0], 0, depth(far)], [W / 2, H / 2], 0.1) as number;
+ *  right since. What the last picture holds of the point that lay `f` texels right of the middle of the texel x then: a point of the wall, or of the rock */
+function held(x: number, near: number, far: number, walk: number, o: { f?: number; rock?: boolean; front?: boolean } = {}): Kept {
+  const t = new CpuTexture(W, H, 'r32float'), own = depth(o.rock ? near : far); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) t.texels[j * W + i] = depth(i < EDGE ? near : far);
+  const f = o.f ?? 0.25, back = mul4(clip(0), invert4(clip(walk))), at = [(x + 0.5 + f) / W * 2 - 1, 0], now = mul4(clip(walk), invert4(clip(0))), p = [0, 1, 2, 3].map((r) => now[r]! * at[0]! + now[8 + r]! * own + now[12 + r]!);
+  return lib['keptOf']!(t, [x, 18], [f, 0], [W - 1, H - 1], back, [p[0]! / p[3]!, 0], [at[0], 0, own], [W / 2, H / 2], 1, o.front ? 1 : 0) as Kept;
 }
+const sum = (k: Kept): number => k.share.reduce((a, b) => a + b, 0);
 
-test('a point that a nearer thing hid starts anew, one next to it is held closer, one farther off keeps its history', () => {
-  expect(left(EDGE - 5, 2, 20, 0.1)).toBe(2);
-  expect(left(EDGE - 1, 2, 20, 0.1)).toBe(2);
-  expect(left(EDGE, 2, 20, 0.1)).toBe(1);
-  expect(left(EDGE + 1, 2, 20, 0.1)).toBe(0);
+test('a point keeps nothing of the texels where a nearer thing hid it, and one next to them is held closer', () => {
+  expect(sum(held(EDGE - 5, 2, 20, 0.2))).toBe(0);
+  expect(held(EDGE - 1, 2, 20, 0.2).share).toEqual([0, 0.25, 0, 0]);   // (its right texel alone shows the wall)
+  expect([sum(held(EDGE, 2, 20, 0.2)), held(EDGE, 2, 20, 0.2).beside]).toEqual([1, 1]);
+  expect([sum(held(EDGE + 1, 2, 20, 0.2)), held(EDGE + 1, 2, 20, 0.2).beside]).toEqual([1, 0]);
 });
-test('nothing is uncovered where the camera stands still, or where both go the same way', () => {
-  for (const x of [EDGE - 5, EDGE - 1, EDGE, EDGE + 1]) { expect(left(x, 2, 20, 0)).toBe(0); expect(left(x, 200, 400, 0.02)).toBe(0); }
+test('a point of the nearer thing keeps nothing of the ground that it passes over', () => {
+  expect(sum(held(EDGE - 5, 2, 20, 0.2, { rock: true }))).toBe(1);
+  expect(held(EDGE - 1, 2, 20, 0.2, { rock: true }).share).toEqual([0.75, 0, 0, 0]);
+  expect(sum(held(EDGE + 2, 2, 20, 0.2, { rock: true }))).toBe(0);
+  expect(sum(held(EDGE + 2, 2, 20, 0.2, { rock: true, front: true }))).toBe(1);   // (a pixel of the ground that goes with the rock beside it)
+});
+test('all of it stays where the camera stands still, or where both go the same way: a leaf that is in some of the frames is not lost', () => {
+  for (const rock of [false, true]) for (const x of [EDGE - 5, EDGE - 1, EDGE, EDGE + 1]) { expect(sum(held(x, 2, 20, 0, { rock }))).toBe(1); expect(held(x, 2, 20, 0, { rock }).beside).toBe(0); expect(sum(held(x, 200, 400, 0.02, { rock }))).toBe(1); }
+});
+test('only a place of two surfaces is one of thin things, where the history may lie off the colours of now', () => {
+  expect(held(EDGE, 2, 20, 0).thin).toBe(1); expect(held(EDGE - 1, 2, 20, 0, { rock: true }).thin).toBe(1);
+  expect(held(EDGE + 2, 2, 20, 0).thin).toBe(0); expect(held(EDGE, 20, 20.5, 0).thin).toBe(0);
 });
