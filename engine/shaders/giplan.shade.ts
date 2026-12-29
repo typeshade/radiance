@@ -137,6 +137,7 @@ const CHUNK: u32 = 32;
 const PARTS: u32 = 64;    // loose part instances of a group of reachParts
 const STEPS: u32 = 4;
 const ROUNDS: u32 = 8;
+const CALM: f32 = 0.45;     // the share of the time of a frame's traces that the sets of other ways take: nobody waits for them
 const GLIDE: u32 = 32;    // steps in which the light of the cells goes to what all their ways say
 const ALL: u32 = 512;     // blocks of both volumes
 
@@ -823,7 +824,7 @@ function keep(i: u32): void {
 }
 // The open blocks from block i on that take a set of other ways in this frame, onto the list of the traced ones: none is traced in such a frame
 function takeSets(from: u32): u32 {
-  const room = limitOf(ask.room.y);
+  const room = u32(f32(limitOf(ask.room.y)) * CALM);
   let n: u32 = 0;
   let i = from;
   while (i < ALL && n < TRACES && (n == 0 || (n + 1) * TRACE_COST <= room)) {

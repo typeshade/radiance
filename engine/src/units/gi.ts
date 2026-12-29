@@ -71,7 +71,7 @@ export class GiLight {
   // ---- the plan, and whether it has work
   readonly #work: GiWork; readonly #look: GiLook;
   /** the work of the last frames that the GPU told of, by frame & 7 */
-  readonly #did = Array.from({ length: 8 }, () => ({ tick: -1, work: 0, traced: false, filled: false, lit: false }));
+  readonly #did = Array.from({ length: 8 }, () => ({ tick: -1, work: 0, traced: false, filled: false, lit: false, calm: false }));
   constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly mesh: MeshRaster, readonly clusters: ClusterRaster | null, readonly tex: GiTextures, readonly o: GiOptions) {
     const shader = new Shader(eg.raster, pack, 'gi'), buf = (n: number, use: number, label: string) => { this.stats.bytes += n; return eg.buffer(n, use, 'images', 'gi', label); }, S = BUF.STORAGE | BUF.COPY_DST;
     this.#u = shader.values('u'); this.#uBuf = buf(this.#u.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'gi values');
@@ -150,12 +150,13 @@ export class GiLight {
   read(): void { this.#work.read(); this.clock.read(); }
   /** the GPU told of a frame (units/gi-work.ts Seen) */
   #hear(): void {
-    const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.traced = s.traces > 0 || s.sets > 0; d.lit = s.steps > 0 || s.glides;
+    const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.traced = s.traces > 0 || s.sets > 0; d.lit = s.steps > 0 || s.glides; d.calm = s.sets > 0;
     t.fills = s.allFills; t.traces = s.allTraces; t.rounds = s.rounds; t.left[0] = s.fill; t.left[1] = s.trace; t.unseen = s.unseen; t.jobs = s.jobs; t.over = s.over;
   }
   /** The time of the frame `tick`. Its passes are always there, so a kind that had no work is taken out. The pace is that of the fills and the ways: the plan has a time of its own */
   #timesOf(ms: number, tick: number, by: Map<string, number>): void {
     const d = this.#did[tick & 7]!, here = d.tick === tick; if (!here || !d.filled) by.delete('fill'); if (!here || !d.traced) by.delete('trace'); if (!here || !d.lit) by.delete('light');
-    if (here) this.#pace[d.traced ? 1 : 0].seen(ms - (by.get('plan') ?? 0), d.work);
+    // (the other ways take a share of what the traces may take, so they say nothing about it)
+    if (here && !d.calm) this.#pace[d.traced ? 1 : 0].seen(ms - (by.get('plan') ?? 0), d.work);
   }
 }
