@@ -274,7 +274,7 @@ export class ClusterRaster {
     }
     this.#cbox = eg.buffer(o.slots * BOX, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'cluster boxes');
     if (this.draws.length > 4095) throw new Error(`${this.draws.length} cluster draws, the cut reads at most 4095`);
-    this.#ctable = eg.buffer(4096 * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#ctableN = 4096;
+    this.#ctableN = mesh.o.pools?.clusterTable ?? 4096; this.#ctable = eg.buffer(this.#ctableN * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'cluster table');
     this.#usableBuf = eg.buffer(Math.max(g, 1) * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'usable pages');
     this.#want = eg.buffer(Math.max(g, 1) * 4, BUF.STORAGE | BUF.COPY_DST | BUF.COPY_SRC, 'culling', 'clusters', 'wanted pages');
     this.#wantBack = [0, 1].map((k) => eg.buffer(Math.max(g, 1) * 4 + 16 * 4 + 96 + 72 + 4, BUF.COPY_DST | BUF.MAP_READ, 'readback', 'clusters', 'wanted back ' + k));

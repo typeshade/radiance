@@ -151,9 +151,10 @@ on the CPU (`groundAt`, `groundGrad`) and the GPU (`terrainHeightGrad`). Plants 
   (`POOL_SIZES`: 4 MiB desktop, 2 MiB laptop, 1 MiB phone), and at least the store's largest LOD rounded up to
   64 KiB pages. A range is first fit inside one chunk. A new chunk is made only when `canGrow` says the ledger
   stays inside the ceiling. An empty chunk is let go. Instances are in one `SlotPool` buffer of whole steps
-  (32,768 slots of 56 B on desktop), resized by a GPU copy. A resize binds every draw again, so the buffer grows
-  by half, or by what it needs where the ceiling refuses that. It gets smaller when it is more than twice as long
-  as the slots in use reach. A refusal is `PoolFull`: the manager keeps the
+  (32,768 slots of 56 B on desktop), resized by a GPU copy. On desktop the first buffer has 262,144 slots, or as
+  many as the scene has instances. A resize binds every draw again, so the buffer grows by half, or by what it
+  needs where the ceiling refuses that. It gets smaller when it is more than twice as long as the slots in use
+  reach. A refusal is `PoolFull`: the manager keeps the
   unit waiting, counts the need against the budget and evicts by its normal rule. A refusal is never the
   device's out-of-memory. Each range is in the ledger under its unit's owner. The slack is the external amount
   `pools`. `PagePool` (fixed 64 KiB slots, O(1) alloc and free, pages of at most half a slot share a slot in 32,
