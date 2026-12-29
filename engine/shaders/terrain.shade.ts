@@ -4,6 +4,7 @@
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
+import { SunCone, coneReads } from "./lib-casters.shade.ts";
 import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
@@ -79,6 +80,14 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const a = (map * vec4(dx, 0.)).xy * vec2(0.5, -0.5);
   const b = (map * vec4(dy, 0.)).xy * vec2(0.5, -0.5);
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
+  const reads = coneReads(frame.was.z);
+  if (soft && reads > 0) {
+    const cone = SunCone.of(spot, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z);
+    if (wide > 9.) {
+      return cone.over(a, b).light(reads, crownTex, giSmp, shadowMap, shadowSmp).share;
+    }
+    return cone.light(reads, crownTex, giSmp, shadowMap, shadowSmp).share;
+  }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     if (wide > 9.) {

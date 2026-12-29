@@ -170,7 +170,7 @@ export function fsGround(f: Seen): vec4 {
     const was: Before = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
     const crown = Crown.at(spot, crownTex, crownSmp);
     if (look.way.x > 13.5) {
-      const light = SunCone.at(spot, interleaved(f.clip.xy, rule.way.z)).light(u32(rule.way.x), casterTex, crownSmp, shadowMap, shadowSmp);
+      const light = SunCone.at(spot, f.clip.xy, rule.way.z).light(u32(rule.way.x), casterTex, crownSmp, shadowMap, shadowSmp);
       s = 2. * f32(light.reads) + light.share;
     } else if (look.way.x > 12.5) {
       const plain: Plain = { spots: spots, spread: 0.004625 / frame.shadowInfo.y, top: rule.from.z };

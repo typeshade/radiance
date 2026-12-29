@@ -40,6 +40,7 @@ import { giTextures } from '../units/gi-cells.ts';
 import { GiLight } from '../units/gi.ts';
 import { lookedAt } from '../units/gi-focus.ts';
 import { Contact } from '../units/contact.ts';
+import { CasterMap, casterTexture } from '../units/casters.ts';
 import { Crowns, crownTexture, crownView } from '../units/crowns.ts';
 import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';
 import { Air, airBytes, GRID as AIR_GRID, mediumOf, type Grid, type Medium } from '../units/air.ts';
@@ -50,7 +51,7 @@ import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, t
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
 import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
-import { NEAR_LAYERS, NearMaps, fourMaps } from '../frame/near-maps.ts';
+import { edgeValue, NEAR_LAYERS, NearMaps, fourMaps, type ShadowEdge } from '../frame/near-maps.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -88,8 +89,8 @@ export interface OpenOptions {
   readonly view?: string;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
-    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads); default: the tier's */
-    readonly shadowEdge?: 'soft' | 'narrow';
+    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'rays' (a prototype: docs/sun-rays.md. Without the temporal filter: soft); default: the tier's */
+    readonly shadowEdge?: ShadowEdge;
     /** setShadowEdge may ask for the soft shadow later (the test hooks): the shadow texture then has the layers for it, also with a narrow one (default: no) */
     readonly shadowSwitch?: boolean;
     /** the picture's edges: 'taa' (one sample a pixel, gathered over the frames), 'msaa' (four samples), 'none' (one sample); default: the tier's */
@@ -123,7 +124,7 @@ export interface OpenOptions {
    *  (default) draws the models the index holds from cluster pages (mesh clusters near, voxels far), 'mesh' the same
    *  with no voxel drawn, 'voxel' the finest voxel level at any distance (B3b); `tau`: the cut's error bound in pixels;
    *  `cards`: models with leaf cards from cluster pages too (B3b); always so with `render.gi` */
-  readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the camera's voxels take this many times `tau`, in place of the tier's (frame/graph.ts TIERS) */ readonly vtau?: number; readonly cards?: boolean;
+  readonly geometry?: { readonly index?: string; readonly mode?: 'lod' | 'auto' | 'mesh' | 'voxel'; readonly tau?: number; /** the casters of the near shadow map take this many times `tau` (default: 4) */ readonly sunTau?: number; /** the camera's voxels take this many times `tau`, in place of the tier's (frame/graph.ts TIERS) */ readonly vtau?: number; readonly cards?: boolean;
     /** the page pool's slots, in place of the scene document's or the tier's (at least the scene's root pages, at most its pages) */
     readonly slots?: number;
     /** false: the scanned rocks without their texture tiles; `tileIndex`: the index of the tiles, relative to the page, in place of the document's `textures.index`; `tileSlots`: the tiles the pool holds, in place of the document's or the tier's */
@@ -212,7 +213,7 @@ export interface Engine {
   /** the shadow maps drawn in turn (the default), or both in every frame (an A/B) */
   setShadowTurns(on: boolean): void;
   /** the near shadow as render.shadowEdge has it (an A/B in one page, with render.shadowSwitch) */
-  setShadowEdge(edge: 'soft' | 'narrow'): void;
+  setShadowEdge(edge: ShadowEdge): void;
   /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune, units/contact.ts Contact tune) */
   setGi(on: boolean, tune?: Partial<GiLight['tune'] & Contact['tune']>): void;
   /** the light in the air on or off, in an engine opened with it, and its medium. The rest is for measurements: the shape of its volumes, `numbers` 1 (its light
@@ -455,7 +456,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const aged = !!geo && clustered.size > 0 && !!rocks && nTiles > 0 && !!doc.weather && o.render?.weather !== 0, art = aged ? doc.weather!.painting?.file : undefined, artP = art ? get(new URL(art.p, sceneUrl).href) : null; artP?.catch(() => undefined);
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'contact' | 'crowns' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'contact' | 'crowns' | 'casters' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs'); log?.end('gpu');
   if (log) log.memory = () => ({ total: eg.ledger.total, peak: eg.ledger.peak, ceiling: ceilingMB * 1e6, parts: Object.entries(eg.ledger.byCategory()).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]) });
   const prep = prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
@@ -497,7 +498,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
   const giOn = !low && (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
-  const crownTex = crownTexture(eg, nearMaps.many), lightViews = { ...giTex.views, crownTex: crownView(crownTex) };
+  // (with the edge of shadow=rays the draws read the map of the casters where they read that of the crowns)
+  const rays = nearMaps.many && edgeValue(o.render?.shadowEdge ?? 'soft', smooth === 'taa') > 1, crownTex = rays ? casterTexture(eg, SHN) : crownTexture(eg, nearMaps.many), lightViews = { ...giTex.views, crownTex: crownView(crownTex) };
   const { giAt: _, ...giSeen } = lightViews, ownGi = { ...deviceOwn(giSeen), giAt: deviceBuffer(giTex.at) };
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
@@ -651,7 +653,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
   const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN, work: raw.giplan }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
-  const crowns = nearMaps.many ? new Crowns(eg, raw.crowns, crownTex, { shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), height: viewOf(texOf(HT)) }) : null;
+  const crowns = rays ? new CasterMap(eg, raw.casters, crownTex, { shadow: arrayView(shadowTex.texture), height: viewOf(texOf(HT)) }, SHN) : nearMaps.many ? new Crowns(eg, raw.crowns, crownTex, { shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), height: viewOf(texOf(HT)) }) : null;
   crowns?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
@@ -733,7 +735,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
-  let softEdge = o.render?.shadowEdge ? Number(o.render.shadowEdge === 'soft') : tier.soft;
+  const edgeOf = (edge: ShadowEdge): number => (edge !== 'narrow' && rays ? edgeValue(edge === 'soft' ? o.render!.shadowEdge! : edge, true) : Math.min(edgeValue(edge, false), 1));   // (the maps for rays do not serve the soft one)
+  let softEdge = o.render?.shadowEdge ? edgeOf(o.render.shadowEdge) : tier.soft;
   const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, soft: 0, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
   let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, readFrame = -1, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
@@ -803,7 +806,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     mesh.cull(frame.encoder, { sets, vp: fv.vp, planes: viewPl, needPlanes: np, cascades: fv.cascades, floor: fv.floor, eye: cam.pos, redraw, wide, wider: Math.max(fv.far.half / opts.shadowFar, 1), lodScale: fv.lodScale, lead: lead.metres, sunDir: sun.dir }, { shadows: R.shadows, occ: 0, socc: 1, sshift: 0 });
     tiles?.begin(); if (sand?.on) sand.plan(cam.pos, viewPl); weather?.begin();
     // B3: the cut of the clustered plants (camera: tau pixels; the cascades coarser)
-    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU * ceiling.factor, TAU * 4 * ceiling.factor, TAU * 8 * ceiling.factor], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
+    clusters?.select(frame.encoder, { planes: viewPl, cascades: fv.cascades, eye: cam.pos, pixelsAtOne: Hh / (2 * Math.tan(cam.fov / 2)), tau: [TAU * ceiling.factor, TAU * (o.geometry?.sunTau ?? 4) * ceiling.factor, TAU * 8 * ceiling.factor], floor: fv.floor, vtau: VTAU, size: [W, Hh], vp: fv.vp, wind: [time, opts.wind], cam: wide.map(planesOf), sweep: [-sun.dir[0]!, -sun.dir[1]!, -sun.dir[2]!, scene.height.min] }, redraw);
     const transients: Record<string, TargetDesc> = { depth: { size: [W, Hh], format: DEPTH, samples: S }, light: { size: [W, Hh], format: lightFormat(gpu.caps), samples: S }, ...(smooth === 'taa' ? { moved: { size: [W, Hh], format: 'rg16float', samples: 1 } } : {}) };
     passOrder = runFrame(PASSES, { redraw, frame, values, vp: fv.vp, size: [W, Hh], look: { exposure: s0['expo']![0]!, toe: s0['expo']![3]!, debug: R.debug > 0, now } }, transients, pool, off);
     if (tiles) { askTiles(frame.encoder, fv.vp, [W, Hh], s0['jit']![3]!); tiles.collect(frame.encoder); }
@@ -909,7 +912,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     },
     setTrim(on) { touched = frameNo; if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
-    setShadowEdge(edge) { touched = frameNo; softEdge = Number(edge === 'soft'); },
+    setShadowEdge(edge) { touched = frameNo; softEdge = edgeOf(edge); },
     setOcclusion(on) { touched = frameNo; if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;

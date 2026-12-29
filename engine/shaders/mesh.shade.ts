@@ -4,6 +4,7 @@
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion } from "./lib-common.shade.ts";
+import { SunCone, coneReads } from "./lib-casters.shade.ts";
 import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
@@ -664,6 +665,10 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far
   const spot = SunSpot.at(map, world, n, texel, frame.shadowInfo.w, frame.fog.w, select(i32(frame.was.w), 1, far));
   if (!spot.inside(frame.fog.w)) {
     return 1.;
+  }
+  const reads = coneReads(frame.was.z);
+  if (soft && reads > 0) {
+    return SunCone.of(spot, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z).light(select(reads, 2, leaf), crownTex, giSmp, shadowMap, shadowSmp).share;
   }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);

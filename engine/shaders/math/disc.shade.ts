@@ -20,6 +20,10 @@ export class Disc {
   within(k: u32, n: u32, r: f32): vec2 {
     return this.way * sqrt((f32(k) + r) / f32(n));
   }
+  /** a quarter of a turn on */
+  quarter(): Disc {
+    return { way: vec2(-this.way.y, this.way.x) };
+  }
   /** a golden angle on */
   next(): Disc {
     return { way: vec2(-0.73736888 * this.way.x - 0.67549029 * this.way.y, 0.67549029 * this.way.x - 0.73736888 * this.way.y) };

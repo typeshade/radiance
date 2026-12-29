@@ -55,8 +55,8 @@ export function cells(gid: builtin<"global_invocation_id">): void {
 }
 
 /** a caster `far` texels off is before the disc of the sun, for some place of the tile */
-function reaches(height: f32, far: f32): bool {
-  return height > 0. && far <= HALF * height / frame.shadowInfo.y + EDGE;
+function reaches(height: f32, far: f32, texel: f32): bool {
+  return height > 0. && far <= HALF * height / texel + EDGE;
 }
 
 @compute([8, 8, 1])
@@ -68,16 +68,17 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   const g = beam.ground(frame.eye.xz, heightTex, frame.ground.x);
   const ground = 0.5 / beam.metre - g.x;
   const mid = vec2i(i32(here.x) * 2, i32(here.y) * 2);
+  const texel = frame.shadowInfo.y;
   let highest = 0.;
   for (let y: i32 = 1 - FAR; y <= FAR; y++) {
     for (let x: i32 = 1 - FAR; x <= FAR; x++) {
       const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
       const up = textureLoad(cellTex, mid + vec2i(x, y), 0).x - ground;
-      highest = select(highest, max(highest, up), reaches(up, far));
+      highest = select(highest, max(highest, up), reaches(up, far, texel));
     }
   }
   const split = 0.5 * highest;
-  const reach = HALF * highest / frame.shadowInfo.y + EDGE;
+  const reach = HALF * highest / texel + EDGE;
   let cover = highest;
   let top = Heights.none();
   let low = Heights.none();
@@ -90,7 +91,7 @@ export function casters(gid: builtin<"global_invocation_id">): void {
       cover = select(cover, min(cover, cell.y), far <= reach);
       for (let k: u32 = 0; k < 2; k++) {
         const up = cell[k];
-        const counts = reaches(up, far);
+        const counts = reaches(up, far, texel);
         top = top.with(up, counts && up > split);
         low = low.with(up, counts && up <= split);
         const free = far <= CLOSE && up <= split;

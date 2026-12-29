@@ -41,12 +41,12 @@ let drop = 0;   // how far (m) the scene's ground lies below the places of the p
 const setLand = (slope: number): void => { d.queue.writeTexture({ texture: landTex }, Float32Array.from({ length: LAND * LAND }, (_, i) => (i % LAND / (LAND - 1) - 0.5) * 100 * slope - drop), { bytesPerRow: LAND * 4 }, [LAND, LAND]); };
 // the map of the casters that the rays ask (casters.shade.ts)
 const RT = S / 4, cellMap = d.createTexture({ size: [S / 2, S / 2], format: 'rgba16float', usage: 8 | 4 }), casterMap = d.createTexture({ size: [RT, RT, 2], format: 'rgba16float', usage: 8 | 4 }), casterModule = d.createShaderModule({ code: casterPack.wgsl });
-const casterSteps = ['cells', 'casters'].map((entryPoint) => d.createComputePipeline({ layout: 'auto', compute: { module: casterModule, entryPoint } })), RAYS = 14;
-/** the maps of the casters, from the newest near map */
+const casterSteps = ['cells', 'casters'].map((entryPoint) => d.createComputePipeline({ layout: 'auto', compute: { module: casterModule, entryPoint } })), RAYS = 14, tilesB = d.createBuffer({ size: 16, usage: 64 | 8 }), NEARBY = 40; d.queue.writeBuffer(tilesB, 0, new Float32Array([RT / 2 - NEARBY, RT / 2 - NEARBY, 0, 0]));
+/** the maps of the casters, from the newest near map: the tiles within 5 m, which the picture lies in */
 function castersOf(e: GPUCommandEncoder, depth: GPUTexture): void {
-  const all: Record<string, GPUBindingResource> = { frame: { buffer: frameB }, part: { buffer: partB }, depths: depth.createView({ dimension: '2d-array' }), cellW: cellMap.createView(), cellTex: cellMap.createView(), heightTex: landTex.createView(), casterW: casterMap.createView({ dimension: '2d-array' }) };
+  const all: Record<string, GPUBindingResource> = { frame: { buffer: frameB }, part: { buffer: tilesB }, depths: depth.createView({ dimension: '2d-array' }), cellW: cellMap.createView(), cellTex: cellMap.createView(), heightTex: landTex.createView(), casterW: casterMap.createView({ dimension: '2d-array' }) };
   const asks = [['frame', 'part', 'depths', 'cellW'], ['frame', 'part', 'cellTex', 'heightTex', 'casterW']], p = e.beginComputePass();
-  casterSteps.forEach((pipe, k) => { const n = (k ? RT : S / 2) / 8; p.setPipeline(pipe); p.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: asks[k]!.map((name) => ({ binding: casterPack.bindings.find((b) => b.name === name)!.binding, resource: all[name]! })) })); p.dispatchWorkgroups(n, n); }); p.end();
+  casterSteps.forEach((pipe, k) => { const n = NEARBY / 4 * (k ? 1 : 2); p.setPipeline(pipe); p.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: asks[k]!.map((name) => ({ binding: casterPack.bindings.find((b) => b.name === name)!.binding, resource: all[name]! })) })); p.dispatchWorkgroups(n, n); }); p.end();
 }
 const partB = d.createBuffer({ size: 16, usage: 64 });
 const TRUE = 6;
@@ -151,6 +151,8 @@ const SETS = (): [string, Float32Array<ArrayBuffer>, number?][] => {
   return [['branches 1 to 5 m below a dense crown', both(leaves(40, 1, 5, 0.45, 0.0735, 11))], ['the same on a trunk 2 m up', both(leaves(40, 1, 5, 0.45, 0.0735, 11)), 2], ['branches 1 to 5 m on a trunk 2 m up', leaves(40, 1, 5, 0.45, 0.0735, 11), 2], ['ground plants below a dense crown', both(leaves(60, 0.2, 1, 0.45, 0, 11))], ['crown squares, 8 to 20 m', leaves(26, 8 * up, 20 * up, 0.45, 0.0735)], ['crown squares, 8 to 12 m', leaves(20, 8 * up, 12 * up, 0.45, 0.0735)], ['crown squares, 18 to 22 m', leaves(20, 18 * up, 22 * up, 0.45, 0.0735)], ['a dense crown of squares', leaves(130, 8 * up, 20 * up, 0.45, 0.0735)], ['crown 20 m up the light', leaves(20, 19, 21, 0.45, 0.0735)], ['crown 26 m up the light', leaves(20, 25, 27, 0.45, 0.0735)], ['crown 33 m up the light', leaves(20, 32, 34, 0.45, 0.0735)], ['a dense crown, 15 to 33 m up the light', leaves(130, 15, 33, 0.45, 0.0735)], ['a closed crown, 15 to 33 m up the light', leaves(420, 15, 33, 0.45, 0.0735)], ['squares 4 to 6 m', leaves(20, 4 * up, 6 * up, 0.45, 0.0735)],
     ['a crown over low grass', new Float32Array([...leaves(20, 8 * up, 20 * up, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['a high crown over low grass', new Float32Array([...leaves(60, 15, 33, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['low grass', leaves(60, 0.05, 0.3)], ['ground plants, 0.2 to 1 m', leaves(60, 0.2, 1)]];
 };
+/** more scenes for the rays: places far up from the ground, with casters over them and under them */
+const UP = (): [string, Float32Array<ArrayBuffer>, number?][] => [...SETS(), ['10 m up: a crown 15 to 33 m over it', leaves(130, 15, 33, 0.45, 0.0735), 10], ['10 m up: casters from 8 m under it to 20 m over it', leaves(130, -8, 20, 0.45, 0.0735), 10], ['30 m up: casters from 8 m under it to 6 m over it', leaves(80, -8, 6, 0.45, 0.0735), 30]];
 async function squares(pics: Record<string, number[]>): Promise<string[]> {
   const lines = ['squares: how far the light is off the exact shadow of round leaves, and of the squares themselves (rms, levels); the share of the outline along the map\'s axes; the steepest hundredth (levels a cm); mean light'];
   const sets = SETS();
@@ -166,12 +168,12 @@ const WEIGHT = 0.07, WARM = 48, KEPT = 8, highest = (a: Float32Array): number =>
 type Way = { readonly name: string; readonly filter: number; readonly rays?: number; readonly steps?: number; readonly solid?: number; readonly blur?: number };
 async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: string): Promise<string[]> {
   const lines = ['rays: rms off the exact shadow of round leaves of the mean of all frames, of one filtered picture, of one picture alone (levels); mean light less the exact one; steepest; changes of 8 and 16 levels or more (%) of the filtered pictures; reads: mean and most'], sum = new Map<string, number[]>();
-  for (const [name, a, below = 0] of SETS().filter(([n]) => new RegExp(pick).test(n))) {
+  for (const [name, a, below = 0] of UP().filter(([n]) => new RegExp(pick).test(n))) {
     setCasters(a); drop = below; const truth = exact(a, true, 128); for (let k = -1; k < 3; k++) await draw(k / 60, [8], 0, 0);
     lines.push(`${name}: exact mean ${mean(truth).toFixed(3)} steepest ${outline(truth)[1].toFixed(1)}`); pics[`rays ${name.replaceAll(',', '')} exact`] = Array.from(truth, (v) => Math.round(v * 255));
     for (const w of ways) {
       Object.assign(rule, { rays: w.rays ?? 1, steps: w.steps ?? 1, solid: w.solid ?? 0, blur: w.blur ?? 0, top: highest(a) });
-      const all = new Float32Array(N * N), slow = new Float32Array(N * N); let one = all, reads = 0, most = 0, steps = new Steps(LEVELS); const n = w.filter > 12 ? WARM + KEPT : 1;
+      const all = new Float32Array(N * N), slow = new Float32Array(N * N); let one: Float32Array = all, reads = 0, most = 0, steps = new Steps(LEVELS); const n = w.filter > 12 ? WARM + KEPT : 1;
       for (let f = 0; f < n; f++) {
         rule.turn = f * 0.61803398875 % 1; one = (await draw(2 / 60, [w.filter], 0, 0, w.filter > 1 && w.filter !== RAYS))[0]!;
         if (w.filter > 12) one.forEach((v, i) => { const r = Math.floor(v / 2 + 1e-6); reads += r; most = Math.max(most, r); one[i] = v - 2 * r; });
@@ -182,13 +184,41 @@ async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: 
       pics[`rays ${name.replaceAll(',', '')} ${w.name}`] = Array.from(slow, (v) => Math.round(v * 255)); pics[`rays ${name.replaceAll(',', '')} ${w.name} one`] = Array.from(one, (v) => Math.round(v * 255));
     }
   }
-  const n = [...sum.values()][0] ? SETS().filter(([k]) => new RegExp(pick).test(k)).length : 1; lines.push('the mean of the scenes: off (all, filtered, one), light, steepest, reads, most, 8 or more, 16 or more'); for (const [k, v] of sum) lines.push(`  ${k.padEnd(22)} ${v.map((x) => (x / n).toFixed(2).padStart(6)).join(' ')}`);
-  drop = 0; return lines;
+  const n = [...sum.values()][0] ? UP().filter(([k]) => new RegExp(pick).test(k)).length : 1; lines.push('the mean of the scenes: off (all, filtered, one), light, steepest, reads, most, 8 or more, 16 or more'); for (const [k, v] of sum) lines.push(`  ${k.padEnd(22)} ${v.map((x) => (x / n).toFixed(2).padStart(6)).join(' ')}`);
+  drop = 0; lines.push('a plane of voxels that nothing else shades: the least light on it in 8 frames (1: no acne)');
+  for (const slope of [0, 0.5, 1, -0.5, -1, -2]) {
+    setCasters(plane(slope)); const said = []; for (const w of [{ name: 'narrow', filter: 1 }, ...ways]) { let l = 1; for (let f = 0; f < 8; f++) { Object.assign(rule, { rays: w.rays ?? 1, turn: f * 0.61803398875 % 1 }); const v = (await draw(f / 60, [w.filter], slope, 0))[0]!; if (f > 3) for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) { const s = v[y * N + x]!; l = Math.min(l, w.filter > 12 ? s - 2 * Math.floor(s / 2 + 1e-6) : s); } } said.push(`${w.name} ${l.toFixed(3)}`); }
+    lines.push(`  slope ${slope}: ${said.join('  ')}`);
+  }
+  return lines;
 }
-const cone = (n: number): Way => ({ name: `cone ${n}`, filter: RAYS, rays: n }), PLAIN: Way[] = [{ name: 'crown map', filter: 2 }, cone(4), cone(2), cone(3), cone(8)];
+const cone = (n: number): Way => ({ name: `cone ${n}`, filter: RAYS, rays: n }), PLAIN: Way[] = [{ name: 'crown map', filter: 2 }, cone(4), cone(2)];
+/** The changes of the filtered picture from frame to frame, in the wind or in a slow walk (WALK pixels of 7.5 mm a frame: 0.9 m/s). In the walk the history follows the ground */
+const WALK = 2;
+async function moving(ways: readonly Way[], pick: string, walk: boolean): Promise<string[]> {
+  const lines = [`${walk ? 'a slow walk' : 'the wind'}: changes of 8, 16 and 32 levels or more (%) of the filtered pictures, the mean change, and the mean light`], from = walk ? WALK : 0;
+  for (const [name, a, below = 0] of SETS().filter(([n]) => new RegExp(pick).test(n))) {
+    setCasters(a); drop = below; lines.push(name);
+    for (const w of ways) {
+      Object.assign(rule, { rays: w.rays ?? 1, top: highest(a) }); for (let k = -4; k < 0; k++) await draw(10 + k / 60, [w.filter], 0, 1);
+      let slow = new Float32Array(N * N); const over = [0, 0, 0]; let n = 0, sum = 0, light = 0; const all = WARM + 24;
+      for (let f = 0; f < all; f++) {
+        rule.turn = f * 0.61803398875 % 1; rule.x = from * (f - all / 2) * WIDE / N; const one = (await draw(walk ? 10 + f % 4 / 6e6 : 10 + f / 60, [w.filter], 0, 1))[0]!, next = new Float32Array(N * N);
+        for (let i = 0; i < one.length; i++) {
+          const x = i % N + from, v = w.filter > 12 ? one[i]! - 2 * Math.floor(one[i]! / 2 + 1e-6) : one[i]!, was = x < N ? slow[i + from]! : v; next[i] = was + (v - was) * (x < N ? Math.max(WEIGHT, 1 / (f + 1)) : 1);
+          if (f < WARM || x >= N - from * 28) continue; const m = Math.abs(Math.round(next[i]! * LEVELS) - Math.round(was * LEVELS)); n++; sum += m; light += v; [8, 16, 32].forEach((l, k) => { if (m >= l) over[k]!++; });
+        }
+        slow = next;
+      }
+      lines.push(`  ${w.name.padEnd(12)} ${over.map((o) => (100 * o / n).toFixed(2).padStart(6)).join(' ')}  mean ${(sum / n).toFixed(3)}  light ${(light / n).toFixed(3)}`);
+    }
+  }
+  Object.assign(rule, { x: 0 }); drop = 0; return lines;
+}
 async function run() {
   let fault = false;
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
+  if (q.has('moving')) { const l = await moving([{ name: 'narrow', filter: 1 }, { name: 'crown map', filter: 2 }, cone(4), cone(2)], q.get('moving')!, q.has('walk')); return { text: ['', '', ...l, ...errors].join('\n'), errors, fault, pics, line, n: N }; }
   if (q.has('rays')) { const l = await rays(PLAIN, pics, q.get('rays')!); return { text: l.concat(errors).join('\n'), errors, fault, pics, line, n: N }; }
   lines.push(...await squares(pics)); if (q.has('squares')) return { text: lines.join('\n') + errors.join('\n'), errors, fault, pics, line, n: N };
   for (const [name, n, lo, hi, wind, full] of [['low grass, 0.05 to 0.3 m', 60, 0.05, 0.3, 1, 0.45], ['closed leaves, 2 to 20 m', 90, 2, 20, 1, 1], ['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1, 0.45], ['low branches, 2 to 5 m', 60, 2, 5, 1, 0.45], ['crowns, 8 to 20 m', 60, 8, 20, 1, 0.45], ['a dense crown, 8 to 20 m', 240, 8, 20, 1, 0.45], ['a strong wind, 2 to 20 m', 60, 2, 20, 3, 0.45]] as const) {

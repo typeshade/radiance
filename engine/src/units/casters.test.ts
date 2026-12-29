@@ -1,0 +1,40 @@
+// The cone of the sun and the map of the casters (shaders/lib-casters.shade.ts, casters.shade.ts), run on the CPU. What needs a shadow map is in tools/sun.
+// Verifies: Design 0113.12
+import { expect, test } from 'bun:test';
+import { edgeValue, fourMaps } from '../frame/near-maps.ts';
+import { shaderFns } from '../../tools/shader_cpu.ts';
+
+const lib = shaderFns('lib-casters'), map = shaderFns('casters'), disc = shaderFns('math/disc');
+const texel = 0.031, spot = { uv: [0, 0], ref: 0.5, size: 2048, texel, metre: 0.005, layer: 0, mid: [0, 0] };
+const cone = (place: number) => ({ spot, place, noise: 0, own: 0, a: [0, 0], b: [0, 0] });
+
+test('the switch: the draws know the edge by one number, and the cone reads that less one. Without the temporal filter the soft edge stands in', () => {
+  const reads = (edge: 'soft' | 'narrow' | 'rays' | 'rays2', gathered: boolean): number => lib['coneReads']!(edgeValue(edge, gathered)) as number;
+  expect([reads('rays', true), reads('rays2', true), reads('soft', true), reads('narrow', true)]).toEqual([4, 2, 0, 0]);
+  expect([edgeValue('rays', false), edgeValue('rays2', false), edgeValue('soft', false), edgeValue('narrow', false)]).toEqual([1, 1, 1, 0]);
+  expect([fourMaps({ name: 'desktop', soft: 1 }, 'rays'), fourMaps({ name: 'phone', soft: 0 }, 'rays')]).toEqual([true, false]);
+});
+
+test('SunCone radius: the edge is as wide as the disc of the sun is over the way to the caster, and a caster close by keeps the grid from showing', () => {
+  const radius = (place: number, mean: number): number => lib['SunCone_radius']!(cone(place), mean) as number;
+  expect(radius(0, 30) * texel).toBeCloseTo(30 * 0.004625, 3); expect(radius(12, 42)).toBeCloseTo(radius(0, 30), 9);
+  expect(radius(0, 0)).toBeCloseTo(0.25, 9); expect(radius(5, 1)).toBeCloseTo(0.25, 9);
+  for (let h = 0; h < 34; h += 0.1) expect(radius(0, h + 0.1)).toBeGreaterThan(radius(0, h));
+});
+
+test('LowCasters share: what the open reads say. The map of the casters stands in where a high one hides them all, and there is no more than all the light', () => {
+  const share = (open: number, both: number, clear: number): number => lib['LowCasters_share']!({ high: 1, mean: 1, open }, both, clear) as number;
+  expect(share(0.3, 1, 1)).toBe(1); expect(share(0.3, 0.25, 1)).toBeCloseTo(0.25, 9); expect(share(0.3, 0, 0)).toBeCloseTo(0.3, 9); expect(share(1, 0.5, 0.5)).toBeCloseTo(1, 9);
+  for (let clear = 0; clear <= 1; clear += 0.05) for (let part = 0; part <= 1; part += 0.1) { const s = share(0.5, clear * part, clear); expect(s).toBeGreaterThanOrEqual(0); expect(s).toBeLessThanOrEqual(1); }
+});
+
+test('casters reaches: a caster counts as far off as the disc of the sun lies at its height, and nothing below the ground does', () => {
+  const reaches = (up: number, far: number): boolean => map['reaches']!(up, far, texel) as boolean;
+  expect(reaches(0.1, 1.4)).toBe(true); expect(reaches(0.1, 3)).toBe(false); expect(reaches(-0.1, 0)).toBe(false); expect(reaches(30, 5.9)).toBe(true); expect(reaches(30, 6.1)).toBe(false);
+});
+
+test('Disc quarter and wound: a quarter of a turn, and places that are even over the disc', () => {
+  const quarter = disc['Disc_quarter']!({ way: [1, 0] }) as { way: ArrayLike<number> }; expect(quarter.way[0]).toBeCloseTo(0, 9); expect(quarter.way[1]).toBe(1);
+  let square = 0; const mid = [0, 0], n = 400; for (let k = 0; k < n; k++) { const p = Array.from(disc['wound']!((k + 0.5) / n, 5) as number[]); mid[0]! += p[0]! / n; mid[1]! += p[1]! / n; square += (p[0]! ** 2 + p[1]! ** 2) / n; }
+  expect(square).toBeCloseTo(0.5, 3); expect(Math.hypot(...mid)).toBeLessThan(0.05);
+});
