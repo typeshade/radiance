@@ -7,6 +7,8 @@
 #   whose needles were scattered again: its stems place the spray that stands for it)
 # - geometry of such a material that has no copy (or fewer than `least`) becomes library parts too, one instance each, cut at a grid of `loose_m`
 # - a part of the same material found in two models is one part (equal uv, one similarity)
+# - a trunk of `trunks` gets the bark of its scan over its whole length (trunk_uv.py). `scan`: the heights of the scan that the
+#   tube above repeats. `like`: the trunk whose scan and material it takes, because its own atlas is missing
 import os
 import sys
 import json
@@ -20,6 +22,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'hero'))
 from gltf import Gltf  # noqa: E402
 from repeats import find, find_stems, similarity  # noqa: E402
+from trunk_uv import trunk  # noqa: E402
 
 ROOT = os.environ.get('SOURCE_ROOT', 'D:/poc/forest/assets/ph')
 
@@ -46,6 +49,19 @@ class Tris:
 
     def of(self, a, n):
         return self.I[self.o[np.searchsorted(self.lo, a):np.searchsorted(self.lo, a + n)]]
+
+
+def read(g, p):
+    """a primitive's P, N, I, its uvs as stored and as the texture is laid (KHR_texture_transform), and where they come from"""
+    a = p['attributes']
+    P, N, I = g.acc(a['POSITION']).astype(np.float64), g.acc(a['NORMAL']), g.acc(p['indices']).astype(np.int64).reshape(-1, 3)
+    if 'TEXCOORD_0' in a:
+        raw = g.acc(a['TEXCOORD_0'])
+        tt = g.g['materials'][p['material']].get('pbrMetallicRoughness', {}).get('baseColorTexture', {}).get('extensions', {}).get('KHR_texture_transform', {})
+        return P, N, I, raw, raw.astype(np.float64) * np.array(tt.get('scale', [1, 1])) + np.array(tt.get('offset', [0, 0])), 'source'
+    ang = np.arctan2(P[:, 2], P[:, 0])
+    raw = np.stack([(ang / (2 * np.pi) + 0.5) * 1.376, P[:, 1] * 1.186], 1)
+    return P, N, I, raw, raw, 'cylindrical'
 
 
 def main():
@@ -78,6 +94,14 @@ def main():
         meta['twigs'].append({'id': tid, 'mat': mat, 'nv': len(P), 'nt': len(tris), 'radius': float(np.linalg.norm(P - c, axis=1).max())})
         return tid, 1.0, np.eye(3), c
 
+    trunks, scans = conf.get('trunks', {}), {}
+    for m in g.g['meshes']:
+        for p in m['primitives']:
+            mat = by_mat[p['material']]
+            if 'scan' in trunks.get(mat, {}) and mat not in scans:
+                P, N, I, _, UV, _ = read(g, p)
+                scans[mat] = ((P, N, UV, I), trunks[mat])
+
     nodes = []
     for n in g.g['nodes']:
         m = g.g['meshes'][n['mesh']]
@@ -90,18 +114,12 @@ def main():
         var = {'mesh': g.g['meshes'][mi]['name'], 'node': vname, 'parts': [], 'instances': 0}
         lo, hi, rows, note = np.full(3, np.inf), np.full(3, -np.inf), [], {}
         for p in g.g['meshes'][mi]['primitives']:
-            a, mat = p['attributes'], by_mat[p['material']]
-            P, N, I = g.acc(a['POSITION']).astype(np.float64), g.acc(a['NORMAL']), g.acc(p['indices']).astype(np.int64).reshape(-1, 3)
+            mat = by_mat[p['material']]
+            P, N, I, raw, UV, src = read(g, p)
             lo, hi = np.minimum(lo, P.min(0)), np.maximum(hi, P.max(0))
-            if 'TEXCOORD_0' in a:
-                raw = g.acc(a['TEXCOORD_0'])
-                tt = g.g['materials'][p['material']].get('pbrMetallicRoughness', {}).get('baseColorTexture', {}).get('extensions', {}).get('KHR_texture_transform', {})
-                UV = raw.astype(np.float64) * np.array(tt.get('scale', [1, 1])) + np.array(tt.get('offset', [0, 0]))
-                src = 'source'
-            else:
-                ang = np.arctan2(P[:, 2], P[:, 0])
-                raw = UV = np.stack([(ang / (2 * np.pi) + 0.5) * 1.376, P[:, 1] * 1.186], 1)
-                src = 'cylindrical'
+            if mat in trunks:
+                (P, N, UV, I), src = trunk((P, N, UV, I), trunks[mat], scans), 'scan'
+                mat = trunks[mat].get('like', mat)
             L = conf['library'].get(mat)
             if not L:
                 base = f'{vname}_{mat}'
