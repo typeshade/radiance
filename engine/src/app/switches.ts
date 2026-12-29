@@ -35,7 +35,6 @@ export const SWITCHES = {
   bloom: { name: 'bloom', def: -1, test: false, what: 'the share of the bloom in the picture: 0 none (-1: the engine\'s)' },
   gi: { name: 'gi', def: 0, test: false, what: 'the indirect light: 0 by a rule, 1 gathered from the scene round the eye, so that it follows the sun (docs/gi.md)' },
   givox: { name: 'givox', def: 0.25, test: false, what: 'with gi=1: metres a voxel of the fine volume, 128 x 64 x 128 round the eye' },
-  giplan: { name: 'giplan', def: 1, test: false, what: 'with gi=1: who says what a frame of the light does: 1 the GPU, 0 the CPU (the reference, docs/gi.md)' },
   giratio: { name: 'giratio', def: 4, test: false, what: 'with gi=1: how many times larger the voxels of the coarse volume are' },
   air: { name: 'air', def: -1, test: false, what: 'the light in the air, with the sun\'s beams (docs/air.md): 1 on, 0 off (-1: on where the scene document has a sky.air)' },
   sand: { name: 'sand', def: -1, test: false, what: 'the bare ground that the shader makes (docs/sand.md): 1 or -1 where the scene document has a terrain.sand, 0 off' },

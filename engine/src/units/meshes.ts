@@ -13,7 +13,7 @@
 // - Far pictures of the trees are not ported (stage B2): a model's batch of far pictures is none (info.z 0),
 //   so a tree is drawn with its meshes up to its draw distance.
 // Pure names: nothing here knows a scene; models, materials and files come from the store's tables.
-import type { GiViews } from './gi.ts';
+import type { GiViews } from './gi-cells.ts';
 import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';
@@ -57,7 +57,7 @@ export interface Draw { readonly mi: number; readonly k: number; readonly pi: nu
 /** what the culling kernel said of a frame, per model (main.js ns) */
 export interface KernelNeeds { frame: number; readonly lod: [Int8Array, Int8Array]; readonly dn: [Float32Array, Float32Array]; readonly x: Float32Array; readonly drawn: Int8Array; readonly xd: Float32Array; readonly cas: Int8Array; /** as x, to the plants' axes: how near the nearest trunk is */ readonly axis: Float32Array }
 export interface MeshRun { readonly f: number; readonly ranges: PageRange[]; readonly lods: Lod[] }
-export interface InstanceRun { readonly first: number; readonly count: number; readonly range: SlotRange; readonly perModel: Map<number, number>; /** the packed words, two a plant */ readonly words: Uint32Array }
+export interface InstanceRun { readonly first: number; readonly count: number; readonly range: SlotRange; readonly perModel: Map<number, number> }
 /** pool sizes (B2, by tier): vertex and index chunks in bytes (whole 64 KiB pages), instance slots a step, the instance slots of the first buffer
  *  (a scene with fewer instances has no more than it can fill), and the words of the first cluster table (units/clusters.ts) */
 export interface PoolSizes { readonly vertexChunk: number; readonly indexChunk: number; readonly instanceStep: number; readonly instances: number; readonly clusterTable: number }
@@ -131,8 +131,7 @@ export class MeshRaster {
   #batchBaseBuf!: Buf;
   #partBatchBuf!: Buf;
   #mesh: Shader;
-  /** the sets of instances that are here (units/gi.ts reads their places), and a count of their changes */
-  readonly placedRuns = new Set<InstanceRun>();
+  /** how often a set of instances came or went */
   placedVersion = 0;
   /** the scene's height samples (the placement kernel stands instances on them); set before the first putInstances */
   heightView: View | null = null;
@@ -383,12 +382,12 @@ export class MeshRaster {
     this.eg.work.write(pb, 0, placing);
     const P = this.#place; this.eg.work.now('place', (c) => c.compute().use(P).run(P.bind({ placing: { buffer: pb }, packed: { buffer: this.inst.packed }, models: { buffer: this.#modelsBuf }, insts: { buffer: this.inst.insts }, heightTex: this.heightView! }, 'place'), Math.ceil(n / 64)).end());
     this.eg.free(pb);   // the work is submitted: the buffer goes when the GPU is done with it
-    const run: InstanceRun = { first: at, count: n, range, perModel: adds, words }; this.placedRuns.add(run); this.placedVersion++;
+    const run: InstanceRun = { first: at, count: n, range, perModel: adds }; this.placedVersion++;
     return run;
   }
   /** let go of a set of instances: its slots are cleared (no size: the culling kernel passes them by) and the range returns to the pool */
   dropInstances(r: InstanceRun): void {
-    this.placedRuns.delete(r); this.placedVersion++;
+    this.placedVersion++;
     this.eg.work.now('clear instances', (c) => c.clear(this.inst.insts, r.count * INST, r.first * INST));
     for (const [m, c] of r.perModel) this.placed[m]! -= c;
     this.inst.pool.free(r.range);

@@ -19,7 +19,7 @@ const FADE: f32 = 4.;
 /** the first number of GiPlace while the light is made: the draws take the light by rule alone, in the strength that the volumes will have */
 export const NIGH: f32 = 0.25;
 
-/** where the volumes lie and what is known of them. The plan of a frame writes it: src/units/gi.ts, or giplan.shade.ts in the same frame */
+/** where the volumes lie and what is known of them. The plan of a frame writes it, in the same frame (giplan.shade.ts) */
 export class GiPlace {
   gi: vec4;             // x: 1 when the draws take the light, NIGH while it is made, 0 without it, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
   mid0: vec4;           // xyz: the middle of what the textures show of the fine volume

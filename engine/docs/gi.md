@@ -4,6 +4,14 @@ With `gi=1` the light of the sky and of the bounces comes from two volumes round
 the engine uses the constant light of the sky and the cover map, as before.
 
 The code is `shaders/gi.shade.ts` (the kernels), `shaders/lib-gi.shade.ts` (the read in the draws) and `src/units/gi.ts` (what each frame does).
+In `src/units/`, each of these files has one part:
+
+- `gi-cells.ts`: the textures of the cells, and what the draws bind.
+- `gi-focus.ts`: the place that the volumes lie round, and how they follow it.
+- `gi-look.ts`: what changed since the last frame, and whether the light is at rest.
+- `gi-means.ts`: the mean colours of the materials and the grounds.
+- `gi-pace.ts`: the work that a frame may do.
+- `gi-work.ts`: the kernels of the plan (see The plan on the GPU).
 
 ## Switches
 
@@ -12,14 +20,13 @@ The code is `shaders/gi.shade.ts` (the kernels), `shaders/lib-gi.shade.ts` (the 
 | `gi` | 0 | 1: the light of the volumes |
 | `givox` | 0.25 | metres a voxel of the fine volume |
 | `giratio` | 4 | how many times larger the voxels of the coarse volume are |
-| `giplan` | 1 | who says what a frame of the light does: 1 the GPU, 0 the CPU (the reference, see The plan on the GPU) |
 | `debug=30` | | the indirect light alone, as 16 stops from 2^-14 to 2^2 |
 | `debug=31` | | the light of the picture before the lens and the tone curve, coded the same way |
 | `debug=32` | | what one unit of indirect light adds to a pixel, coded the same way |
 
 `gi=1` also brings in the leaf cards (`geocards=1`). A forest without its cards lets too much light through.
 
-`open()` takes the same values as `render.gi`, `render.giVoxel`, `render.giRatio` and `render.giPlan`. `engine.setGi(on)` switches the light in an engine that was opened with it.
+`open()` takes the same values as `render.gi`, `render.giVoxel` and `render.giRatio`. `engine.setGi(on)` switches the light in an engine that was opened with it.
 
 ## What a voxel holds
 
@@ -35,11 +42,11 @@ A voxel is one word: a colour (5, 6 and 5 bits, square root), a normal (5 and 5 
 - The pieces of an assembly stand in the volumes one by one.
 - A leaf also lets light through. Its share is kept for each cell.
 
-The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
+The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi-means.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
 
 ## Where the volumes lie
 
-The volumes lie round one place, `lookedAt` in `src/units/gi-focus.ts`. Both plans take it for the eye.
+The volumes lie round one place, `lookedAt` in `src/units/gi-focus.ts`. The plan takes it for the eye.
 
 - An eye up to 7 m over the ground is that place. The coarse volume always reaches 7.2 m below its place, so the ground is in it.
 - For a higher eye the place is where the middle of the view comes down to 7 m over the ground. It is 40 m ahead at the most.
@@ -78,7 +85,7 @@ At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. T
 
 Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. In the 8 rounds after a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
 
-The scene's plants come and go in runs, as the camera moves (`placedRuns` in `src/units/meshes.ts`). The plan on the GPU reads their records, and the plan on the CPU keeps the plants of each run. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
+The scene's plants come and go in runs, as the camera moves (`placedVersion` in `src/units/meshes.ts` counts them). The plan reads their records on the GPU. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
 
 A frame fills or traces, never both. How much it does follows the measured time of the last frames (`Pace`). While blocks wait, every third frame at the latest belongs to the light alone.
 
@@ -142,8 +149,8 @@ Leaves keep their own light, `giLeaf`.
 
 ## The plan on the GPU
 
-Compute kernels choose the blocks that a frame fills and traces (design record 0113, step 5). `GiLight.plan()` does the same on the CPU. It is
-the reference, it runs with `giplan=0` alone, and it goes when the forest is measured.
+Compute kernels choose the blocks that a frame fills and traces (design record 0113, step 5). The CPU makes no
+plan. It looks whether something changed (`src/units/gi-look.ts`), and records the passes.
 
 - `shaders/giplan.shade.ts` holds the kernels, and `shaders/lib-giplan.shade.ts` their arithmetic. `src/units/gi-work.ts` records them.
 - They read what the GPU holds already: the page slots, the cluster boxes, the instances and the part instances. The CPU sends the eye, the
@@ -161,7 +168,17 @@ the reference, it runs with `giplan=0` alone, and it goes when the forest is mea
 
 `bun tools/gi/build.ts` builds two pages. `node tools/gi/run.cjs <page> <query>` opens one in Chrome and prints its result.
 
-- `proof` runs the kernels on the device and `gi.ts` beside them, on the same scenes, and compares the clusters of each block. The query names
+- `proof` runs the kernels on the device. It holds each block to the reference, and each frame to the rules. The query names
   the part: `part=frames`, `part=histories` or `part=scenes`. `seed=1&n=10` takes ten random scenes from the first on.
-- `time` measures each kernel with the clock of the GPU, and `plan()` on the CPU, on one synthetic scene. `tools/gi/time_entry.ts` lists the
+- `time` measures each kernel with the clock of the GPU, on one synthetic scene. `tools/gi/time_entry.ts` lists the
   numbers of the scene that the query can change. It takes less than a minute.
+
+Two files say what is right:
+
+- `tools/gi/reference.ts` finds the clusters of each block from the scene alone, on the CPU and with 64 bits a number. It keeps nothing from
+  frame to frame.
+- `tools/gi/rules.ts` holds what is true in each frame: the order of the blocks, the work of a frame, the ways and the round of the light.
+
+`src/units/gi-plan.test.ts` uses both with no device. `tools/gi/cpu.ts` runs the kernels on the CPU, through the compiler of TypeShade, under
+the engine's own `GiLight`. There `choose` has one thread. The page `proof` runs it with its 128 threads.
+Run `proof` after a change of `shaders/giplan.shade.ts`.
