@@ -48,6 +48,8 @@ const forest: SceneDoc = {
   // the live page's sun (main.js: SUN, sunCol) and fog (main.js: fog 0.0045)
   sun: { dir: norm([0.46, 0.66, 0.36]), color: [2.75, 2.5, 2.05, 0.8] },
   sky: { fog: 0.0045 },
+  // (under the crowns there is about 70 times less light than in the glade: more of that is made up for, and the glade stays as it is)
+  exposure: { share: 0.7, stops: -0.465, max: 32 },
   views: live.views, firstView: 'deep',
 };
 
