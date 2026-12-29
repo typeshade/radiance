@@ -21,7 +21,7 @@ device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label
 device().createTexture {size:[1 1 1] format:rgba8unorm mipLevelCount:1 label:ro stand-in usage:22} -> texture(ro stand-in)
 device().createTexture {size:[128 128 1] format:rg8unorm mipLevelCount:1 label: usage:22} -> texture()
 device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:2 label: usage:22} -> texture()#2
-device().createTexture {size:[2048 2048 2] format:depth32float mipLevelCount:1 label: usage:22} -> texture()#3
+device().createTexture {size:[2048 2048 5] format:depth32float mipLevelCount:1 label: usage:22} -> texture()#3
 device().createTexture {size:[256 256 1] format:r8unorm dimension:2d sampleCount:1 mipLevelCount:1 usage:23} -> texture()#4
 device().createTexture {size:[1 1] format:r32float usage:4 label:no pyramid} -> texture(no pyramid)
 device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear maxAnisotropy:8} -> sampler()
@@ -77,9 +77,9 @@ device().create {layout:auto compute:{module:module(cull) entryPoint:finish}} ->
 device().createBuffer {size:128 usage:136 label:models} -> buffer(models)
 device().createBuffer {size:1024 usage:72 label:parts} -> buffer(parts)
 queue().writeBuffer buffer(parts), 0, 1024B 90bbed576c7b
-device().createBuffer {size:560 usage:72 label:frame 0} -> buffer(frame 0)
-device().createBuffer {size:560 usage:72 label:frame 1} -> buffer(frame 1)
-device().createBuffer {size:560 usage:72 label:frame 2} -> buffer(frame 2)
+device().createBuffer {size:624 usage:72 label:frame 0} -> buffer(frame 0)
+device().createBuffer {size:624 usage:72 label:frame 1} -> buffer(frame 1)
+device().createBuffer {size:624 usage:72 label:frame 2} -> buffer(frame 2)
 device().createBuffer {size:400 usage:72 label:view 0} -> buffer(view 0)
 device().createBuffer {size:400 usage:72 label:view 1} -> buffer(view 1)
 device().createBuffer {size:400 usage:72 label:view 2} -> buffer(view 2)
@@ -440,9 +440,9 @@ device().createTexture {size:[640 360] format:rgb10a2unorm usage:20 label:pictur
 device().createTexture {size:[160 90] format:rg11b10ufloat usage:20 label:bloom 0} -> texture(bloom 0)
    ... 5 times, with other numbers: 1f7a7b73684e
 queue().writeBuffer buffer(models), 0, 128B 4ebf17891cab
-queue().writeBuffer buffer(frame 0), 0, 560B ca47e1596488
-queue().writeBuffer buffer(frame 1), 0, 560B 6b5258b888f9
-queue().writeBuffer buffer(frame 2), 0, 560B fce048c01fad
+queue().writeBuffer buffer(frame 0), 0, 624B 05ba9a3520ab
+queue().writeBuffer buffer(frame 1), 0, 624B 0f25b6c3624c
+queue().writeBuffer buffer(frame 2), 0, 624B c48b2ad582e8
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -472,8 +472,8 @@ renderPass().setIndexBuffer buffer(indices chunk), uint32
 renderPass().setBindGroup 0, bindGroup(draw 1)
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-device().createBuffer {size:560 usage:72} -> buffer()#16
-queue().writeBuffer buffer()#16, 0, 560B ca47e1596488
+device().createBuffer {size:624 usage:72} -> buffer()#16
+queue().writeBuffer buffer()#16, 0, 624B 05ba9a3520ab
 device().createBuffer {size:592 usage:72} -> buffer()#17
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour) {dimension:2d-array})} {binding:3 resource:view(texture(nra) {dimension:2d-array})} {binding:4 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)
@@ -485,8 +485,8 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-device().createBuffer {size:560 usage:72} -> buffer()#19
-queue().writeBuffer buffer()#19, 0, 560B ca47e1596488
+device().createBuffer {size:624 usage:72} -> buffer()#19
+queue().writeBuffer buffer()#19, 0, 624B 05ba9a3520ab
 device().createBindGroup {layout:bindGroupLayout()#3 entries:[{binding:0 resource:{buffer:buffer()#19}}]} -> bindGroup(bindGroupLayout()#3)
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
@@ -562,9 +562,9 @@ buffer(needs back 0).unmap
 buffer(timestamps back 0).unmap 
 buffer(counts back).unmap 
 -- frame 2
-queue().writeBuffer buffer(frame 0), 0, 560B ea4ed74e5bdf
-queue().writeBuffer buffer(frame 1), 0, 560B 09694514f4f2
-queue().writeBuffer buffer(frame 2), 0, 560B aae0f959e45e
+queue().writeBuffer buffer(frame 0), 0, 624B 58be7d413fa4
+queue().writeBuffer buffer(frame 1), 0, 624B f9fae51d6927
+queue().writeBuffer buffer(frame 2), 0, 624B ff636a9e7499
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -591,7 +591,7 @@ renderPass().setIndexBuffer buffer(indices chunk), uint32
 renderPass().setBindGroup 0, bindGroup(draw 1)
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-queue().writeBuffer buffer()#16, 0, 560B ea4ed74e5bdf
+queue().writeBuffer buffer()#16, 0, 624B 58be7d413fa4
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour) {dimension:2d-array})} {binding:3 resource:view(texture(nra) {dimension:2d-array})} {binding:4 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)#2
 renderPass().setPipeline renderPipeline(#2.vs #2.fs)
@@ -600,7 +600,7 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-queue().writeBuffer buffer()#19, 0, 560B ea4ed74e5bdf
+queue().writeBuffer buffer()#19, 0, 624B 58be7d413fa4
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
@@ -653,9 +653,9 @@ buffer(timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 -- frame 3
-queue().writeBuffer buffer(frame 0), 0, 560B 7d8bd002f7ae
-queue().writeBuffer buffer(frame 1), 0, 560B cbb2b5bd66f8
-queue().writeBuffer buffer(frame 2), 0, 560B 1812a664207a
+queue().writeBuffer buffer(frame 0), 0, 624B f5b0d578e104
+queue().writeBuffer buffer(frame 1), 0, 624B 2486faa8d98e
+queue().writeBuffer buffer(frame 2), 0, 624B bb28759f5f45
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -682,7 +682,7 @@ renderPass().setIndexBuffer buffer(indices chunk), uint32
 renderPass().setBindGroup 0, bindGroup(draw 1)
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-queue().writeBuffer buffer()#16, 0, 560B 7d8bd002f7ae
+queue().writeBuffer buffer()#16, 0, 624B f5b0d578e104
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour) {dimension:2d-array})} {binding:3 resource:view(texture(nra) {dimension:2d-array})} {binding:4 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)#3
 renderPass().setPipeline renderPipeline(#2.vs #2.fs)
@@ -691,7 +691,7 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-queue().writeBuffer buffer()#19, 0, 560B 7d8bd002f7ae
+queue().writeBuffer buffer()#19, 0, 624B f5b0d578e104
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
@@ -1135,9 +1135,9 @@ buffer(needs back 0).unmap
 buffer(timestamps back 0).unmap 
 -- frame 4
 queue().writeBuffer buffer(models), 0, 128B 29c7410df041
-queue().writeBuffer buffer(frame 0), 0, 560B b204690210a1
-queue().writeBuffer buffer(frame 1), 0, 560B 96ab3184a4f3
-queue().writeBuffer buffer(frame 2), 0, 560B 1f84e26426eb
+queue().writeBuffer buffer(frame 0), 0, 624B 2007eb587feb
+queue().writeBuffer buffer(frame 1), 0, 624B cbaa29590f7e
+queue().writeBuffer buffer(frame 2), 0, 624B 4e83491773c6
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -1168,7 +1168,7 @@ device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).la
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-queue().writeBuffer buffer()#16, 0, 560B b204690210a1
+queue().writeBuffer buffer()#16, 0, 624B 2007eb587feb
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour)#4 {dimension:2d-array})} {binding:3 resource:view(texture(nra)#4 {dimension:2d-array})} {binding:4 resource:view(texture(ro)#3 {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)#4
 renderPass().setPipeline renderPipeline(#2.vs #2.fs)
@@ -1177,7 +1177,7 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-queue().writeBuffer buffer()#19, 0, 560B b204690210a1
+queue().writeBuffer buffer()#19, 0, 624B 2007eb587feb
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
@@ -1229,18 +1229,18 @@ buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
--- frame 5: 92 calls 78a120629136
--- frame 6: 92 calls 58fe8c2a7040
--- frame 7: 92 calls ad9728b3ae56
--- frame 8: 92 calls ace61f5f479a
--- frame 9: 92 calls ba93e883c003
--- frame 10: 92 calls 19d348c1f85a
--- frame 11: 92 calls 4c520bf43534
--- frame 12: 92 calls b6205e43c509
+-- frame 5: 92 calls c184729a6b1c
+-- frame 6: 92 calls 941ee0f551a5
+-- frame 7: 92 calls 06571b7d82a3
+-- frame 8: 92 calls 04edd040f380
+-- frame 9: 92 calls 7cb780e2b24b
+-- frame 10: 92 calls 2d6535c2acd5
+-- frame 11: 92 calls 1da7a8baae59
+-- frame 12: 92 calls 4db3b700a4d9
 -- frame 13
-queue().writeBuffer buffer(frame 0), 0, 560B f8ffdfc9a735
-queue().writeBuffer buffer(frame 1), 0, 560B 19c1ee3dfdb7
-queue().writeBuffer buffer(frame 2), 0, 560B 12045f4972bf
+queue().writeBuffer buffer(frame 0), 0, 624B c6a7b3a39e31
+queue().writeBuffer buffer(frame 1), 0, 624B fc9300e679af
+queue().writeBuffer buffer(frame 2), 0, 624B 30c3de86aba2
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -1269,7 +1269,7 @@ renderPass().drawIndexedIndirect buffer(args 0), 0
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-queue().writeBuffer buffer()#16, 0, 560B f8ffdfc9a735
+queue().writeBuffer buffer()#16, 0, 624B c6a7b3a39e31
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour)#4 {dimension:2d-array})} {binding:3 resource:view(texture(nra)#4 {dimension:2d-array})} {binding:4 resource:view(texture(ro)#3 {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)#13
 renderPass().setPipeline renderPipeline(#2.vs #2.fs)
@@ -1278,7 +1278,7 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-queue().writeBuffer buffer()#19, 0, 560B f8ffdfc9a735
+queue().writeBuffer buffer()#19, 0, 624B c6a7b3a39e31
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
@@ -1331,9 +1331,9 @@ buffer(timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 -- frame 14
-queue().writeBuffer buffer(frame 0), 0, 560B cff2479ac68d
-queue().writeBuffer buffer(frame 1), 0, 560B ee7cb1f2542d
-queue().writeBuffer buffer(frame 2), 0, 560B 21d62c1acb3e
+queue().writeBuffer buffer(frame 0), 0, 624B 6ab06e7ded0a
+queue().writeBuffer buffer(frame 1), 0, 624B 4b6d46b50435
+queue().writeBuffer buffer(frame 2), 0, 624B a6e6e924d61a
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -1362,7 +1362,7 @@ renderPass().drawIndexedIndirect buffer(args 0), 0
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-queue().writeBuffer buffer()#16, 0, 560B cff2479ac68d
+queue().writeBuffer buffer()#16, 0, 624B 6ab06e7ded0a
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour)#4 {dimension:2d-array})} {binding:3 resource:view(texture(nra)#4 {dimension:2d-array})} {binding:4 resource:view(texture(ro)#3 {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)#14
 renderPass().setPipeline renderPipeline(#2.vs #2.fs)
@@ -1371,7 +1371,7 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-queue().writeBuffer buffer()#19, 0, 560B cff2479ac68d
+queue().writeBuffer buffer()#19, 0, 624B 6ab06e7ded0a
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1
@@ -1424,9 +1424,9 @@ buffer(timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 -- frame 15
-queue().writeBuffer buffer(frame 0), 0, 560B fb34db70a5d2
-queue().writeBuffer buffer(frame 1), 0, 560B d720c71ccd3f
-queue().writeBuffer buffer(frame 2), 0, 560B 80c140f16482
+queue().writeBuffer buffer(frame 0), 0, 624B 0c9a7864f3ce
+queue().writeBuffer buffer(frame 1), 0, 624B 31836fe08994
+queue().writeBuffer buffer(frame 2), 0, 624B 8db674c3ff93
 queue().writeBuffer buffer(view 0), 0, 400B 0580dc28e59b
 queue().writeBuffer buffer(view 1), 0, 400B 9f2444ee6556
 queue().writeBuffer buffer(view 2), 0, 400B f25c2bb84610
@@ -1455,7 +1455,7 @@ renderPass().drawIndexedIndirect buffer(args 0), 0
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
-queue().writeBuffer buffer()#16, 0, 560B fb34db70a5d2
+queue().writeBuffer buffer()#16, 0, 624B 0c9a7864f3ce
 queue().writeBuffer buffer()#17, 0, 592B 663952746b35
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:{buffer:buffer()#17}} {binding:2 resource:view(texture(colour)#4 {dimension:2d-array})} {binding:3 resource:view(texture(nra)#4 {dimension:2d-array})} {binding:4 resource:view(texture(ro)#3 {dimension:2d-array})} {binding:5 resource:sampler()} {binding:6 resource:view(texture() {dimension:2d-array})} {binding:7 resource:view(texture()#2 {dimension:2d-array})} {binding:8 resource:sampler()#2} {binding:9 resource:view(texture()#3 {dimension:2d-array})} {binding:10 resource:sampler()#3} {binding:11 resource:{buffer:buffer(gi place)}} {binding:12 resource:view(texture(gi cells 0) {})} {binding:13 resource:view(texture(gi cells 1) {})} {binding:14 resource:view(texture(gi cells 2) {})} {binding:15 resource:view(texture(gi cells 3) {})} {binding:16 resource:view(texture(contact) {})} {binding:17 resource:sampler()#5} {binding:18 resource:view(texture()#4 {})} {binding:19 resource:view(texture()#6 {})} {binding:20 resource:view(texture()#5 {})}]} -> bindGroup(bindGroupLayout()#2)#15
 renderPass().setPipeline renderPipeline(#2.vs #2.fs)
@@ -1464,7 +1464,7 @@ renderPass().setIndexBuffer buffer()#18, uint32
 renderPass().drawIndexed 393216, 1
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass().setPipeline renderPipeline(mesh.vsCard mesh.fs)
-queue().writeBuffer buffer()#19, 0, 560B fb34db70a5d2
+queue().writeBuffer buffer()#19, 0, 624B 0c9a7864f3ce
 renderPass().setPipeline renderPipeline(#3.vs #3.fs)
 renderPass().setBindGroup 0, bindGroup(bindGroupLayout()#3)
 renderPass().draw 3, 1

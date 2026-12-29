@@ -21,7 +21,7 @@ device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:8 label
 device().createTexture {size:[1 1 1] format:rgba8unorm mipLevelCount:1 label:ro stand-in usage:22} -> texture(ro stand-in)
 device().createTexture {size:[128 128 1] format:rg8unorm mipLevelCount:1 label: usage:22} -> texture()
 device().createTexture {size:[128 128 1] format:rgba8unorm mipLevelCount:2 label: usage:22} -> texture()#2
-device().createTexture {size:[2048 2048 2] format:depth32float mipLevelCount:1 label: usage:22} -> texture()#3
+device().createTexture {size:[2048 2048 5] format:depth32float mipLevelCount:1 label: usage:22} -> texture()#3
 device().createTexture {size:[256 256 1] format:r8unorm dimension:2d sampleCount:1 mipLevelCount:1 usage:23} -> texture()#4
 device().createTexture {size:[1 1] format:r32float usage:4 label:no pyramid} -> texture(no pyramid)
 device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear maxAnisotropy:8} -> sampler()
@@ -77,9 +77,9 @@ device().create {layout:auto compute:{module:module(cull) entryPoint:finish}} ->
 device().createBuffer {size:384 usage:136 label:models} -> buffer(models)
 device().createBuffer {size:1024 usage:72 label:parts} -> buffer(parts)
 queue().writeBuffer buffer(parts), 0, 1024B 5edcaf52ff79
-device().createBuffer {size:560 usage:72 label:frame 0} -> buffer(frame 0)
-device().createBuffer {size:560 usage:72 label:frame 1} -> buffer(frame 1)
-device().createBuffer {size:560 usage:72 label:frame 2} -> buffer(frame 2)
+device().createBuffer {size:624 usage:72 label:frame 0} -> buffer(frame 0)
+device().createBuffer {size:624 usage:72 label:frame 1} -> buffer(frame 1)
+device().createBuffer {size:624 usage:72 label:frame 2} -> buffer(frame 2)
 device().createBuffer {size:400 usage:72 label:view 0} -> buffer(view 0)
 device().createBuffer {size:400 usage:72 label:view 1} -> buffer(view 1)
 device().createBuffer {size:400 usage:72 label:view 2} -> buffer(view 2)
@@ -1020,7 +1020,7 @@ device().create {layout:auto compute:{module:module(contact) entryPoint:search}}
 device().create {layout:auto compute:{module:module(contact) entryPoint:soften}} -> computePipeline(contact.soften)
 device().createSampler {magFilter:linear minFilter:linear} -> sampler()#12
 device().createShaderModule {label:air} -> module(air)
-device().createBuffer {size:560 usage:72 label:air frame} -> buffer(air frame)
+device().createBuffer {size:624 usage:72 label:air frame} -> buffer(air frame)
 device().createBuffer {size:272 usage:72 label:air values} -> buffer(air values)
 device().createQuerySet {type:timestamp count:10} -> querySet()#4
 device().createBuffer {size:80 usage:516 label:air timestamps} -> buffer(air timestamps)
@@ -1062,7 +1062,7 @@ buffer(weather noise words).destroy
 buffer(weather noise levels).destroy 
 device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#14
 device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#15
-device().createBuffer {size:560 usage:72 label:sand frame} -> buffer(sand frame)
+device().createBuffer {size:624 usage:72 label:sand frame} -> buffer(sand frame)
 device().createBuffer {size:96 usage:72 label:sand values} -> buffer(sand values)
 device().createBuffer {size:12288 usage:24 label:ground index list 32} -> buffer(ground index list 32)
 queue().writeBuffer buffer(ground index list 32), 0, 12288B 09e9784a1820
@@ -1631,11 +1631,11 @@ queue().writeBuffer buffer(cluster table), 0, 128B 2c6d77e1f185
 queue().writeBuffer buffer(clustered models), 0, 32B 3c46be48baa3
 queue().writeBuffer buffer(usable pages), 0, 16B 6fd8f06c9d19
 queue().writeBuffer buffer(models), 0, 384B 158edf023848
-queue().writeBuffer buffer(frame 0), 0, 560B b53c01f2aca3
-queue().writeBuffer buffer(frame 1), 0, 560B e217719eea68
-queue().writeBuffer buffer(frame 2), 0, 560B 9a634893fbfc
+queue().writeBuffer buffer(frame 0), 0, 624B 1b9e1283ba90
+queue().writeBuffer buffer(frame 1), 0, 624B 3a85c265b074
+queue().writeBuffer buffer(frame 2), 0, 624B 30db6c42dab2
 queue().writeBuffer buffer(view 0), 0, 400B 3cb36cd36eae
-queue().writeBuffer buffer(view 1), 0, 400B 595814e30e3c
+queue().writeBuffer buffer(view 1), 0, 400B 890bf4d67c46
 queue().writeBuffer buffer(view 2), 0, 400B 45621e041f06
 encoder().clearBuffer buffer(counts 0)
 encoder().clearBuffer buffer(needs 0)
@@ -1736,7 +1736,7 @@ device().createBuffer {size:3684 usage:140 label:visibility tiles 0} -> buffer(v
 device().createBuffer {size:3684 usage:140 label:visibility tiles 1} -> buffer(visibility tiles 1)
 device().createBuffer {size:16777216 usage:136 label:visibility buffer} -> buffer(visibility buffer)
 queue().writeBuffer buffer(cut 0), 0, 720B ce20d8d9049a
-queue().writeBuffer buffer(cut 1), 0, 720B cafd6a96fce7
+queue().writeBuffer buffer(cut 1), 0, 720B 922fd955aec2
 queue().writeBuffer buffer(cut 2), 0, 720B b31fdc87f984
 queue().writeBuffer buffer(cut 3), 0, 720B ddbd06f05a40
 encoder().clearBuffer buffer(wanted pages)
@@ -1945,7 +1945,7 @@ computePass(sun 0).setPipeline computePipeline(vis.voxelsSun)
 computePass(sun 0).setBindGroup 0, bindGroup(computePipeline(vis.voxelsSun).layout0)
 computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
-encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
+encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:2 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
 device().createBindGroup {label:shadow 0 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#4 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 1)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
@@ -2190,7 +2190,7 @@ bundleEncoder(clusters 0 opaque 0 true true).setBindGroup 0, bindGroup(rock draw
 bundleEncoder(clusters 0 opaque 0 true true).drawIndirect buffer(draw args 0), 0
 bundleEncoder(clusters 0 opaque 0 true true).finish  -> bundle()#3
 renderPass()#3.executeBundles [bundle()#3]
-queue().writeBuffer buffer(sand frame), 0, 560B b53c01f2aca3
+queue().writeBuffer buffer(sand frame), 0, 624B 1b9e1283ba90
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#14} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:view(texture(nra) {dimension:2d-array})} {binding:8 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#15} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)
 renderPass()#3.setPipeline renderPipeline(sand)
@@ -2207,8 +2207,8 @@ bundleEncoder(clusters 0 cutout 0 true true).setBindGroup 0, bindGroup(voxel dra
 bundleEncoder(clusters 0 cutout 0 true true).drawIndirect buffer(draw args 0), 80
 bundleEncoder(clusters 0 cutout 0 true true).finish  -> bundle()#4
 renderPass()#3.executeBundles [bundle()#4]
-device().createBuffer {size:560 usage:72} -> buffer()#31
-queue().writeBuffer buffer()#31, 0, 560B b53c01f2aca3
+device().createBuffer {size:624 usage:72} -> buffer()#31
+queue().writeBuffer buffer()#31, 0, 624B 1b9e1283ba90
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#31}}]} -> bindGroup(bindGroupLayout()#2)
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
@@ -2294,7 +2294,7 @@ device().createTexture {size:[40 23 1] format:r32float usage:12 label:air deep} 
 device().createTexture {size:[80 45 63] format:rgba16float usage:12 label:air wide} -> texture(air wide)
 device().createTexture {size:[320 180 1] format:rg32uint usage:12 label:air lit} -> texture(air lit)
 device().createTexture {size:[320 180 21] format:rgba16float usage:12 label:air sun} -> texture(air sun)
-queue().writeBuffer buffer(air frame), 0, 560B b53c01f2aca3
+queue().writeBuffer buffer(air frame), 0, 624B 1b9e1283ba90
 queue().writeBuffer buffer(air values), 0, 272B 899b5bc202b1
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -2485,11 +2485,11 @@ buffer(gi timestamps back 0).unmap
 buffer(contact timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 2
-queue().writeBuffer buffer(frame 0), 0, 560B 661f21cbfe08
-queue().writeBuffer buffer(frame 1), 0, 560B caca8d879b26
-queue().writeBuffer buffer(frame 2), 0, 560B 38cafc344920
+queue().writeBuffer buffer(frame 0), 0, 624B 4c0936365598
+queue().writeBuffer buffer(frame 1), 0, 624B cc57e9c9a651
+queue().writeBuffer buffer(frame 2), 0, 624B c0815fe178b5
 queue().writeBuffer buffer(view 0), 0, 400B f1fa0a4121f7
-queue().writeBuffer buffer(view 1), 0, 400B 557c8eeb59cb
+queue().writeBuffer buffer(view 1), 0, 400B 2e2438758f56
 queue().writeBuffer buffer(view 2), 0, 400B 2e6ac6869d5e
 encoder().clearBuffer buffer(counts 0)
 encoder().clearBuffer buffer(needs 0)
@@ -2522,7 +2522,7 @@ encoder().copyBufferToBuffer buffer(needs 1), 0, buffer(needs back 1), 72, 72
 encoder().copyBufferToBuffer buffer(needs 2), 0, buffer(needs back 1), 144, 72
 queue().writeBuffer buffer(ground tiles), 0, 23376B 4d9d1f5892e4
 queue().writeBuffer buffer(cut 0), 0, 720B a71aa1a3c8ae
-queue().writeBuffer buffer(cut 1), 0, 720B 4343d6f87091
+queue().writeBuffer buffer(cut 1), 0, 720B 7692d0f58068
 queue().writeBuffer buffer(cut 2), 0, 720B 7d07979a1c9a
 queue().writeBuffer buffer(cut 3), 0, 720B 66fdd1ec5b9a
 encoder().clearBuffer buffer(wanted pages)
@@ -2721,7 +2721,7 @@ computePass(sun 0).setPipeline computePipeline(vis.voxelsSun)
 computePass(sun 0).setBindGroup 0, bindGroup(computePipeline(vis.voxelsSun).layout0)
 computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
-encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
+encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:3 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
@@ -2789,7 +2789,7 @@ renderPass()#3.setBindGroup 0, bindGroup(draw 1)
 renderPass()#3.drawIndexedIndirect buffer(args 0), 20
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#3.executeBundles [bundle()#3]
-queue().writeBuffer buffer(sand frame), 0, 560B 661f21cbfe08
+queue().writeBuffer buffer(sand frame), 0, 624B 4c0936365598
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)
@@ -2799,7 +2799,7 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#3.executeBundles [bundle()#4]
-queue().writeBuffer buffer()#31, 0, 560B 661f21cbfe08
+queue().writeBuffer buffer()#31, 0, 624B 4c0936365598
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#3.draw 3, 1
@@ -2863,7 +2863,7 @@ renderPass()#4.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#4.executeBundles [bundle()#5]
 renderPass()#4.executeBundles [bundle()#6]
 renderPass()#4.end 
-queue().writeBuffer buffer(air frame), 0, 560B 661f21cbfe08
+queue().writeBuffer buffer(air frame), 0, 624B 4c0936365598
 queue().writeBuffer buffer(air values), 0, 272B ad6bc3fd7df9
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -3792,11 +3792,11 @@ queue().writeBuffer buffer(cluster table), 0, 208B 59a277ef7eeb
 queue().writeBuffer buffer(clustered models), 0, 32B cd8a0cc3d1ee
 queue().writeBuffer buffer(usable pages), 0, 16B e12bd0e3e222
 queue().writeBuffer buffer(models), 0, 384B bffabd03f630
-queue().writeBuffer buffer(frame 0), 0, 560B a3d6f9b15320
-queue().writeBuffer buffer(frame 1), 0, 560B 4334b698e37a
-queue().writeBuffer buffer(frame 2), 0, 560B f04e3c3b12eb
+queue().writeBuffer buffer(frame 0), 0, 624B 990646995621
+queue().writeBuffer buffer(frame 1), 0, 624B 2bb0efc6d4b3
+queue().writeBuffer buffer(frame 2), 0, 624B 4d000b72f0e4
 queue().writeBuffer buffer(view 0), 0, 400B ebf6d1d3c9b4
-queue().writeBuffer buffer(view 1), 0, 400B caaca6239cbb
+queue().writeBuffer buffer(view 1), 0, 400B 2040200289d4
 queue().writeBuffer buffer(view 2), 0, 400B a65a389a08fa
 encoder().clearBuffer buffer(counts 0)
 encoder().clearBuffer buffer(needs 0)
@@ -3861,7 +3861,7 @@ device().createBindGroup {label: layout:computePipeline(clusters.trimArgs).layou
 device().createBindGroup {label: layout:computePipeline(clusters.trim).layout0 entries:[{binding:0 resource:{buffer:buffer(cut 3)}} {binding:1 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(clustered models)}} {binding:9 resource:{buffer:buffer(pages chunk)}} {binding:10 resource:{buffer:buffer(part instances)}} {binding:15 resource:{buffer:buffer(cut work 0)}} {binding:17 resource:{buffer:buffer(found 0)}} {binding:18 resource:{buffer:buffer(found count 0)}} {binding:19 resource:{buffer:buffer(late draw counts)}} {binding:23 resource:view(texture(depth pyramid) {})} {binding:25 resource:{buffer:buffer(triangle masks)}} {binding:26 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(computePipeline(clusters.trim).layout0)#4
 device().createBindGroup {label: layout:computePipeline(clusters.trimList).layout0 entries:[{binding:0 resource:{buffer:buffer(cut 3)}} {binding:15 resource:{buffer:buffer(cut work 0)}} {binding:17 resource:{buffer:buffer(found 0)}} {binding:19 resource:{buffer:buffer(late draw counts)}} {binding:20 resource:{buffer:buffer(late draw starts)}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:25 resource:{buffer:buffer(triangle masks)}}]} -> bindGroup(computePipeline(clusters.trimList).layout0)#4
 queue().writeBuffer buffer(cut 0), 0, 720B 1609cb49de3b
-queue().writeBuffer buffer(cut 1), 0, 720B 2f5e95788b77
+queue().writeBuffer buffer(cut 1), 0, 720B 004325e93fe5
 queue().writeBuffer buffer(cut 3), 0, 720B 7bb347c2f039
 encoder().clearBuffer buffer(wanted pages)
 encoder().clearBuffer buffer(found count 0), 0, 40
@@ -4012,7 +4012,7 @@ computePass(sun 0).setPipeline computePipeline(vis.voxelsSun)
 computePass(sun 0).setBindGroup 0, bindGroup(computePipeline(vis.voxelsSun).layout0)#3
 computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
-encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
+encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:4 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
 device().createBindGroup {label:shadow 0 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 0)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
@@ -4185,7 +4185,7 @@ bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock dr
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
 bundleEncoder(clusters 0 opaque 0 true true)#2.finish  -> bundle()#8
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 560B a3d6f9b15320
+queue().writeBuffer buffer(sand frame), 0, 624B 990646995621
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#14} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#15} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
 renderPass()#2.setPipeline renderPipeline(sand)
@@ -4206,7 +4206,7 @@ bundleEncoder(clusters 0 cutout 0 true true)#2.setBindGroup 0, bindGroup(voxel d
 bundleEncoder(clusters 0 cutout 0 true true)#2.drawIndirect buffer(draw args 0), 80
 bundleEncoder(clusters 0 cutout 0 true true)#2.finish  -> bundle()#9
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 560B a3d6f9b15320
+queue().writeBuffer buffer()#31, 0, 624B 990646995621
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -4290,7 +4290,7 @@ bundleEncoder(clusters 0 cutout 1 true true)#2.drawIndirect buffer(late draw arg
 bundleEncoder(clusters 0 cutout 1 true true)#2.finish  -> bundle()#11
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 560B a3d6f9b15320
+queue().writeBuffer buffer(air frame), 0, 624B 990646995621
 queue().writeBuffer buffer(air values), 0, 272B 05b3ab10861e
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -4450,9 +4450,9 @@ buffer(gi timestamps back 1).unmap
 buffer(contact timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 4
-queue().writeBuffer buffer(frame 0), 0, 560B 9736933f120f
-queue().writeBuffer buffer(frame 1), 0, 560B 712e2a2fad14
-queue().writeBuffer buffer(frame 2), 0, 560B f06078bb1fb1
+queue().writeBuffer buffer(frame 0), 0, 624B a9c53d5432d3
+queue().writeBuffer buffer(frame 1), 0, 624B db8f34ed7667
+queue().writeBuffer buffer(frame 2), 0, 624B 43397298bd3e
 queue().writeBuffer buffer(view 0), 0, 400B f0a9535c3408
 queue().writeBuffer buffer(view 1), 0, 400B 79870345fe5f
 queue().writeBuffer buffer(view 2), 0, 400B 74734afdbef3
@@ -4479,7 +4479,7 @@ encoder().copyBufferToBuffer buffer(needs 1), 0, buffer(needs back 1), 72, 72
 encoder().copyBufferToBuffer buffer(needs 2), 0, buffer(needs back 1), 144, 72
 queue().writeBuffer buffer(ground tiles), 0, 23376B 4d9d1f5892e4
 queue().writeBuffer buffer(cut 0), 0, 720B 743a42f0197d
-queue().writeBuffer buffer(cut 1), 0, 720B a6a03630b3f1
+queue().writeBuffer buffer(cut 1), 0, 720B b1ef98f70316
 queue().writeBuffer buffer(cut 3), 0, 720B 02fe2b325454
 encoder().clearBuffer buffer(wanted pages)
 encoder().clearBuffer buffer(found count 0), 0, 40
@@ -4666,7 +4666,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 560B 9736933f120f
+queue().writeBuffer buffer(sand frame), 0, 624B a9c53d5432d3
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -4676,7 +4676,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 560B 9736933f120f
+queue().writeBuffer buffer()#31, 0, 624B a9c53d5432d3
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -4739,7 +4739,7 @@ renderPass()#3.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#3.executeBundles [bundle()#10]
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 560B 9736933f120f
+queue().writeBuffer buffer(air frame), 0, 624B a9c53d5432d3
 queue().writeBuffer buffer(air values), 0, 272B 4574d41a923a
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -4891,20 +4891,20 @@ buffer(needs back 1).unmap
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
--- frame 5: 490 calls 6e0feab54ef9
--- frame 6: 593 calls f3b8aced7788
--- frame 7: 490 calls 6c510044a8eb
--- frame 8: 476 calls 13544d2441fa
--- frame 9: 490 calls 08cbf4ad61a4
--- frame 10: 569 calls 90901dbd61bf
--- frame 11: 490 calls 0fb4def7c975
--- frame 12: 480 calls bac52bc1677f
+-- frame 5: 490 calls 0f76e288a0a8
+-- frame 6: 593 calls 72cb348cb854
+-- frame 7: 490 calls ac33e0891cd5
+-- frame 8: 476 calls 952b293efb56
+-- frame 9: 490 calls 659f4aaa14cc
+-- frame 10: 569 calls adeeea100769
+-- frame 11: 490 calls f2c873da7685
+-- frame 12: 480 calls 78e5c5acdf24
 -- frame 13
-queue().writeBuffer buffer(frame 0), 0, 560B 96deac04613e
-queue().writeBuffer buffer(frame 1), 0, 560B c15e8a33f41d
-queue().writeBuffer buffer(frame 2), 0, 560B b12dfe28d0ef
+queue().writeBuffer buffer(frame 0), 0, 624B a21ea9947b75
+queue().writeBuffer buffer(frame 1), 0, 624B bb5c2f7daecb
+queue().writeBuffer buffer(frame 2), 0, 624B dcaa37c06c1c
 queue().writeBuffer buffer(view 0), 0, 400B c3114c0b6016
-queue().writeBuffer buffer(view 1), 0, 400B 6255e205776c
+queue().writeBuffer buffer(view 1), 0, 400B ba08f2fd51dc
 queue().writeBuffer buffer(view 2), 0, 400B 7f1c092c45c3
 encoder().clearBuffer buffer(counts 0)
 encoder().clearBuffer buffer(needs 0)
@@ -4929,7 +4929,7 @@ encoder().copyBufferToBuffer buffer(needs 1), 0, buffer(needs back 0), 72, 72
 encoder().copyBufferToBuffer buffer(needs 2), 0, buffer(needs back 0), 144, 72
 queue().writeBuffer buffer(ground tiles), 0, 23376B 4d9d1f5892e4
 queue().writeBuffer buffer(cut 0), 0, 720B 989fd648169f
-queue().writeBuffer buffer(cut 1), 0, 720B 73f7e1b8acdb
+queue().writeBuffer buffer(cut 1), 0, 720B cd112bb7ec41
 queue().writeBuffer buffer(cut 3), 0, 720B a51aa0a597f5
 encoder().clearBuffer buffer(wanted pages)
 encoder().clearBuffer buffer(found count 0), 0, 40
@@ -5016,7 +5016,7 @@ computePass(sun 0).setPipeline computePipeline(vis.voxelsSun)
 computePass(sun 0).setBindGroup 0, bindGroup(computePipeline(vis.voxelsSun).layout0)#3
 computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
-encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
+encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:2 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
@@ -5151,7 +5151,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 560B 96deac04613e
+queue().writeBuffer buffer(sand frame), 0, 624B a21ea9947b75
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -5161,7 +5161,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 560B 96deac04613e
+queue().writeBuffer buffer()#31, 0, 624B a21ea9947b75
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -5225,7 +5225,7 @@ renderPass()#3.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#3.executeBundles [bundle()#10]
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 560B 96deac04613e
+queue().writeBuffer buffer(air frame), 0, 624B a21ea9947b75
 queue().writeBuffer buffer(air values), 0, 272B 0de5490db6e6
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -5444,11 +5444,11 @@ buffer(gi timestamps back 0).unmap
 buffer(contact timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 14
-queue().writeBuffer buffer(frame 0), 0, 560B dd36787be314
-queue().writeBuffer buffer(frame 1), 0, 560B 1b072228bab5
-queue().writeBuffer buffer(frame 2), 0, 560B 460c193987ee
+queue().writeBuffer buffer(frame 0), 0, 624B 8c1eb63c8253
+queue().writeBuffer buffer(frame 1), 0, 624B 5d104b136849
+queue().writeBuffer buffer(frame 2), 0, 624B b61ad69ecb74
 queue().writeBuffer buffer(view 0), 0, 400B f869d8eb9575
-queue().writeBuffer buffer(view 1), 0, 400B 20d11ed868f9
+queue().writeBuffer buffer(view 1), 0, 400B ba52637a1ba6
 queue().writeBuffer buffer(view 2), 0, 400B 17b3d27c6bab
 encoder().clearBuffer buffer(counts 0)
 encoder().clearBuffer buffer(needs 0)
@@ -5482,7 +5482,7 @@ encoder().copyBufferToBuffer buffer(needs 2), 0, buffer(needs back 1), 144, 72
 queue().writeBuffer buffer(tile table), 4, 20B 2b334fcee333
 queue().writeBuffer buffer(ground tiles), 0, 23376B 4d9d1f5892e4
 queue().writeBuffer buffer(cut 0), 0, 720B 32df6f512964
-queue().writeBuffer buffer(cut 1), 0, 720B d8f04247a6f0
+queue().writeBuffer buffer(cut 1), 0, 720B 60a446fda703
 queue().writeBuffer buffer(cut 2), 0, 720B c224493e4209
 encoder().clearBuffer buffer(wanted pages)
 encoder().clearBuffer buffer(found count 0), 0, 40
@@ -5589,7 +5589,7 @@ computePass(sun 0).setPipeline computePipeline(vis.voxelsSun)
 computePass(sun 0).setBindGroup 0, bindGroup(computePipeline(vis.voxelsSun).layout0)#3
 computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
-encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
+encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:3 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
@@ -5662,7 +5662,7 @@ renderPass()#3.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#3.drawIndexedIndirect buffer(args 0), 20
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#3.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 560B dd36787be314
+queue().writeBuffer buffer(sand frame), 0, 624B 8c1eb63c8253
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)#2
@@ -5672,12 +5672,12 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#3.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 560B dd36787be314
+queue().writeBuffer buffer()#31, 0, 624B 8c1eb63c8253
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#3.draw 3, 1
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 560B dd36787be314
+queue().writeBuffer buffer(air frame), 0, 624B 8c1eb63c8253
 queue().writeBuffer buffer(air values), 0, 272B b09ed2ada495
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -5820,11 +5820,11 @@ buffer(timestamps back 1).unmap
 buffer(contact timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 15
-queue().writeBuffer buffer(frame 0), 0, 560B 24d4f1bc1814
-queue().writeBuffer buffer(frame 1), 0, 560B ec9938c2d979
-queue().writeBuffer buffer(frame 2), 0, 560B 26027514db53
+queue().writeBuffer buffer(frame 0), 0, 624B ce5b0494df81
+queue().writeBuffer buffer(frame 1), 0, 624B 989d9aa47305
+queue().writeBuffer buffer(frame 2), 0, 624B 33b23ff7a6e4
 queue().writeBuffer buffer(view 0), 0, 400B afd3193cba7d
-queue().writeBuffer buffer(view 1), 0, 400B 8c65860bbcd4
+queue().writeBuffer buffer(view 1), 0, 400B 77f344dc49e6
 queue().writeBuffer buffer(view 2), 0, 400B b2b4247d0cac
 encoder().clearBuffer buffer(counts 0)
 encoder().clearBuffer buffer(needs 0)
@@ -5850,7 +5850,7 @@ encoder().copyBufferToBuffer buffer(needs 2), 0, buffer(needs back 0), 144, 72
 queue().writeBuffer buffer(tile table), 4, 20B c3e1906c4e9a
 queue().writeBuffer buffer(ground tiles), 0, 23376B 4d9d1f5892e4
 queue().writeBuffer buffer(cut 0), 0, 720B ee01c8628341
-queue().writeBuffer buffer(cut 1), 0, 720B 06e80225a928
+queue().writeBuffer buffer(cut 1), 0, 720B 96265c769654
 encoder().clearBuffer buffer(wanted pages)
 encoder().clearBuffer buffer(found count 0), 0, 40
 encoder().clearBuffer buffer(found count 0), 1088, 8
@@ -5935,7 +5935,7 @@ computePass(sun 0).setPipeline computePipeline(vis.voxelsSun)
 computePass(sun 0).setBindGroup 0, bindGroup(computePipeline(vis.voxelsSun).layout0)#3
 computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
-encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
+encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:4 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
@@ -5981,7 +5981,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 560B 24d4f1bc1814
+queue().writeBuffer buffer(sand frame), 0, 624B ce5b0494df81
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -5991,12 +5991,12 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 560B 24d4f1bc1814
+queue().writeBuffer buffer()#31, 0, 624B ce5b0494df81
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
 renderPass()#2.end 
-queue().writeBuffer buffer(air frame), 0, 560B 24d4f1bc1814
+queue().writeBuffer buffer(air frame), 0, 624B ce5b0494df81
 queue().writeBuffer buffer(air values), 0, 272B 5ebaab154bd1
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)

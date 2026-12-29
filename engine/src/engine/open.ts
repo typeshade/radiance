@@ -47,6 +47,7 @@ import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, t
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
 import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
+import { NEAR_LAYERS, NearMaps, fourMaps } from '../frame/near-maps.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -84,6 +85,10 @@ export interface OpenOptions {
   readonly view?: string;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
+    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads); default: the tier's */
+    readonly shadowEdge?: 'soft' | 'narrow';
+    /** setShadowEdge may ask for the soft shadow later (the test hooks): the shadow texture then has the layers for it, also with a narrow one (default: no) */
+    readonly shadowSwitch?: boolean;
     /** the picture's edges: 'taa' (one sample a pixel, gathered over the frames), 'msaa' (four samples), 'none' (one sample); default: the tier's */
     readonly smooth?: Smooth;
     /** 'taa' only: the side of the picture that is drawn over the side of the picture on the screen (1; 0.67 and 0.75 are of use) */
@@ -203,6 +208,8 @@ export interface Engine {
   setOcclusion(on: boolean | 'auto'): void;
   /** the shadow maps drawn in turn (the default), or both in every frame (an A/B) */
   setShadowTurns(on: boolean): void;
+  /** the near shadow as render.shadowEdge has it (an A/B in one page, with render.shadowSwitch) */
+  setShadowEdge(edge: 'soft' | 'narrow'): void;
   /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune, units/contact.ts Contact tune) */
   setGi(on: boolean, tune?: Partial<GiLight['tune'] & Contact['tune']>): void;
   /** the light in the air on or off, in an engine opened with it, and its medium. The rest is for measurements: the shape of its volumes, `numbers` 1 (its light
@@ -461,7 +468,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', undefined, gm.some((m) => m.alpha)));
   const DL = Math.max(man.detail.layers, 1);
   const gainTex = eg.layered({ size: [128, 128, DL], format: 'rg8unorm', mipLevelCount: 1 }, 'images', 'detail'), tileTex = eg.layered({ size: [128, 128, DL], format: 'rgba8unorm', mipLevelCount: 2 }, 'images', 'detail');
-  const SHN = tier.shadow, shadowTex = eg.layered({ size: [SHN, SHN, 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
+  const SHN = tier.shadow, nearMaps = new NearMaps(fourMaps(tier, o.render?.shadowEdge, o.render?.shadowSwitch), SHN), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
   const coverTex = eg.texture({ size: [CN, CN], format: 'r8unorm' }, 'terrain', 'cover');
   const hzbDummy = eg.rawTexture({ size: [1, 1], format: 'r32float', usage: 4 /* TEXTURE_BINDING */, label: 'no pyramid' }, 4, 'culling', 'meshes');
   const smp = eg.aniso(8), smpTile = eg.sampler({ filter: 'linear', mipmapFilter: 'linear', address: 'repeat' }), shadowSmp = eg.sampler({ compare: 'less-equal', filter: 'linear' });
@@ -688,7 +695,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const askTiles = (enc: object, vp: Float32Array, px: readonly [number, number], texel: number, early = false) => { const s = clusters?.askSet(); if (s && !(early && s.trim)) tiles?.ask(enc, s, vp, px, texel); };
   const PASSES: PassDecl<Ctx, Texture>[] = [
     { name: 'post', kind: 'render', reads: [...SCENE, 'depth', ...(smooth === 'taa' ? ['depth@prev'] : [])], writes: ['canvas'], record: (c, t) => { if (smooth === 'taa' && clusters?.twoPhase) clusters.keep(c.frame.encoder, texOf(t('depth')), c.vp, post.cut); post.end(c.frame.encoder, { light: texOf(t('light')), depth: smooth === 'taa' ? texOf(t('depth')) : null, depthWas: smooth === 'taa' ? texOf(t('depth@prev')) : null, moved: smooth === 'taa' ? texOf(t('moved')) : null }, canvasView(gpu), c.look); } },
-    { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) { if (!c.redraw[l]) continue; clusters?.sun(c.frame.encoder, l); c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } } },
+    { name: 'shadow', kind: 'render', reads: ['visible'], writes: ['shadowMap'], record: (c) => { for (const l of [0, 1] as const) { if (!c.redraw[l]) continue; clusters?.sun(c.frame.encoder, l); c.frame.pass({ depth: { target: depthLayer(shadowTex.texture, l || nearMaps.layer), clear: 1 } }, (p) => { if (R.shadows) { mesh.drawShadow(p.raw, l); clusters?.draw(p.raw, l + 1, 'shadow'); } }); } } },
     { name: 'gi', kind: 'compute', reads: ['shadowMap'], writes: ['gi'], optional: true, record: (c) => { gi?.record(c.frame.encoder, { vp: c.values['shadow1'] as number[], on: R.shadows > 0, bias: 0.1 / (2 * ZD) }); } },
     { name: 'main', kind: 'render', reads: ['visible', 'ground', 'detail', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: [...SCENE, 'depth'], record: (c, t) => {
       const ground = shownGround();
@@ -719,7 +726,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
-  const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
+  const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, soft: o.render?.shadowEdge ? Number(o.render.shadowEdge === 'soft') : tier.soft, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
   let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, readFrame = -1, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
   const ceiling = new Governor(tier.frame), lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
@@ -772,14 +779,15 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const camera: Camera = { ...cam, aspect: canvas.width / canvas.height, height: Hh }, way = basis(cam.yaw, cam.pitch);
     const shift = post.begin([W, Hh], [canvas.width, canvas.height], { clip: clipOf(way.r, way.u, way.f, cam.pos, cam.fov, camera.aspect), eye: [...cam.pos], dir: way.f, fov: cam.fov, time, sun: sun.dir, still: settled && frameNo - touched > 1 });
     const A = adapt.step(cover.near(cam.pos[0], cam.pos[2]), camera, now, heldTime !== null);
+    nearMaps.begin(opts.soft > 0 && R.shadows > 0); opts.near = nearMaps.layer; opts.step = nearMaps.step;
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
-    [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array];
+    [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array]; nearMaps.drawn(turn.maps[0]!, camera, way.f, way.u, fv.sets[0]!['sun']!, time);
     clusters?.settle(); if (gi) { gi.frame({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const near = contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] };
     const fog = [air?.lit ? 0 : doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)];   // (the air's own passes put it on)
-    const s0 = fv.sets[0]!, values = { ...s0, ...near, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog };
-    const sets = fv.sets.map((s) => ({ ...s, ...near, fog }));
+    const s0 = fv.sets[0]!, values = { ...s0, ...near, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog, ...nearMaps.values };
+    const sets = fv.sets.map((s) => ({ ...s, ...near, fog, ...nearMaps.values }));
     const viewPl = planesOf(fv.still);
     const np = lead.metres > 0 || lead.angle > 0 ? needPlanes(camera, lead) : viewPl;
     const frame = eg.frame();
@@ -892,6 +900,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     },
     setTrim(on) { touched = frameNo; if (clusters) clusters.trim = on; },
     setShadowTurns(on) { turns.every = !on; },
+    setShadowEdge(edge) { touched = frameNo; opts.soft = Number(edge === 'soft'); },
     setOcclusion(on) { touched = frameNo; if (clusters) clusters.occlusion = on; },
     stats() {
       const st = rm.stats(), g = mesh.gpuMs, gpuMs = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1]! : null, ms = mesh.stats;

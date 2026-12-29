@@ -11,3 +11,10 @@ describe('the switch vtau', () => {
     const sw = readSwitches('?tier=phone&vtau=1'); expect(sw.vtau).toBe(1); expect(voxelBound(tierOf({ override: sw.tier }), sw.vtau)).toBe(1);
   });
 });
+describe('the switch shadow', () => {
+  test('absent: the tier says it, soft on a desktop and a laptop and narrow on a phone', () => {
+    expect(readSwitches('').shadow).toBe('');
+    expect((['desktop', 'laptop', 'phone'] as const).map((tier) => tierOf({ override: tier }).soft)).toEqual([1, 1, 0]);
+  });
+  test('given: soft or narrow', () => { expect(readSwitches('?shadow=narrow').shadow).toBe('narrow'); expect(readSwitches('?shadow=soft').shadow).toBe('soft'); });
+});
