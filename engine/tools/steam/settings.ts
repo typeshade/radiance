@@ -30,7 +30,7 @@ const OUTLINE = [[6.1, -9.6], [6.2, -7.3], [3.87, -5.98], [2.24, -4.96], [0.33, 
 export const SETTINGS: Settings = {
   low: [-12.3, 0, -18.2], cells: [120, 40, 96], side: 0.175, dt: 1 / 15,
   cave: 14, humidity: 0.78, water: 45, warmer: 0.3, outside: 4, outsideHumidity: 0.8, draught: 1, pool: MIDDLE, shore: OUTLINE.map(([x, z]) => Math.hypot(x - MIDDLE[0], z - MIDDLE[1])), transfer: 1,
-  wind: [0.2, 0, -0.07], swing: 0.7, eddies: 0.3, gust: -1, gustLong: 2.2, gustBy: [1.8, 0, -0.6],
+  wind: [0.2, 0, -0.07], swing: 0.7, eddies: 0.3, gust: -1, gustLong: 3, gustBy: [3, 0, -0.8],
   walk: -1, walkFrom: [-9.5, -3.6], walkTo: [8, -4.2], walkSpeed: 1.5,
   relax: 1.6, rounds: 6, sharp: 1,
   sun: [0.176, 0.881, -0.44], sunLight: 6, hole: [3, 25, -24, 5.2, 6.2], exposure: 2.4,
