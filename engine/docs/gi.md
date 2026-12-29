@@ -73,6 +73,11 @@ The power is a fit on the software GPU: 3,852 places on the ground of a dense fo
 
 At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
 
+**What the rule cannot do.** Two causes of its error are in the rule itself:
+
+- Under closed crowns the target is 1.46 times the volumes. So the light falls when the volumes take over after a jump. That is the choice of the target, and not an error of the fit.
+- For a cover of more than 0.6 the share lies between 0.020 and 0.024. So the rule gives one light to all dense places. The darkest places get as much as the mean one.
+
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 
 ## The order of the work
@@ -83,7 +88,7 @@ At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. T
 4. `relight` gives each voxel its light, one volume in a frame.
 5. `gather` and `spread` give each cell its light and one direction for each colour. The cells go into the textures.
 
-Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. In the 8 rounds after a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then nothing runs.
+Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. In the 8 rounds after a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then the cells look along other ways one time (see Other ways at rest), and nothing runs any more.
 
 The scene's plants come and go in runs, as the camera moves (`placedVersion` in `src/units/meshes.ts` counts them). The plan reads their records on the GPU. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
 
@@ -102,6 +107,29 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - The mean colour of a ground fills a block again and traces nothing.
 - When an empty block becomes known, every way is traced again after the last fill. The same follows when a block with something in it leaves the volume.
 
+## Other ways at rest
+
+A cell keeps what its 32 ways meet, and the 32 ways are always the same. So the error of a cell stayed at its place in the world, and the ground showed the cells.
+
+- When the rounds are done, each open cell looks along 8 sets of 32 other ways (kernel `finer`). A frame gives a set to 24 blocks at most, by the same measured time as the traces.
+- What these ways find is added up in the buffer `more`, 16 bytes a cell. The ways are not kept.
+- When all blocks have all sets, the light goes to what they say in 32 steps, one a frame. So the picture changes with no jump. Then nothing runs.
+- The buffer `mend` keeps the difference to the 32 ways, 16 bytes a cell (`shaders/lib-gifine.shade.ts`). `gather` puts it on the light of each round.
+- **Another sun.** How much of the sky a cell sees depends on the place alone. That part of the difference stays. The part that belongs to the last light goes away in the 8 rounds that follow a change. Then the cells look again.
+- **Another block.** A block that leaves loses its difference. After each fill or trace all cells look again when the rounds are done.
+- `atRest` waits for the other ways. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
+
+A cell with all its ways takes less of the cells round it (1.4 in place of 0.8 in `spread`), because it needs their mean less.
+
+The test `src/units/gi-ground.test.ts` runs the shader's own code over a made dense wood, against 1,024 ways a cell. The error is the standard deviation of the ratio.
+
+| cells | 32 ways | 256 ways |
+|---|---|---|
+| 0.5 m | 9.5 % | 3.6 % |
+| 2 m | 14.8 % | 3.9 % |
+
+**The read of the draws.** The slope of a linear read breaks at the middle of each cell. `giRead` takes the mean of the linear reads over a box of half a cell along the surface. The box has at most two parts on an axis, and one linear read gives the exact mean of a part. That is 2.25 reads of each texture on average on a level surface, and 4 at most. The box does not reach through the surface, so a wall lets no more light through than before.
+
 ## The textures of the cells
 
 The draws and the air read four 3D textures of 64 x 32 x 132 texels. The kernel `spread` writes them, one time a round. A round that does not
@@ -117,7 +145,14 @@ of GPU memory. `spread` binds 4 storage textures, which is the default limit of 
 
 ## The shade of what stands close by
 
-`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result multiplies the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
+`shaders/contact.shade.ts` looks along the depth buffer, 0.5 m around each point, at half the size of the picture. The result changes the indirect light alone. A place outside the picture counts as open. Leaves do not take part.
+
+It holds two things in a texel of `rg32float`:
+
+- How open the point is, with its distance from the eye. The light is multiplied by the share.
+- How far the mean way to the open part lies from the normal (`tiltCode`). The draws read the light of the cell in that way (`nearWay`). So the foot of a wall takes its light from the open side.
+
+The mean way comes from the same two horizons as the share, in closed form. What the two lines alone would turn is taken off, so a surface with nothing close by keeps its normal. The test `src/units/contact.test.ts` looks at a corner in light from one side. With the true share, the error falls from 0.11 to 0.17 stops down to 0.06 to 0.11 stops. The share itself is still too open near a corner, because the search takes three steps on a side.
 
 ## Fine relief in the shade
 
@@ -136,8 +171,9 @@ Leaves keep their own light, `giLeaf`.
 
 ## Limits
 
+- Under a sun that moves all the time, and while blocks come in, a cell has its 32 ways and what it learned of the sky before.
 - When a scene opens, or when the camera jumps out of the coarse volume, the first seconds have the light by rule.
-- A cell is two voxels wide (0.5 m). The light does not show a hollow that is smaller.
+- A cell is two voxels wide (0.5 m). The light of the cells does not show a hollow that is smaller. The shade of what stands close by does, when it is in the picture.
 - The sun on the voxels comes from the far shadow map (0.19 m a texel, up to 0.33 m for an eye over 100 m high). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).
 - The fine volume reaches 16 m from its place and the coarse one 64 m. Farther off the light by rule counts. It knows the cover alone: it is too dark at the edge of a glade, where light comes in from the side, and too bright in a very dense stand.
 - A cell keeps one direction for each colour. So a wall in a strong light from one side is 15 to 40 % too dark, and a gap between two stones is up to four times too bright.

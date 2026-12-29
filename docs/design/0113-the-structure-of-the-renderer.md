@@ -552,4 +552,10 @@ its test is the start of the reference. Also, the work on the owner's desktop
   tests keep a smaller one, with no state from frame to frame. It says what each block holds. The order of
   the blocks and the work of a frame are rules of their own (`engine/tools/gi/rules.ts`). The same tests run the
   kernels on the CPU, and the page `proof` runs them on a device.
+- **Step 5, the grid and the detail of section 10, built on 2026-12-29.** At rest a cell looks along 256 other
+  ways, and the draws read a mean over half a cell. On the shader's own code the error of the light on the
+  ground falls from 9.5 % to 3.6 % for cells of 0.5 m, and from 14.8 % to 3.9 % for cells of 2 m. The shade of
+  what stands close by also holds the way of the open part. The GPU time and the real forest are not measured yet.
+- **Deviation, open.** Section 10 says that a cell takes other ways in each round. It takes them one time, after
+  the rounds. A round then costs as much as before, and the light at first is as good as before at the same time.
 - **Validation.** Does not yet apply.
