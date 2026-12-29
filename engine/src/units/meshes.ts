@@ -82,6 +82,9 @@ export interface FrameIn {
   readonly sunDir: readonly number[];
 }
 
+/** what pipeline a draw is made with. A bit each, so that a pass names more than one */
+enum Look { opaque = 1, double = 2, leaf = 4, card = 8 }
+
 export class MeshRaster {
   readonly NM: number;
   readonly draws: Draw[] = [];
@@ -145,8 +148,14 @@ export class MeshRaster {
   readonly #clusteredLods = new Set<Lod>();
   /** B3: bumped when the culling's buffers change (the cluster raster binds them too) */
   version = 0;
-  #bgMain: (Binding | null)[] = [];
-  #bgShadow: (Binding | null)[][] = [[], []];
+  /** by view (0 the camera, 1 and 2 the cascades): the things its draws read, by name. A draw puts its own part and pictures in */
+  readonly #things: Record<string, Resource>[] = [];
+  /** the bind groups of the draws, by view and draw, each with the version of the pictures it was made with (-1: not made since the last `#bind`) */
+  readonly #drawBinds: (Binding | null)[] = []; #madeWith = new Int32Array(0);
+  /** by draw: its Look */
+  #looks = new Uint8Array(0);
+  /** the vertex and the index buffer that the pass has now */
+  #points: Buf | null = null; #list: Buf | null = null;
   #stale = true;
   #modelsDirty = true;
   #frameNo = 0;
@@ -224,6 +233,7 @@ export class MeshRaster {
       } }, 'instances', ps.instanceStep, INST + WORDS, 'instances');
     // ---- the three culled views (camera, two cascades): counts, visible lists, draw records, needs
     this.#args0 = new Uint32Array(Math.max(ND, 1) * 5); this.draws.forEach((d, i) => { if (d.card) this.#args0[i * 5] = 6 * (d.card.counts[d.k] ?? 0); });
+    this.#looks = new Uint8Array(ND); for (let i = 0; i < ND; i++) this.#looks[i] = this.#lookOf(this.draws[i]!);
     const nb = this.batchBase.length;
     this.#sets = [0, 1, 2].map((s) => {
       const args = eg.buffer(this.#args0.byteLength, BUF.STORAGE | BUF.INDIRECT | BUF.COPY_DST | BUF.COPY_SRC, 'culling', 'meshes', 'args ' + s); eg.work.write(args, 0, this.#args0);
@@ -384,33 +394,42 @@ export class MeshRaster {
   }
 
   /** the textures a material is drawn with changed (a step of its images landed or went): its draws' bind groups are made again */
-  setTexture(mat: number, color: View, nra: View, ro: View, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.#retex.add(mat); this.texAt.set(mat, ++this.texVersion); }
+  setTexture(mat: number, color: View, nra: View, ro: View, gain = this.o.shared.gain, tile = this.o.shared.tile): void { this.tex.set(mat, { color, nra, ro, gain, tile }); this.texAt.set(mat, ++this.texVersion); }
   /** per material: the texVersion its textures came with. A picture that lands binds the draws of its own material again, not the scene's */
-  readonly texAt = new Map<number, number>(); readonly #retex = new Set<number>();
+  readonly texAt = new Map<number, number>();
   /** B3: bumped when a material's textures change (the cluster raster's bind groups follow) */
   texVersion = 0;
   get cards(): Buf { return this.#cards; }
 
+  /** the things a draw can read, by view. A draw is bound when it is first drawn: most draws of a scene have no geometry here. So a buffer that is
+   *  made again costs the draws that show, not the scene's */
   #bind(): void {
-    const sh = this.o.shared, man = this.man, all = this.#stale;
-    this.draws.forEach((d, i) => {
-      if (!all && !this.#retex.has(d.mat)) return;
-      const t = this.tex.get(d.mat); if (!t) { this.#bgMain[i] = null; this.#bgShadow[0]![i] = null; this.#bgShadow[1]![i] = null; return; }
-      const m = man.materials[d.mat]!, pipe = this.#pipeOf(d), sp = d.card ? this.#p.shadowCard : m.alpha ? this.#p.shadowLeaf : this.#p.shadow;
-      const part = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
-      this.#bgMain[i] = pipe.bind({ frame: { buffer: this.#frame[0]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[0]!.visible }, colorTex: t.color, nraTex: t.nra, roTex: t.ro, smp: sh.smp, gainTex: t.gain, tileTex: t.tile, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover, ...sh.gi }, 'draw ' + i);
-      for (const c of [0, 1]) this.#bgShadow[c]![i] = sp.bind({ frame: { buffer: this.#frame[c + 1]! }, part, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[c + 1]!.visible }, colorTex: t.color, smp: sh.smp, cards: { buffer: this.#cards } }, `shadow ${c} draw ${i}`);
-    });
-    this.#stale = false; this.#retex.clear();
+    const sh = this.o.shared, binds = 3 * this.draws.length;
+    for (let at = 0; at < 3; at++) this.#things[at] = { frame: { buffer: this.#frame[at]! }, insts: { buffer: this.inst.insts }, visible: { buffer: this.#sets[at]!.visible }, smp: sh.smp, smpTile: sh.smpTile, shadowMap: sh.shadow, shadowSmp: sh.shadowSmp, cards: { buffer: this.#cards }, coverTex: sh.cover, ...sh.gi };
+    if (this.#madeWith.length !== binds) { this.#madeWith = new Int32Array(binds); this.#drawBinds.length = binds; }
+    this.#madeWith.fill(-1); this.#drawBinds.fill(null); this.#stale = false;
   }
-  #pipeOf(d: Draw): DrawStep { const m = this.man.materials[d.mat]!; return d.card ? this.#p.card : m.alpha ? this.#p.leaf : m.double ? this.#p.double : this.#p.opaque; }
+  /** null: its pictures are not here */
+  #bindingOf(at: number, i: number): Binding | null {
+    const k = at * this.draws.length + i, pictures = this.texAt.get(this.draws[i]!.mat) ?? 0;
+    if (this.#madeWith[k] !== pictures) { this.#drawBinds[k] = this.#bindDraw(at, i); this.#madeWith[k] = pictures; }
+    return this.#drawBinds[k]!;
+  }
+  #bindDraw(at: number, i: number): Binding | null {
+    const t = this.tex.get(this.draws[i]!.mat), r = this.#things[at]!, look = this.#looks[i]!, P = this.#p; if (!t) return null;
+    r['part'] = { buffer: this.#partBuf, offset: i * this.#stride, size: this.#pv.layout.size };
+    r['colorTex'] = t.color; r['nraTex'] = t.nra; r['roTex'] = t.ro; r['gainTex'] = t.gain; r['tileTex'] = t.tile;
+    if (at) return (look === Look.card ? P.shadowCard : look === Look.leaf ? P.shadowLeaf : P.shadow).bind(r, `shadow ${at - 1} draw ${i}`);
+    return (look === Look.card ? P.card : look === Look.leaf ? P.leaf : look === Look.double ? P.double : P.opaque).bind(r, 'draw ' + i);
+  }
+  #lookOf(d: Draw): Look { const m = this.man.materials[d.mat]!; return d.card ? Look.card : m.alpha ? Look.leaf : m.double ? Look.double : Look.opaque; }
 
   /** the culling of the three views, before the passes: uniforms, the kernel, and the copy of what the view needs */
   cull(encoder: object, f: FrameIn, view: ViewOpts): void {
     if (!this.#live) return;
     const work = this.eg.work.of(encoder);
     if (this.#modelsDirty) this.#fillModels();
-    if (this.#stale || this.#retex.size) this.#bind();
+    if (this.#stale) this.#bind();
     const fv = this.#fv, vv = this.#vv;
     f.sets.forEach((set, s) => { for (const [k, v] of Object.entries(set)) fv.put(k, v); this.eg.work.write(this.#frame[s]!, 0, fv.bytes); });
     const N = this.inst.pool.high;
@@ -436,34 +455,28 @@ export class MeshRaster {
   /** the shadow casters of cascade c, into a depth pass (RenderPass.raw) */
   drawShadow(pass: object, c: 0 | 1): void {
     if (!this.#live) return;
-    const e = this.eg.work.within(pass), args = this.#sets[c + 1]!.args;
-    const run = this.#runner(e, args, (i) => this.#bgShadow[c]![i]);
-    const m = (d: Draw) => this.man.materials[d.mat]!;
-    run(this.#p.shadow, (d) => !d.card && !m(d).alpha); run(this.#p.shadowLeaf, (d) => !d.card && m(d).alpha);
-    run(this.#p.shadowCard, (d) => !!d.card);
+    const e = this.eg.work.within(pass), P = this.#p; this.#points = this.#list = null;
+    this.#drawLooks(e, P.shadow, Look.opaque | Look.double, c + 1); this.#drawLooks(e, P.shadowLeaf, Look.leaf, c + 1); this.#drawLooks(e, P.shadowCard, Look.card, c + 1);
   }
-  /** the indirect draws of a pipeline: a mesh draw binds its LOD's vertex and index chunks (skipped while its LOD
+  /** the indirect draws of a pipeline, of the draws with one of `looks`: a mesh draw binds its LOD's vertex and index chunks (skipped while its LOD
    *  is not here: its count is 0), a card draw the quad list; buffers are set only when they change */
-  #runner(e: DrawWork, args: Buf, bgOf: (i: number) => Binding | null | undefined): (pipe: DrawStep, test: (d: Draw) => boolean) => void {
-    let vb: Buf | null = null, ib: Buf | null = null;
-    return (pipe, test) => {
-      e.use(pipe);
-      this.draws.forEach((d, i) => {
-        const bg = bgOf(i); if (!bg || !test(d)) return;
-        if (d.card) { if (ib !== this.#quad) { e.list(this.#quad); ib = this.#quad; } }
-        else { const bb = this.#drawBufs[i]; if (!bb) return; if (vb !== bb[0]) { e.points(bb[0]); vb = bb[0]; } if (ib !== bb[1]) { e.list(bb[1]); ib = bb[1]; } }
-        e.runListBy(bg, args, i * 20);
-      });
-    };
+  #drawLooks(e: DrawWork, pipe: DrawStep, looks: number, at: number): void {
+    const args = this.#sets[at]!.args, ND = this.draws.length; e.use(pipe);
+    for (let i = 0; i < ND; i++) {
+      if (!(this.#looks[i]! & looks)) continue;
+      const card = this.#looks[i] === Look.card, bufs = card ? null : this.#drawBufs[i]; if (!card && !bufs) continue;
+      const bg = this.#bindingOf(at, i), list = bufs ? bufs[1] : this.#quad; if (!bg) continue;
+      if (bufs && this.#points !== bufs[0]) { e.points(bufs[0]); this.#points = bufs[0]; }
+      if (this.#list !== list) { e.list(list); this.#list = list; }
+      e.runListBy(bg, args, i * 20);
+    }
   }
   /** the camera's draws: `which` 'opaque' (opaque and double-sided meshes) before the terrain, 'cutout' (leaves, leaf cards) after it */
   drawMain(pass: object, which: 'opaque' | 'cutout'): void {
     if (!this.#live) return;
-    const e = this.eg.work.within(pass), args = this.#sets[0]!.args, m = (d: Draw) => this.man.materials[d.mat]!;
-    const run = this.#runner(e, args, (i) => this.#bgMain[i]);
-    if (which === 'opaque') { run(this.#p.opaque, (d) => !d.card && !m(d).alpha && !m(d).double); run(this.#p.double, (d) => !d.card && !m(d).alpha && m(d).double); return; }
-    run(this.#p.leaf, (d) => !d.card && m(d).alpha);
-    run(this.#p.card, (d) => !!d.card);
+    const e = this.eg.work.within(pass), P = this.#p; this.#points = this.#list = null;
+    if (which === 'opaque') { this.#drawLooks(e, P.opaque, Look.opaque, 0); this.#drawLooks(e, P.double, Look.double, 0); return; }
+    this.#drawLooks(e, P.leaf, Look.leaf, 0); this.#drawLooks(e, P.card, Look.card, 0);
   }
   /** after the frame's submit: copies for the GPU time and the counts, then the reads */
   afterSubmit(frame: number, read: boolean): void {

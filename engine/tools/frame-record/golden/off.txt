@@ -439,12 +439,6 @@ device().createTexture {size:[640 360] format:rgb10a2unorm usage:20 label:pictur
 device().createTexture {size:[160 90] format:rg11b10ufloat usage:20 label:bloom 0} -> texture(bloom 0)
    ... 5 times, with other numbers: 1f7a7b73684e
 queue().writeBuffer buffer(models), 0, 128B 4ebf17891cab
-device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:5 resource:view(texture(nra)#2 {})} {binding:6 resource:view(texture(ro) {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)
-device().createBindGroup {label:shadow 0 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 0)
-device().createBindGroup {label:shadow 1 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 2)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 2)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 1 draw 0)
-device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:5 resource:view(texture(nra)#2 {})} {binding:6 resource:view(texture(ro) {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)
-device().createBindGroup {label:shadow 0 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 1)
-device().createBindGroup {label:shadow 1 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 2)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 2)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 1 draw 1)
 queue().writeBuffer buffer(frame 0), 0, 608B fc4248d64e98
 queue().writeBuffer buffer(frame 1), 0, 608B 4bb8a26db4d5
 queue().writeBuffer buffer(frame 2), 0, 608B 83f5686b5883
@@ -471,6 +465,7 @@ device().createTexture {size:[640 360 1] format:rg11b10ufloat dimension:2d sampl
 device().createTexture {size:[640 360 1] format:depth32float dimension:2d sampleCount:1 mipLevelCount:1 usage:23} -> texture()#8
 encoder().beginRenderPass {colorAttachments:[{view:view(texture()#7 {}) loadOp:clear storeOp:store clearValue:[0 0 0 1]}] depthStencilAttachment:{view:view(texture()#8 {}) depthLoadOp:clear depthStoreOp:discard depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)
+device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:5 resource:view(texture(nra)#2 {})} {binding:6 resource:view(texture(ro) {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
 renderPass().setBindGroup 0, bindGroup(draw 1)
@@ -1139,12 +1134,6 @@ buffer(needs back 0).unmap
 buffer(timestamps back 0).unmap 
 -- frame 4
 queue().writeBuffer buffer(models), 0, 128B 29c7410df041
-device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:5 resource:view(texture(nra)#3 {})} {binding:6 resource:view(texture(ro)#2 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)#2
-device().createBindGroup {label:shadow 0 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 0)#2
-device().createBindGroup {label:shadow 1 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 2)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 2)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 1 draw 0)#2
-device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:5 resource:view(texture(nra)#3 {})} {binding:6 resource:view(texture(ro)#2 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)#2
-device().createBindGroup {label:shadow 0 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 1)#2
-device().createBindGroup {label:shadow 1 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 2)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 2)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 1 draw 1)#2
 queue().writeBuffer buffer(frame 0), 0, 608B f09ca4246c14
 queue().writeBuffer buffer(frame 1), 0, 608B e381501263f4
 queue().writeBuffer buffer(frame 2), 0, 608B e7ebf184fffc
@@ -1169,10 +1158,12 @@ encoder().copyBufferToBuffer buffer(needs 0), 0, buffer(needs back 1), 0, 24
 encoder().clearBuffer buffer(needs back 1), 24
 encoder().beginRenderPass {colorAttachments:[{view:view(texture()#7 {}) loadOp:clear storeOp:store clearValue:[0 0 0 1]}] depthStencilAttachment:{view:view(texture()#8 {}) depthLoadOp:clear depthStoreOp:discard depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)
+device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:5 resource:view(texture(nra)#3 {})} {binding:6 resource:view(texture(ro)#2 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
-renderPass().setBindGroup 0, bindGroup(draw 0)#2
+renderPass().setBindGroup 0, bindGroup(draw 0)
 renderPass().drawIndexedIndirect buffer(args 0), 0
+device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#3 {})} {binding:5 resource:view(texture(nra)#3 {})} {binding:6 resource:view(texture(ro)#2 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:view(texture(gi cells 0) {})} {binding:14 resource:view(texture(gi cells 1) {})} {binding:15 resource:view(texture(gi cells 2) {})} {binding:16 resource:view(texture(gi cells 3) {})} {binding:17 resource:view(texture(contact) {})} {binding:18 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)#2
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)#2
@@ -1237,14 +1228,14 @@ buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
--- frame 5: 92 calls e7f1fbc73bd6
--- frame 6: 92 calls d787b1149a6e
--- frame 7: 92 calls 1e112aa2cd3e
--- frame 8: 92 calls dc714148ee02
--- frame 9: 92 calls 72572fe9d86f
--- frame 10: 92 calls 352938c8202b
--- frame 11: 92 calls 7c2f037cdc86
--- frame 12: 92 calls e83b28364d23
+-- frame 5: 92 calls 41d7a46ac49e
+-- frame 6: 92 calls 4cc7822b1ed6
+-- frame 7: 92 calls 031c3fcd3449
+-- frame 8: 92 calls 1393d26c4d11
+-- frame 9: 92 calls bc0e03e9e7ba
+-- frame 10: 92 calls d54ef556a0be
+-- frame 11: 92 calls 218bd512023b
+-- frame 12: 92 calls b78242d3466d
 -- frame 13
 queue().writeBuffer buffer(frame 0), 0, 608B a9f397787479
 queue().writeBuffer buffer(frame 1), 0, 608B 670fd1e0d0e2
@@ -1272,7 +1263,7 @@ encoder().beginRenderPass {colorAttachments:[{view:view(texture()#7 {}) loadOp:c
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
-renderPass().setBindGroup 0, bindGroup(draw 0)#2
+renderPass().setBindGroup 0, bindGroup(draw 0)
 renderPass().drawIndexedIndirect buffer(args 0), 0
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
@@ -1365,7 +1356,7 @@ encoder().beginRenderPass {colorAttachments:[{view:view(texture()#7 {}) loadOp:c
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
-renderPass().setBindGroup 0, bindGroup(draw 0)#2
+renderPass().setBindGroup 0, bindGroup(draw 0)
 renderPass().drawIndexedIndirect buffer(args 0), 0
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
@@ -1458,7 +1449,7 @@ encoder().beginRenderPass {colorAttachments:[{view:view(texture()#7 {}) loadOp:c
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fs)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
-renderPass().setBindGroup 0, bindGroup(draw 0)#2
+renderPass().setBindGroup 0, bindGroup(draw 0)
 renderPass().drawIndexedIndirect buffer(args 0), 0
 renderPass().setBindGroup 0, bindGroup(draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 0), 20
