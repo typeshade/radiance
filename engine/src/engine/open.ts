@@ -36,7 +36,8 @@ const SPARE = { tries: 3, slowMs: 2000, timeoutMs: 8000, restMs: 120000 } as con
 const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16, phone: 8 };
 import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
-import { GiLight, giTextures } from '../units/gi.ts';
+import { giTextures } from '../units/gi-cells.ts';
+import { GiLight } from '../units/gi.ts';
 import { lookedAt } from '../units/gi-focus.ts';
 import { Contact } from '../units/contact.ts';
 import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';
@@ -102,8 +103,6 @@ export interface OpenOptions {
     readonly gi?: number;
     /** metres a voxel of its fine volume (128 x 64 x 128 round the eye), and how many times larger the coarse one's are */
     readonly giVoxel?: number; readonly giRatio?: number;
-    /** who says what a frame of it does: the GPU (the default), or 0: the CPU, as a reference */
-    readonly giPlan?: number;
     /** the light in the air (units/air.ts, docs/air.md): 1 on, 0 off; default: on where the scene has a `sky.air`. On in a scene without one it lights the plain `sky.fog` */
     readonly air?: number;
     /** the bare ground of a scene with `terrain.sand` (units/sand.ts, docs/sand.md): 0 draws the ground's picture in its place */
@@ -646,7 +645,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   let weatherIn = false, artIn = false;
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN, ...(o.render?.giPlan === 0 ? {} : { work: raw.giplan }) }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN, work: raw.giplan }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);

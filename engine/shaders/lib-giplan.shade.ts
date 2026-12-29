@@ -151,7 +151,7 @@ export function isAnew(had: Sum, now: Sum): bool {
   return !(now.blank > had.blank || now.lack > had.lack || (now.lack == had.lack && now.count < had.count));
 }
 
-// ---- the work of a frame, in whole parts of a unit (src/units/gi.ts COST)
+// ---- the work of a frame, in whole parts of a unit (src/units/gi.ts WORK)
 export const UNIT: f32 = 30000.;
 export const FILL_COST: u32 = 5000;
 export const CLUSTER_COST: u32 = 6;

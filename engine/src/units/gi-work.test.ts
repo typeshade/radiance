@@ -1,22 +1,22 @@
-// The plan of the indirect light on the GPU: the arithmetic of its shader, run on the CPU against today's plan (gi.ts), the tables, and what a
-// kernel binds. The whole chain runs on a device in tools/gi/ (tools/gi/run.cjs proof).
+// The plan of the indirect light on the GPU: the arithmetic of its shader, run on the CPU against a reference (tools/gi/reference.ts), the tables, and
+// what a kernel binds. gi-plan.test.ts runs the whole chain on the CPU, and tools/gi/run.cjs proof runs it on a device.
 // Verifies: Design 0113.8
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { ENGINE, TYPESHADE_SRC } from '../../tools/env.ts';
+import { placeOf, pointOf, stood, turn, type V3 } from '../../tools/gi/reference.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
-import { follow, placeOf, stood, turn } from './gi.ts';
+import { follow } from './gi-focus.ts';
 import { AT, GROUPS, ORDER, ROOM, SHAPES, SIZE, tablesOf, type GiScene } from './gi-work.ts';
 
 const lib = shaderFns('lib-giplan');
 const call = <T>(f: string, ...a: unknown[]): T => lib[f]!(...a) as T;
 let state = 7; const rnd = (): number => (state = state * 48271 % 2147483647) / 2147483647, span = (a: number, b: number): number => a + (b - a) * rnd(), whole = (a: number, b: number): number => Math.floor(span(a, b));
 const quat = (): [number, number, number, number] => { const v = [span(-1, 1), span(-1, 1), span(-1, 1), span(-1, 1)], l = Math.hypot(...v); return v.map((x) => x / l) as [number, number, number, number]; };
-type V3 = [number, number, number];
 const v3 = (r: number): V3 => [span(-r, r), span(-r, r), span(-r, r)];
 interface Stand { p: ArrayLike<number>; q: { xyzw: ArrayLike<number> } }
 
-test('the volumes follow the eye, and a block has the place, as today', () => {
+test('the volumes follow the eye, as gi-look.ts looks for them, and a block has the place of the reference', () => {
   for (let i = 0; i < 3000; i++) {
     const e = span(-60, 60), n = i & 1 ? 8 : 4, was = Math.round(e - n / 2) + whole(-2, 3), had = i % 5 !== 0;
     expect(call<number>('follow', was, had, e, n)).toBe(follow(had ? was : null, e, n) + 0);
@@ -32,13 +32,13 @@ test('the block at a place is the one of the volume that has this place', () => 
   expect(call<boolean>('isInside', [0, 0, 0], [8, 0, 0])).toBe(false); expect(call<boolean>('isInside', [0, 0, 0], [0, 4, 0])).toBe(false); expect(call<boolean>('isInside', [0, 0, 0], [0, 0, -1])).toBe(false);
   expect(call<boolean>('keptAny', [0, 0, 0], [7, -3, 7])).toBe(true); for (const to of [[8, 0, 0], [0, 4, 0], [0, 0, -8]]) expect(call<boolean>('keptAny', [0, 0, 0], to)).toBe(false);
 });
-test('a part instance stands as today, and a box and a ball touch a block as today', () => {
+test('a part instance stands where the reference stands it, and a box and a ball touch a block as they do there', () => {
   let hits = 0;
   for (let i = 0; i < 4000; i++) {
     const p = v3(20), s = span(0.3, 2), q = quat(), at = [...v3(3), span(0.3, 1), ...quat()], want = stood(p, s, q, at);
     const S = call<Stand>('partOf', { p: [...p, s], q: { xyzw: q } }, at.slice(0, 4), at.slice(4)), m = turn(...[...S.q.xyzw as number[]] as [number, number, number, number]);
     for (const k of [0, 1, 2]) expect(S.p[k]!).toBeCloseTo(want.p[k]!, 9); expect(S.p[3]!).toBeCloseTo(want.s, 9); for (let k = 0; k < 9; k++) expect(m[k]!).toBeCloseTo(want.m[k]!, 9);
-    // the box: the sums of gi.ts #jobsOf
+    // the box: how far its middle and its half sides reach along each axis
     const mid = v3(2), half = v3(1.5).map(Math.abs) as V3, size = i & 1 ? 4 : 16, lo = [0, 1, 2].map((k) => Math.floor(want.p[k]! / size + span(-1, 1)) * size); let out = false;
     for (const r of [0, 1, 2]) { const [a, b, e] = [want.m[3 * r]!, want.m[3 * r + 1]!, want.m[3 * r + 2]!], c = want.p[r]! + want.s * (a * mid[0] + b * mid[1] + e * mid[2]), h = want.s * (Math.abs(a) * half[0] + Math.abs(b) * half[1] + Math.abs(e) * half[2]); if (c + h < lo[r]! || c - h > lo[r]! + size) out = true; }
     expect(call<boolean>('boxMeets', call('boxOf', S, mid, half), lo, size)).toBe(!out); if (!out) hits++;
@@ -51,7 +51,11 @@ test('a part instance stands as today, and a box and a ball touch a block as tod
   }
   expect(hits).toBeGreaterThan(400); expect(hits).toBeLessThan(3600);
 });
-test('a cluster is in the cut, and lacks as much, as today', () => {
+test('the reference stands a part instance where its own move and then the move of its plant bring it', () => {
+  const q = quat(), k = quat(), at = [1, -2, 3, 0.5, ...k], plant = { p: [10, 1, -4] as V3, s: 1.5, m: turn(...q) }, both = stood(plant.p, plant.s, q, at); expect(both.s).toBe(0.75);
+  for (const v of [[0, 0, 0], [1, 2, 3], [-2, 0.5, 1]]) { const a = pointOf(both, v), b = pointOf(plant, pointOf({ p: [1, -2, 3], s: 0.5, m: turn(...k) }, v)); for (const r of [0, 1, 2]) expect(a[r]!).toBeCloseTo(b[r]!, 9); }
+});
+test('a cluster is in the cut when its parent is too coarse and nothing finer is here, and it lacks as much as its error is too large', () => {
   const T = 0.125;
   for (const mesh of [false, true]) for (const flags of [0, 1, 2, 3, 16, 17, 19]) for (const own of [0.05, 0.125, 0.4]) for (const up of [0.1, 0.125, 2]) for (const finer of [false, true]) {
     const last = (flags & 16) !== 0, not = (up <= T && !(mesh && flags & 2)) || ((own > T || (mesh && flags & 1)) && !last && finer);

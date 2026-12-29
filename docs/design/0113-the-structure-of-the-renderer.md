@@ -183,9 +183,9 @@ This is a deviation from `CLAUDE.md`, and it stays open until the gaps close.
 
 ### 8. No `plan` on the CPU
 
-`GiLight.plan()` of `src/units/gi.ts` runs before each frame. It places each plant again on the CPU,
-with the arithmetic of `shaders/place.shade.ts`. It chooses the clusters of each block and writes a
-list of jobs. The GPU already holds each input: the instances, the part instances, the pages, the
+`GiLight.plan()` of `src/units/gi.ts` ran before each frame, until step 5 removed it. It placed each plant
+again on the CPU, with the arithmetic of `shaders/place.shade.ts`. It chose the clusters of each block and
+wrote a list of jobs. The GPU already holds each input: the instances, the part instances, the pages, the
 boxes of the clusters, the table of the usable pages and the heights.
 
 After, kernels do that work, and the CPU writes the camera, the sun and two version numbers:
@@ -212,8 +212,9 @@ After, kernels do that work, and the CPU writes the camera, the sun and two vers
 - No code on the CPU reads each plant in a frame. A look ahead on the CPU did, in #150. It took
   about half of the main thread in the forest, so it came out before the merge.
   `src/scene/plant-loops.test.ts` lists the files that read the plants, and the list only shrinks.
-- The code of `GiLight.plan()` leaves the engine. A test keeps it as the reference: for one scene,
-  the kernels and the reference give each block the same clusters.
+- The code of `GiLight.plan()` left the engine. A small reference stays with the tests
+  (`engine/tools/gi/reference.ts`): for one scene, the kernels and the reference give each block the same
+  clusters. The Record names the deviation.
 
 The step started with a trial on a scene of the size of the largest one. The rule was: if the light then
 costs more GPU time than today, the step stops, and the agent reports the numbers to the owner. It
@@ -543,4 +544,12 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for
   `units/gi.ts` after #166 had changed the indirect light. A change of each unit at once was too large to review.
   No file is left out of the scan in `engine/src/layers.test.ts`.
+- **Step 5, the plan of the light, done on 2026-12-29.** The kernels make the plan by default since #183. The
+  measurement was on an RTX 2080: the same picture, the same total GPU time, and about 0.13 ms on average for the
+  plan. The longest frame of a zoom went from 146 ms to 34 ms. Then `GiLight.plan()` and the switch `giplan`
+  left the engine. The grid and the detail of section 10 are still open.
+- **Deviation, closed on 2026-12-29.** Section 8 said that a test keeps `GiLight.plan()` as the reference. The
+  tests keep a smaller one, with no state from frame to frame. It says what each block holds. The order of
+  the blocks and the work of a frame are rules of their own (`engine/tools/gi/rules.ts`). The same tests run the
+  kernels on the CPU, and the page `proof` runs them on a device.
 - **Validation.** Does not yet apply.
