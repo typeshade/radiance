@@ -559,8 +559,8 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **Approval.** The owner accepted sections 1 to 7 on 2026-12-28: "승인". On the same day the owner
   accepted sections 8 to 10 and the merge of this record: "네". Later that day the owner accepted
   section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요". On 2026-12-29 the owner accepted section 12 and its merge: "네".
+- **Amendment, 2026-12-29.** Section 12 names the ground without a repeat, and section 1 names it as an exception.
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for
   `units/gi.ts` after #166 had changed the indirect light. A change of each unit at once was too large to review.
   No file is left out of the scan in `engine/src/layers.test.ts`.
-- **Amendment, 2026-12-29.** Section 12 names the ground without a repeat, and section 1 names it as an exception.
 - **Validation.** Does not yet apply.
