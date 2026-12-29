@@ -243,7 +243,7 @@ export function blend(p: builtin<"position">): vec4 {
   const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))), 0., beside);
   // (near white the same step of a pressed value is far more light, and the local exposure shows it: the edge of a rock that a walk moves over the
   // sky left a line there for each frame. So where an edge went by a few frames ago, what the history may lie off shrinks with what is left up to 1.
-  // Not elsewhere: a far twig before the sky needs all of it)
+  // Not elsewhere: a far twig before the sky needs all of it. A pixel that is new, after a cut too, is held close for as long)
   const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
   const room = select(1., clamp((1. - high) * 2.5, 0.02, 1.), held < 7.5);
   const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + (0.002 + calm) * room;
@@ -273,8 +273,9 @@ export function blend(p: builtin<"position">): vec4 {
   const w = (select(max(post.taa.x, 1. / (held + 1.)), post.taa.x, held > 7.5) + max(post.fine.w * off, post.hide.y * split)) * say;
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
-  // (an edge of two motions holds no more than 4 frames: when it has gone by, the pixel is known by that)
-  const level = clamp(log2(held) + up, 0., select(3., 2., beside || split > 0.01));
+  // (before a bright place an edge of two motions holds no more than 4 frames: when it has gone by, the pixel is known by that. Not where the two
+  // differ by less than a tenth of a pixel: that is a far twig, and it needs all of its history)
+  const level = clamp(log2(held) + up, 0., select(3., 2., high > 0.6 && (beside || split > 0.1)));
   // (the rounding of the light's format moves a colour that is nearly white, and its strongest channel hardly at all: that one is held closer)
   const slack = (0.002 + calm) * room * room;
   const old = hc * hc;

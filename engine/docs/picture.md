@@ -38,8 +38,9 @@ The temporal filter reads the last result where each point was.
 - Near white one step of the pressed scale is far more light. At 4 times white, 0.01 of the scale is 23 % of the light. So where an edge went by a
   few frames ago, the distance that the old colour may lie off shrinks with what is left up to 1 (`room`). There the strongest channel of the old
   colour is also held to those of the nine pixels. Without these two rules a walk left a line in the sky for each frame, along the edge of a near rock.
-- An edge of two motions holds no more than 4 frames, and that marks the pixels which an edge went by. Elsewhere `calm` stays whole, so a far twig
-  before a bright sky does not flicker.
+- Before a bright place an edge of two motions holds no more than 4 frames, and that marks the pixels which an edge went by. New pixels carry the
+  same mark. Elsewhere `calm` stays whole. So a twig that goes less than 0.1 pixel a frame against the sky behind it flickers no more than before.
+  A rock that is as slow keeps its lines.
 - The mean of the strongest channel is made on its own, near white only (`whole`). In light that is almost white, the rounding of `rg11b10ufloat`
   makes now red and now green the strongest. The mean of such colours alone is 15 % too dark at 4.2 times white and 20 % at 8.2 (simulated), and the
   sky of a cave had dark bands.
