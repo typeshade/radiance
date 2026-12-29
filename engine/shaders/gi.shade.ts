@@ -14,7 +14,7 @@
 // - finer: at rest each cell looks along SETS times as many other ways, once. What they find goes into its light by steps (lib-gifine.shade.ts).
 import { terrainHeight, terrainHeightGrad } from "./lib-common.shade.ts";
 import { Inst, Part, voxelColour, voxelLeaf } from "./lib-plant.shade.ts";
-import { DARK, GiPlace, giOver, giFacing } from "./lib-gi.shade.ts";
+import { DARK, GiPlace, giRead, giFacing } from "./lib-gi.shade.ts";
 import { Found, GREY, Mend, SETS } from "./lib-gifine.shade.ts";
 import { bits, byteOf, cubeIndex, cubePlace, hasBit } from "./math/bits.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
@@ -22,7 +22,7 @@ import { Octahedral } from "./math/octahedral.shade.ts";
 import { bytes2, Rgb565, Rgb9e5, shorts3, unorm } from "./math/packed.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
 import { randomOf } from "./math/random.shade.ts";
-import { evenly } from "./math/sphere.shade.ts";
+import { evenly, onSpiral, spiralTurn, turnedBy } from "./math/sphere.shade.ts";
 
 class Gi {
   sun: vec4;            // xyz toward the sun
@@ -85,7 +85,6 @@ const ACC: u32 = 11;         // words of acc per voxel
 const UNIT: f32 = 1024.;     // of an area of a voxel's face
 const WORDS: u32 = 24;       // of rays per cell
 const CELLS: u32 = 131072;   // of a volume
-const TIGHT: f32 = 1.4;      // how much less a cell that has looked along all sets takes of the cells round it (as land.w of the others)
 const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
@@ -720,7 +719,7 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
     if (c > 0.) {
       l = u.sunCol.rgb * (c * sunAt(q + u.sun.xyz * (vs * 0.6), n, vs * 0.35));
     }
-    const g = giOver(vec3(0.), q + n * (vs * 0.25), n, vec4(giAt.gi.xyz, 0.5), giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
+    const g = giRead(q + n * (vs * 0.25), n, vec4(giAt.gi.xyz, 0.5), giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + giFacing(g, n) * (g.w * u.land.z));
   } else {
     // leaves, or a wall seen from all its sides: half of the light of the sun goes back and half on. The leaves of a voxel shade each other:
@@ -734,7 +733,7 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
       }
     }
     l = u.sunCol.rgb * (0.5 * lit);
-    const g = giOver(vec3(0.), p, vec3(0.), giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
+    const g = giRead(p, vec3(0.), giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + g.j * (2. * g.w * u.land.z));
   }
   lampW[at] = Rgb9e5.pack(l);
@@ -758,7 +757,12 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   let dg = vec3(0.);
   let db = vec3(0.);
   let n = f32(RAYS);
+  // (wayOf, with one sine and cosine a cell in place of one a way: each way turns the spiral by the same)
+  const dealt = dealtTo(c);
+  const step = spiralTurn(27.);
+  let spin = spiralTurn(f32(dealt) - 27.);
   for (let k: u32 = 0; k < RAYS; k++) {
+    spin = turnedBy(spin, step);
     const i = at * WORDS + (k >> 2) * 3 + (k & 3);
     const s = (k & 3) * 8;
     const h = select((rays[i - min(k & 3, u32(1))] >> (32 - max(s, u32(1)))) | (rays[i] << s), rays[i], s == 0) & 16777215;
@@ -769,7 +773,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
       n = n - 1.;
       continue;
     }
-    const way = wayOf(c, k);
+    const way = onSpiral(spin, k * 27 + dealt, 864);
     if ((h & HIT) == 0) {
       sky = sky + vec4(way, 1.);
       continue;
@@ -810,7 +814,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   const red = (dr * (times.r / n) + turn * met.r + seen.xyz * u.sky.r) / m.r;
   const green = (dg * (times.g / n) + turn * met.g + seen.xyz * u.sky.g) / m.g;
   const blue = (db * (times.b / n) + turn * met.b + seen.xyz * u.sky.b) / m.b;
-  rawW[at] = vec4u(Rgb9e5.pack(all), pack4x8snorm(vec4(red, n / f32(RAYS))), pack4x8snorm(vec4(green, mend.sure)), pack4x8snorm(vec4(blue, unorm(st, 27, 4))));
+  rawW[at] = vec4u(Rgb9e5.pack(all), pack4x8snorm(vec4(red, n / f32(RAYS))), pack4x8snorm(vec4(green, 0.)), pack4x8snorm(vec4(blue, unorm(st, 27, 4))));
 }
 @compute([64, 1, 1])
 export function spread(gid: builtin<"global_invocation_id">): void {
@@ -820,7 +824,6 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   // a cell in rock takes the light of the open ones round it with a small weight: it shows only where a read finds no open cell
   const open = (cells[at] >> 31) != 0;
   const st = select(u32(134217727), cells[at], open);
-  const tight = mix(u.land.w, max(u.land.w, TIGHT), max(unpack4x8snorm(raw[at].z).w, 0.));
   let j = vec3(0.);
   let dr = vec3(0.);
   let dg = vec3(0.);
@@ -837,7 +840,7 @@ export function spread(gid: builtin<"global_invocation_id">): void {
       continue;
     }
     // (a cell farther off says less of this place: its ways fill the gaps between the cell's own)
-    const f = exp(-tight * f32(o.x * o.x + o.y * o.y + o.z * o.z)) * unpack4x8snorm(r.y).w;
+    const f = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z)) * unpack4x8snorm(r.y).w;
     const l = Rgb9e5.unpack(r.x) * f;
     j = j + l;
     dr = dr + unpack4x8snorm(r.y).xyz * l.r;

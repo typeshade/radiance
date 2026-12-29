@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 
-const [bit, noise, oct, packed, quat, random, spline] = ['bits', 'noise', 'octahedral', 'packed', 'quat', 'random', 'spline'].map((n) => shaderFns('math/' + n));
+const [bit, noise, oct, packed, quat, random, spline, sphere] = ['bits', 'noise', 'octahedral', 'packed', 'quat', 'random', 'spline', 'sphere'].map((n) => shaderFns('math/' + n));
 // (the compiler gives a generic function for the types it is called with, so this names them)
 const ease = shaderFns('math/noise.trial', `"use typeshade";
 import { eased, eased5 } from "./noise.shade.ts";
@@ -249,4 +249,11 @@ test('each function gives what the shaders had at commit 738348b, before they sh
   // each function of the folder is in the table, but the ones that a test above holds alone
   const own = Object.keys(all).filter((f) => !(f in was)).sort();
   expect(own).toEqual(['Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform']);
+});
+
+test('the directions of the spiral lie evenly, and turning on from one gives the next ones', () => {
+  const n = 864, sum = [0, 0, 0, 0, 0, 0], step = sphere!['spiralTurn']!(27); let spin = sphere!['spiralTurn']!(5 - 27);
+  for (let i = 0; i < n; i++) { const [x, y, z] = sphere!['evenly']!(i, n) as [number, number, number]; expect(Math.hypot(x, y, z)).toBeCloseTo(1, 6); [x, y, z, x * x, y * y, z * z].forEach((v, k) => { sum[k]! += v / n; }); }
+  sum.forEach((v, k) => expect(v).toBeCloseTo(k < 3 ? 0 : 1 / 3, 2));
+  for (let k = 0; k < 32; k++) { spin = sphere!['turnedBy']!(spin, step); const a = sphere!['onSpiral']!(spin, k * 27 + 5, n) as number[], b = sphere!['evenly']!(k * 27 + 5, n) as number[]; a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 6)); }
 });

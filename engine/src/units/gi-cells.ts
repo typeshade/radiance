@@ -20,7 +20,7 @@ export function giTextures(eg: EngineGpu<'texprep'>, on: boolean): GiTextures {
   const size: [number, number, number] = on ? [CELLS[0], CELLS[1], 2 * LAYERS] : [1, 1, 1], n = size[0] * size[1] * size[2], wide = on ? NEAR : [1, 1];
   // (the kernel `spread` writes them: they start at zero, as each texture does)
   const tex = CELL_FORMATS.map(([format, bytes], i) => eg.rawTexture({ size, format, dimension: '3d', usage: TEX.READ | TEX.STORAGE, label: 'gi cells ' + i }, n * bytes, 'images', 'gi'));
-  const near = eg.rawTexture({ size: [...wide], format: on ? 'rg32float' : 'r32float', usage: TEX.READ | TEX.STORAGE, label: 'contact' }, wide[0]! * wide[1]! * (on ? 8 : 4), 'images', 'gi'), v = tex.map((t) => viewOf(t));
+  const near = eg.rawTexture({ size: [...wide], format: 'r32float', usage: TEX.READ | TEX.STORAGE, label: 'contact' }, wide[0]! * wide[1]! * 4, 'images', 'gi'), v = tex.map((t) => viewOf(t));
   const at = eg.buffer(SIZE.place, BUF.UNIFORM | BUF.STORAGE | BUF.COPY_DST, 'images', 'gi', 'gi place');
   return { near, at, views: { giAt: { buffer: at }, giA: v[0]!, giR: v[1]!, giG: v[2]!, giB: v[3]!, giSmp: eg.nativeSampler('volume'), nearTex: viewOf(near) } };
 }

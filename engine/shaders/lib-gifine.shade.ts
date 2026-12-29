@@ -37,28 +37,27 @@ export class Found {
 export class Mend {
   sky: vec4;     // is added to Found sky
   gain: vec3;    // stops / STOPS, for each colour of the light
-  sure: f32;     // 0: the cell has its 32 ways alone, 1: it has all
   from: vec3;    // is added to Found from
 
   static unpack(w: vec4u): Mend {
     const g = unpack4x8snorm(w.z);
-    return { sky: vec4(unpack2x16snorm(w.x), unpack2x16snorm(w.y)), gain: g.xyz, sure: g.w, from: unpack4x8snorm(w.w).xyz };
+    return { sky: vec4(unpack2x16snorm(w.x), unpack2x16snorm(w.y)), gain: g.xyz, from: unpack4x8snorm(w.w).xyz };
   }
   pack(): vec4u {
-    return vec4u(pack2x16snorm(this.sky.xy), pack2x16snorm(this.sky.zw), pack4x8snorm(vec4(this.gain, this.sure)), pack4x8snorm(vec4(this.from, 0.)));
+    return vec4u(pack2x16snorm(this.sky.xy), pack2x16snorm(this.sky.zw), pack4x8snorm(vec4(this.gain, 0.)), pack4x8snorm(vec4(this.from, 0.)));
   }
   /** what makes `all` of `few` */
   static between(few: Found, all: Found): Mend {
     const least = vec3(0.000001);
-    return { sky: all.sky - few.sky, gain: clamp(log2(max(all.light, least) / max(few.light, least)) / STOPS, vec3(-1.), vec3(1.)), sure: 1., from: (all.from - few.from) * 0.5 };
+    return { sky: all.sky - few.sky, gain: clamp(log2(max(all.light, least) / max(few.light, least)) / STOPS, vec3(-1.), vec3(1.)), from: (all.from - few.from) * 0.5 };
   }
   /** the share t of the way to `to` */
   toward(to: Mend, t: f32): Mend {
-    return { sky: mix(this.sky, to.sky, t), gain: mix(this.gain, to.gain, t), sure: mix(this.sure, to.sure, t), from: mix(this.from, to.from, t) };
+    return { sky: mix(this.sky, to.sky, t), gain: mix(this.gain, to.gain, t), from: mix(this.from, to.from, t) };
   }
   /** another light: the share t of what belongs to the last one goes */
   faded(t: f32): Mend {
-    return { sky: this.sky, gain: this.gain * (1. - t), sure: this.sure, from: this.from * (1. - t) };
+    return { sky: this.sky, gain: this.gain * (1. - t), from: this.from * (1. - t) };
   }
   /** the sky that a cell sees whose own ways found `sky` */
   skyOf(sky: vec4): vec4 {

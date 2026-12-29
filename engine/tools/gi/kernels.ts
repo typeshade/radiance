@@ -67,6 +67,6 @@ export function lightOf(at: (lv: number, x: number, y: number, z: number) => num
     /** a step of the light of the cells: the share z of the way to all sets, or w of what belongs to the last light goes */ step(z: number, w = 0): void { place.dark = [0, 0, z, w]; gather(); place.dark = [0, 0, 0, 0]; },
     /** the textures of the draws. tight: how little of the cells round it a cell takes that has its 32 ways alone */
     spread(tight = 0.8): void { u.land[3] = tight; for (const i of own) { const v = i >> 17, b = i >> 9 & 255, k = i & 511, x = (b & 7) * 8 + (k & 7), y = (b >> 3 & 3) * 8 + (k >> 3 & 7), z = (b >> 5) * 8 + (k >> 6); set('run', { a: [v, 0, 0, 0] }); fns['spread']!([x + 64 * (y + 32 * z), 0, 0]); } },
-    /** what the draws read at p with the normal n: the light that a white surface there gets. h: the half sides of the box in place of those of the shader */
-    read(lv: number, p: V3, n: V3 = [0, 1, 0], h?: V3): number { const gi = lv ? [1, 1e-6, 2, 0.6] : [1, 0.5, 2, 0.6], a = [p, n, gi, place.mid0.slice(0, 3), place.mid1.slice(0, 3), ...T, null], f = fns['giFacing']!(fns['giOver']!(h ?? n.map((x) => (1 - x * x) * 0.25), ...a), n) as number[]; return 0.2126 * f[0]! + 0.7152 * f[1]! + 0.0722 * f[2]!; } };
+    /** what the draws read at p with the normal n: the light that a white surface there gets */
+    read(lv: number, p: V3, n: V3 = [0, 1, 0]): number { const gi = lv ? [1, 1e-6, 2, 0.6] : [1, 0.5, 2, 0.6], a = [p, n, gi, place.mid0.slice(0, 3), place.mid1.slice(0, 3), ...T, null], f = fns['giFacing']!(fns['giRead']!(...a), n) as number[]; return 0.2126 * f[0]! + 0.7152 * f[1]! + 0.0722 * f[2]!; } };
 }

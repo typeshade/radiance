@@ -816,7 +816,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
       const l = giRead(world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
       const near = nearRead(world, frame.nearProj, frame.near, nearTex);
       g = vec4(giRelief(l, n, ng, near, occ, albedo), l.w);
-      shone = giShine(l, n, V, rough, near.w * occ * occ * l.w);
+      shone = giShine(l, n, V, rough, near * occ * occ * l.w);
     }
   }
   let spec = 0.;

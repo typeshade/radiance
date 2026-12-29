@@ -28,36 +28,35 @@ const field = (l: Light, lv: number): number[] => { const c = SIDE[lv]! * 2, out
 /** the standard deviation of a / b, over its mean */
 const error = (a: readonly number[], b: readonly number[]): number => { const r = a.map((x, i) => x / b[i]!), m = r.reduce((s, x) => s + x, 0) / r.length; return Math.sqrt(r.reduce((s, x) => s + (x - m) ** 2, 0) / r.length) / m; };
 
+/** how much the slope of the light bends within an eighth of a cell, along lines over the ground, over the mean light: this is what shows the cells */
+function bend(l: Light, lv: number): number {
+  const c = SIDE[lv]! * 2, h = 1 / 8; let s = 0, m = 0, n = 0;
+  for (let x = -5; x < 5; x++) for (let z = -5.5; z < 6; z++) {
+    const v = Array.from({ length: 11 }, (_, i) => l.read(lv, [(x + (i - 1) * h) * c, 0.02, z * c])); let top = 0;
+    for (let i = 1; i < 10; i++) top = Math.max(top, Math.abs(v[i - 1]! - 2 * v[i]! + v[i + 1]!) / h); s += top * top; m += v[5]!; n++;
+  }
+  return Math.sqrt(s / n) / (m / n);
+}
+
 test('the light on the ground of a dense wood is within 6 % at rest, in both volumes', () => {
   const at = wood(3), run = (sets: number, lamp?: Uint32Array): Light => { const l = lightOf(at, [...middle(0), ...middle(1)], 3, sets); l.trace(); l.lamps(lamp); l.gather(); return l; };
-  const fields = (l: Light): number[][] => [field(l, 0), field(l, 1)], few = run(8); few.spread(); const before = fields(few); for (let s = 0; s < 8; s++) few.other(s); few.step(1); few.spread(); const after = fields(few);
+  const fields = (l: Light): number[][] => [field(l, 0), field(l, 1)], few = run(8); few.spread(); const before = fields(few), rough = [bend(few, 0), bend(few, 1)]; for (let s = 0; s < 8; s++) few.other(s); few.step(1); few.spread(); const after = fields(few);
   const many = run(MANY, few.lamp); for (let s = 0; s < MANY; s++) many.other(s); many.step(1); many.spread(); const truth = fields(many);
-  // (with the same mean over the cells round a cell as before, so that the difference is the error of the ways alone)
-  for (const i of many.own) many.raw[i]![2]! &= 0xffffff; many.spread(); const wide = fields(many);
   for (const lv of [0, 1]) {
-    const was = error(before[lv]!, wide[lv]!), is = error(after[lv]!, truth[lv]!); if (process.env['SHOW']) console.log(`cells of ${SIDE[lv]! * 2} m: ${(was * 100).toFixed(1)} % with 32 ways, ${(is * 100).toFixed(1)} % with 256, against ${MANY * 32}`);
-    expect(was).toBeGreaterThan(0.08); expect(is).toBeLessThan(0.06);
+    const was = error(before[lv]!, truth[lv]!), is = error(after[lv]!, truth[lv]!); if (process.env['SHOW']) console.log(`cells of ${SIDE[lv]! * 2} m: ${(was * 100).toFixed(1)} % with 32 ways, ${(is * 100).toFixed(1)} % with 256, against ${MANY * 32}. The bends at the cells ${rough[lv]!.toFixed(3)}, then ${bend(few, lv).toFixed(3)}`);
+    expect(was).toBeGreaterThan(0.08); expect(is).toBeLessThan(0.04); expect(bend(few, lv)).toBeLessThan(rough[lv]! / 2);
   }
 }, 60000);
 
-test('the read of the draws is the mean of the linear reads over a box', () => {
-  const l = lightOf((_, x, y, z) => (y === -1 ? wall([0, 1, 0], SOIL, 0.45) : y === 12 && (x ^ z) & 2 ? leaves(0.9, LEAF) : 0), middle(0)); l.trace(); l.lamps(); l.gather(); l.spread(); const h = 0.125;   // (0.25 of a cell of 0.5 m)
-  for (let i = 0; i < 60; i++) { const x = Math.sin(i * 12.9) * 2, z = Math.sin(i * 7.3) * 2; let s = 0; const n = 24;
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) s += l.read(0, [x + ((a + 0.5) / n * 2 - 1) * h, 0.02, z + ((b + 0.5) / n * 2 - 1) * h], [0, 1, 0], [0, 0, 0]);
-    expect(Math.abs(l.read(0, [x, 0.02, z]) / (s / n / n) - 1)).toBeLessThan(0.01); }
-});
-
-test('a wall lets no more light through than the linear read did', () => {
+test('a wall lets as little light through as the guide says', () => {
   // a closed room of 4 m under the open sky, of walls that are so many voxels thick
   for (const [thick, most] of [[1, 0.4], [2, 0.03], [4, 0.002]] as const) {
     const l = lightOf((lv, x, y, z) => { const v = SIDE[lv]!, a = (x + 0.5) * v, b = (y + 0.5) * v, c = (z + 0.5) * v, far = Math.max(Math.abs(a), Math.abs(c), b), deep = lv ? 1 : thick * 0.25; if (y === -1) return wall([0, 1, 0], ROCK, 0.45); if (y < 0 || far < 2 || far > 2 + deep) return 0;
       // (the inner half of the wall looks in and the outer half out. A wall of one voxel looks both ways)
       if (lv || thick === 1) return plate(ROCK); const k = far < 2 + deep / 2 ? -1 : 1; return wall(b === far ? [0, k, 0] : Math.abs(a) === far ? [k * Math.sign(a), 0, 0] : [0, 0, k * Math.sign(c)], ROCK); }, middle(0), 6);
     l.trace(); l.lamps(); l.gather(); for (let s = 0; s < 8; s++) l.other(s); l.step(1); l.spread(); const open = l.read(0, [3.6, 0.02, 0.1]);
-    const lit = (soft: number): number[] => { const out: number[] = [];
-      for (let i = 0; i < 16; i++) out.push(l.read(0, [1.98, 0.3 + i * 0.1, 0.13 * i - 1], [-1, 0, 0], [0, soft, soft]) / open, l.read(0, [1.9 - i * 0.05, 0.02, 0.1 * i], [0, 1, 0], [soft, 0, soft]) / open); return out; };
-    const linear = Math.max(...lit(0)), box = Math.max(...lit(0.25)); if (process.env['SHOW']) console.log(`a wall of ${thick * 0.25} m: ${(linear * 100).toFixed(2)} % of the light outside, now ${(box * 100).toFixed(2)} %`);
-    expect(box).toBeLessThan(most); expect(box).toBeLessThan(linear * 1.1 + 0.001);
+    let through = 0; for (let i = 0; i < 16; i++) through = Math.max(through, l.read(0, [1.98, 0.3 + i * 0.1, 0.13 * i - 1], [-1, 0, 0]) / open, l.read(0, [1.9 - i * 0.05, 0.02, 0.1 * i]) / open);
+    if (process.env['SHOW']) console.log(`a wall of ${thick * 0.25} m: ${(through * 100).toFixed(2)} % of the light outside`); expect(through).toBeLessThan(most);
   }
 }, 60000);
 

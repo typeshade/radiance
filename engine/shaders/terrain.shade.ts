@@ -6,7 +6,7 @@
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
 import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare, nearWay } from "./lib-gi.shade.ts";
+import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
 import { Patch, Tiling } from "./algorithm/tiling.shade.ts";
 
@@ -258,8 +258,7 @@ function groundAt(f: VOut): vec4 {
   let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * soil.matter.y;
   if (giAt.gi.x > 0.5) {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
-    const near = nearRead(f.world, frame.nearProj, frame.near, nearTex);
-    amb = mix(amb, giFacing(g, nearWay(n, near, g.thin)) * nearShare(near.w, g.thin, albedo) * soil.matter.y, g.w);
+    amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * soil.matter.y, g.w);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   rgb = applyFog(rgb, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
