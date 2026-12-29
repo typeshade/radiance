@@ -17,8 +17,8 @@ export const NONE = -1000.;
 const LEAST = 1.;
 // The edge of the high casters is this part of what their mean height makes it: the lower ones of them make more of the edges of a gap (measured against exact pictures, docs/sun-rays.md)
 const NARROW = 0.85;
-// Where the reads next to a high caster tell nothing of the low ones, what the tiles tell counts so much (parts of the reads)
-const GUESS = 0.1;
+// Where high casters hide a part of the reads, the rest tell less of the low ones. What the tiles tell counts so much for each hidden part
+const GUESS = 0.15;
 const NOTHING = 0.0015;
 
 /** The casters round a place, in two groups: a low one and a high one, parted half way up from the ground to the highest. The map has three layers of four numbers. A tile without the casters
@@ -171,11 +171,14 @@ export class SunCone {
     // (eight places over the smaller disc of the low casters, each asked for both. A texel of the map holds its highest caster alone, so a read that a high one hides does not tell of the low
     // ones. Where all are hidden the tiles stand in, near the ground)
     const s = this.radius(mix(this.place, c.lowTop, NARROW));
-    const guess = GUESS * (1. - smoothstep(0.3, 1.5, this.place - open.z));
     const near = this.ring(0, 2, 0., s);
     const next = this.ring(1, 2, 0.125, s);
-    const free = 0.5 * (this.read(near, 0., map, smp) + this.read(next, 0., map, smp)) + guess * open.y;
-    const clear = 0.5 * (this.read(near, split, map, smp) + this.read(next, split, map, smp)) + guess * open.x;
+    const seen = 0.5 * (this.read(near, 0., map, smp) + this.read(next, 0., map, smp));
+    const past = 0.5 * (this.read(near, split, map, smp) + this.read(next, split, map, smp));
+    const guess = GUESS * (1. - past);
+    const rest = mix(open.y / max(open.x, 0.01), 1., smoothstep(0.3, 1.5, this.place - open.z));
+    const free = seen + guess * min(rest, 1.);
+    const clear = past + guess;
     return { high: share, free: mix(clear, free, low), clear: clear, reads: f32(n + 16) };
   }
 }
