@@ -366,7 +366,7 @@ export class ClusterRaster {
     for (const M of this.models) for (const [part, kind] of this.#pieces[M.asset]!.kinds) this.#has[M.drawBase + part]! |= kind;
     if (had.some((x, i) => x !== this.#has[i])) this.#bundles.clear();
     this.eg.work.write(this.#lpart, 0, lp);
-    if (table.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(table.length, this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
+    if (table.length > this.#ctableN) { this.eg.free(this.#ctable); this.#ctableN = Math.max(table.length + (table.length >> 1), this.#ctableN * 2); this.#ctable = this.eg.buffer(this.#ctableN * 4, BUF.STORAGE | BUF.COPY_DST, 'culling', 'clusters', 'cluster table'); this.#stale = true; }
     if (table.length) this.eg.work.write(this.#ctable, 0, table);
     this.eg.work.write(this.#cmodel, 0, cm); this.eg.work.write(this.#usableBuf, 0, u);
     this.#tableDirty = false; this.#tables++;

@@ -282,10 +282,11 @@ export interface SlotHost {
 export interface SlotRange { readonly at: number; readonly count: number; readonly bytes: number; readonly h: object; readonly owner: string }
 
 /** Slots of one buffer that a kernel indexes as a whole (the instances: the culling kernel and the draws read
- *  `insts[slot]`), so its chunks cannot be separate buffers: the buffer is a whole number of `step` slots, made
- *  `step` larger when a range does not fit (the slots in use are copied on the GPU) and `step` smaller when its
- *  top two steps hold no slot in use (one empty step is kept, so a unit coming and going does not resize it each
- *  time). Ranges are first fit from slot 0, so the top empties as units go; a range high in the buffer keeps it
+ *  `insts[slot]`), so its chunks cannot be separate buffers: the buffer is a whole number of `step` slots. When a
+ *  range does not fit, it is made half as large again (the slots in use are copied on the GPU), or only as large as
+ *  the range needs where the ceiling refuses that. A resize binds every draw again, so there have to be few. It is
+ *  made smaller when it is more than twice as long as the slots in use reach, and keeps half of that as room.
+ *  Ranges are first fit from slot 0, so the top empties as units go; a range high in the buffer keeps it
  *  long (no compaction: stated in README). A grow the ceiling refuses throws PoolFull. Each range is entered
  *  under its owner (`bytesPer` a slot); the free slots are the pool's slack, category `pools`. */
 export class SlotPool {
@@ -304,9 +305,10 @@ export class SlotPool {
   alloc(count: number, owner: string): SlotRange {
     let at = this.ranges.alloc(count);
     if (at === null) {
-      // grow by whole steps until the range fits at the top
+      // grow by whole steps until the range fits at the top, and by half where the ceiling lets it
       const size = this.ranges.size, lastFree = Math.max(size - this.#topFree(), 0);
-      const want = Math.ceil((lastFree + count) / this.step) * this.step;
+      let want = Math.max(this.#whole(lastFree + count), this.#roomy(size));
+      if (this.host.canGrow && !this.host.canGrow((want - size) * this.bytesPer)) want = this.#whole(lastFree + count);
       if (this.host.canGrow && !this.host.canGrow((want - size) * this.bytesPer)) {
         this.stats.refusals++; const free = size - this.ranges.used; if (free >= count) this.stats.refusedWithRoom++;
         throw new PoolFull(`pool ${this.name}: no room for ${count} slots (${size} slots, ${free} free in pieces) and no ${want - size} more under the ceiling`, this.name, count * this.bytesPer, free * this.bytesPer);
@@ -317,14 +319,16 @@ export class SlotPool {
     const r: SlotRange = { at, count, bytes: count * this.bytesPer, owner, h: this.host.range(count * this.bytesPer, this.category, owner, this.name, () => this.#back(r)) };
     this.#live.add(r); this.#slack(); return r;
   }
+  /** the whole steps that hold n slots, and those with half of them again as room */
+  #whole(n: number): number { return Math.ceil(n / this.step) * this.step; }
+  #roomy(n: number): number { return this.#whole(this.#whole(n) * 1.5); }
   /** the free slots at the top of the buffer */
   #topFree(): number { return this.ranges.size - this.ranges.high; }
   #back(r: SlotRange): void {
     if (!this.#live.delete(r)) return;
     this.ranges.free(r.at, r.count);
-    const keep = Math.ceil(this.ranges.high / this.step) * this.step + this.step;
-    // an empty pool lets its buffer go; else it keeps one empty step above the highest slot in use
-    const to = this.ranges.used === 0 ? 0 : keep + this.step <= this.ranges.size ? keep : -1;
+    // an empty pool lets its buffer go; else it keeps room above the highest slot in use, and goes down only when it has that room twice over
+    const keep = this.#roomy(this.ranges.high), to = this.ranges.used === 0 ? 0 : this.#roomy(keep) <= this.ranges.size ? keep : -1;
     if (to >= 0 && to < this.ranges.size) { this.host.resize(to, this.ranges.high); this.ranges.resize(to); this.stats.shrunk++; }
     this.#slack();
   }
