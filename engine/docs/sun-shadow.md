@@ -156,7 +156,7 @@ No tier uses it by default.
 4. Where the history does not know the surface, they run the soft filter as before. So no shadow is missing at the side that comes in.
 
 The history has 1280 x 720 texels at each size of the picture. Leaves do not use it, because they move themselves. Past 30 m the far map stays as it is.
-The shadow comes one frame late. After a sudden change of the casters, 90 % of the change is there after six frames. The soft filter needs four.
+The shadow comes one frame late. After a sudden change of the casters, 88 to 90 % of the change is there after six frames, and 95 % after seven. The soft filter needs four.
 
 - Memory: 10.1 MB for the history and its work texture, and the 50 MB of the four maps. With `hooks=1` it is always there.
 ### The same surface
@@ -182,6 +182,8 @@ A made scene has 8400 stiff blades of 5 to 30 cm over a bright ground. The camer
 
 The soft filter has none. The first version was also wrong at rest: 4.2 % of the pixels were 16 or more off the soft filter, on the edges of the blades. Now 0.3 % are.
 In the walk the draws run the soft filter for 3.4 % of the ground, and at rest for 1.8 %.
+With half the texels a side of the picture, as at 2560 x 1440, the walk has 0.95 % and not 0.11 %. The grid is too coarse there for the shadows of thin blades far off.
+Turns, orbits, the lag and the steps of a still camera are as with the first version.
 `src/units/sun.test.ts` holds the plane, the normal and the code of a texel.
 
 ### In the real forest
