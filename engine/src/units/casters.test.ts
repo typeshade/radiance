@@ -2,6 +2,7 @@
 // Verifies: Design 0113.12
 import { expect, test } from 'bun:test';
 import { edgeValue, fourMaps } from '../frame/near-maps.ts';
+import { cellsOf } from './casters.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 
 const lib = shaderFns('lib-casters'), map = shaderFns('casters'), disc = shaderFns('math/disc');
@@ -31,6 +32,11 @@ test('LowCasters share: what the open reads say. The map of the casters stands i
 test('casters reaches: a caster counts as far off as the disc of the sun lies at its height, and nothing below the ground does', () => {
   const reaches = (up: number, far: number): boolean => map['reaches']!(up, far, texel) as boolean;
   expect(reaches(0.1, 1.4)).toBe(true); expect(reaches(0.1, 3)).toBe(false); expect(reaches(-0.1, 0)).toBe(false); expect(reaches(30, 5.9)).toBe(true); expect(reaches(30, 6.1)).toBe(false);
+});
+
+test('cellsOf: the cells under the tiles of the part, and a group more on each side where the map goes on', () => {
+  const of = (first: number, groups: number) => { const out = { first: [0, 0], groups: [0, 0] }; cellsOf(out, { first: [first, first], groups: [groups, groups] }, 1024); return [out.first[0], out.groups[0]]; };
+  expect(of(80, 3)).toEqual([152, 8]); expect(of(0, 2)).toEqual([0, 5]); expect(of(496, 2)).toEqual([984, 5]); expect(of(0, 64)).toEqual([0, 128]); expect(of(40, 0)).toEqual([72, 0]);
 });
 
 test('Disc quarter and wound: a quarter of a turn, and places that are even over the disc', () => {

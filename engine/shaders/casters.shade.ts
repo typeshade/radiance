@@ -10,6 +10,7 @@ import { Frame } from "./lib-common.shade.ts";
 
 class Part {
   first: vec2;     // the first tile of the map that the picture may ask for
+  cell: vec2;      // the first cell that those tiles look at
 }
 declare const frame: uniform<Frame>;
 declare const part: uniform<Part>;
@@ -42,7 +43,7 @@ class Heights {
 
 @compute([8, 8, 1])
 export function cells(gid: builtin<"global_invocation_id">): void {
-  const here = vec2u(gid.x + 2 * u32(part.first.x), gid.y + 2 * u32(part.first.y));
+  const here = vec2u(gid.x + u32(part.cell.x), gid.y + u32(part.cell.y));
   const metre = length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z));
   let near = 1.;
   let far = 0.;
