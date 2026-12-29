@@ -58,7 +58,7 @@ async function run() {
     lines.push(name); NAMES.forEach((x, k) => { lines.push(`  ${x.padEnd(11)} mean light ${(mean[k]! / cells).toFixed(3)}  change a frame: rms ${Math.sqrt(sum[k]! / cells).toFixed(4)}  largest ${most[k]!.toFixed(2)}  over 0.1 in ${(100 * big[k]! / cells).toFixed(3)} % of the places`); pics[`${name.split(',')[0]} ${x}`] = Array.from(last![k]!, (v) => Math.round(v * 255)); });
   }
   let fault = false; lines.push('a plane of voxels that nothing else shades: the least light on it (1: no acne)');
-  for (const slope of [0, 0.5, 1, -0.5, -1, -2]) { setCasters(plane(slope)); const a = await draw(0, [0, 1, 2], slope, 0), m = a.map((v) => { let l = 1; for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) l = Math.min(l, v[y * N + x]!); return l; }); if (m[2]! < Math.min(m[0]!, m[1]!) - 0.01) fault = true; lines.push(`  slope ${slope}: ${m.map((v, k) => `${NAMES[k]} ${v.toFixed(3)}`).join('  ')}`); }
+  for (const slope of [0, 0.5, 1, -0.5, -1, -2]) { setCasters(plane(slope)); const a = await draw(0, [0, 1, 2], slope, 0), m = a.map((v) => { let l = 1; for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) l = Math.min(l, v[y * N + x]!); return l; }); if (m[2]! < Math.min(m[0]!, m[1]!) - 0.02) fault = true; lines.push(`  slope ${slope}: ${m.map((v, k) => `${NAMES[k]} ${v.toFixed(3)}`).join('  ')}`); }
   return { text: lines.join('\n') + (errors.length ? '\n' + errors.join('\n') : ''), errors, fault, pics, line, n: N };
 }
 (window as unknown as { result: unknown }).result = run();

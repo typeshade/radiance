@@ -2,8 +2,8 @@
 
 // The proof of the soft shadow (tools/sun/build.ts): leaves of voxels over a flat ground, in the wind of the engine, through the engine's own
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
-import { Frame, windOffset } from "../../shaders/lib-common.shade.ts";
-import { SunSpot, nearPart } from "../../shaders/lib-sun.shade.ts";
+import { Frame, windOffset } from "./lib-common.shade.ts";
+import { SunSpot, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
   right: vec4;    // the sun's axes over the map
