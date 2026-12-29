@@ -151,6 +151,7 @@ No tier uses it by default.
 
 1. After the picture, `shaders/contact.shade.ts` (`sun`) finds the point and the normal of each texel from the depth. It reads the four maps with the soft filter there.
 2. It finds the same point in the history of the last frame. Where that shows the same surface, half of the value comes from it (`keep` in `src/units/contact.ts`).
+   A texel holds the share of the sun, the distance and the main axis of the normal.
 3. The ground, the sand and the meshes of the next frame read the result (`kept` in `lib-sun.shade.ts`). It takes the place of their reads of the maps.
 4. Where the history does not know the surface, they run the soft filter as before. So no shadow is missing at the side that comes in.
 
@@ -158,7 +159,50 @@ The history has 1280 x 720 texels at each size of the picture. Leaves do not use
 The shadow comes one frame late. After a sudden change of the casters, 90 % of the change is there after six frames. The soft filter needs four.
 
 - Memory: 10.1 MB for the history and its work texture, and the 50 MB of the four maps. With `hooks=1` it is always there.
-- The GPU time on a device is not measured yet.
+### The same surface
+
+The first version compared the distances of two points, within 2 % and 2 cm. In a walk through a forest that was wrong (see below). There are three tests now:
+
+- **The plane.** An old point must lie on the plane of the surface: all of it counts up to 2 mm and 0.06 % of the distance, and nothing at twice that. The temporal filters of light do the same (SVGF, ReBLUR).
+- **The normal.** At the foot of a plant, and along the rim of a blade, a point lies on both planes. So the main axis of the old normal must agree with the new normal.
+- **A line.** The kernel takes the normal from the depth of three pixels in a line. If they do not lie on one line, across and up, the texel stays empty. A blade as wide as a pixel has no normal there.
+  An empty texel does not read the maps.
+
+At least half of the four texels must agree. Else the draw runs the soft filter.
+
+A made scene has 8400 stiff blades of 5 to 30 cm over a bright ground. The camera walks at 8 m/s, and a picture has 640 x 360 pixels. The table has the pixels that differ by 16 or more from a camera that stands there:
+
+| Version | 16 or more | 32 or more |
+| --- | --- | --- |
+| the first | 3.85 % | 1.36 % |
+| the plane alone, 12 mm | 2.62 % | 0.80 % |
+| and the line, 6 mm | 0.72 % | 0.28 % |
+| and half of the four texels, 2 mm | 0.49 % | 0.17 % |
+| and the normal, now | 0.11 % | 0.03 % |
+
+The soft filter has none. The first version was also wrong at rest: 4.2 % of the pixels were 16 or more off the soft filter, on the edges of the blades. Now 0.3 % are.
+In the walk the draws run the soft filter for 3.4 % of the ground, and at rest for 1.8 %.
+`src/units/sun.test.ts` holds the plane, the normal and the code of a texel.
+
+### In the real forest
+
+These numbers are of the first version, from the RTX 2080 at 1280 x 720 with `gi=1`:
+
+| | narrow | soft | history |
+| --- | --- | --- | --- |
+| Ground, five places, 16 or more | | 0.35 to 0.99 % | 0.05 to 0.23 % |
+| Ground, five places, 8 or more | 1.0 to 2.3 % | | 0.42 to 1.88 % |
+| Trunk, 16 or more | | 0.37 % | 0.10 % |
+| Walk of 8 m/s, over 16 off a still camera | | 0.07 % | 2.24 % |
+| Main and contact pass, still | 0 | | +0.27 ms |
+| The same, walk of 8 m/s | 0 | +0.19 ms | +0.39 ms |
+| Still, 2560 x 1440 | 0 | | +0.33 ms |
+| Walk of 8 m/s, 2560 x 1440 | 0 | | +0.66 ms |
+
+Turns and orbits are like those of the soft filter. Contacts, sharpness and mean light are equal to it.
+The walk and the GPU time of the version of now are not measured on a device yet.
+
+### On the test page
 
 `tools/sun` with `?time=1` compares ways to mix over time. On 2026-12-29, with a software GPU and 200 levels between sun and shade.
 The share of the places that change by 8 / 16 or more in a frame:
@@ -171,8 +215,8 @@ There the history has 14 times fewer steps of 16 or more than the soft filter. W
 With 240 levels it has 1.3 times the steps of 8 or more of the narrow filter. `keep` 0.6 brings them under it, and the shadow comes one frame later still.
 These numbers are of a page without a camera. The page shows fewer steps than the forest does, so only a device can tell the rest.
 
-In the engine, with a made scene of crowns at 1280 x 720, a still picture has no difference of 8 or more from the soft filter.
-The next numbers are of pictures of 480 x 270. With a turn of 3 or 6 rad/s at most 0.9 % of the pixels differ by 8 or more from a camera that stands there. The soft filter has up to 5.4 %.
+In the engine, a made scene of crowns at rest has no difference of 8 or more from the soft filter, at 1280 x 720.
+The next numbers are of pictures of 480 x 270. With a turn of 3 or 6 rad/s, at most 0.9 % of the pixels are 8 or more off a still camera's. The soft filter has up to 5.4 %.
 With an orbit of 1 rad/s both have 1.1 %. With one of 3 rad/s they have 2.5 and 2.9 %. With a walk of 6 m/s the history has 0.1 %, and the soft filter none.
 
 ## The switch

@@ -665,7 +665,7 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far
     return 1.;
   }
   if (soft && !leaf && frame.near.w > 1.5) {
-    const k = kept(world, frame.nearProj, nearTex);
+    const k = kept(world, n, frame.nearProj, nearTex);
     if (k.y > 0.5) {
       return k.x;
     }

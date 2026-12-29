@@ -256,7 +256,7 @@ function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
     return 1.;
   }
   if (soft && frame.near.w > 1.5) {
-    const k = kept(world, frame.nearProj, nearTex);
+    const k = kept(world, n, frame.nearProj, nearTex);
     if (k.y > 0.5) {
       return k.x;
     }
