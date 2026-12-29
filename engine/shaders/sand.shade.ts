@@ -11,7 +11,7 @@
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
 import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
-import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
+import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { eased5, valueNoise } from "./math/noise.shade.ts";
 import { murmurPair, randomAt } from "./math/random.shade.ts";
 
@@ -38,6 +38,7 @@ declare const smp: sampler;                      // anisotropic, repeat
 declare const smpTile: sampler;                  // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
+declare const giAt: uniform<GiPlace>;
 declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
@@ -623,8 +624,8 @@ function groundAt(f: VOut): vec4 {
   const deepIn = mix(open, 1., 0.75 * far);
   let amb = shadeLight(soft, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * shut;
   let shone = vec3(0.);
-  if (frame.gi.x > 0.5) {
-    const g = giRead(f.world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
+  if (giAt.gi.x > 0.5) {
+    const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     const near = nearRead(f.world, frame.nearProj, frame.near, nearTex);
     amb = mix(amb, giRelief(g, fold, ng, near, deepIn, albedo), g.w);
     shone = giShine(g, fold, V, rough, near * deepIn * deepIn * g.w);

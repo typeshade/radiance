@@ -79,7 +79,7 @@ declare const batchBase: storage<array<u32>>;   // first slot of each batch in `
 declare const cmodel: storage<array<vec4u>>;    // per clustered batch: x batch, y first block in ctable, z blocks, w first draw | the global index of its asset's page 0 << 12; after them per draw the wind of its part (floats): x 1 / the model's height (below zero: a stem), y 1 / its radius, z sway, w flutter (both 0: rigid)
 declare const cbox: storage<array<vec4>>;       // per page slot and cluster (128 a slot), 2 vec4: the centre and the half sides of the box of its triangles, cards or voxels, in the cluster's frame (m)
 declare const ctable: storage<array<u32>>;      // the clusters of usable pages in blocks (src/units/blocks.ts): per block BLOCK words, and at the places these name the clusters (page slot << 8 | cluster index) and the global pages of their children
-declare const usable: storage<array<u32>>;      // per global page: 1 when it and its dependencies are resident
+declare const usable: storage<array<u32>>;      // per global page: its slot + 1 when it and its dependencies are resident, or 0
 declare const pages: storage<array<u32>>;       // the page pool
 declare const pinst: storage<array<vec4>>;      // per part instance, 4 vec4: (p.xyz, scale), q, cell sphere (model space), (cell error or -1, part, 0, 0); after the instances the runs, 2 vec4 each: cell sphere, (cell error or -1, first instance, instances, 0)
 declare const cinst: storage<array<vec4u>>;     // per clustered batch: x first vec4 of its runs in pinst, y runs, z first entry of its asset's parts in lpart

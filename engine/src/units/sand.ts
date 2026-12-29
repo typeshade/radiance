@@ -2,7 +2,7 @@
 // made on the GPU when the scene opens. The ground's pictures give the colour, or, as scans with a height, the gravel and the fine ground between.
 import type { EngineGpu } from '../gpu/device.ts';
 import type { RasterOps } from '../gpu/ext.ts';
-import { BUF, TEX, type Binding, type Buf, type Format, type Smp, type Tex, type View } from '../gpu/handles.ts';
+import { BUF, TEX, type Binding, type Buf, type Format, type Resource, type Smp, type Tex, type View } from '../gpu/handles.ts';
 import type { RasterPack, StructData } from '../gpu/raster.ts';
 import { made, Shader, viewOf, type Draw, type Kernel } from '../gpu/work.ts';
 import { boxIn, type Plane } from '../scene/math.ts';
@@ -43,7 +43,7 @@ export function sandValues(l: SandLook, g: SandScans): Record<'share' | 'wind' |
 }
 
 export interface SandShared {
-  readonly shadowMap: View; readonly cover: View; readonly gi: Readonly<Record<string, View | Smp>>;
+  readonly shadowMap: View; readonly cover: View; readonly gi: Readonly<Record<string, Resource>>;
   readonly smp: Smp; readonly smpTile: Smp; readonly shadowSmp: Smp;
 }
 

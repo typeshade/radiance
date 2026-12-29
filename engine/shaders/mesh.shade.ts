@@ -6,7 +6,7 @@
 import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion } from "./lib-common.shade.ts";
 import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
+import { GiPlace, giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
 import { Weather } from "./lib-weather.shade.ts";
 import { bits, byteOf, cubePlace, hasBit, nthBit } from "./math/bits.shade.ts";
@@ -30,6 +30,7 @@ declare const smpTile: sampler;               // trilinear, repeat
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
 // the volumes of the indirect light (lib-gi.shade.ts); 1 x 1 x 1 without it
+declare const giAt: uniform<GiPlace>;
 declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
@@ -800,11 +801,11 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   // the light from around: that of the volumes where they know the place (on both sides of a leaf, on the front of anything else), else that of the sky
   let g = vec4(0.);
   let shone = vec3(0.);
-  if (frame.gi.x > 0.5) {
+  if (giAt.gi.x > 0.5) {
     if (thr.x + thr.y + thr.z > 0.) {
-      g = giLeaf(world, n, thr, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giG, giSmp) * vec4(vec3(occ), 1.);
+      g = giLeaf(world, n, thr, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giG, giSmp) * vec4(vec3(occ), 1.);
     } else {
-      const l = giRead(world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
+      const l = giRead(world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
       const near = nearRead(world, frame.nearProj, frame.near, nearTex);
       g = vec4(giRelief(l, n, ng, near, occ, albedo), l.w);
       shone = giShine(l, n, V, rough, near * occ * occ * l.w);

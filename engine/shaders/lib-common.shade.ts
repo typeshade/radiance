@@ -30,10 +30,7 @@ export class Frame {
                       // this frame (rndNow), w: factor on the footprint of a texture read (1: as it is; under 1: sharper, for a picture that is enlarged)
   was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion), z: 1 when the near shadow is as soft as the sun makes it (lib-sun.shade.ts), 0: a narrow filter, w: the layer of the shadow maps that shadow0 is the matrix of
   prevProj: mat4;     // world -> clip of the frame before, without its shift
-  // the indirect light that follows the sun (docs/gi.md)
-  gi: vec4;           // x: 1 when it is on, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
-  giMid0: vec4;       // xyz: the middle of the fine volume
-  giMid1: vec4;       // xyz: the middle of the coarse volume
+  // the indirect light that follows the sun (docs/gi.md); where its volumes lie is lib-gi.shade.ts GiPlace
   nearProj: mat4;     // world -> clip of the picture that nearTex was made from (contact.shade.ts)
   near: vec4;         // x, y: the texels of nearTex, z: how strong it is, w: 1 when it is there
   // the near shadow maps of the last four frames (src/frame/near-maps.ts): world -> clip of each, and the layer it is in

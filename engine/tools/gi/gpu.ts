@@ -22,14 +22,14 @@ const PAGE = 65536, REC = 16, FILL = 12, BACK = 16;
 export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number; plants: number; jobs: number; place: boolean }) {
   const S = 128 | 8, s = w.spec, C = w.clusters, buf = (n: number, use = S): Buf => eg.buffer(n, use, 'images', 'gi', 'scene');
   const pages = buf(o.slots * PAGE), cbox = buf(o.slots * 128 * 32), slots = buf(s.pages.length * 4), insts = buf(o.plants * 48, S | 4), pinst = buf(Math.max(s.inst.byteLength, 16)), mats = buf(s.draws.length * 16);
-  const packed = buf(o.plants * 8), models = buf(s.balls.length * 128), placing = buf(16, 64 | 8);
+  const packed = buf(o.plants * 8), models = buf(s.balls.length * 128), placing = buf(16, 64 | 8), spot = buf(SIZE.place, 64 | S | 4);
   if (s.inst.length) eg.work.write(pinst, 0, s.inst);
   eg.work.write(models, 0, new Float32Array(s.balls.flatMap(() => [...Array<number>(16).fill(0), PARAMS.smin, PARAMS.smax, PARAMS.lean, PARAMS.sink, ...Array<number>(12).fill(0)])));
   const n = LAND.n, height: Tex = eg.rawTexture({ size: [n, n], format: 'r32float', usage: TEX.READ | TEX.COPY_DST }, n * n * 4, 'images', 'gi');
   eg.raster.queue.writeTexture({ texture: height as GPUTexture }, Float32Array.from(HEIGHTS, (h) => h / 65535 * (LAND.max - LAND.min) + LAND.min), { bytesPerRow: n * 4 }, [n, n]);
   const heightTex = viewOf(height), place = new Shader(eg.raster, packs.place, 'place').kernel('place');
-  const plan = new GiWork(eg, packs.giplan, { models: C.models, pages: C.assets.map((a) => a.pages.length), base: s.base, draws: s.draws.length, parts: s.inst, balls: s.balls, size: s.size, voxel: 0.25, ratio: 4, mesh: s.mesh }, { pages, cbox, slots, insts, pinst, mats, heightTex });
-  await Promise.all([plan.ready, place.ready]);
+  const plan = new GiWork(eg, packs.giplan, { models: C.models, pages: C.assets.map((a) => a.pages.length), base: s.base, draws: s.draws.length, parts: s.inst, balls: s.balls, size: s.size, voxel: 0.25, ratio: 4, mesh: s.mesh }, { cbox, slots, pinst, mats, heightTex, place: spot });
+  await Promise.all([plan.ready, place.ready]); plan.bind(pages, insts);
   const placed = place.bind({ placing: { buffer: placing }, packed: { buffer: packed }, models: { buffer: models }, insts: { buffer: insts }, heightTex });
 
   /** page slot + 1 by page, as the GPU has it, and the page of each slot */
@@ -79,9 +79,9 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
     /** a frame. Every BACK frames at the latest `read` takes what they did */
     frame(x: number, y: number, z: number, light = '', room = 0.5, each?: PassClock): boolean {
       sync(); const now = `${light} ${C.pagesVersion} ${w.mesh.version} ${w.mesh.placedVersion} ${w.mesh.tex.size}`; if (now !== sun) { sun = now; plan.version.light++; }
-      const k = queue.length; queue.push({ slots: pageIn.slice() });
+      plan.timed(each ?? null); const k = queue.length; queue.push({ slots: pageIn.slice() });
       eg.work.now('gi plan', (c) => {
-        each?.begin(); plan.record(c, x, y, z, room, room, each);
+        each?.begin(); plan.record(c, x, y, z, room, room);
         for (const [b, at, size] of [[plan.light, part.light, SIZE.light], [plan.asked, part.asked, 16], [plan.atWork, part.atWork, SIZE.atWork], [plan.wipes, part.wipes, 2048], [plan.jobs, part.jobs, o.jobs * 16]] as const) if (size) c.copy(b, 0, back, k * ROW + at, size);
         if (each) c.time(each);
       });

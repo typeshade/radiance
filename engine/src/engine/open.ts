@@ -53,7 +53,7 @@ import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
 import { openEngineGpu, OutOfMemory } from '../gpu/device.ts';
 import type { RasterPack } from '../gpu/raster.ts';
-import { deviceOwn, texOf, viewOf } from '../gpu/work.ts';
+import { deviceBuffer, deviceOwn, texOf, viewOf } from '../gpu/work.ts';
 import type { ProgramBindings } from '../gpu/program-types.ts';
 import { Governor } from '../frame/ceiling.ts';
 import { Adapt, farHalf, frameValues, FRAME_DEFAULTS, ZD } from '../frame/uniforms.ts';
@@ -99,6 +99,8 @@ export interface OpenOptions {
     readonly gi?: number;
     /** metres a voxel of its fine volume (128 x 64 x 128 round the eye), and how many times larger the coarse one's are */
     readonly giVoxel?: number; readonly giRatio?: number;
+    /** who says what a frame of it does: the GPU (the default), or 0: the CPU, as a reference */
+    readonly giPlan?: number;
     /** the light in the air (units/air.ts, docs/air.md): 1 on, 0 off; default: on where the scene has a `sky.air`. On in a scene without one it lights the plain `sky.fog` */
     readonly air?: number;
     /** the bare ground of a scene with `terrain.sand` (units/sand.ts, docs/sand.md): 0 draws the ground's picture in its place */
@@ -448,7 +450,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const aged = !!geo && clustered.size > 0 && !!rocks && nTiles > 0 && !!doc.weather && o.render?.weather !== 0, art = aged ? doc.weather!.painting?.file : undefined, artP = art ? get(new URL(art.p, sceneUrl).href) : null; artP?.catch(() => undefined);
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs'); log?.end('gpu');
   if (log) log.memory = () => ({ total: eg.ledger.total, peak: eg.ledger.peak, ceiling: ceilingMB * 1e6, parts: Object.entries(eg.ledger.byCategory()).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]) });
   const prep = prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
@@ -490,6 +492,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
   const giOn = !low && (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
+  const { giAt: _, ...giSeen } = giTex.views, ownGi = { ...deviceOwn(giSeen), giAt: deviceBuffer(giTex.at) };
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
     shared: { gain: arrayView(gainTex.texture), tile: arrayView(tileTex.texture), shadow: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), smp, smpTile: eg.nativeSampler('tile'), shadowSmp: eg.nativeSampler('shadow'), hzb: viewOf(hzbDummy), gi: giTex.views }, clustered: new Set(clustered.keys()) });
@@ -640,11 +643,11 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   let weatherIn = false, artIn = false;
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, heights: HM, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN, ...(o.render?.giPlan === 0 ? {} : { work: raw.giplan }) }) : null;
   const contact = giOn ? new Contact(eg, raw.contact, S, giTex.near) : null;
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
-  const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), height: viewOf(texOf(HT)), gi: { giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
+  const air = airOn ? new Air(eg, raw.air, S, formats[0]!, { shadow: arrayView(shadowTex.texture), cover: viewOf(texOf(coverTex)), height: viewOf(texOf(HT)), gi: { giAt: giTex.views.giAt, giA: giTex.views.giA, giR: giTex.views.giR }, giSmp: giTex.views.giSmp, lin: eg.nativeSampler('screen') }, medium) : null;
   air?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   gi?.ready.catch((e: unknown) => { broke(e, 'shaders'); });
   if (log && gi) log.light = () => { const s = gi.stats, d = s.fills + s.traces; return [d, d + s.left[0]! + s.left[1]!]; };
@@ -699,7 +702,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
         clusters?.resolve(p.raw);
         mesh.drawMain(p.raw, 'opaque'); clusters?.draw(p.raw, 0, 'opaque');
         if (sand?.on) sand.draw(p.raw, c.values, { color: texOf(ground.color), nra: texOf(ground.nra), ro: texOf(ground.ro) }, heightView!);
-        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...deviceOwn(giTex.views) }, { count: gidx.length, indices: gridOf() });
+        else if (pTerrain) p.draw(pTerrain, { frame: c.values, ground: groundU, colorTex: arrayView(ground.color.texture), nraTex: arrayView(ground.nra.texture), roTex: arrayView(ground.ro.texture), smp, gainTex: arrayView(gainTex.texture), tileTex: arrayView(tileTex.texture), smpTile, shadowMap: arrayView(shadowTex.texture), shadowSmp, coverTex, heightTex: HT, mixTex: MT, ...ownGi }, { count: gidx.length, indices: gridOf() });
         mesh.drawMain(p.raw, 'cutout'); clusters?.draw(p.raw, 0, 'cutout');
         p.draw(pSky, { frame: c.values }, { count: 3 });
       });
@@ -778,11 +781,11 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array]; nearMaps.drawn(turn.maps[0]!, camera, way.f, way.u, fv.sets[0]!['sun']!, time);
-    clusters?.settle(); if (gi) { gi.plan({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
-    const giV = { ...(gi?.values ?? { gi: [0, 0, 0, 0], giMid0: [0, 0, 0, 0], giMid1: [0, 0, 0, 0] }), ...(contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] }) };
+    clusters?.settle(); if (gi) { gi.frame({ eye: cam.pos, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
+    const near = contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] };
     const fog = [air?.lit ? 0 : doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)];   // (the air's own passes put it on)
-    const s0 = fv.sets[0]!, values = { ...s0, ...giV, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog, ...nearMaps.values };
-    const sets = fv.sets.map((s) => ({ ...s, ...giV, fog, ...nearMaps.values }));
+    const s0 = fv.sets[0]!, values = { ...s0, ...near, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog, ...nearMaps.values };
+    const sets = fv.sets.map((s) => ({ ...s, ...near, fog, ...nearMaps.values }));
     const viewPl = planesOf(fv.still);
     const np = lead.metres > 0 || lead.angle > 0 ? needPlanes(camera, lead) : viewPl;
     const frame = eg.frame();
@@ -796,7 +799,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     mesh.endFrame(frame.encoder);
     if (grab) grab(frame.encoder);
     const drawn = frame.submit();   // (submitted when it returns: the reads below are of this frame)
-    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); tiles?.afterSubmit(); gi?.clock.read(); contact?.clock.read(); air?.clock.read();
+    mesh.afterSubmit(frameNo, read); clusters?.afterSubmit(); tiles?.afterSubmit(); gi?.read(); contact?.clock.read(); air?.clock.read();
     eg.sync();
     await drawn;
   };

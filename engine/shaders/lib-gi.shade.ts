@@ -11,6 +11,16 @@ export const GCX: f32 = 64.;
 export const GCY: f32 = 32.;
 export const GCZ: f32 = 64.;
 
+/** where the volumes lie and what is known of them. The plan of a frame writes it: src/units/gi.ts, or giplan.shade.ts in the same frame */
+export class GiPlace {
+  gi: vec4;             // x: 1 when the draws take the light, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
+  mid0: vec4;           // xyz: the middle of what the textures show of the fine volume
+  mid1: vec4;           // the coarse one's
+  lo: array<vec4, 2>;   // per volume: xyz its lowest voxel, w metres a voxel
+  known: array<vec4u, 4>;   // a bit for each block of both volumes that was filled
+  dark: vec4;           // x: 1 some block is not filled yet
+}
+
 export class GiLight {
   j: vec3;      // the mean light over all directions
   r: vec3;      // where the red light comes from: 0 from every side alike, length 1 from one side alone

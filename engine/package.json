@@ -17,6 +17,6 @@
   "dependencies": {
     "@typescript/typescript-wasip1-wasm": "7.1.2",
     "typescript": "5.6.3",
-    "typeshade": "https://github.com/typeshade/typeshade/archive/0fa402968c48064cfc6c89d864fcb61c0335a2c6.tar.gz"
+    "typeshade": "https://github.com/typeshade/typeshade/archive/56c6005b579161228a0adaaed10033c44399fa32.tar.gz"
   }
 }
