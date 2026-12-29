@@ -40,7 +40,8 @@ The temporal filter reads the last result where each point was.
   colour is also held to those of the nine pixels. Without these two rules a walk left a line in the sky for each frame, along the edge of a near rock.
 - Before a bright place an edge of two motions holds no more than 4 frames, and that marks the pixels which an edge went by. New pixels carry the
   same mark. Elsewhere `calm` stays whole. So a twig that goes less than 0.1 pixel a frame against the sky behind it flickers no more than before.
-  A rock that is as slow keeps its lines. A place with a plant that the wind moves has no such mark: its leaves come and go in every pixel of an edge.
+  A rock that is as slow keeps its lines. A place with a plant that can sway has no such mark, because its leaves come and go in every pixel of an edge.
+  The filter knows a plant by its motion, which is never quite zero (`PLANT_MOVES`). So grass on the edge of a rock keeps a part of the lines.
 - The mean of the strongest channel is made on its own, near white only (`whole`). In light that is almost white, the rounding of `rg11b10ufloat`
   makes now red and now green the strongest. The mean of such colours alone is 15 % too dark at 4.2 times white and 20 % at 8.2 (simulated), and the
   sky of a cave had dark bands.

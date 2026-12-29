@@ -177,7 +177,8 @@ export function blend(p: builtin<"position">): vec4 {
   let low = 1.;        // the strongest channels of the nine: the least and the most
   let high = 0.;
   let dn = 1.;
-  let fast = 0.;       // the fastest of the wind's motions round the pixel, squared (clip space)
+  let fast = 0.;       // the fastest of the wind's motions round the pixel, squared (pixels)
+  let plant = 0.;      // the same of all nine: 0 where no plant is
   let qn = near;
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
@@ -198,8 +199,9 @@ export function blend(p: builtin<"position">): vec4 {
       const v = exp(-post.hide.z * dot(d, d));
       cw = cw + tm * v;
       ww = ww + v;
+      const o = textureLoad(moved, q, 0).xy * post.size.xy * 0.5;
+      plant = max(plant, dot(o, o));
       if (i * j != 0 || i == j) {   // (five of the nine say enough)
-        const o = textureLoad(moved, q, 0).xy * post.size.xy * 0.5;
         fast = max(fast, dot(o, o));
       }
       const z = textureLoad(depthOne, q, 0).x;
@@ -245,7 +247,7 @@ export function blend(p: builtin<"position">): vec4 {
   // sky left a line there for each frame. So where an edge went by a few frames ago, what the history may lie off shrinks with what is left up to 1.
   // Not elsewhere: a far twig before the sky needs all of it. A pixel that is new, after a cut too, is held close for as long)
   const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
-  const sways = fast > 0.000001;   // (and leaves in the wind, which come and go in every pixel of an edge, need it too)
+  const sways = plant > 0.0000001;   // (and a plant, whose leaves come and go in every pixel of an edge, needs it too: PLANT_MOVES)
   const recent = held < 7.5 && !sways;
   const room = select(1., clamp((1. - high) * 2.5, 0.02, 1.), recent);
   const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + (0.002 + calm) * room;
@@ -277,7 +279,7 @@ export function blend(p: builtin<"position">): vec4 {
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
   // (before a bright place an edge of two motions holds no more than 4 frames: when it has gone by, the pixel is known by that. Not where the two
   // differ by less than a tenth of a pixel: that is a far twig, and it needs all of its history)
-  const level = clamp(log2(held) + up, 0., select(3., 2., high > 0.6 && !sways && (beside || split > 0.1)));
+  const level = clamp(log2(held) + up, 0., select(3., 2., high > 0.6 && !sways && split > 0.1));
   // (the rounding of the light's format moves a colour that is nearly white, and its strongest channel hardly at all: that one is held closer)
   const slack = (0.002 + calm) * room * room;
   const old = hc * hc;
