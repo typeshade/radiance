@@ -1,7 +1,7 @@
 // The cone of the sun and the map of the casters (shaders/lib-casters.shade.ts, casters.shade.ts), run on the CPU. What needs a shadow map is in tools/sun.
 // Verifies: Design 0113.12
 import { expect, test } from 'bun:test';
-import { edgeValue, fourMaps } from '../frame/near-maps.ts';
+import { edgeFor, edgeValue, fourMaps } from '../frame/near-maps.ts';
 import { cellsOf } from './casters.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 
@@ -13,6 +13,8 @@ test('the switch: the draws know the edge by one number, and the cone reads that
   const reads = (edge: 'soft' | 'narrow' | 'rays' | 'rays2', gathered: boolean): number => lib['coneReads']!(edgeValue(edge, gathered)) as number;
   expect([reads('rays', true), reads('rays2', true), reads('soft', true), reads('narrow', true)]).toEqual([4, 8, 0, 0]);
   expect([edgeValue('rays', false), edgeValue('rays2', false), edgeValue('soft', false), edgeValue('narrow', false)]).toEqual([1, 1, 1, 0]);
+  const own = (soft: number, gathered: boolean): number => edgeValue(edgeFor({ soft }), gathered);
+  expect([own(1, true), own(1, false), own(0, true), own(0, false)]).toEqual([5, 1, 0, 0]); expect(edgeFor({ soft: 1 }, 'soft')).toBe('soft');
   expect([fourMaps({ name: 'desktop', soft: 1 }, 'rays'), fourMaps({ name: 'phone', soft: 0 }, 'rays')]).toEqual([true, false]);
 });
 

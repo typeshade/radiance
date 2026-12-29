@@ -51,7 +51,7 @@ import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, t
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
 import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
-import { edgeValue, NEAR_LAYERS, NearMaps, fourMaps, type ShadowEdge } from '../frame/near-maps.ts';
+import { edgeFor, edgeValue, NEAR_LAYERS, NearMaps, fourMaps, type ShadowEdge } from '../frame/near-maps.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -89,7 +89,7 @@ export interface OpenOptions {
   readonly view?: string;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
-    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'rays' (a prototype: docs/sun-rays.md. Without the temporal filter: soft); default: the tier's */
+    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'rays' (every caster as wide as the sun makes it, docs/sun-rays.md. Without the temporal filter: soft), 'rays2' (the same with more reads); default: the tier's (near-maps.ts edgeFor) */
     readonly shadowEdge?: ShadowEdge;
     /** setShadowEdge may ask for the soft shadow later (the test hooks): the shadow texture then has the layers for it, also with a narrow one (default: no) */
     readonly shadowSwitch?: boolean;
@@ -498,8 +498,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
   const giOn = !low && (o.render?.gi ?? 0) > 0, giTex = giTextures(eg, giOn);
-  // (with the edge of shadow=rays the draws read the map of the casters where they read that of the crowns)
-  const rays = nearMaps.many && edgeValue(o.render?.shadowEdge ?? 'soft', smooth === 'taa') > 1, crownTex = rays ? casterTexture(eg, SHN) : crownTexture(eg, nearMaps.many), lightViews = { ...giTex.views, crownTex: crownView(crownTex) };
+  // (with the edge 'rays' the draws read the map of the casters where they read that of the crowns)
+  const shadowEdge = edgeFor(tier, o.render?.shadowEdge), rays = nearMaps.many && edgeValue(shadowEdge, smooth === 'taa') > 1, crownTex = rays ? casterTexture(eg, SHN) : crownTexture(eg, nearMaps.many), lightViews = { ...giTex.views, crownTex: crownView(crownTex) };
   const { giAt: _, ...giSeen } = lightViews, ownGi = { ...deviceOwn(giSeen), giAt: deviceBuffer(giTex.at) };
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
@@ -735,8 +735,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
-  const edgeOf = (edge: ShadowEdge): number => (edge !== 'narrow' && rays ? edgeValue(edge === 'soft' ? o.render!.shadowEdge! : edge, true) : Math.min(edgeValue(edge, false), 1));   // (the maps for rays do not serve the soft one)
-  let softEdge = o.render?.shadowEdge ? edgeOf(o.render.shadowEdge) : tier.soft;
+  const edgeOf = (edge: ShadowEdge): number => (edge !== 'narrow' && rays ? edgeValue(edge === 'soft' ? shadowEdge : edge, true) : Math.min(edgeValue(edge, false), 1));   // (the maps for rays do not serve the soft one)
+  let softEdge = edgeOf(shadowEdge);
   const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, soft: 0, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
   let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, readFrame = -1, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
