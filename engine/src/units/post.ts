@@ -44,8 +44,8 @@ export const invert4 = (m: M4): number[] => {
 };
 
 /** How bright the picture is shown. `fixed`: this exposure (1: the light as it is). Else the engine measures the light of the
- *  picture: `min`, `max`: the least and the most exposure, `stops`: brighter or darker than it would be. */
-export interface Exposure { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number; readonly local?: Partial<typeof LOCAL> }
+ *  picture: `min`, `max`: the least and the most exposure, `stops`: brighter or darker than it would be, `share`: the part of a change of the light it takes up (EYE). */
+export interface Exposure { readonly fixed?: number; readonly min?: number; readonly max?: number; readonly stops?: number; readonly share?: number; readonly local?: Partial<typeof LOCAL> }
 /** the measured exposure, in stops: for a picture whose mean luminance is 1, the share of a change of the light it takes up, the
  *  difference it leaves alone, and the seconds it takes toward a brighter and a darker picture */
 export const EYE = { min: 0.65, max: 16, key: -1, share: 0.55, band: 0.12, up: 1.2, down: 0.5 };
@@ -92,7 +92,7 @@ export class PostChain {
     this.#bins = eg.buffer(256, BUF.STORAGE, 'targets', 'post', 'light histogram');
     this.#eye = eg.buffer(16, BUF.STORAGE | BUF.COPY_SRC, 'targets', 'post', 'exposure');
     this.#cells = ['work', 'light'].map((n) => viewOf(eg.rawTexture({ size: [CELLS[0], CELLS[1] * CELLS[2]], format: 'rgba16float', usage: TEX.READ | TEX.STORAGE, label: 'local exposure ' + n }, CELLS[0] * CELLS[1] * CELLS[2] * 8, 'targets', 'post')));
-    const x = o.exposure ?? {}; Object.assign(this.tune, { expo: x.fixed ?? 0, min: x.min ?? EYE.min, max: x.max ?? EYE.max, key: EYE.key + (x.stops ?? 0), ...(o.bloom !== undefined ? { bloom: o.bloom } : {}), ...x.local });
+    const x = o.exposure ?? {}; Object.assign(this.tune, { expo: x.fixed ?? 0, min: x.min ?? EYE.min, max: x.max ?? EYE.max, key: EYE.key + (x.stops ?? 0), share: x.share ?? EYE.share, ...(o.bloom !== undefined ? { bloom: o.bloom } : {}), ...x.local });
     const glow = lightFormat(eg.gpu.caps), mix: Blend = { color: { srcFactor: 'constant', dstFactor: 'one-minus-constant' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } };
     const cc = (entry: string) => shader.kernel(entry, 'post ' + entry);
     const pic = (fragment: string, format: Format, blend?: Blend) => shader.draw({ label: 'post ' + fragment, vertex: 'vs', fragment, targets: [{ format, ...(blend ? { blend } : {}) }] });

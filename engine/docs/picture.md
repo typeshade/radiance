@@ -51,8 +51,11 @@ mean of the middle 80 % of the counts. The exposure takes up 55 % of a change of
 open field. It stays between 0.65 and 16. A difference under 0.12 stops changes nothing. Toward a brighter picture it takes 1.2 seconds, toward a
 darker one 0.5 seconds. A cut sets it at once.
 
-A scene document can set it: `"exposure": { "fixed": 1.5 }`, or `{ "min": 1, "max": 3, "stops": -0.5 }`. The order is the
+A scene document can set it: `"exposure": { "fixed": 1.5 }`, or `{ "min": 1, "max": 3, "stops": -0.5, "share": 0.7 }`. The order is the
 switch `expo`, then `open()`'s `render.exposure`, then the document. `engine.exposure()` reads back the exposure of now and the light it was set for.
+
+`share` is the part of a change of the light that the exposure takes up (0.55 without it). With more of it a dark wood comes nearer to an open field.
+`stops` moves both. To keep one place as it is, change `stops` too, by `(share - 0.55) * m`, where m is the mean light there (`light` of `engine.exposure()`).
 
 ## The local exposure
 
