@@ -9,6 +9,7 @@
 //             each once in any 4 x 4 of them, so the pattern is gone from the sum, and no earlier frame takes part;
 //   vs, fs..  each sample of the picture takes the light and the loss up to its own depth.
 import { Frame, dithered, hazeFar, terrainHeight } from "./lib-common.shade.ts";
+import { GiPlace } from "./lib-gi.shade.ts";
 import { Air, depthOf, densityAt, giAir, phaseOf, skyAir, sliceOf } from "./lib-air.shade.ts";
 import { bits, hasBit } from "./math/bits.shade.ts";
 import { randomAt } from "./math/random.shade.ts";
@@ -22,6 +23,7 @@ declare const deepR: texture_2d<f32>;
 declare const shadowMap: texture_2d_array<f32>;                         // (depths as numbers: one texel says yes or no)
 declare const coverTex: texture_2d<f32>;
 declare const heightTex: texture_2d<f32>;
+declare const giAt: uniform<GiPlace>;
 declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
 declare const giSmp: sampler;
@@ -88,8 +90,8 @@ function aroundAt(p: vec3, dir: vec3): vec3 {
     return aroundOff(dir);
   }
   let g = vec4(0.);
-  if (frame.gi.x > 0.5) {
-    g = giAir(p, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giSmp);
+  if (giAt.gi.x > 0.5) {
+    g = giAir(p, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giSmp);
   }
   if (g.w >= 1.) {
     return g.rgb;

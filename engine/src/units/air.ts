@@ -38,7 +38,7 @@ type Part = 'one' | 'first' | 'rest';
 export interface AirLook { readonly on: boolean; readonly medium: Medium }
 /** what the volumes are asked with: the frame's own values and the scene's textures */
 export interface AirFrame { readonly values: Readonly<Record<string, unknown>>; readonly size: readonly [number, number]; readonly time: number; readonly depth: Tex; readonly light: Tex }
-export interface AirShared { readonly shadow: View; readonly cover: View; readonly height: View; readonly gi: Readonly<Record<string, View>>; readonly giSmp: Smp; readonly lin: Smp }
+export interface AirShared { readonly shadow: View; readonly cover: View; readonly height: View; readonly gi: Readonly<Record<string, Resource>>; readonly giSmp: Smp; readonly lin: Smp }
 
 export class Air {
   readonly ready: Promise<void>;

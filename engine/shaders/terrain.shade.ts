@@ -5,7 +5,7 @@
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
-import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
+import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
 import { randomAt } from "./math/random.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
@@ -37,6 +37,7 @@ declare const smpTile: sampler;
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
 // the volumes of the indirect light (lib-gi.shade.ts); 1 x 1 x 1 without it
+declare const giAt: uniform<GiPlace>;
 declare const giA: texture_3d<f32>;
 declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
@@ -200,8 +201,8 @@ function groundAt(f: VOut): vec4 {
   const dd = ndh * ndh * (a2 - 1.) + 1.;
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * ndl;
   let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1.) * nra.w;
-  if (frame.gi.x > 0.5) {
-    const g = giRead(f.world, ng, frame.gi, frame.giMid0.xyz, frame.giMid1.xyz, giA, giR, giG, giB, giSmp);
+  if (giAt.gi.x > 0.5) {
+    const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * nra.w, g.w);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);

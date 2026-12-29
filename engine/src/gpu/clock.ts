@@ -12,8 +12,8 @@ export class PassClock {
   readonly #of: [string[], string[]] = [[], []]; readonly #work = [0, 0]; readonly #here = [() => this.#take(0), () => this.#take(1)] as const; readonly #lost = [() => { this.#busy[0] = false; }, () => { this.#busy[1] = false; }] as const;
   /** by pass of a frame: the places of its times. And the ms of a frame by kind */
   #times: readonly PassTimes[] = []; readonly #by = new Map<string, number>();
-  /** the ms of a frame, and the work that `end` was told of */
-  seen: ((ms: number, work: number) => void) | null = null;
+  /** the ms of a frame, the work that `end` was told of, and the ms by kind. What it takes out of them is not kept in `ms` */
+  seen: ((ms: number, work: number, by: Map<string, number>) => void) | null = null;
   /** passes: the most of them in a frame */
   constructor(eg: EngineGpu<'texprep'>, readonly passes: number, label: string) {
     this.#set = eg.raster.querySet(passes * 2); if (!this.#set) return; const querySet = this.#set;
@@ -35,7 +35,7 @@ export class PassClock {
   #take(k: number): void {
     const b = this.#back[k]!, t = new BigUint64Array(b.getMappedRange()), by = this.#by; let frame = 0; by.clear();
     this.#of[k]!.forEach((kind, i) => { const ms = Number(t[2 * i + 1]! - t[2 * i]!) / 1e6; by.set(kind, (by.get(kind) ?? 0) + ms); frame += ms; });
-    b.unmap(); this.#busy[k] = false; this.seen?.(frame, this.#work[k]!); this.#keep('frame', frame); for (const [kind, ms] of by) this.#keep(kind, ms);
+    b.unmap(); this.#busy[k] = false; this.seen?.(frame, this.#work[k]!, by); this.#keep('frame', frame); for (const [kind, ms] of by) this.#keep(kind, ms);
   }
   #keep(kind: string, ms: number): void { const l = (this.ms[kind] ??= []); l.push(ms); if (l.length > KEEP) l.shift(); }
 }
