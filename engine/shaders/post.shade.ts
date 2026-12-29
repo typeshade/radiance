@@ -82,6 +82,17 @@ function unpressed(t: vec3): vec3 {
   const m = max(max(t.r, t.g), t.b);
   return t * (select(m, 0.2 + 0.16 / max(1. - m, 0.001), m > 0.6) / max(m, 0.000001));
 }
+function strongest(c: vec3): f32 {
+  return max(max(c.r, c.g), c.b);
+}
+// A mean t of pressed colours, with the mean `top` of their strongest channels as its own strongest one. Where the light is nearly white, the rounding of
+// the light's format makes now red and now green the strongest. The mean of such colours has no channel as strong as they had, and so close to
+// 1 a hundredth less is a quarter of the light: the sky had a dark band where its blue goes over into its yellow. (No more than WHOLE: the
+// mean of a red and of a green leaf is darker than both, and right)
+const WHOLE: f32 = 1.03;
+function whole(t: vec3, top: f32): vec3 {
+  return t * clamp(top / max(strongest(t), 0.0001), 1., WHOLE);
+}
 function toYCoCg(c: vec3): vec3 {
   return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
 }
@@ -158,10 +169,12 @@ export function blend(p: builtin<"position">): vec4 {
   let m1 = vec3(0.);
   let m2 = vec3(0.);
   let mp = vec3(0.);
-  let cs = vec3(0.);
+  let cs = vec4(0.);   // a: the strongest channel
   let ws = 0.;
-  let cw = vec3(0.);   // the same, wider: for a pixel with no history
+  let cw = vec4(0.);   // the same, wider: for a pixel with no history
   let ww = 0.;
+  let low = 1.;        // the strongest channels of the nine: the least and the most
+  let high = 0.;
   let dn = 1.;
   let fast = 0.;       // the fastest of the wind's motions round the pixel, squared (clip space)
   let qn = near;
@@ -176,10 +189,13 @@ export function blend(p: builtin<"position">): vec4 {
       mp = mp + t;
       const d = (vec2(near + vec2i(i, j)) + 0.5 - post.jit.xy - at) * k;
       const w = exp(-post.taa.z * dot(d, d));
-      cs = cs + t * w;
+      const tm = vec4(t, strongest(t));
+      low = min(low, tm.a);
+      high = max(high, tm.a);
+      cs = cs + tm * w;
       ws = ws + w;
       const v = exp(-post.hide.z * dot(d, d));
-      cw = cw + t * v;
+      cw = cw + tm * v;
       ww = ww + v;
       if (i * j != 0 || i == j) {   // (five of the nine say enough)
         const o = textureLoad(moved, q, 0).xy * post.size.xy * 0.5;
@@ -192,7 +208,8 @@ export function blend(p: builtin<"position">): vec4 {
       }
     }
   }
-  const cur = cs / max(ws, 0.0001);                    // pressed, not coded
+  const now = cs / max(ws, 0.0001);                    // pressed, not coded
+  const cur = whole(now.rgb, now.a);
   if (post.taa.w > 0.5) {
     return stored(coded(textureLoad(hdr, clamp(near, vec2i(0, 0), hi), 0).rgb * eyeR[0]), p.xy, 0.);
   }
@@ -216,14 +233,17 @@ export function blend(p: builtin<"position">): vec4 {
   const hidden = left > 1.5;
   const beside = left > 0.5;
   if (!inside || hidden) {
-    return stored(kept(cw / ww), p.xy, 0.);
+    return stored(kept(whole(cw.rgb / ww, cw.a / ww)), p.xy, 0.);
   }
   m1 = m1 / 9.;
   // (a leaf thinner than a pixel is not in all of the frames: nine samples of one colour do not say that it is gone. Where nothing
   // moves, the history may lie off them)
   const go = step * post.size.xy;
   const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))), 0., beside);
-  const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + 0.002 + calm;
+  // (near white the same step of a pressed value is far more light, and the local exposure shows it: the edge of a rock that a walk moves over the
+  // sky left a line there for each frame. So what the history may lie off shrinks with what is left up to 1)
+  const room = clamp((1. - high) * 2.5, 0.02, 1.);
+  const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + (0.002 + calm) * room;
   // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
   // that is held to it grows darker where leaves are seen before the sky)
   m1 = toYCoCg(sqrt(mp / 9.));
@@ -252,7 +272,11 @@ export function blend(p: builtin<"position">): vec4 {
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
   const level = clamp(log2(held) + up, 0., 3.);
-  return stored(kept(mix(hc * hc, cur, w)), p.xy, level / 3.);
+  // (the rounding of the light's format moves a colour that is nearly white, and its strongest channel hardly at all: that one is held closer)
+  const off2 = (0.002 + calm) * room * room;
+  const top2 = strongest(hc * hc);
+  const was2 = hc * hc * mix(clamp(top2, low - off2, high + off2) / max(top2, 0.0001), 1., post.hide.w);
+  return stored(kept(whole(mix(was2, cur, w), mix(strongest(was2), strongest(cur), w))), p.xy, level / 3.);
 }
 
 @fragment
