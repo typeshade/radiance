@@ -562,6 +562,9 @@ grounds (the store holds one terrain). `settled` stays false while the orbit cam
   fixed figures (deep: first 48 requests 4,224,711 B; settled 270 requests 44,789,563 B; walk at 120 MB: 192
   requests 25,220,892 B, 15 refetches; deep at 320 MB: 258 requests and 3 deferred at 4 B/texel (rule E lets 18
   units skip ahead after 8 s), 270 and 0 at 1 B/texel).
+- `engine/frame-cost.test.ts`: the code of a frame makes no more objects, arrays and functions than `tools/scan/frame_cost.json`
+  allows, and has no more loops over the scene. The counts only shrink. After a change that lowers them, or that moves
+  code between files, run `bun tools/scan/frame_cost.ts`.
 - `frame/frame.test.ts`, `gpu/gpu.test.ts`, `metrics/metrics.test.ts`, `store/*.test.ts`.
 - `layers.test.ts`: every import form (static and type imports, re-exports, side-effect imports, single or double
   quotes, dynamic `import()`, `require()`), resolved to its folder, in every file test files included; the one
