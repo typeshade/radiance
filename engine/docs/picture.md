@@ -104,7 +104,8 @@ Past the map the shade cover of the crowns stands in for the shadow. It takes ov
 | `bloom` | 0 to 1 | the share of the bloom (-1: the engine's 0.05) |
 
 `engine.setPost({ tune, test })` changes the filter's numbers in one page, for an A/B. `tune: { old: 1, bloom: 0 }` shows the tone curve and the
-exposure rule of before. `tune: { rest: 0, calm: 0, young: 0 }` is the temporal filter without its three rules for thin leaves. `tune: { box: 3, kernel: 3, hide: 0.1, part: 0.99, apart: 1e9, soft: 1 }` comes near to the filter before 2026-12-29. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.
+exposure rule of before. `tune: { rest: 0, calm: 0, young: 0 }` is the temporal filter without its three rules for thin leaves. `tune: { box: 3, kernel: 3, hide: 0.1, part: 0.99, apart: 1e9, soft: 1 }` has the numbers from before
+  2026-12-29, but not that filter: a leaf still keeps nothing of the ground that it passed over. `test: 'alone'` shows each frame's own samples. Their mean over 64 frames is the reference of the measurements.
 
 ## How the filter is measured without a scene store
 

@@ -41,3 +41,12 @@ test('only a place of two surfaces is one of thin things, where the history may 
   expect(held(EDGE, 2, 20, 0).thin).toBe(1); expect(held(EDGE - 1, 2, 20, 0, { rock: true }).thin).toBe(1);
   expect(held(EDGE + 2, 2, 20, 0).thin).toBe(0); expect(held(EDGE, 20, 20.5, 0).thin).toBe(0);
 });
+test('an old colour that lies too far off fades on one surface at rest, and goes at once at an edge or where something moves', () => {
+  expect(lib['excessOf']!(0, 0.6, 1, 0)).toBeCloseTo(0.6, 6);
+  expect(lib['excessOf']!(0, 0.6, 1, 1)).toBe(0); expect(lib['excessOf']!(0, 0.6, 0, 0)).toBe(0);
+  expect(lib['excessOf']!(1, 0.6, 0, 1)).toBe(1);
+});
+test('a frame never weighs more than all: the mean of the first ones, then the least weight', () => {
+  for (const [held, w] of [[0, 1], [1, 0.5], [3, 0.25], [20, 0.07]] as const) expect(lib['weightOf']!(held, 0.07, 0, 1)).toBeCloseTo(w, 6);
+  expect(lib['weightOf']!(0, 0.07, 0.5, 1)).toBe(1);
+});

@@ -177,6 +177,18 @@ export function keptOf(last: texture_2d<f32>, first: vec2<i32>, f: vec2, hi: vec
   return { share: share, thin: thin, beside: beside };
 }
 
+// How much of what lies too far off the colours of now a history keeps in a frame. rest: of a picture where nothing moves at all, soft: of one
+// surface (thin 0) where nothing near moves (slow 1)
+export function excessOf(rest: f32, soft: f32, slow: f32, thin: f32): f32 {
+  return max(rest, soft * slow * (1. - thin));
+}
+
+// The weight of the frame of now after `held` frames: the mean of all of them at first, then `least`. more: what an edge or a place that changed
+// adds, say: how much this frame has to say here. Never over 1: the result would lie beyond the colour of now
+export function weightOf(held: f32, least: f32, more: f32, say: f32): f32 {
+  return min((select(max(least, 1. / (held + 1.)), least, held > 7.5) + more) * say, 1.);
+}
+
 @fragment
 export function blend(p: builtin<"position">): vec4 {
   const uv = p.xy * post.size.zw;
@@ -289,14 +301,14 @@ export function blend(p: builtin<"position">): vec4 {
   const v = toYCoCg(h) - m1;
   const u = abs(v / box);
   const far = max(max(u.x, u.y), u.z);
-  const hc = mix(clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.)), h, max(post.hide.w, post.fine.y * slow * (1. - old.thin)));
+  const hc = mix(clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.)), h, excessOf(post.hide.w, post.fine.y, slow, old.thin));
   const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
   // a sample far from the pixel's middle says less of it (a picture that is enlarged)
   const say = select(1., min(ws, 1.), post.src.x < post.size.x);
   // (between the texels of the history every reading takes some of its detail: there this frame counts for more)
   const g = fract(from * post.size.xy - 0.5);
   const off = 2. * dot(g, 1. - g);
-  const w = min((select(max(post.taa.x, 1. / (held + 1.)), post.taa.x, held > 7.5) + max(post.fine.w * off, post.hide.y * split)) * say, 1.);
+  const w = weightOf(held, post.taa.x, max(post.fine.w * off, post.hide.y * split), say);
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
   const level = clamp(log2(held) + up, 0., 3.);

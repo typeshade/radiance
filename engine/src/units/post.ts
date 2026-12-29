@@ -153,7 +153,7 @@ export class PostChain {
     S.put('key', [T.key, T.share, fixed > 0 ? 0 : T.band, this.#shot && this.#last && !isCut(this.#last, this.#shot) ? 0 : 1]);
     const near = T.local > 0 && !T.old && !T.coded; S.put('near', [T.contrast, T.shade, T.light, T.detail]); S.put('zone', [T.mid, T.under, T.over, near ? 1 : 0]);
     const taa = this.o.smooth === 'taa';
-    S.put('fine', [taa && !this.test ? this.tune.sharp : 0, taa ? this.tune.soft : 1e3, this.tune.cubic, this.tune.off]);
+    S.put('fine', [taa && !this.test ? this.tune.sharp : 0, taa ? T.soft : this.#src[0] < this.#size[0] ? 1 : 1e3, this.tune.cubic, this.tune.off]);
     this.eg.work.write(this.#buf, 0, S.bytes);
     const draw = (label: string, view: View, d: Draw, b: Binding) => work.fresh(label, view).use(d).run(b, 3).end();
     const over = (label: string, view: View, d: Draw, b: Binding) => work.over(label, view).use(d).mix([0.6, 0.6, 0.6, 0]).run(b, 3).end();

@@ -4,7 +4,7 @@
 // - move: rest, slow (0.2 rad/s), pan (0.5), turn (3), fast (6), orbit (map mode: the eye goes round a place in front of it), walk (5 m/s) or stroll (1.4 m/s).
 // - v: the variants, split by `;`. One is `name:key=number,...`, numbers of PostChain.tune. A name that begins with `base` runs the filter of the other commit
 //   (build.ts). `msaa` is the mean of four samples.
-// - w, h: the picture (its pixels are those of a picture of 1080 lines at 60 degrees, so it is a part of that one), fps, s: the samples a pixel of the reference.
+// - w, h: the picture (its pixels are those of a picture of 1080 lines at 60 degrees, so it is a part of that one), fps, scale: the side of the drawn picture over the side of the shown one, s: the samples a pixel of the reference.
 // - warm, go, after: the frames at rest, on the move and after the stop. every: the last so many frames on the move are measured.
 // - motes, shadow, wind, crowns (0 or 1), only: `floor`, `floor,stems` or all. shots=1: the pictures too.
 // window.result.rows: by variant and moment, of 255 in the coded picture (what the screen gets before the tone curve):
@@ -23,7 +23,7 @@ import { clipOf, PostChain, type Shot } from '../../src/units/post.ts';
 const { PostChain: BaseChain } = await import('base-post' as string) as { PostChain: typeof PostChain };
 const q = new URLSearchParams(location.search), num = (k: string, d: number): number => Number(q.get(k) ?? d), str = (k: string, d: string): string => q.get(k) ?? d;
 const W = num('w', 640), H = num('h', 224), FPS = num('fps', 60), S = num('s', 25), move = str('move', 'turn'), warm = num('warm', 14), go = num('go', 10), after = num('after', 0), every = num('every', 3);
-const PER = 1080 / (2 * Math.tan(Math.PI / 6)), fov = 2 * Math.atan(H / 2 / PER);
+const SW = Math.round(W * num('scale', 1)), SH = Math.round(H * num('scale', 1)); const PER = 1080 / (2 * Math.tan(Math.PI / 6)), fov = 2 * Math.atan(H / 2 / PER);
 const errors: string[] = [];
 
 /** the pose of frame n: at rest, on the move for `go` frames, at rest again */
@@ -80,25 +80,25 @@ function mean(a: Float32Array, r: number): Float32Array {
 async function run(): Promise<unknown> {
   const packs = await (await fetch('programs.json')).json() as Record<'world' | 'post' | 'base', RasterPack>;
   const gpu = await openGpu(document.createElement('canvas')), eg = await openEngineGpu(gpu, {}), device = eg.raster;
-  const tex = (format: GPUTextureFormat, usage: number): Tex => eg.rawTexture({ size: [W, H], format, usage }, 0, 'targets', 'taa');
+  const tex = (format: GPUTextureFormat, usage: number, size: readonly [number, number] = [W, H]): Tex => eg.rawTexture({ size: [...size], format, usage }, 0, 'targets', 'taa');
   const shader = new Shader(device, packs.world, 'world'), set = shader.values('world'), buf = eg.buffer(set.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'targets', 'taa');
   const LIGHT = 'rgba16float', both = [{ format: LIGHT }, { format: 'rg16float' }] as const, add = { srcFactor: 'one', dstFactor: 'one' } as const;
   const solid = (vertex: string): Draw => shader.draw({ vertex, fragment: 'fsWorld', targets: [...both], depth: 'less' });
   const D = { floor: solid('vsFloor'), stem: solid('vsStem'), leaf: solid('vsLeaf'), mote: shader.draw({ vertex: 'vsMote', fragment: 'fsMote', targets: [{ format: LIGHT, blend: { color: add, alpha: add } }] }), pressed: shader.draw({ vertex: 'vsAll', fragment: 'fsPressed', targets: [{ format: LIGHT, blend: { color: { srcFactor: 'constant', dstFactor: 'one' }, alpha: add } }] }) };
   await Promise.all(Object.values(D).map((d) => d.ready));
-  const only = str('only', 'all'), light = tex(LIGHT, TEX.TARGET | TEX.READ), depth = [0, 1, 2].map(() => tex('depth32float', TEX.TARGET | TEX.READ)), moved = tex('rg16float', TEX.TARGET | TEX.READ), sum = tex(LIGHT, TEX.TARGET | TEX.COPY_SRC), shown = tex(LIGHT, TEX.TARGET | TEX.COPY_SRC);
+  const only = str('only', 'all'), part = (k: number): readonly [number, number] => (k === 2 ? [W, H] : [SW, SH]), lights = [0, 2].map((k) => tex(LIGHT, TEX.TARGET | TEX.READ, part(k))), light = [lights[0]!, lights[0]!, lights[1]!], depth = [0, 1, 2].map((k) => tex('depth32float', TEX.TARGET | TEX.READ, part(k))), motions = [0, 2].map((k) => tex('rg16float', TEX.TARGET | TEX.READ, part(k))), moved = [motions[0]!, motions[0]!, motions[1]!], sum = tex(LIGHT, TEX.TARGET | TEX.COPY_SRC), shown = tex(LIGHT, TEX.TARGET | TEX.COPY_SRC);
   const all = things(), lists = { stem: eg.buffer(all.stems.byteLength, BUF.STORAGE | BUF.COPY_DST, 'targets', 'taa'), leaf: eg.buffer(all.leaves.byteLength, BUF.STORAGE | BUF.COPY_DST, 'targets', 'taa') };
-  const res = { world: { buffer: buf } }, binds = new Map<Draw, Binding>([D.floor, D.stem, D.leaf].map((d) => [d, d.bind({ ...res, things: { buffer: d === D.stem ? lists.stem : lists.leaf } })])), moteBind = depth.map((d) => D.mote.bind({ ...res, depths: viewOf(d) })), pressedBind = D.pressed.bind({ seen: viewOf(light) });
+  const res = { world: { buffer: buf } }, binds = new Map<Draw, Binding>([D.floor, D.stem, D.leaf].map((d) => [d, d.bind({ ...res, things: { buffer: d === D.stem ? lists.stem : lists.leaf } })])), moteBind = depth.map((d) => D.mote.bind({ ...res, depths: viewOf(d) })), pressedBind = D.pressed.bind({ seen: viewOf(light[2]!) });
   let at = -1, stems: Float32Array<ArrayBufferLike> = new Float32Array(0), leaves = stems;
-  /** the scene of frame n with this shift, into light, moved and the depth k */
+  /** the scene of frame n with this shift, into the depth k and the light and the motion beside it. 2: those of the reference */
   const draw = (n: number, k: number, ndc: readonly number[], texture: number, more?: (e: GPUCommandEncoder) => void): void => {
     const p = pose(n), b = basis(p.yaw, p.pitch), clip = shotOf(n).clip, was = shotOf(n - 1), vp = clip.map((x, i) => (i % 4 === 0 ? x + ndc[0]! * clip[i + 3]! : i % 4 === 1 ? x + ndc[1]! * clip[i + 2]! : x));
     for (const [name, v] of Object.entries({ viewProj: vp, prevProj: was.clip, eye: [...p.eye, 2 + n / FPS], right: [...b.r, 1 / PER], up: [...b.u, 2 + (n - 1) / FPS], fwd: [...b.f, texture], kind: [num('shadow', 1), 3 * num('motes', 0), num('wind', 1), 60] })) set.put(name, v);
     eg.work.write(buf, 0, set.bytes); if (n !== at) { at = n; stems = inView(all.stems, clip, 8); leaves = inView(all.leaves, clip, 0); if (stems.length) eg.work.write(lists.stem, 0, stems); if (leaves.length) eg.work.write(lists.leaf, 0, leaves); }
-    const e = device.encoder('world'), pass = e.beginRenderPass({ colorAttachments: [{ view: viewOf(light) as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0.75, 0.85, 1, 1] }, { view: viewOf(moved) as GPUTextureView, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: viewOf(depth[k]!) as GPUTextureView, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 } });
+    const e = device.encoder('world'), pass = e.beginRenderPass({ colorAttachments: [{ view: viewOf(light[k]!) as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0.75, 0.85, 1, 1] }, { view: viewOf(moved[k]!) as GPUTextureView, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: viewOf(depth[k]!) as GPUTextureView, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 } });
     for (const [d, v, c] of [[D.stem, 60, only === 'floor' ? 0 : stems.length / 16], [D.leaf, 6, only === 'all' ? leaves.length / 16 : 0], [D.floor, 6, 1]] as const) if (c) { pass.setPipeline(d.pipe); pass.setBindGroup(0, binds.get(d)! as GPUBindGroup); pass.draw(v, c); }
     pass.end();
-    if (num('motes', 0)) { const m = e.beginRenderPass({ colorAttachments: [{ view: viewOf(light) as GPUTextureView, loadOp: 'load', storeOp: 'store' }] }); m.setPipeline(D.mote.pipe); m.setBindGroup(0, moteBind[k]! as GPUBindGroup); m.draw(6, 6000); m.end(); }
+    if (num('motes', 0)) { const m = e.beginRenderPass({ colorAttachments: [{ view: viewOf(light[k]!) as GPUTextureView, loadOp: 'load', storeOp: 'store' }] }); m.setPipeline(D.mote.pipe); m.setBindGroup(0, moteBind[k]! as GPUBindGroup); m.draw(6, 6000); m.end(); }
     more?.(e); device.queue.submit([e.finish()]);
   };
   const row = Math.ceil(W * 8 / 256) * 256, back = eg.buffer(row * H, BUF.MAP_READ | BUF.COPY_DST, 'targets', 'taa');
@@ -133,8 +133,8 @@ async function run(): Promise<unknown> {
       for (const v of variants) {
         if ((v.chain?.tune.texture ?? 1) !== texture) continue; let out = rough;
         if (v.chain) {
-          shift = v.chain.begin([W, H], [W, H], s); if (!drawn) draw(n, k, shift.ndc, shift.texture); drawn = true;
-          const f = eg.frame(); v.chain.end(f.encoder, { light, depth: depth[k]!, depthWas: depth[k ^ 1]!, moved }, viewOf(shown), { exposure: 1, toe: 0.03, debug: false, now: n * 1000 / FPS }); await f.submit(); if (ref) out = await read(shown, false);
+          shift = v.chain.begin([SW, SH], [W, H], s); if (!drawn) draw(n, k, shift.ndc, shift.texture); drawn = true;
+          const f = eg.frame(); v.chain.end(f.encoder, { light: light[0]!, depth: depth[k]!, depthWas: depth[k ^ 1]!, moved: moved[0]! }, viewOf(shown), { exposure: 1, toe: 0.03, debug: false, now: n * 1000 / FPS }); await f.submit(); if (ref) out = await read(shown, false);
         }
         if (!ref || !R || !fine || !out) continue;
         const O = px(out), E = O.map((x, i) => x - R[i]!), low = mean(E, 2), m = mean(O, 1); if (v === variants[0]) { ghost = low; continue; }
