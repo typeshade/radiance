@@ -58,12 +58,13 @@ export interface Draw { readonly mi: number; readonly k: number; readonly pi: nu
 export interface KernelNeeds { frame: number; readonly lod: [Int8Array, Int8Array]; readonly dn: [Float32Array, Float32Array]; readonly x: Float32Array; readonly drawn: Int8Array; readonly xd: Float32Array; readonly cas: Int8Array; /** as x, to the plants' axes: how near the nearest trunk is */ readonly axis: Float32Array }
 export interface MeshRun { readonly f: number; readonly ranges: PageRange[]; readonly lods: Lod[] }
 export interface InstanceRun { readonly first: number; readonly count: number; readonly range: SlotRange; readonly perModel: Map<number, number>; /** the packed words, two a plant */ readonly words: Uint32Array }
-/** pool sizes (B2, by tier): vertex and index chunks in bytes (whole 64 KiB pages), instance slots a step */
-export interface PoolSizes { readonly vertexChunk: number; readonly indexChunk: number; readonly instanceStep: number }
+/** pool sizes (B2, by tier): vertex and index chunks in bytes (whole 64 KiB pages), instance slots a step, the instance slots of the first buffer
+ *  (a scene with fewer instances has no more than it can fill), and the words of the first cluster table (units/clusters.ts) */
+export interface PoolSizes { readonly vertexChunk: number; readonly indexChunk: number; readonly instanceStep: number; readonly instances: number; readonly clusterTable: number }
 export const POOL_SIZES: Record<string, PoolSizes> = {
-  desktop: { vertexChunk: 4 << 20, indexChunk: 4 << 20, instanceStep: 32768 },
-  laptop: { vertexChunk: 2 << 20, indexChunk: 2 << 20, instanceStep: 16384 },
-  phone: { vertexChunk: 1 << 20, indexChunk: 1 << 20, instanceStep: 8192 },
+  desktop: { vertexChunk: 4 << 20, indexChunk: 4 << 20, instanceStep: 32768, instances: 262144, clusterTable: 65536 },
+  laptop: { vertexChunk: 2 << 20, indexChunk: 2 << 20, instanceStep: 16384, instances: 16384, clusterTable: 4096 },
+  phone: { vertexChunk: 1 << 20, indexChunk: 1 << 20, instanceStep: 8192, instances: 8192, clusterTable: 4096 },
 };
 export interface ViewOpts { readonly shadows: number; readonly occ: number; readonly socc: number; readonly sshift: number }
 export interface FrameIn {
@@ -230,7 +231,7 @@ export class MeshRaster {
         if (keep > 0) work.now('resize instances', (c) => { c.copy(this.inst.insts, 0, a, 0, keep * INST); c.copy(this.inst.packed, 0, b, 0, keep * WORDS); });
         eg.free(this.inst.insts); eg.free(this.inst.packed);   // submitted: the old buffers go when the GPU is done with them
         this.inst.insts = a; this.inst.packed = b; this.#bindSets(); this.#stale = true;
-      } }, 'instances', ps.instanceStep, INST + WORDS, 'instances');
+      } }, 'instances', ps.instanceStep, INST + WORDS, 'instances', Math.min(ps.instances, this.slots));
     // ---- the three culled views (camera, two cascades): counts, visible lists, draw records, needs
     this.#args0 = new Uint32Array(Math.max(ND, 1) * 5); this.draws.forEach((d, i) => { if (d.card) this.#args0[i * 5] = 6 * (d.card.counts[d.k] ?? 0); });
     this.#looks = new Uint8Array(ND); for (let i = 0; i < ND; i++) this.#looks[i] = this.#lookOf(this.draws[i]!);

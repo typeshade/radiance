@@ -208,11 +208,11 @@ test('chunk pool churn: 10^5 alloc/free of mixed sizes, waste and refusals with 
 }, 120000);
 
 
-const slotPool = (step: number, ceiling: number) => {
+const slotPool = (step: number, ceiling: number, first = 0) => {
   const sizes: number[] = []; let slots = 0;
   const host = { ledger: { setExternal() {} }, canGrow: (bytes: number) => slots + bytes <= ceiling, resize: (n: number) => { sizes.push(slots = n); },
     range: (_n: number, _c: unknown, _o: string, _l?: string, onFree?: () => void) => ({ onFree }), free: (h: object) => { (h as { onFree?: () => void }).onFree?.(); } };
-  return { pool: new SlotPool(host, 'instances', step, 1, 'instances'), sizes };
+  return { pool: new SlotPool(host, 'instances', step, 1, 'instances', first), sizes };
 };
 test('slot pool: it grows by half, so few resizes, and by what it needs under a low ceiling', () => {
   const a = slotPool(100, Infinity); for (let i = 0; i < 40; i++) a.pool.alloc(50, 'u' + i);
@@ -220,6 +220,11 @@ test('slot pool: it grows by half, so few resizes, and by what it needs under a 
   const b = slotPool(100, 1000); for (let i = 0; i < 20; i++) b.pool.alloc(50, 'u' + i);
   expect(b.sizes).toEqual([100, 200, 300, 500, 800, 900, 1000]);
   expect(() => b.pool.alloc(50, 'u')).toThrow(PoolFull);
+});
+test('slot pool: the first buffer has the room it was told of, where the ceiling lets it', () => {
+  const a = slotPool(100, Infinity, 750), first = a.pool.alloc(50, 'a'); const more = a.pool.alloc(700, 'b'); expect(a.sizes).toEqual([800]);
+  a.pool.free(more); expect(a.sizes).toEqual([800]); a.pool.free(first); expect(a.sizes).toEqual([800, 0]);
+  const b = slotPool(100, 300, 750); b.pool.alloc(50, 'a'); expect(b.sizes).toEqual([100]);
 });
 test('slot pool: a run that comes and goes at the edge resizes it once, and it gets smaller when most of it is empty', () => {
   const { pool, sizes } = slotPool(100, Infinity), live = [pool.alloc(800, 'a')]; expect(sizes).toEqual([800]);
