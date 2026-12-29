@@ -40,3 +40,9 @@ test('Crown open: all the light with no low caster, less with more of them, and 
   for (let h = 0; h < TALL; h += 0.01) expect(Math.abs(open([0.4, 0.6, 0.8, 0.9], h) - open([0.4, 0.6, 0.8, 0.9], h + 0.01))).toBeLessThan(0.02);
   }
 });
+
+test('Crown lightOf: no light up to 0.004 of the sun, no step where it begins, and all but none of it lost where there is more', () => {
+  const light = (share: number): number => sun['Crown_lightOf']!(share) as number;
+  expect([0, 0.002, 0.004].map(light)).toEqual([0, 0, 0]); expect(light(1)).toBeCloseTo(1, 4); expect(0.04 - light(0.04)).toBeCloseTo(0.0004, 9);
+  for (let s = 0; s < 1; s += 0.0001) { const d = light(s + 0.0001) - light(s); expect(d).toBeGreaterThanOrEqual(0); expect(d).toBeLessThan(0.0002001); }
+});

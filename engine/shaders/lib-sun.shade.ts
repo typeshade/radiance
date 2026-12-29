@@ -14,8 +14,8 @@ const LOW_OUT = vec2(-0.24, -0.62);
 const LOW_IN = vec2(-0.08, 0.41);
 export const TALL = 8.;
 const SEAM = 0.12;
-// So little of the sun is none, and all of its light is less by as much: a place in the shade then takes no reads. (Cut off in place of taken off, it shows as a hard rim: beside a
-// deep shade 0.004 of the sun is 11 of 255 levels)
+// So little of the sun is none: a place in the shade then takes no reads. Crown lightOf goes down to it with no step. (Cut off, it shows as a hard rim: beside a deep shade 0.004 of
+// the sun is 11 of 255 levels)
 const DARK = 0.004;
 
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
@@ -75,7 +75,11 @@ export class Crown {
   static at(spot: SunSpot, crownTex: texture_2d_array<f32>, smp: sampler): Crown {
     const uv = spot.uv - Crown.shift(spot.mid, f32(textureDimensions(crownTex, 0).x));
     const c = textureSampleLevel(crownTex, smp, uv, 0, 0.);
-    return { sun: max(c.x - DARK, 0.) / (1. - DARK), over: c.y - (spot.ref - 0.5) / spot.metre, uv: uv };
+    return { sun: Crown.lightOf(c.x), over: c.y - (spot.ref - 0.5) / spot.metre, uv: uv };
+  }
+  /** the light of a share of the sun: none up to DARK, and little less than the share where there is more (1/10 of DARK at ten times DARK) */
+  static lightOf(share: f32): f32 {
+    return max(share - DARK * DARK / max(share, DARK), 0.);
   }
   /** How far the texels of the crown map lie from those of a grid over the near map (parts of the map). They stand still in the world, and the near map moves by parts
    *  of its texels from frame to frame. mid: SunSpot mid, n: texels a side */

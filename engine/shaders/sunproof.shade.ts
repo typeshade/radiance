@@ -9,7 +9,7 @@ import { Crown, FIRST, TALL, SunSpot, SunSpots, nearPart } from "./lib-sun.shade
 class Look {
   right: vec4;    // the sun's axes over the map
   up: vec4;     
-  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5, 7 and 8 those of three versions before (Before), 9 that of a pixel three texels wide. y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
+  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5, 7 and 8 those of three versions before (Before), 9 that of a pixel three texels wide, 10 the soft one with no crown map, 11 and 12 the reads of the soft one and of a leaf (parts of 16). y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
 }
 declare const frame: uniform<Frame>;
 declare const look: uniform<Look>;
@@ -75,6 +75,23 @@ class Before {
   }
 }
 
+/** the reads of the near maps that SunSpots seen and leaf take at a place: their conditions once more */
+function readsOf(spots: SunSpots, crown: Crown, leaf: bool): f32 {
+  const part = crown.part();
+  if (part >= 1. && crown.sun <= 0.) {
+    return 0.;
+  }
+  if (leaf) {
+    return 4.;
+  }
+  const first = spots.read(Quarters.of(FIRST), 0., shadowMap, shadowSmp);
+  if (first > 0.9995) {
+    return 4.;
+  }
+  const clear = mix(1., spots.read(Quarters.of(FIRST), TALL - crown.over, shadowMap, shadowSmp), part);
+  return select(4., 8., part > 0.) + select(0., 8., clear > 0.5 && min(first, clear - first) > 0.);
+}
+
 interface Cast {
   clip: builtin<"position">;
 }
@@ -108,7 +125,9 @@ export function fsGround(f: Seen): vec4 {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     const was: Before = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
     const crown = Crown.at(spot, crownTex, crownSmp);
-    if (look.way.x > 9.5) {
+    if (look.way.x > 10.5) {
+      s = readsOf(spots, crown, look.way.x > 11.5) / 16.;
+    } else if (look.way.x > 9.5) {
       s = spots.soft({ sun: 1., over: TALL, uv: vec2(0.) }, crownTex, crownSmp, shadowMap, shadowSmp);
     } else if (look.way.x > 8.5) {
       s = spots.over(crown, vec2(3.2, 0.4) / frame.shadowInfo.w, vec2(-0.1, 0.4) / frame.shadowInfo.w, crownTex, crownSmp, shadowMap, shadowSmp);
