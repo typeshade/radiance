@@ -2,16 +2,16 @@
 
 // The sun's shadow on a surface: the place in a shadow map, and the ways to read it. Each surface chooses its way (design record 0113, section 12).
 // The soft way is that of percentage closer soft shadows (Fernando 2005): the wider the higher the caster is, as the sun is no point.
-import { SoftRow, spread4 } from "./math/penumbra.shade.ts";
+import { SoftRow } from "./math/penumbra.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
 
-/** Half the width of the soft filter (texels), by the height of the caster over the surface along the light: LEAST where they touch, as sharp as the
- *  narrow filter of four reads, and MOST from HIGH metres on. The sun alone (0.53 degrees) makes an edge as wide as MOST at 23 m, with texels of
- *  3.1 cm. The filter is wider below that: the map has a leaf in whole texels, and a narrow filter shows each step of a leaf in the wind
+/** Half the width of the soft filter (texels): LEAST for a caster less than HIGH metres above the surface along the light, about as sharp as the
+ *  narrow filter of four reads, and MOST for a higher one. The sun alone (0.53 degrees) makes an edge as wide as MOST at 23 m, with texels of
+ *  3.1 cm. The filter is wider than that below: the map has a leaf in whole texels, and a narrow filter shows each step of a leaf in the wind
  *  (tools/sun measures it). */
 const LEAST = 1.75;
 const MOST = 3.5;
-const HIGH = 3.;
+const HIGH = 1.5;
 
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
  *  little by little. Else all at once */
@@ -59,41 +59,34 @@ export class SunSpot {
     return s;
   }
 
-  /** Half the width of the shadow's edge here (texels), by the mean height of the casters round the place. shaded: the share of them in the
-   *  widest filter. Each read asks for casters above a height of its own, and the 16 heights lie evenly between 0 and HIGH. So the share of the
-   *  reads that still find one is the mean height over HIGH. (A comparison is the only read of the map that TypeShade has: Rule 10.5) */
-  edge(shaded: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const u = SoftRow.around(this.uv.x * this.size, MOST);
-    const v = SoftRow.around(this.uv.y * this.size, MOST);
-    let above = 0.;
-    for (let j: u32 = 0; j < 4; j++) {
-      for (let i: u32 = 0; i < 4; i++) {
-        const ref = this.ref - HIGH * spread4(i, j) / this.deep;
-        above = above + u.w[i] * v.w[j] * (1. - textureSampleCompareLevel(map, smp, vec2(u.at[i], v.at[j]) / this.size, this.layer, ref));
-      }
-    }
-    return mix(LEAST, MOST, clamp(above / shaded, 0., 1.));
-  }
-  /** the filter of half the width r (texels, up to 3.5): at most 16 reads */
-  filtered(r: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+  /** the filter of half the width r (texels, up to 3.5): at most 16 reads. over: only the casters more than so many metres above the surface count */
+  filtered(r: f32, over: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const u = SoftRow.around(this.uv.x * this.size, r);
     const v = SoftRow.around(this.uv.y * this.size, r);
+    const ref = this.ref - over / this.deep;
     let s = 0.;
     for (let j: u32 = 0; j < 4; j++) {
       if (v.w[j] > 0.) {
         for (let i: u32 = 0; i < 4; i++) {
           if (u.w[i] > 0.) {
-            s = s + u.w[i] * v.w[j] * textureSampleCompareLevel(map, smp, vec2(u.at[i], v.at[j]) / this.size, this.layer, this.ref);
+            s = s + u.w[i] * v.w[j] * textureSampleCompareLevel(map, smp, vec2(u.at[i], v.at[j]) / this.size, this.layer, ref);
           }
         }
       }
     }
     return s;
   }
-  /** As wide as the penumbra. The widest filter comes first: it reads each texel that a narrower one may read, so a place that it finds
-   *  all in the sun or all in the shade is done after 16 reads. Another has 32, and up to 16 more where its caster is close */
+  /** Half the width of the shadow's edge here (texels): between LEAST and MOST by the share of the high casters among those that the widest filter
+   *  finds. shaded: the share that all of them take of it. Each read asks at the same height, so the width has no jump from place to place.
+   *  (A comparison is the only read of the map that TypeShade has: Rule 10.5) */
+  edge(shaded: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return mix(LEAST, MOST, clamp((1. - this.filtered(MOST, HIGH, map, smp)) / shaded, 0., 1.));
+  }
+  /** (Each read asks half a texel above the surface: the filter reaches further along a slope than four reads, and would find more of the slope itself.)
+   *  As wide as the edge is. The widest filter comes first: it reads each texel that a narrower one may read, so a place that it finds
+   *  all in the sun or all in the shade is done after 16 reads. Another has 32, and up to 16 more where a caster is close */
   soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const s = this.filtered(MOST, map, smp);
+    const s = this.filtered(MOST, 0.5 * this.texel, map, smp);
     if (s < 0.0005 || s > 0.9995) {
       return s;
     }
@@ -101,12 +94,15 @@ export class SunSpot {
     if (r > MOST - 0.01) {
       return s;
     }
-    return this.filtered(r, map, smp);
+    return this.filtered(r, 0.5 * this.texel, map, smp);
   }
-  /** The same for a pixel with the sides a and b, that spans more texels than the filter: eight reads over it, and over the penumbra */
+  /** The same for a pixel with the sides a and b, that spans more texels than the filter: eight reads over it, and over the edge */
   softOver(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const s = this.filtered(MOST, map, smp);
-    const r = select(MOST, this.edge(max(1. - s, 0.0005), map, smp), s < 0.9995);
+    const s = this.filtered(MOST, 0.5 * this.texel, map, smp);
+    let r = MOST;
+    if (s < 0.9995) {
+      r = this.edge(1. - s, map, smp);
+    }
     const least = 1.5 * r / this.size;
     return this.over(a * max(1., least / max(length(a), 0.0000001)), b * max(1., least / max(length(b), 0.0000001)), map, smp);
   }

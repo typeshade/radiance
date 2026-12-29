@@ -26,11 +26,6 @@ test('no weight jumps where the place or the radius changes by a little', () => 
   last = texels(rowOf(40.3, 1.75));
   for (let r = 1.75; r <= 3.5; r += 0.002) { const now = texels(rowOf(40.3, r)); for (let i = 34; i < 48; i++) expect(Math.abs((now.get(i) ?? 0) - (last.get(i) ?? 0))).toBeLessThan(0.002); last = now; }
 });
-test('spread4: 16 numbers, evenly between 0 and 1, and each quarter of the square has the same mean to an eighth', () => {
-  const at = (x: number, y: number): number => soft['spread4']!(x, y) as number, all = Array.from({ length: 16 }, (_, k) => at(k & 3, k >> 2));
-  expect([...all].sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, k) => (k + 0.5) / 16));
-  for (const [x, y] of [[0, 0], [2, 0], [0, 2], [2, 2]] as const) expect(Math.abs((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1)) / 4 - 0.5)).toBeLessThanOrEqual(0.125);
-});
 test('nearPart: narrow, the far map takes over at the split, as it did. Soft, little by little over the last tenth before it', () => {
   const part = (away: number, on: boolean): number => sun['nearPart']!(away, 30, on) as number;
   expect([0, 29.9, 30, 30.01, 60].map((a) => part(a, false))).toEqual([1, 1, 1, 0, 0]);

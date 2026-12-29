@@ -19,9 +19,3 @@ export class SoftRow {
     return { at: x + d + b / max(w, vec4(0.000001)), w: w / dot(w, vec4(1.)) };
   }
 }
-
-/** 16 numbers spread over 0 to 1, one for each place of a square of 4 x 4. Each part of the square has high ones and low ones (Bayer's matrix) */
-export function spread4(x: u32, y: u32): f32 {
-  const d = x ^ y;
-  return (f32(((d & 1) << 3) | ((y & 1) << 2) | (d & 2) | ((y & 2) >> 1)) + 0.5) / 16.;
-}
