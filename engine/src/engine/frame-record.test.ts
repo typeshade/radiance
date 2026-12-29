@@ -1,4 +1,4 @@
-// The GPU calls of the first frames of two small scenes, held to golden files (tools/frame-record). Each run has a process of its
+// The GPU calls of the first frames of three small scenes, held to golden files (tools/frame-record). Each run has a process of its
 // own: the stand-in takes the place of the page's clock, its fetch and its device.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -8,13 +8,13 @@ const GOLDEN = 'tools/frame-record/golden', PROGRAMS = 'out/site/programs.json',
 export function firstOther(now: string, golden: string): string | null {
   if (now === golden) return null;
   const a = now.split('\n'), b = golden.split('\n'), i = a.findIndex((l, k) => l !== b[k]), k = i < 0 ? a.length : i, frame = a.slice(0, k + 1).filter((l) => l.startsWith('-- frame')).at(-1) ?? 'before the first frame';
-  return `line ${k + 1} (${frame})\n  golden: ${b[k] ?? 'no more lines'}\n  now:    ${a[k] ?? 'no more lines'}\n${a.length} lines, the golden file has ${b.length}. Each frame in full: bun tools/frame-record/run.ts on|off <out file> --all. When the change is meant: bun run bake:frame-record`;
+  return `line ${k + 1} (${frame})\n  golden: ${b[k] ?? 'no more lines'}\n  now:    ${a[k] ?? 'no more lines'}\n${a.length} lines, the golden file has ${b.length}. Each frame in full: bun tools/frame-record/run.ts on|off|pool <out file> --all. When the change is meant: bun run bake:frame-record`;
 }
 const absent = !existsSync(PROGRAMS);
 if (absent && !process.env['CI']) console.log(`programs absent: no engine/${PROGRAMS} (run \`bun run programs\` first), so the frame record is not compared`);
 
 describe('the frame record (Verifies: Design 0113.7)', () => {
-  for (const scene of absent && !process.env['CI'] ? [] : ['on', 'off']) test(`the scene with each feature ${scene} makes the GPU calls of its golden file`, () => {
+  for (const scene of absent && !process.env['CI'] ? [] : ['on', 'off', 'pool']) test(`the scene with each feature ${scene} makes the GPU calls of its golden file`, () => {
     mkdirSync(RUNS, { recursive: true });
     const out = `${RUNS}/${scene}.txt`, r = Bun.spawnSync([process.execPath, 'tools/frame-record/run.ts', scene, out], { stdout: 'pipe', stderr: 'pipe' });
     if (r.exitCode !== 0) throw new Error(`the run failed: ${r.stdout.toString()}${r.stderr.toString()}`);

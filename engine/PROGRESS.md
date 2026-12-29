@@ -1561,3 +1561,10 @@ The trunks showed the scan's atlas out of place from about 2 m up (docs/scene.md
 - Known: the twig instances moved by about 1 mm (at most 4.0 mm). The PC cut draws more trunk triangles at 10 to 30 m, at most 88 % more (pine a at 30 m, simulated on the CPU).
 - Checked on the CPU only: `convert check`, `tools/b3/check.ts`, and pictures of each trunk from four sides. Not measured: a picture and a frame time on a GPU.
 - The third trunk of each tree draws the second one's material, so the store and the catalog change together. The opening lists name pages by number and need a new run of `tools/opening.cjs`.
+
+# Still water (design record 0115, steps 2 and 3, 2026-12-29)
+
+- A scene names pools (`pools`, `docs/pool.md`). `src/features/pool/` draws the bed through the water before the air, and what the water mirrors after it. A scene without a pool makes nothing for it: the golden files `on` and `off` did not change, and a new one, `pool`, has the water.
+- The mirror mixes with the picture by its share and does not add to it. When it was added, the air before the water counted twice, and far water was paler than the rock that it mirrors.
+- `tools/pool/run.cjs beside` compares the mirror with a drawing of the scene from below the water. The two show the same rock at the same places.
+- Known: the software GPU draws no cluster pages, so no picture shows the mirror with the volumes of `gi=1` that hold the rock. No time on a GPU is measured.

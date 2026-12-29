@@ -100,7 +100,7 @@ export class Air {
   record(encoder: object, f: AirFrame): void {
     const P = this.#comp; if (!P || !this.lit) return;
     const walk = this.#walked && this.#draws.every((e) => this.#draw.has(e + 'Walked')); this.#shape(f.size);
-    for (const x of this.#frame.layout.fields) { const v = f.values[x.name] as ArrayLike<number> | undefined; if (v) this.#frame.put(x.name, v); }
+    this.#frame.fill(f.values);
     this.eg.work.write(this.#frameBuf, 0, this.#frame.bytes); this.#put(f.size, f.time);
     const work = this.eg.work.of(encoder), V = this.#views, s = this.shared, g = this.#grid;
     const res: Record<string, Resource> = { frame: { buffer: this.#frameBuf }, air: { buffer: this.#setBuf }, shadowMap: s.shadow, coverTex: s.cover, heightTex: s.height, ...s.gi, giSmp: s.giSmp, lin: s.lin, deepW: V['deep']!, deepR: V['deep']!, wideW: V['wide']!, wideR: V['wide']!, litW: V['lit']!, litR: V['lit']!, sunW: V['sun']!, sunR: V['sun']! };
