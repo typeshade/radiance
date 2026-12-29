@@ -2,9 +2,10 @@
 // The wind goes on by 1/60 s from picture to picture and the camera stands still, so each change of a pixel is the wind's. The leaves move in the
 // picture too, so choose a view of the ground (floor), or a part of the picture that only shows ground.
 // usage (from engine/, after bun run build): node tools/sun/flicker.cjs [view floor] [WxH 1920x1080] [out folder] [x0,y0,x1,y1: the part, in shares 0 to 1] [query] [port 9127]
-// level: the mean of the part's pixels (green, 0 to 255).
+// level: the mean of the part's pixels (green, 0 to 255). gpu: ms of the whole frame. historyGpu: ms of the pass that makes the
+// history, which gpu holds too. So the gpu of one way less that of another is the cost of all its work for the sun.
 // AA=taa: the pictures of the temporal filter. TURN={} (or {"from":{"pos":[x,z],"yaw":0,"pitch":0},"ways":["walk of 6 m/s"]}): quick turns, a quick walk, and orbits as on a map (15 m from their
-// middle, 45 degrees down) instead, each picture against that of a camera that stands there. SPEED=4: the wind goes on four times as fast (quick casters). The picture's number, the share of its pixels that differ by 8, 16 and 32 of 255 or more (%), and the largest difference.
+// middle, 45 degrees down) instead, each picture against that of a camera that stands there. SPEED=4: the wind goes on four times as fast (quick casters). The pictures 4 to 10 move. The picture's number, the share of its pixels that differ by 8, 16 and 32 of 255 or more (%), and the largest difference.
 // PLAYWRIGHT_CORE, CHROME: as in tools/gi/run.cjs. It prints JSON and writes the first picture of each filter as raw RGBA.
 const fs = require('fs'), { PLAYWRIGHT_CORE, REPORT, siteRoots } = require('../env.cjs');
 const { chromium } = require(PLAYWRIGHT_CORE), { serve } = require('../serve.cjs');
@@ -29,13 +30,13 @@ const { chromium } = require(PLAYWRIGHT_CORE), { serve } = require('../serve.cjs
           const N = 14, pose = (k) => { const t = Math.min(Math.max(k - 3, 0), 7) / 60, a = v.yaw + spin * t, c = Math.SQRT1_2; if (orbit) return { pos: [v.pos[0] + Math.sin(a) * orbit * c, v.pos[1] - 1.7 + orbit * c, v.pos[2] + Math.cos(a) * orbit * c], yaw: -a, pitch: -Math.PI / 4 }; const x = v.pos[0] + Math.sin(v.yaw) * walk * t, z = v.pos[2] - Math.cos(v.yaw) * walk * t; return { pos: [x, v.pos[1] + e.groundAt(x, z) - e.groundAt(v.pos[0], v.pos[2]), z], yaw: v.yaw + spin * t, pitch: v.pitch }; };
           e.setShadowEdge(edge); e.setTime(10); e.setCamera(pose(0)); for (let k = 0; k < 8; k++) await e.read();
           const moving = []; for (let k = 0; k < N; k++) { e.setCamera(pose(k)); moving.push(green(await e.read())); }
-          const rows = []; for (let k = 0; k < N; k++) { let s; e.setCamera(pose(k)); for (let j = 0; j < (edge === 'history' ? 12 : 8); j++) s = await e.read(); const g = green(s), [x0, y0, x1, y1] = inside(s), over = [0, 0, 0]; let n = 0, most = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const d = Math.abs(g[y * s.w + x] - moving[k][y * s.w + x]); n++; if (d > most) most = d; if (d >= 8) { over[0]++; if (d >= 16) over[1]++; if (d >= 32) over[2]++; } } rows.push([k, +(100 * over[0] / n).toFixed(3), +(100 * over[1] / n).toFixed(3), +(100 * over[2] / n).toFixed(3), most].join(' ')); }
+          const rows = []; for (const k of [4, 7, 10, 11, 12, 13]) { let s; e.setCamera(pose(k)); for (let j = 0; j < (edge === 'history' ? 12 : 8); j++) s = await e.read(); const g = green(s), [x0, y0, x1, y1] = inside(s), over = [0, 0, 0]; let n = 0, most = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const d = Math.abs(g[y * s.w + x] - moving[k][y * s.w + x]); n++; if (d > most) most = d; if (d >= 8) { over[0]++; if (d >= 16) over[1]++; if (d >= 32) over[2]++; } } rows.push([k, +(100 * over[0] / n).toFixed(3), +(100 * over[1] / n).toFixed(3), +(100 * over[2] / n).toFixed(3), most].join(' ')); }
           (seen[name] ??= {})[edge] = rows;
         }
         return seen;
       });
       for (const edge of edges) {
-        e.setShadowEdge(edge); let last = null, was = null, n = 0, level = 0, places = 0, sum = 0, most = 0, back = 0; const over = [0, 0, 0], S = seen[edge] = { gpu: [], wall: [] };
+        e.setShadowEdge(edge); let last = null, was = null, n = 0, level = 0, places = 0, sum = 0, most = 0, back = 0; const over = [0, 0, 0], S = seen[edge] = { gpu: [], wall: [], historyGpu: null };
         await alone(async () => { for (let f = -4; f < frames; f++) {
           e.setTime(10 + f * speed / 60); const s = await e.read(), [x0, y0, x1, y1] = inside(s), g = green(s); if (f < 0) continue; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { level += g[y * s.w + x]; places++; } if (!f) { S.size = [s.w, s.h]; S.picture = b64(s.data); }
           const step = new Int16Array(g.length); if (last) for (let y = y0; y < y1; y++) for (let i = y * s.w + x0, to = y * s.w + x1; i < to; i++) { const d = step[i] = g[i] - last[i], m = Math.abs(d); sum += m; n++; if (m > most) most = m; if (m >= 8) { over[0]++; if (m >= 16) over[1]++; if (m >= 32) over[2]++; if (was && Math.abs(was[i]) >= 8 && was[i] * d < 0) back++; } }
@@ -44,7 +45,7 @@ const { chromium } = require(PLAYWRIGHT_CORE), { serve } = require('../serve.cjs
         const share = (v) => +(100 * v / n).toFixed(4); Object.assign(S, { over8Pct: share(over[0]), over16Pct: share(over[1]), over32Pct: share(over[2]), changeMean: +(sum / n).toFixed(4), changeMost: most, level: +(level / places).toFixed(3), backPct: share(back) });
       }
       // in turns, so that a GPU that gets warm slows both
-      if (bench) { e.setTime(10); for (let k = 0; k < 4; k++) for (const edge of k & 1 ? [...edges].reverse() : edges) { e.setShadowEdge(edge); await e.bench(Math.min(bench, 20)); const t = await e.bench(bench); seen[edge].gpu.push(...t.gpu); seen[edge].wall.push(...t.wall); } }
+      if (bench) { e.setTime(10); for (let k = 0; k < 4; k++) for (const edge of k & 1 ? [...edges].reverse() : edges) { e.setShadowEdge(edge); await e.bench(Math.min(bench, 20)); const t = await e.bench(bench); seen[edge].gpu.push(...t.gpu); seen[edge].wall.push(...t.wall); if (edge === 'history') seen[edge].historyGpu = median(e.stats().sunHistory ?? []); } }
       for (const S of Object.values(seen)) { S.frames = S.gpu.length; S.gpu = median(S.gpu); S.wall = median(S.wall); } return seen;
     }, { part: part.split(',').map(Number), frames: Number(process.env.FRAMES || 60), bench: Number(process.env.BENCH ?? 150), turn: process.env.TURN ? JSON.parse(process.env.TURN) : null, edges: (process.env.EDGES || 'narrow,soft,history').split(','), speed: Number(process.env.SPEED || 1) });
     fs.mkdirSync(out, { recursive: true }); for (const [k, s] of Object.entries(r)) if (s.picture) { fs.writeFileSync(`${out}/${k}_${s.size.join('x')}.rgba`, Buffer.from(s.picture, 'base64')); delete s.picture; }

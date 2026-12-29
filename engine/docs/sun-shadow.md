@@ -79,13 +79,44 @@ So a large step becomes a few steps of 8 to 15. The steps of 16 or more are 7 to
 Some steps are the wind's own. In a calculation of the exact shadow of a scene like a forest, 2.6 % of the steps are 8 or more.
 They are 3.6 % when the shadow is the mean of four pictures. Below high crowns the exact shadow has none, and what the filter shows there is the grid of the maps.
 
-`node tools/sun/flicker.cjs <view>` measures a scene of the shipped build with both filters: the change of the picture and the GPU time.
-With `TURN={}` it makes a quick turn and a quick walk, and compares each picture with that of a camera that stands there.
+`node tools/sun/flicker.cjs <view>` measures a scene of the shipped build with each of the three: the change of the picture and the GPU time.
+With `TURN={}` it makes quick turns, a quick walk and quick orbits, and compares each picture with that of a camera that stands there.
 That was done with the first version in a small scene of crowns, with a turn of 6 rad/s. At most 1.2 % of the pixels differ by 8 levels or more, on the edges of shadows.
 The largest difference is 25 levels. From the third picture after the turn there is no difference. A walk of 6 m/s makes none.
 The GPU time of this version on a device is not measured yet.
 
+## The history, a trial
+
+`shadow=history` mixes the value of the sun's shadow with that of earlier frames. It never mixes the picture, so the textures stay as they are.
+No tier uses it by default.
+
+1. After the picture, `shaders/contact.shade.ts` (`sun`) finds the point and the normal of each texel from the depth. It reads the four maps with the soft filter there.
+2. It finds the same point in the history of the last frame. Where that shows the same surface, half of the value comes from it (`keep` in `src/units/contact.ts`).
+3. The ground, the sand and the meshes of the next frame read the result (`kept` in `lib-sun.shade.ts`). It takes the place of their reads of the maps.
+4. Where the history does not know the surface, they run the soft filter as before. So no shadow is missing at the side that comes in.
+
+The history has 1280 x 720 texels at each size of the picture. Leaves do not use it, because they move themselves. Past 30 m the far map stays as it is.
+The shadow comes one frame late. After a sudden change of the casters, 90 % of the change is there after six frames. The soft filter needs four.
+
+- Memory: 10.1 MB for the history and its work texture, and the 50 MB of the four maps. With `hooks=1` it is always there.
+- The GPU time on a device is not measured yet.
+
+`tools/sun` with `?time=1` compares ways to mix over time. On 2026-12-29, with a software GPU and 200 levels between sun and shade.
+The share of the places that change by 8 / 16 or more in a frame:
+
+| Casters | narrow | soft | history | exact |
+| --- | --- | --- | --- | --- |
+| Like a forest | 2.25 / 1.66 % | 4.38 / 1.41 % | 2.12 / 0.10 % | 1.40 / 0.04 % |
+
+There the history has 14 times fewer steps of 16 or more than the soft filter. With 240 levels it has 9 times fewer, and with a wind three times as strong 4 to 6 times.
+With 240 levels it has 1.3 times the steps of 8 or more of the narrow filter. `keep` 0.6 brings them under it, and the shadow comes one frame later still.
+These numbers are of a page without a camera. The page shows fewer steps than the forest does, so only a device can tell the rest.
+
+In the engine, with a made scene of crowns at 1280 x 720, a still picture has no difference of 8 or more from the soft filter.
+The next numbers are of pictures of 480 x 270. With a turn of 3 or 6 rad/s at most 0.9 % of the pixels differ by 8 or more from a camera that stands there. The soft filter has up to 5.4 %.
+With an orbit of 1 rad/s both have 1.1 %. With one of 3 rad/s they have 2.5 and 2.9 %. With a walk of 6 m/s the history has 0.1 %, and the soft filter none.
+
 ## The switch
 
-`shadow=narrow` shows the filters of before, `shadow=soft` the new one. Without it the tier decides: soft on a desktop and a laptop, narrow
+`shadow=narrow` shows the filters of before, `shadow=soft` the new one and `shadow=history` the trial. Without it the tier decides: soft on a desktop and a laptop, narrow
 on a phone. With `hooks=1`, `__app.setShadowEdge('narrow')` changes it in one page.
