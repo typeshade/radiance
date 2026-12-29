@@ -26,7 +26,7 @@
     "bark",
     "twig",
     "dead_branches",
-    "trunk_c"
+    "trunk_b"
    ]
   },
   "crown": "twig",
@@ -44,6 +44,23 @@
      10
     ],
     "strips": true
+   }
+  },
+  "trunks": {
+   "trunk_a": {
+    "scan": [
+     1.25,
+     2.0
+    ]
+   },
+   "trunk_b": {
+    "scan": [
+     0.95,
+     1.62
+    ]
+   },
+   "trunk_c": {
+    "like": "trunk_b"
    }
   },
   "voxel_m": 0.0185,
@@ -327,7 +344,7 @@
     "bark",
     "twig",
     "dead_branches",
-    "trunk_c"
+    "trunk_b"
    ]
   },
   "crown": "twig",
@@ -345,6 +362,23 @@
      10
     ],
     "strips": true
+   }
+  },
+  "trunks": {
+   "trunk_a": {
+    "scan": [
+     1.25,
+     2.0
+    ]
+   },
+   "trunk_b": {
+    "scan": [
+     0.95,
+     1.62
+    ]
+   },
+   "trunk_c": {
+    "like": "trunk_b"
    }
   },
   "voxel_m": 0.0185,

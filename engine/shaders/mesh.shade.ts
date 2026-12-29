@@ -3,7 +3,7 @@
 // Every plant, rock and log of a scene: one instanced draw per (model, LOD, material). The instance list of the draw
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
-import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion } from "./lib-common.shade.ts";
+import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion, PLANT_MOVES } from "./lib-common.shade.ts";
 import { SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
@@ -89,10 +89,13 @@ function placeWith(it: Inst, shape: vec4, flutter: f32, sway: f32, local: vec3, 
   let world = it.p.xyz + q.rotate(local * it.p.w);
   const swung = windOffset(world, free, it.m.y, flutter, frame.eye.w, sway) * frame.opts.z;
   let moved = vec2(0.);
-  // (past 60 m the wind moves a leaf by about 0.03 pixels a frame)
+  // (past 60 m the wind moves a leaf by about 0.03 pixels a frame. It gives PLANT_MOVES alone)
   const off = world - frame.eye.xyz;
-  if (frame.was.y > 0.5 && free > 0. && dot(off, off) < 3600.) {
-    moved = windMotion(frame.prevProj, world + swung, swung, windOffset(world, free, it.m.y, flutter, frame.was.x, sway) * frame.opts.z);
+  if (frame.was.y > 0.5 && free > 0.) {
+    moved = vec2(PLANT_MOVES, 0.);
+    if (dot(off, off) < 3600.) {
+      moved = moved + windMotion(frame.prevProj, world + swung, swung, windOffset(world, free, it.m.y, flutter, frame.was.x, sway) * frame.opts.z);
+    }
   }
   world = world + swung;
   return { clip: frame.viewProj * vec4(world, 1.), world: vec4(world, moved.x), nrm: vec4(q.rotate(nLocal), moved.y), tile: tile, rect: rect, misc: vec4(occ, it.m.y, it.m.z, 1. - smoothstep(3., 14., (world.y - it.p.y))), card: card, uvc: tile.xy };
