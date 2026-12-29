@@ -62,8 +62,6 @@ export class Sunlight {
   reads: u32;    // of the shadow map
 }
 
-// Below so wide an edge (texels) one pair of reads tells as much as all of them: a read is itself two texels wide
-const SMALL = 1.2;
 // The steepest surface that the reads go along: metres up the light a metre across it
 const STEEP = 6.;
 
@@ -115,23 +113,18 @@ export class SunCone {
     const up = max(above, this.place + max(dot(off, this.tilt), 0.));
     return textureSampleCompareLevel(map, smp, this.spot.uv + off / this.spot.size, this.spot.layer, 0.5 - up * this.spot.metre);
   }
-  /** The share of some reads over the disc with no caster over `above`. The disc has a number of pairs of reads, of which the reads are `count` from the first one on. mean: how high the
-   *  casters are */
-  open(pairs: u32, first: u32, count: u32, mean: f32, above: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const r = this.radius(mean);
-    let disc = Disc.turned(0.5 * this.noise + 0.25 * f32(first));
-    let s = 0.;
-    // Two by two, one across the middle from the other. So where the light goes evenly from bright to dark each pair has the light of the middle, and the reads of a frame differ little from
-    // those of the next
-    for (let k = first; k < first + count; k++) {
-      const z = fract(this.own + 0.5 * f32(k));
-      const off = disc.within(k, pairs, z) * r + this.a * (fract(z + 5. * this.noise) - 0.5) + this.b * ((f32(k) + this.own) / f32(pairs) - 0.5);
-      s = s + this.read(off, above, map, smp) + this.read(-off, above, map, smp);
-      disc = disc.quarter();
-    }
-    return s / f32(2 * count);
+  /** Where the k-th pair of reads over the disc lies: one read there, the other across the middle (texels). So where the light goes evenly from bright to dark each pair has the light of the
+   *  middle, and the reads of a frame differ little from those of the next. way: the direction of the first pair, pairs: how many there are, mean: how high the casters are */
+  spread(way: Disc, k: u32, pairs: u32, mean: f32): vec2 {
+    const z = fract(this.own + 0.5 * f32(k));
+    return way.within(k, pairs, z) * this.radius(mean) + this.a * (fract(z + 5. * this.noise) - 0.5) + this.b * ((f32(k) + this.own) / f32(pairs) - 0.5);
   }
-  /** The share of the sun, with n reads for each question. None where no caster is near the light or where the casters hide all of it, n where all casters are of one group, else up to 3 n + 2 */
+  /** a pair of reads: the share with no caster over `above` */
+  pair(off: vec2, above: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return 0.5 * (this.read(off, above, map, smp) + this.read(-off, above, map, smp));
+  }
+  /** The share of the sun, with n reads (2 or 4) for the high casters. None where no caster is near the light or where the casters hide all of it, n where all casters are of one group, else
+   *  six more. All reads of a place start at once, with no loop and no step that waits for another: that is half of their time on the graphics card */
   light(n: u32, casters: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
     const c = Casters.at(casters, lin, this.spot.uv);
     const low = LowCasters.at(casters, lin, this.spot.uv);
@@ -144,24 +137,22 @@ export class SunCone {
     // (up in a crown some of the group lie below the place: those above it are half way to the highest, on the mean)
     const far = max(c.mean, 0.5 * (this.place + low.top));
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
-    const pairs = n / 2;
     const one = low.lowTop <= this.place || c.split <= this.place;
-    const share = this.open(pairs, 0, pairs, far, select(c.split, mix(this.place, max(c.split, this.place), 0.5), one), map, smp);
-    if (one || share <= 0.) {
+    const above = select(c.split, mix(this.place, max(c.split, this.place), 0.5), one);
+    const way = Disc.turned(0.5 * this.noise);
+    const pairs = n / 2;
+    let off = this.spread(way, 0, pairs, far);
+    let share = this.pair(off, above, map, smp);
+    if (n > 2) {
+      const next = this.spread(way.quarter(), 1, pairs, far);
+      share = 0.5 * (share + this.pair(next, above, map, smp));
+      off = select(off, next, this.pick >= 0.5);
+    }
+    if (one) {
       return { share: share, reads: n };
     }
-    const mean = max(low.mean, 0.5 * (this.place + low.lowTop));
-    const few = select(pairs, 1, this.radius(mean) < SMALL);
-    const both = this.open(few, 0, few, mean, this.place, map, smp);
-    if (both >= 1.) {
-      return { share: share, reads: n + 2 * few };
-    }
-    const clear = this.open(few, 0, few, mean, c.split, map, smp);
-    if (clear >= SURE) {
-      return { share: lightOf(share, 0., both, clear), reads: n + 4 * few };
-    }
-    // (one pair of the high reads is enough, any of them: the frames gather it)
-    const any = u32(this.pick * f32(pairs));
-    return { share: lightOf(share, this.open(pairs, any, 1, far, this.place, map, smp), both, clear), reads: n + 4 * few + 2 };
+    // (one pair is enough for each of the other questions: the frames gather them)
+    const near = this.spread(way, 0, 1, max(low.mean, 0.5 * (this.place + low.lowTop)));
+    return { share: lightOf(share, this.pair(off, this.place, map, smp), this.pair(near, this.place, map, smp), this.pair(near, c.split, map, smp)), reads: n + 6 };
   }
 }
