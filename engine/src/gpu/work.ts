@@ -137,6 +137,10 @@ class Said {
   readonly #over: GPURenderPassColorAttachment = { view: undefined as unknown as GPUTextureView, loadOp: 'load', storeOp: 'store' };
   readonly #fresh: GPURenderPassColorAttachment = { view: undefined as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] };
   readonly #draws = { load: { label: '', colorAttachments: [this.#over] } as GPURenderPassDescriptor, timed: { label: '', colorAttachments: [this.#over] } as GPURenderPassDescriptor, clear: { label: '', colorAttachments: [this.#fresh] } as GPURenderPassDescriptor };
+  readonly #second: GPURenderPassColorAttachment = { view: undefined as unknown as GPUTextureView, loadOp: 'load', storeOp: 'store' };
+  readonly #deep: GPURenderPassDepthStencilAttachment = { view: undefined as unknown as GPUTextureView, depthLoadOp: 'load', depthStoreOp: 'store' };
+  readonly #fill: GPURenderPassDepthStencilAttachment = { view: undefined as unknown as GPUTextureView, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'store' };
+  readonly #against = [[], [this.#over], [this.#over, this.#second]].map((colorAttachments, i) => [0, 1].map(() => ({ label: '', colorAttachments, depthStencilAttachment: i ? this.#deep : this.#fill } as GPURenderPassDescriptor)));
   readonly first: GPUComputePassDescriptor; readonly last: GPUComputePassDescriptor | null;
   constructor(q: GPUQuerySet | null) {
     this.first = q ? { timestampWrites: { querySet: q, beginningOfPassWriteIndex: 0 } } : {}; this.last = q ? { timestampWrites: { querySet: q, endOfPassWriteIndex: 1 } } : null;
@@ -150,6 +154,10 @@ class Said {
   over(label: string, picture: GPUTextureView, times: PassTimes | null): GPURenderPassDescriptor {
     const d = times ? this.#draws.timed : this.#draws.load; d.label = label; this.#over.view = picture; if (times) d.timestampWrites = times;
     return d;
+  }
+  against(label: string, depth: GPUTextureView, picture: GPUTextureView | null, second: GPUTextureView | null, times: PassTimes | null): GPURenderPassDescriptor {
+    const d = this.#against[picture ? second ? 2 : 1 : 0]![times ? 1 : 0]!; d.label = label; if (picture) this.#over.view = picture; if (second) this.#second.view = second; if (times) d.timestampWrites = times;
+    (picture ? this.#deep : this.#fill).view = depth; return d;
   }
   fresh(label: string, picture: GPUTextureView): GPURenderPassDescriptor { const d = this.#draws.clear; d.label = label; this.#fresh.view = picture; return d; }
 }
@@ -172,6 +180,10 @@ export class Commands {
   times(raw: Buf, back: Buf): void { this.encoder.resolveQuerySet(this.ops.timestamps!, 0, 2, raw as GPUBuffer, 0); this.copy(raw, 0, back, 0, 16); }
   /** draws over a picture that is there */
   over(label: string, picture: View, timed?: Timed): RenderWork { return this.#draws.on(this.encoder.beginRenderPass(this.said.over(label, picture as GPUTextureView, timesOf(timed)))); }
+  /** Draws over one or two pictures that are there, with the depth that is there. It is kept with what they write. No picture: a depth that starts at the far plane */
+  against(label: string, depth: View, picture: View | null, second: View | null, timed?: Timed): RenderWork {
+    return this.#draws.on(this.encoder.beginRenderPass(this.said.against(label, depth as GPUTextureView, picture as GPUTextureView | null, second as GPUTextureView | null, timesOf(timed))));
+  }
   /** draws into a picture that starts black */
   fresh(label: string, picture: View): RenderWork { return this.#draws.on(this.encoder.beginRenderPass(this.said.fresh(label, picture as GPUTextureView))); }
   /** zeros into a buffer from `at`: into `size` bytes, or to its end */

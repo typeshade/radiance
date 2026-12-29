@@ -11,6 +11,10 @@
     "made": 6,
     "loops": 3
   },
+  "src/features/pool/pool.ts": {
+    "made": 1,
+    "loops": 0
+  },
   "src/frame/cascades.ts": {
     "made": 18,
     "loops": 5

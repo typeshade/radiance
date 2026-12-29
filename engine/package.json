@@ -6,7 +6,7 @@
     "check": "bun tools/check.ts",
     "test": "bun test src",
     "programs": "bun tools/build_programs.ts",
-    "bake:frame-record": "bun tools/frame-record/run.ts on tools/frame-record/golden/on.txt && bun tools/frame-record/run.ts off tools/frame-record/golden/off.txt",
+    "bake:frame-record": "bun tools/frame-record/run.ts on tools/frame-record/golden/on.txt && bun tools/frame-record/run.ts off tools/frame-record/golden/off.txt && bun tools/frame-record/run.ts pool tools/frame-record/golden/pool.txt",
     "build": "bun tools/build_site.ts",
     "audit": "bun tools/audit_site.ts out/site"
   },

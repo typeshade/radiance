@@ -58,7 +58,7 @@ export function frameCost(roots: readonly (readonly [file: string, name: string]
 }
 
 /** where a frame starts: its turn of the loop, its drawing, and the passes, which the graph calls through an interface */
-export const FRAME = [['src/engine/open.ts', 'loop'], ['src/engine/open.ts', 'render'], ['src/engine/open.ts', 'PASSES'], ['src/units/steam.ts', 'record']] as const;
+export const FRAME = [['src/engine/open.ts', 'loop'], ['src/engine/open.ts', 'render'], ['src/engine/open.ts', 'PASSES'], ['src/units/steam.ts', 'record'], ['src/features/pool/pool.ts', 'record'], ['src/features/pool/pool.ts', 'recordMirror']] as const;
 export const HELD = `${ENGINE}/tools/scan/frame_cost.json`;
 
 // bun tools/scan/frame_cost.ts: writes the counts. A sum that went up is an error (a move between files changes no sum)

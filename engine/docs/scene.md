@@ -34,6 +34,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `textures` | optional: `{ index, slots, tint, detail }`, the texture tiles of scanned rocks ("Texture tiles") |
 | `weather` | optional: what has come over the rocks that have texture tiles. `{ dust, foot, drips, places, relief, painting }`, each optional (`docs/weather.md`) |
 | `steam` | optional: steam over warm water. `{ pool: { outline, height }, water, air, humidity, wind, vents, churn, thin, outside }`. Only `pool` is needed (`docs/steam.md`) |
+| `pools` | optional: still water, four pools at most. Each is `{ at, size, absorb, scatter, ripple }`: the middle of the surface (its `y` is the level), the sides along x and z in metres, and optional the light that a metre takes and sends back and `{ height, length }` of the ripples (`docs/pool.md`) |
 | `views` | named camera poses `{ pos: [x, y, z], yaw, pitch, fov? }` (metres and radians, see "Axes and camera"; `fov` is the height of the view, 60 degrees if absent) |
 | `firstView` | the view the engine fetches for first |
 | `opening` | optional: `{ file: { p, n } }`, the opening list (below) |

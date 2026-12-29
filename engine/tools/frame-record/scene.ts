@@ -1,5 +1,5 @@
 // The small scenes of the frame record (design record 0113, step 2), made here in memory: no file of a store, and no picture.
-// `on` has each feature of the renderer. `off` has the ground and one model of mesh files, and nothing else.
+// `on` has each feature of the renderer but still water, `pool` is `on` with a pool, and `off` has the ground and one model of mesh files, and nothing else.
 import { GEO_FORMAT, INST_MAGIC, PAGE_MAGIC, STORE_FORMAT } from '../../src/store/contract.ts';
 import { TILE_FORMAT, TILE_MAGIC } from '../../src/store/tiles.ts';
 import { xxh32 } from '../../src/store/checksum.ts';
@@ -91,7 +91,7 @@ function on(more: object = {}): Files {
   const four = ['0/0_0', '0/0_1', '0/1_0', '0/1_1'].map((p) => tile('rock', p)), look = { metres: 4, rough: 0.8, mean: [0.3, 0.2, 0.1] };
   files.set('/tiles/tex.json', text({ format: TILE_FORMAT, tile: 512, edge: 8, heads: [head(5, 528), head(6, 528), head(7, 264)], assets: { rock: { size: 1024, ...look, bytes: [four, [tile('rock', 'root')]] }, fine: { size: 512, ...look, bytes: [[tile('fine', 'root')]] } } }));
   const paint = picture(64, 64, 8); files.set('/paint.png', paint);
-  const b = base(files), doc = { ...b, name: 'on', terrain: { ...b.terrain, sand: { seed: 11, ripples: 1, gravel: 1, grain: 1, crust: 0.5, patches: 1, damp: 0.5, relief: 1 } },
+  const b = base(files), doc = { ...b, name: 'on', ...more, terrain: { ...b.terrain, sand: { seed: 11, ripples: 1, gravel: 1, grain: 1, crust: 0.5, patches: 1, damp: 0.5, relief: 1 } },
     meshes: ['rock', 'bush', 'stone'].map((m) => ({ id: `${m}/${m}`, params: m === 'bush' ? { ...params, sway: 0.2, flutter: 0.02, through: 0.3, cover: 0.5 } : params })),
     instances: [{ kind: 'list', items: [[0, 0, 0, 0, 1, 0.5], [1, -5, 0, 0, 1, 0.5], [2, -2, 6, 0.3, 1, 0.2]] }, { kind: 'scatter', meshes: [1, 2], count: 40, seed: 3, area: [-30, -30, 30, 0] }],
     sky: { fog: 0.001, air: { density: 0.02, uneven: 0.5, motes: 1, drift: [0.1, 0, 0], bodies: [{ at: [0, 3, 0], size: [4, 2, 4], density: 0.05 }] } }, geometry: { index: 'store/geo.json', slots: 64 }, exposure: { min: 0.5, max: 4, local: { contrast: 0.5, shade: 0.5, light: 0.5, detail: 1 } },
@@ -99,8 +99,9 @@ function on(more: object = {}): Files {
     weather: { dust: { amount: 0.5 }, foot: { height: 0.5 }, drips: { amount: 0.5, color: [0.1, 0.1, 0.1] }, relief: { rock: [1, 1, 1] }, painting: { file: { p: 'paint.png', n: paint.length }, at: [0, 2, 1], yaw: 0, size: [1, 1], depth: 0.5 } }, ...more };
   files.set('/scene.json', text(doc)); return files;
 }
-export const SCENES: Readonly<Record<'on' | 'off' | 'steam', { readonly files: () => Files; readonly render: object }>> = {
-  on: { files: () => on(), render: { gi: 1, smooth: 'taa', bloom: 0.1 } }, steam: { files: () => on({ steam: { pool: { outline: [[-3, 4], [3, 4], [3, 9], [-3, 9]], height: 3 } } }), render: { gi: 1, smooth: 'msaa', bloom: 0.1 } }, off: { files: off, render: { gi: 0, smooth: 'none', shadows: 0, bloom: 0, air: 0, adapt: -1 } },
+export const SCENES: Readonly<Record<'on' | 'off' | 'steam' | 'pool' | 'both', { readonly files: () => Files; readonly render: object }>> = {
+  on: { files: () => on(), render: { gi: 1, smooth: 'taa', bloom: 0.1 } }, steam: { files: () => on({ steam: { pool: { outline: [[-3, 4], [3, 4], [3, 9], [-3, 9]], height: 3 } } }), render: { gi: 1, smooth: 'msaa', bloom: 0.1 } }, both: { files: () => on({ pools: [{ at: [0, 3, 6.5], size: [8, 7] }], steam: { pool: { outline: [[-3, 4], [3, 4], [3, 9], [-3, 9]], height: 3 } } }), render: { gi: 1, smooth: 'taa', bloom: 0.1 } }, off: { files: off, render: { gi: 0, smooth: 'none', shadows: 0, bloom: 0, air: 0, adapt: -1 } },
+  pool: { files: () => on({ name: 'pool', pools: [{ at: [0, 2.2, -2], size: [12, 9], absorb: [0.47, 0.06, 0.03], scatter: [0.02, 0.05, 0.05], ripple: { height: 0.002, length: 0.4 } }] }), render: { gi: 1, smooth: 'taa', bloom: 0.1 } },
 };
 const float = (v: number): number => new Uint32Array(Float32Array.of(v).buffer)[0]!;
 const pagesOf = (d: Uint8Array<ArrayBuffer>): void => { new Float32Array(d.buffer).fill(4, 0, (d.length - 59 * 4) / 4); };

@@ -137,6 +137,15 @@
       "properties": { "fixed": { "type": "number", "exclusiveMinimum": 0 }, "min": { "type": "number", "exclusiveMinimum": 0 }, "max": { "type": "number", "exclusiveMinimum": 0 }, "stops": { "type": "number" },
         "local": { "type": "object", "additionalProperties": false, "properties": { "contrast": { "type": "number", "minimum": 0, "maximum": 1 }, "shade": { "type": "number", "minimum": 0, "maximum": 0.95 }, "light": { "type": "number", "minimum": 0, "maximum": 0.95 }, "detail": { "type": "number", "minimum": 0, "maximum": 2 } } } }
     },
+    "pools": {
+      "description": "Still water (docs/pool.md): each pool is a level rectangle, cut by the rock and the ground. at: the middle of the surface, y is the level of the water. size: its sides along x and z (m). absorb, scatter: the light that a metre of water takes and sends back, by colour. ripple: the standard deviation of the height and the length of the longest ripple (m).",
+      "type": "array", "maxItems": 4, "items": { "type": "object", "required": ["at", "size"], "additionalProperties": false, "properties": {
+        "at": { "$ref": "#/$defs/vec3" },
+        "size": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2 },
+        "absorb": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 3, "maxItems": 3 },
+        "scatter": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 3, "maxItems": 3 },
+        "ripple": { "type": "object", "additionalProperties": false, "properties": { "height": { "type": "number", "minimum": 0 }, "length": { "type": "number", "exclusiveMinimum": 0 } } } } }
+    },
     "weather": {
       "description": "What has come over the rocks with texture tiles (docs/weather.md): dust in the ground's colour, the ground at the feet, drip streaks, stains and damp places, one painting. Every part is optional.",
       "type": "object", "additionalProperties": false,
