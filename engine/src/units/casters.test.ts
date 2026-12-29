@@ -7,7 +7,7 @@ import { shaderFns } from '../../tools/shader_cpu.ts';
 
 const lib = shaderFns('lib-casters'), map = shaderFns('casters'), disc = shaderFns('math/disc');
 const texel = 0.031, spot = { uv: [0, 0], ref: 0.5, size: 2048, texel, metre: 0.005, layer: 0, mid: [0, 0] };
-const cone = (place: number) => ({ spot, place, noise: 0, own: 0, a: [0, 0], b: [0, 0] });
+const cone = (place: number) => ({ spot, tilt: [0, 0], place, noise: 0, own: 0, a: [0, 0], b: [0, 0] });
 
 test('the switch: the draws know the edge by one number, and the cone reads that less one. Without the temporal filter the soft edge stands in', () => {
   const reads = (edge: 'soft' | 'narrow' | 'rays' | 'rays2', gathered: boolean): number => lib['coneReads']!(edgeValue(edge, gathered)) as number;
@@ -23,8 +23,8 @@ test('SunCone radius: the edge is as wide as the disc of the sun is over the way
   for (let h = 0; h < 34; h += 0.1) expect(radius(0, h + 0.1)).toBeGreaterThan(radius(0, h));
 });
 
-test('LowCasters share: what the open reads say. The map of the casters stands in where a high one hides them all, and there is no more than all the light', () => {
-  const share = (open: number, both: number, clear: number): number => lib['LowCasters_share']!({ high: 1, mean: 1, open }, both, clear) as number;
+test('lightOf: what the narrow reads say that no high caster hides. The wide ones stand in where one hides them all, and there is no more than all the light', () => {
+  const share = (open: number, both: number, clear: number): number => (lib['lightOf']!(0.4, 0.4 * open, both, clear) as number) / 0.4;
   expect(share(0.3, 1, 1)).toBe(1); expect(share(0.3, 0.25, 1)).toBeCloseTo(0.25, 9); expect(share(0.3, 0, 0)).toBeCloseTo(0.3, 9); expect(share(1, 0.5, 0.5)).toBeCloseTo(1, 9);
   for (let clear = 0; clear <= 1; clear += 0.05) for (let part = 0; part <= 1; part += 0.1) { const s = share(0.5, clear * part, clear); expect(s).toBeGreaterThanOrEqual(0); expect(s).toBeLessThanOrEqual(1); }
 });

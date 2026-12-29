@@ -37,8 +37,9 @@ let casters: GPUBuffer, count = 0; const setCasters = (a: Float32Array<ArrayBuff
 // the crown map over a ground of a slope
 const CS = Number(new URLSearchParams(location.search).get('crown') ?? CROWN), crownTex = d.createTexture({ size: [CS, CS, 2], format: 'rgba16float', usage: 8 | 4 }), linear = d.createSampler({ magFilter: 'linear', minFilter: 'linear' }), LAND = 65, landTex = d.createTexture({ size: [LAND, LAND], format: 'r32float', usage: 4 | 2 });
 const crownPipe = d.createComputePipeline({ layout: 'auto', compute: { module: d.createShaderModule({ code: crownPack.wgsl }), entryPoint: 'crowns' } }), crownSlot = (name: string): number => crownPack.bindings.find((b) => b.name === name)!.binding;
+let wall = false;   // the picture lies on a steep surface over flat ground: a trunk
 let drop = 0;   // how far (m) the scene's ground lies below the places of the picture: they are then on a trunk
-const setLand = (slope: number): void => { d.queue.writeTexture({ texture: landTex }, Float32Array.from({ length: LAND * LAND }, (_, i) => (i % LAND / (LAND - 1) - 0.5) * 100 * slope - drop), { bytesPerRow: LAND * 4 }, [LAND, LAND]); };
+const setLand = (slope: number): void => { d.queue.writeTexture({ texture: landTex }, Float32Array.from({ length: LAND * LAND }, (_, i) => (wall ? 0 : (i % LAND / (LAND - 1) - 0.5) * 100 * slope) - drop), { bytesPerRow: LAND * 4 }, [LAND, LAND]); };
 // the map of the casters that the rays ask (casters.shade.ts)
 const RT = S / 4, cellMap = d.createTexture({ size: [S / 2, S / 2], format: 'rgba16float', usage: 8 | 4 }), casterMap = d.createTexture({ size: [RT, RT, 2], format: 'rgba16float', usage: 8 | 4 }), casterModule = d.createShaderModule({ code: casterPack.wgsl });
 const casterSteps = ['cells', 'casters'].map((entryPoint) => d.createComputePipeline({ layout: 'auto', compute: { module: casterModule, entryPoint } })), RAYS = 14, tilesB = d.createBuffer({ size: 16, usage: 64 | 8 }), NEARBY = 40; d.queue.writeBuffer(tilesB, 0, new Float32Array([RT / 2 - NEARBY, RT / 2 - NEARBY, RT - 2 * NEARBY, RT - 2 * NEARBY]));
@@ -113,12 +114,13 @@ const LIE = [right[0]!, right[2]!, up[0]!, up[2]!], DET = LIE[0]! * LIE[3]! - LI
 /** the shaders ask for the shadow so far above the ground (m), against acne: SunSpot.at. So the exact one is that of a ground which lies there */
 const LIFT = 1.8 * 2 * 1.06 * FRAME_DEFAULTS.split / S;
 /** The shadow with no map: the share of the sun's disc that each place sees past the casters, by `rays` rays. round: each square as a round leaf of its area */
-function exact(a: Float32Array, round: boolean, rays = 256): Float32Array {
+function exact(a: Float32Array, round: boolean, rays = 256, slope = 0): Float32Array {
+  const LIE = [right[0]!, right[2]!, up[0]! + slope * up[1]!, up[2]!], DET = LIE[0]! * LIE[3]! - LIE[1]! * LIE[2]!, off = [-slope, 1, 0].map((v) => v * LIFT / Math.hypot(1, slope));
   const seen = new Float32Array(N * N).fill(1), shut = new Int32Array(N * N).fill(-1), cell = WIDE / N, px = (i: number): number => (i + 0.5) * cell - WIDE / 2;
   for (let j = 0; j < rays; j++) {
     const far = Math.sqrt((j + 0.5) / rays) * Math.tan(SUN_HALF), way = j * 2.399963, wr = far * Math.cos(way), wu = far * Math.sin(way);
     for (let i = 0; i < a.length; i += 8) {
-      const half = a[i + 3]!, m = [0, 1, 2].map((k) => a[i + k]! + sun[k]! * half - (k === 1 ? LIFT : 0)), side = half * TURN, reach = round ? side * 2 / Math.sqrt(Math.PI) : side, dot3 = (b: ArrayLike<number>): number => m[0]! * b[0]! + m[1]! * b[1]! + m[2]! * b[2]!, t = dot3(sun); if (t < 0) continue;
+      const half = a[i + 3]!, m = [0, 1, 2].map((k) => a[i + k]! + sun[k]! * half - off[k]!), side = half * TURN, reach = round ? side * 2 / Math.sqrt(Math.PI) : side, dot3 = (b: ArrayLike<number>): number => m[0]! * b[0]! + m[1]! * b[1]! + m[2]! * b[2]!, t = dot3(sun); if (t < 0) continue;
       const cr = dot3(right) - wr * t, cu = dot3(up) - wu * t, x = (cr * LIE[3]! - cu * LIE[1]!) / DET, z = (cu * LIE[0]! - cr * LIE[2]!) / DET, ex = reach * (Math.abs(LIE[3]!) + Math.abs(LIE[1]!)) / Math.abs(DET), ez = reach * (Math.abs(LIE[0]!) + Math.abs(LIE[2]!)) / Math.abs(DET);
       for (let u = Math.max(0, Math.ceil((x - ex + WIDE / 2) / cell - 0.5)); u < N && px(u) <= x + ex; u++) for (let v = Math.max(0, Math.ceil((z - ez + WIDE / 2) / cell - 0.5)); v < N && px(v) <= z + ez; v++) {
         const at = (N - 1 - v) * N + u; if (shut[at] === j) continue; const p = px(u) * LIE[0]! + px(v) * LIE[1]! - cr, q = px(u) * LIE[2]! + px(v) * LIE[3]! - cu;
@@ -160,7 +162,7 @@ const SETS = (): [string, Float32Array<ArrayBuffer>, number?][] => {
     ['a crown over low grass', new Float32Array([...leaves(20, 8 * up, 20 * up, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['a high crown over low grass', new Float32Array([...leaves(60, 15, 33, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['low grass', leaves(60, 0.05, 0.3)], ['ground plants, 0.2 to 1 m', leaves(60, 0.2, 1)]];
 };
 /** more scenes for the rays: places far up from the ground, with casters over them and under them */
-const UP = (): [string, Float32Array<ArrayBuffer>, number?][] => [...SETS(), ['10 m up: a crown 15 to 33 m over it', leaves(130, 15, 33, 0.45, 0.0735), 10], ['10 m up: casters from 8 m under it to 20 m over it', leaves(130, -8, 20, 0.45, 0.0735), 10], ['30 m up: casters from 8 m under it to 6 m over it', leaves(80, -8, 6, 0.45, 0.0735), 30]];
+const UP = (): [string, Float32Array<ArrayBuffer>, number?, number?][] => [...SETS(), ...[1, 0.5, -1, -3].flatMap((s): [string, Float32Array<ArrayBuffer>, number, number][] => [[`trunk ${s}, a crown 15 to 33 m`, leaves(130, 15, 33, 0.45, 0.0735), 4, s], [`trunk ${s}, a crown 5 to 25 m`, leaves(190, 5, 25, 0.45, 0.0735), 4, s]]), ['10 m up: a crown 15 to 33 m over it', leaves(130, 15, 33, 0.45, 0.0735), 10], ['10 m up: casters from 8 m under it to 20 m over it', leaves(130, -8, 20, 0.45, 0.0735), 10], ['30 m up: casters from 8 m under it to 6 m over it', leaves(80, -8, 6, 0.45, 0.0735), 30]];
 async function squares(pics: Record<string, number[]>): Promise<string[]> {
   const lines = ['squares: how far the light is off the exact shadow of round leaves, and of the squares themselves (rms, levels); the share of the outline along the map\'s axes; the steepest hundredth (levels a cm); mean light'];
   const sets = SETS();
@@ -178,14 +180,14 @@ const WEIGHT = 0.07, WARM = 48, KEPT = 8, highest = (a: Float32Array): number =>
 type Way = { readonly name: string; readonly filter: number; readonly rays?: number; readonly steps?: number; readonly solid?: number; readonly blur?: number };
 async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: string): Promise<string[]> {
   const lines = ['rays: rms off the exact shadow of round leaves of the mean of all frames, of one filtered picture, of one picture alone (levels); mean light less the exact one; steepest; changes of 8 and 16 levels or more (%) of the filtered pictures; reads: mean and most'], sum = new Map<string, number[]>();
-  for (const [name, a, below = 0] of UP().filter(([n]) => new RegExp(pick).test(n))) {
-    setCasters(a); drop = below; const truth = exact(a, true, 128); for (let k = -1; k < 3; k++) await draw(k / 60, [8], 0, 0);
+  for (const [name, a, below = 0, slope = 0] of UP().filter(([n]) => new RegExp(pick).test(n))) {
+    wall = slope !== 0; setCasters(wall ? new Float32Array([...a, ...plane(slope)]) : a); drop = below; const truth = exact(a, true, 128, slope); for (let k = -1; k < 3; k++) await draw(k / 60, [8], slope, 0);
     lines.push(`${name}: exact mean ${mean(truth).toFixed(3)} steepest ${outline(truth)[1].toFixed(1)}`); pics[`rays ${name.replaceAll(',', '')} exact`] = Array.from(truth, (v) => Math.round(v * 255));
     for (const w of ways) {
       Object.assign(rule, { rays: w.rays ?? 1, steps: w.steps ?? 1, solid: w.solid ?? 0, blur: w.blur ?? 0, top: highest(a) });
       const all = new Float32Array(N * N), slow = new Float32Array(N * N); let one: Float32Array = all, reads = 0, most = 0, steps = new Steps(LEVELS); const n = w.filter > 12 ? WARM + KEPT : 1;
       for (let f = 0; f < n; f++) {
-        rule.turn = f * 0.61803398875 % 1; one = (await draw(2 / 60, [w.filter], 0, 0, w.filter > 1 && w.filter !== RAYS))[0]!;
+        rule.turn = f * 0.61803398875 % 1; one = (await draw(2 / 60, [w.filter], slope, 0, w.filter > 1 && w.filter !== RAYS))[0]!;
         if (w.filter > 12) one.forEach((v, i) => { const r = Math.floor(v / 2 + 1e-6); reads += r; most = Math.max(most, r); one[i] = v - 2 * r; });
         one.forEach((v, i) => { all[i]! += v / n; slow[i]! += (v - slow[i]!) * Math.max(WEIGHT, 1 / (f + 1)); }); if (f >= WARM) steps.add(slow.slice());
       }
@@ -195,7 +197,7 @@ async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: 
     }
   }
   const n = [...sum.values()][0] ? UP().filter(([k]) => new RegExp(pick).test(k)).length : 1; lines.push('the mean of the scenes: off (all, filtered, one), light, steepest, reads, most, 8 or more, 16 or more'); for (const [k, v] of sum) lines.push(`  ${k.padEnd(22)} ${v.map((x) => (x / n).toFixed(2).padStart(6)).join(' ')}`);
-  drop = 0; lines.push('a plane of voxels that nothing else shades: the least light on it in 8 frames (1: no acne)');
+  wall = false; drop = 0; lines.push('a plane of voxels that nothing else shades: the least light on it in 8 frames (1: no acne)');
   for (const slope of [0, 0.5, 1, -0.5, -1, -2]) {
     setCasters(plane(slope)); const said = []; for (const w of [{ name: 'narrow', filter: 1 }, ...ways]) { let l = 1; for (let f = 0; f < 8; f++) { Object.assign(rule, { rays: w.rays ?? 1, turn: f * 0.61803398875 % 1 }); const v = (await draw(f / 60, [w.filter], slope, 0))[0]!; if (f > 3) for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) { const s = v[y * N + x]!; l = Math.min(l, w.filter > 12 ? s - 2 * Math.floor(s / 2 + 1e-6) : s); } } said.push(`${w.name} ${l.toFixed(3)}`); }
     lines.push(`  slope ${slope}: ${said.join('  ')}`);

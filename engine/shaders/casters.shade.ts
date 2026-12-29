@@ -22,7 +22,10 @@ declare const casterW: texture_storage_2d_array<"rgba16float", "write">;
 
 const FAR = 3;            // cells: from the middle of a tile to the last one that may count
 const EDGE = 1.5;         // texels that a caster reaches further than the sun's disc: the read's own width, and half a tile
-const CLOSE = 3.2;        // texels: the share with no low caster is that of the cells so near
+
+// A place lies between four tiles, and one of them may not have the caster that it looks for. So the heights over which there is none come from casters so many texels further off
+const FURTHER = 1.;
+const LOW_FURTHER = 2.;
 
 /** the sum of some heights */
 class Heights {
@@ -71,11 +74,13 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   const mid = vec2i(i32(here.x) * 2, i32(here.y) * 2);
   const texel = frame.shadowInfo.y;
   let highest = 0.;
+  let none = 0.;
   for (let y: i32 = 1 - FAR; y <= FAR; y++) {
     for (let x: i32 = 1 - FAR; x <= FAR; x++) {
       const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
       const up = textureLoad(cellTex, mid + vec2i(x, y), 0).x - ground;
       highest = select(highest, max(highest, up), reaches(up, far, texel));
+      none = select(none, max(none, up), reaches(up, far - FURTHER, texel));
     }
   }
   const split = 0.5 * highest;
@@ -83,8 +88,7 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   let cover = highest;
   let top = Heights.none();
   let low = Heights.none();
-  let open = 0.;
-  let seen = 0.;
+  let noLow = 0.;
   for (let y: i32 = 1 - FAR; y <= FAR; y++) {
     for (let x: i32 = 1 - FAR; x <= FAR; x++) {
       const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
@@ -95,14 +99,12 @@ export function casters(gid: builtin<"global_invocation_id">): void {
         const counts = reaches(up, far, texel);
         top = top.with(up, counts && up > split);
         low = low.with(up, counts && up <= split);
-        const free = far <= CLOSE && up <= split;
-        seen = seen + select(0., 1., free);
-        open = open + select(0., 1., free && up <= 0.);
+        noLow = select(noLow, max(noLow, up), up <= split && reaches(up, far - LOW_FURTHER, texel));
       }
     }
   }
   const all: Casters = { high: ground + highest, cover: select(NONE, ground + cover, cover > 0. && g.y < 0.5), mean: ground + top.mean(), split: ground + split };
-  const under: LowCasters = { high: ground + low.high, mean: ground + low.mean(), open: select(1., open / max(seen, 1.), seen > 0.) };
+  const under: LowCasters = { high: ground + low.high, mean: ground + low.mean(), noLow: ground + noLow, none: ground + none };
   textureStore(casterW, here, 0, vec4(all.high, all.cover, all.mean, all.split));
-  textureStore(casterW, here, 1, vec4(under.high, under.mean, under.open, 0.));
+  textureStore(casterW, here, 1, vec4(under.high, under.mean, under.noLow, under.none));
 }

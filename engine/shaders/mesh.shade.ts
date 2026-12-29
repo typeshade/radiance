@@ -671,7 +671,7 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far
   }
   const reads = coneReads(frame.was.z);
   if (soft && reads > 0) {
-    return SunCone.of(spot, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z).light(select(reads, 2, leaf), crownTex, giSmp, shadowMap, shadowSmp).share;
+    return SunCone.of(spot, map, n, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z).light(select(reads, 2, leaf), crownTex, giSmp, shadowMap, shadowSmp).share;
   }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);

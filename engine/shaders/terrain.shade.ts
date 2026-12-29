@@ -82,7 +82,7 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
   const reads = coneReads(frame.was.z);
   if (soft && reads > 0) {
-    const cone = SunCone.of(spot, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z);
+    const cone = SunCone.of(spot, map, n, world, frame.eye.xyz, frame.camRight, frame.camUp, frame.camFwd.xyz, frame.jit.z);
     if (wide > 9.) {
       return cone.over(a, b).light(reads, crownTex, giSmp, shadowMap, shadowSmp).share;
     }
