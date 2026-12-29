@@ -5,7 +5,7 @@ reaches 30 m, and a texel of it is 3.1 cm wide.
 
 ## The fault
 
-The map holds a leaf in whole texels. A leaf that sways by 3 mm in a frame does not move in the map for some frames, and then
+The map holds a leaf in whole texels. A leaf that sways by 3 mm in a frame does not move in the map for some frames. Then
 its edge jumps by a texel. A filter of one map shows each jump. A wide filter spreads it over more pixels, and does not remove it.
 
 ## Four maps
@@ -32,11 +32,11 @@ the ground got up to 7 % too much light. The four maps are as calm without it. S
 
 ## The soft filter
 
-1. Each map gives one read, 0.75 texels from the place, in a corner of its own. Where the four agree that all is sun or all is shade, that is the result.
-2. At an edge each map gives one read more, on the other side of the place and 0.25 texels from it. The result is the mean of the eight.
+1. Each map gives one read, 0.72 texels from the place along both axes, in a corner of its own. Where the four agree that all is sun or all is shade, that is the result.
+2. At an edge each map gives two reads more, to the two sides of the first one. The result is the mean of the twelve.
 
 The filter reaches as far as the narrow one. So a shadow is as dark and as sharp where a low plant touches the ground. It does not get wider below a high caster.
-Over the first tenth of the light the second reads come in little by little. Without that the edge has a hard line where the first reads agree.
+Over the first tenth of the light the further reads come in little by little. Without that the edge has a hard line where the first reads agree.
 
 A leaf takes only one read of each map. It moves itself and is small on the screen. A surface of a mesh that faces away from the sun does the same.
 A pixel of the ground that spans more than three texels has its reads all over what it spans.
@@ -48,42 +48,98 @@ Over the last 3 m before 30 m the near maps and the far one are mixed, and both 
 | --- | --- | --- |
 | all in the sun, or all in the shade | 4 (8 on far slopes) | 4 |
 | a leaf | 4 | 4 |
-| the edge of a shadow | 4 | 8 |
+| the edge of a shadow | 4 | 12 (8 where a pixel of the ground spans many texels) |
 
 ### The filters that cost too much
 
 The first version took 16 reads for a place, and 32 or 48 at an edge. On an RTX 2080 the main pass took 40 to 50 % more time in a glade and a walk.
 A version with 24 reads at an edge, wider below high casters, had half as many steps of 8 levels or more as this one. Its cost on a device was not measured.
-The maps remove the large steps, and that needs only one read of each. More reads remove the small steps.
+The version with 8 reads at an edge (`ff760d3`) is the one that the tables below call the first cheap one.
+One read of each map splits a large step into smaller ones. More reads split it further.
+
+## In a real forest
+
+These numbers are from an RTX 2080 at five places on the ground of a real forest, with msaa, wind and a still camera. A change is the step of a pixel
+from frame to frame, in levels of 255. The columns are the narrow filter, the version with 16 to 48 reads (`ccf0e1b`) and the first cheap one (`ff760d3`).
+
+| Place | rms | 8 or more, % | 16 or more, % |
+| --- | --- | --- | --- |
+| q | 2.81, 1.89, 2.20 | 1.00, 1.38, 1.17 | 0.66, 0.26, 0.54 |
+| r | 3.74, 1.52, 2.30 | 1.08, 0.83, 1.63 | 0.70, 0.05, 0.48 |
+| j | 5.11, 2.24, 2.86 | 1.38, 2.33, 2.50 | 1.02, 0.29, 0.83 |
+| g | 6.67, 2.32, 3.35 | 2.01, 2.50, 3.99 | 1.53, 0.21, 1.17 |
+| m | 6.73, 2.50, 3.50 | 2.32, 2.75, 4.34 | 1.71, 0.27, 1.22 |
+
+- The first cheap version has only 18 to 31 % fewer steps of 16 or more than the narrow filter. It has more steps of 8 or more, up to twice as many.
+- The floor gets 1.5 % more light with it, and 5.5 % more with `ccf0e1b`.
+- In the main pass it takes 0.13 ms more at 1280x720. At 2560x1440 it takes 0.39 ms more in a glade and 0.33 ms more in a walk.
+- In a turn of 3 and 6 rad/s, 2.50 and 2.24 % of the pixels are more than 16 levels off a still camera's. With `ccf0e1b` they were 0.34 and 0.66 %.
+  They match 2 to 3 frames after the stop, and no shadow is missing.
+
+The version of now, with 12 reads at an edge, has 17 to 26 % fewer steps of 16 or more there than the one with 8. Steps of 8 or more fall by 4 to 12 %.
+They stay above those of the narrow filter at each of the five places, and are 1.7 to 1.9 times as many at g and m.
+
+### Why the test page missed it
+
+The test page promised 7 to 40 times fewer steps of 16 or more. Its light had 110 levels between sun and shade, and that was too few.
+Four maps and eight reads split one step into parts. With 110 levels most parts are below 16. With 200 levels many are above it.
+The narrow filter shows how many levels a place has: the more there are, the more of its steps are 32 or more. The five places are like 100 to 240 levels.
+
+With those levels and nothing else changed, the page comes near the forest for three of the five places. The steps of 16 or more still differ there, by up to 0.5. Each number is a part of the narrow filter's:
+
+| Place, levels | `ccf0e1b`: rms, 8, 16 | `ff760d3`: rms, 8, 16 | Now, page only |
+| --- | --- | --- | --- |
+| j, forest | 0.44, 1.69, 0.28 | 0.56, 1.81, 0.81 | |
+| j, page, 180 | 0.34, 0.89, 0.05 | 0.48, 1.82, 0.65 | 0.42, 1.74, 0.30 |
+| g, forest | 0.35, 1.24, 0.14 | 0.50, 1.99, 0.76 | |
+| g, page, 240 | 0.34, 1.64, 0.22 | 0.48, 2.02, 1.19 | 0.42, 2.22, 0.71 |
+| m, forest | 0.37, 1.19, 0.16 | 0.52, 1.87, 0.71 | |
+| m, page, 200 | 0.34, 1.11, 0.09 | 0.48, 1.90, 0.84 | 0.42, 1.97, 0.43 |
+
+At the places q and r the page still gives too few steps of 16 or more: 0.03 and 0.05 where the forest has 0.82 and 0.69. The cause is not known.
+One level for a whole place is too simple, and the plants there move in the picture too.
+
+The page also draws two or four frames while the wind stands, as a tool may do that lets frames go by. That adds steps of 16 or more and does not close the gap at q.
+
+The turn has another cause. At 3 rad/s two of the four maps serve the picture, and at 6 rad/s one.
+A calculation compared the light of those maps with that of all four, for both versions. The tight filter differs 4 to 9 times as often with two maps and 2.5 to 4 times with one.
+The forest has 7.4 and 3.4 times. So the choice of the maps is right, and the tight filter shows the grid of a single map more.
 
 ## The measurement
 
 `bun tools/sun/build.ts`, then `node tools/sun/run.cjs <folder>`. It draws leaves of voxels in the engine's wind over a flat ground, through the
-code of `lib-sun.shade.ts` and `near-maps.ts`. A change is the step of a place from frame to frame, in levels of 255. Sun and shade are 110 levels apart.
+code of `lib-sun.shade.ts` and `near-maps.ts`. Sun and shade are 200 levels apart. With `like=1` as the query it also prints the comparison with the forest.
 "Back" counts two changes of 8 or more in a row with opposite signs. On 2026-12-29, with a software GPU, the narrow spline / the soft filter:
 
-| Casters | Reads, soft | 8 or more | 16 or more | 32 or more | Mean | Back | Light, exact |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Low grass, 0.05 to 0.3 m | 5.2 | 1.59 / 1.84 % | 1.06 / 0.14 % | 0.49 / 0.01 % | 0.45 / 0.39 | 0.09 / 0.07 % | 0.908 / 0.909, 0.909 |
-| Ground plants, 0.2 to 1 m | 5.6 | 2.03 / 2.42 % | 1.34 / 0.10 % | 0.59 / 0.01 % | 0.56 / 0.52 | 0.09 / 0.10 % | 0.871 / 0.870, 0.870 |
-| Low branches, 2 to 5 m | 5.6 | 1.78 / 2.11 % | 1.17 / 0.08 % | 0.51 / 0.01 % | 0.49 / 0.46 | 0.05 / 0.07 % | 0.871 / 0.871, 0.870 |
-| Crowns, 8 to 20 m | 5.7 | 1.37 / 1.66 % | 0.90 / 0.05 % | 0.40 / 0.01 % | 0.38 / 0.36 | 0.05 / 0.04 % | 0.872 / 0.870, 0.872 |
-| Closed leaves, 2 to 20 m | 6.3 | 1.80 / 2.02 % | 1.17 / 0.03 % | 0.49 / 0.00 % | 0.48 / 0.46 | 0.06 / 0.03 % | 0.685 / 0.684, 0.684 |
-| A dense crown, 8 to 20 m | 7.5 | 3.55 / 4.40 % | 2.33 / 0.18 % | 1.03 / 0.02 % | 0.98 / 0.93 | 0.15 / 0.14 % | 0.529 / 0.526, 0.530 |
-| A strong wind, 2 to 20 m | 5.6 | 4.40 / 4.75 % | 2.92 / 0.27 % | 1.29 / 0.02 % | 1.22 / 0.96 | 0.42 / 0.29 % | 0.866 / 0.867, 0.868 |
+| Casters | Reads, soft | 8 or more | 16 or more | 32 or more | Mean | Back |
+| --- | --- | --- | --- | --- | --- | --- |
+| Low grass, 0.05 to 0.3 m | 6.3 | 1.87 / 3.72 % | 1.40 / 0.77 % | 0.91 / 0.07 % | 0.77 / 0.65 | 0.13 / 0.22 % |
+| Ground plants, 0.2 to 1 m | 7.2 | 2.42 / 4.91 % | 1.80 / 0.89 % | 1.15 / 0.05 % | 0.96 / 0.84 | 0.13 / 0.29 % |
+| Low branches, 2 to 5 m | 7.2 | 2.22 / 4.55 % | 1.64 / 0.79 % | 1.05 / 0.04 % | 0.87 / 0.78 | 0.10 / 0.24 % |
+| Crowns, 8 to 20 m | 7.2 | 1.59 / 3.44 % | 1.18 / 0.61 % | 0.75 / 0.03 % | 0.63 / 0.59 | 0.07 / 0.15 % |
+| Closed leaves, 2 to 20 m | 8.5 | 2.19 / 4.50 % | 1.61 / 0.61 % | 1.01 / 0.02 % | 0.84 / 0.75 | 0.07 / 0.12 % |
+| A dense crown, 8 to 20 m | 11.0 | 4.19 / 8.90 % | 3.12 / 1.62 % | 1.99 / 0.10 % | 1.66 / 1.53 | 0.19 / 0.43 % |
+| A strong wind, 2 to 20 m | 7.2 | 5.27 / 9.10 % | 3.96 / 2.17 % | 2.55 / 0.09 % | 2.12 / 1.58 | 0.56 / 0.87 % |
 
-"Reads" is the mean for a place on this ground. Leaves and open ground take four. "Light" is the mean light. The exact one comes from a map whose grid lies elsewhere in each picture.
-The page ends with a fault for acne, for a mean light that is off by more than 1 %, and for a hard line where the first reads agree.
+"Reads" is the mean for a place on this ground. Leaves and open ground take four.
+The page ends with a fault for acne and for a mean light that is off by more than 1 %. A hard line where the first reads agree is a fault too.
 
-So a large step becomes a few steps of 8 to 15. The steps of 16 or more are 7 to 40 times fewer, and those of 8 or more are up to a quarter more.
-Some steps are the wind's own. In a calculation of the exact shadow of a scene like a forest, 2.6 % of the steps are 8 or more.
-They are 3.6 % when the shadow is the mean of four pictures. Below high crowns the exact shadow has none, and what the filter shows there is the grid of the maps.
+So steps of 32 or more are all but gone, and those of 16 or more are about half as many. Those of 8 or more are up to twice as many.
+Leaves still take four reads. On the page they have 2 to 10 % fewer steps of 16 or more than with the four reads of the narrow filter.
+
+### What did not help enough
+
+These come from a calculation with 200 levels, for the same scenes. Steps of 8 or more did not fall to the level of the narrow filter with any of them:
+
+- 16 reads at an edge, as tight as now: no fewer steps of 8 or more than with 12.
+- 16 reads that lie further apart: 1.6 times the narrow filter's, but small shadows get visibly paler.
+- 20 reads with a wide smooth filter: 1.2 times, and as pale.
+- Eight maps, with 12 reads at an edge: 1.7 to 2 times, for 67 MB more.
+
+A part of the steps is the wind's own. The exact shadow, with no map, has 0.6 to 0.9 times the narrow filter's steps of 8 or more.
 
 `node tools/sun/flicker.cjs <view>` measures a scene of the shipped build with both filters: the change of the picture and the GPU time.
-With `TURN={}` it makes a quick turn and a quick walk, and compares each picture with that of a camera that stands there.
-That was done with the first version in a small scene of crowns, with a turn of 6 rad/s. At most 1.2 % of the pixels differ by 8 levels or more, on the edges of shadows.
-The largest difference is 25 levels. From the third picture after the turn there is no difference. A walk of 6 m/s makes none.
-The GPU time of this version on a device is not measured yet.
+It draws one frame for each step of the wind. With `TURN={}` it makes a quick turn and a quick walk, and compares each picture with that of a camera that stands there.
 
 ## The switch
 
