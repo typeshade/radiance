@@ -144,10 +144,10 @@ With `TURN={}` it makes quick turns, a quick walk and quick orbits, and compares
 That was done with the first version in a small scene of crowns, with a turn of 6 rad/s. At most 1.2 % of the pixels differ by 8 levels or more, on the edges of shadows.
 The largest difference is 25 levels. From the third picture after the turn there is no difference. A walk of 6 m/s makes none.
 
-## The history, a trial
+## The history
 
 `shadow=history` mixes the value of the sun's shadow with that of earlier frames. It never mixes the picture, so the textures stay as they are.
-No tier uses it by default.
+A desktop uses it by default. A laptop does not, because its time was not measured there.
 
 1. After the picture, `shaders/contact.shade.ts` (`sun`) finds the point and the normal of each texel from the depth. It reads the four maps with the soft filter there.
 2. It finds the same point in the history of the last frame. Where that shows the same surface, half of the value comes from it (`keep` in `src/units/contact.ts`).
@@ -212,12 +212,22 @@ The GPU time over the narrow filter, for the same commit:
 
 In the walk at 1280 x 720 the main pass takes 0.30 ms of it, and the contact pass 0.11 ms.
 
-After that commit the work became less, and the time of it is not measured on a device yet:
+After that commit the work became less:
 
 - No texture is copied. Before, 3.7 MB were copied in each frame.
 - The lookup (`kept`) tests the four texels at once. The root of the distance takes the place of its logarithm, so four powers are gone.
   With a software GPU 7.4 million lookups took 0.63 s and not 1.04 s. The kernel and the draws both use it.
 - The draws ask the history first. They work out the place in the map only where the history does not know the surface.
+
+On 2026-12-30 the same card measured `de9f427` at 1280 x 720, as the time over the narrow filter:
+
+| | soft | history |
+| --- | --- | --- |
+| Still | +0.13 ms | +0.30 ms |
+| Walk of 8 m/s | +0.18 ms | +0.42 ms |
+
+The walk is 0.07 ms over the limit that the trial had set for itself. Over the soft filter, the default before, it is 0.24 ms.
+That is about 2 % of a frame of 13.3 ms, and the record allows 3 %. The walk still has 0.19 %, and the still flicker is as before.
 
 In the made scene the walk has 0.10 % as before, and the draws run the soft filter for 2 to 3.3 % of the picture.
 If a quarter of the four texels were enough, that would be 0.4 points less, and the walk would have 0.14 %.
@@ -241,5 +251,5 @@ With an orbit of 1 rad/s both have 1.1 %. With one of 3 rad/s they have 2.5 and 
 
 ## The switch
 
-`shadow=narrow` shows the filters of before, `shadow=soft` the new one and `shadow=history` the trial. Without it the tier decides: soft on a desktop and a laptop, narrow
+`shadow=narrow` shows the filters of before, `shadow=soft` the soft one and `shadow=history` the history. Without it the tier decides: history on a desktop, soft on a laptop, narrow
 on a phone. With `hooks=1`, `__app.setShadowEdge('narrow')` changes it in one page.

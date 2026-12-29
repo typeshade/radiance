@@ -32,8 +32,8 @@ const copy = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; 
 
 /** how the near shadow is read: one narrow filter, four maps, or four maps and the mean with the pictures before (units/contact.ts) */
 export type ShadowEdge = 'soft' | 'narrow' | 'history';
-/** whether the shadow texture has the layers for four near maps: for the soft edge, asked for or the tier's, and where the edge may change later. A phone has one map */
-export const fourMaps = (tier: { readonly name: string; readonly soft: number }, edge?: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || (edge ? edge !== 'narrow' : tier.soft > 0));
+/** whether the shadow texture has the layers for four near maps: for each edge but the narrow one, and where the edge may change later. A phone has one map */
+export const fourMaps = (tier: { readonly name: string }, edge: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || edge !== 'narrow');
 
 export class NearMaps {
   readonly #maps = [new Drawn(), new Drawn(), new Drawn(), new Drawn()];

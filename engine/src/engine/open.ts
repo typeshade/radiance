@@ -87,7 +87,7 @@ export interface OpenOptions {
   readonly view?: string;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
-    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'history' (a trial: soft, and mixed with the pictures before); default: the tier's */
+    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'history' (soft, and mixed with the pictures before); default: the tier's */
     readonly shadowEdge?: ShadowEdge;
     /** setShadowEdge may ask for the soft shadow later (the test hooks): the shadow texture then has the layers for it, also with a narrow one (default: no) */
     readonly shadowSwitch?: boolean;
@@ -470,7 +470,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', undefined, gm.some((m) => m.alpha)));
   const DL = Math.max(man.detail.layers, 1);
   const gainTex = eg.layered({ size: [128, 128, DL], format: 'rg8unorm', mipLevelCount: 1 }, 'images', 'detail'), tileTex = eg.layered({ size: [128, 128, DL], format: 'rgba8unorm', mipLevelCount: 2 }, 'images', 'detail');
-  const SHN = tier.shadow, nearMaps = new NearMaps(fourMaps(tier, o.render?.shadowEdge, o.render?.shadowSwitch), SHN), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
+  const SHN = tier.shadow, edgeNow = o.render?.shadowEdge ?? tier.edge, nearMaps = new NearMaps(fourMaps(tier, edgeNow, o.render?.shadowSwitch), SHN), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
   const coverTex = eg.texture({ size: [CN, CN], format: 'r8unorm' }, 'terrain', 'cover');
   const hzbDummy = eg.rawTexture({ size: [1, 1], format: 'r32float', usage: 4 /* TEXTURE_BINDING */, label: 'no pyramid' }, 4, 'culling', 'meshes');
   const smp = eg.aniso(8), smpTile = eg.sampler({ filter: 'linear', mipmapFilter: 'linear', address: 'repeat' }), shadowSmp = eg.sampler({ compare: 'less-equal', filter: 'linear' });
@@ -495,7 +495,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
 
   // ---- meshes and instances (units/meshes.ts)
   // pools grow by fixed chunks while the ledger stays under the ceiling (a refusal is PoolFull: the manager evicts)
-  const giOn = !low && (o.render?.gi ?? 0) > 0, keeps = nearMaps.many && (o.render?.shadowEdge === 'history' || !!o.render?.shadowSwitch), giOwn = giTextures(eg, giOn), sunTex = keeps ? nearAndSun(eg) : null, giTex = sunTex ? { ...giOwn, near: sunTex, views: { ...giOwn.views, nearTex: viewOf(sunTex) } } : giOwn;
+  const giOn = !low && (o.render?.gi ?? 0) > 0, keeps = nearMaps.many && (edgeNow === 'history' || !!o.render?.shadowSwitch), giOwn = giTextures(eg, giOn), sunTex = keeps ? nearAndSun(eg) : null, giTex = sunTex ? { ...giOwn, near: sunTex, views: { ...giOwn.views, nearTex: viewOf(sunTex) } } : giOwn;
   const { giAt: _, ...giSeen } = giTex.views, ownGi = { ...deviceOwn(giSeen), giAt: deviceBuffer(giTex.at) };
   const mesh = new MeshRaster(eg, gpu, raw, man, scene, info, { formats, samples: S, view: { shadows: 1, occ: 0, socc: 1, sshift: 0 },
     pools: POOL_SIZES[tier.name] ?? POOL_SIZES['desktop']!, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6,
@@ -729,8 +729,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   /** the picture the far cascade's casters are chosen for when the light of the volumes asks its map too: all there is */
   const EVERYWHERE = new Float32Array([1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-6, 0, 0, 0, 0.5, 1]);
   const R = { detail: o.render?.detail ?? 1, adapt: o.render?.adapt ?? -1, shadows: o.render?.shadows ?? 1, debug: o.render?.debug ?? 0 };
-  const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, soft: o.render?.shadowEdge ? Number(o.render.shadowEdge !== 'narrow') : tier.soft, detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
-  let history = keeps && o.render?.shadowEdge === 'history';
+  const opts = { ...FRAME_DEFAULTS, shadowMap: SHN, soft: Number(edgeNow !== 'narrow'), detail: R.detail, debug: R.debug, shadows: R.shadows, adapt: R.adapt >= 0 ? R.adapt : 1 };
+  let history = keeps && edgeNow === 'history';
   const adapt = new Adapt(), frameMs = new Window(60), recordMs = new Window(60), settle = new Settle(), catchUp = new CaughtUp();
   let frameNo = 0, startedAt = 0, rankedFrame = -1, touched = 0, lastPump = 0, lastRise = 0, readFrame = -1, changeFrame = 0, lastMark = '', passOrder: string[] = [], firstMs: number | null = null, ready = false, settled = false, settledAt: EngineStats['settledAt'] = null, streamFrame = 0, caughtUp = false, caughtUpAt: EngineStats['caughtUpAt'] = null;
   const ceiling = new Governor(tier.frame), lead = { metres: 0, angle: 0, moves: [] as [number, number, number][], last: null as null | { t: number; p: number[]; f: readonly number[] } };
