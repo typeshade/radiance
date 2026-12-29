@@ -28,7 +28,7 @@ export class Frame {
   // the temporal filter (post.shade.ts); 0 in a shadow map, and all but texLod in a picture without the filter
   jit: vec4;          // xy: how far this frame's picture is shifted (clip space), z: how far every random number of the coverage is turned in
                       // this frame (rndNow), w: factor on the footprint of a texture read (1: as it is; under 1: sharper, for a picture that is enlarged)
-  was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion), z: 1 when the near shadow is as soft as the sun makes it (lib-sun.shade.ts), 0: a narrow filter
+  was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion), z: 1 when the near shadow is as soft as the sun makes it (lib-sun.shade.ts), 0: a narrow filter, w: the layer of the shadow maps that shadow0 is the matrix of
   prevProj: mat4;     // world -> clip of the frame before, without its shift
   // the indirect light that follows the sun (docs/gi.md)
   gi: vec4;           // x: 1 when it is on, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)
@@ -36,6 +36,12 @@ export class Frame {
   giMid1: vec4;       // xyz: the middle of the coarse volume
   nearProj: mat4;     // world -> clip of the picture that nearTex was made from (contact.shade.ts)
   near: vec4;         // x, y: the texels of nearTex, z: how strong it is, w: 1 when it is there
+  // the near shadow maps of the last four frames (src/frame/near-maps.ts): world -> clip of each, and the layer it is in
+  near0: mat4;
+  near1: mat4;
+  near2: mat4;
+  near3: mat4;
+  nearAt: vec4;
 }
 
 // How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the

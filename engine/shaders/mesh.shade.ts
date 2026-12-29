@@ -4,7 +4,7 @@
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion } from "./lib-common.shade.ts";
-import { SunSpot, nearPart } from "./lib-sun.shade.ts";
+import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
@@ -659,12 +659,12 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, far: bool, soft
   if (far) {
     map = frame.shadow1;
   }
-  const spot = SunSpot.at(map, world, n, texel, frame.shadowInfo.w, frame.fog.w, select(0, 1, far));
+  const spot = SunSpot.at(map, world, n, texel, frame.shadowInfo.w, frame.fog.w, select(i32(frame.was.w), 1, far));
   if (!spot.inside(frame.fog.w)) {
     return 1.;
   }
   if (soft) {
-    return spot.soft(shadowMap, shadowSmp);
+    return SunSpots.at(spot, world, n, frame.near0, frame.near1, frame.near2, frame.near3, frame.nearAt, frame.fog.w).soft(shadowMap, shadowSmp);
   }
   // (where a texel is under one and a half pixels wide its square does not show)
   if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {

@@ -49,7 +49,7 @@ function sunSees(c0: vec4, c1: vec4, far: bool): bool {
   if (uv.x <= 0. || uv.x >= 1. || uv.y <= 0. || uv.y >= 1. || c.z >= 1.) {
     return true;
   }
-  return textureLoad(shadowMap, vec2i(uv * frame.shadowInfo.w), select(0, 1, far), 0).x >= c.z;
+  return textureLoad(shadowMap, vec2i(uv * frame.shadowInfo.w), select(i32(frame.was.w), 1, far), 0).x >= c.z;
 }
 
 // ---- how far the rays go

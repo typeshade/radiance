@@ -421,17 +421,27 @@ export function voxels(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
 
 // The voxels of a shadow cascade. Its map is the first vset.size.x * vset.size.y words of the visibility buffer, which the
 // camera's raster clears afterwards: 1 - depth, the largest stays. frame: the cascade's (its viewProj, camUp.w its texel).
-// A voxel is there whole or not at all (its coverage against its random number), as a square of its mean outline's area.
+// A voxel is there whole or not at all (its coverage against its random number), as a square of its mean outline's area. With the soft shadow it takes a
+// whole number of texels along each axis, that stays while it moves (its random number rounds up or down: the mean is the outline). The texels
+// whose middle the outline holds are one more or one less at each step of a leaf in the wind, and its shadow blinks.
 declare const sunMap: storage<array<atomic<u32>>, "read_write">;
 declare const sunDepth: storage<array<u32>>;   // the same buffer, for fsSun
-function putSun(b: u32, ix: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
+function putSun(b: u32, ix: u32, seed: u32, m: vec4u, rx: vec3, ry: vec3, rz: vec3): void {
   const half = unpack2x16float(m.x).x;
   const c = frame.viewProj * vec4(middle(b, ix, m, rx, ry, rz) + frame.sun.xyz * half, 1.);
   const size = vec2(f32(vset.size.x), f32(vset.size.y));
   const p = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5) * size;
   const h = min(half * 1.2247 / frame.camUp.w, 24.);
-  const a = max(ceil(p - h - 0.5), vec2(0.));
-  const e = min(ceil(p + h - 0.5), size);
+  let from = ceil(p - h - 0.5);
+  let to = ceil(p + h - 0.5);
+  if (frame.was.z > 0.5) {
+    const r = (seed + bitcast<u32>(corner[b].w) + ix) * 31;
+    const n = floor(2. * h + vec2(randomOf(r + 7), randomOf(r + 19)));
+    from = floor(p - 0.5 * n + 0.5);
+    to = from + n;
+  }
+  const a = max(from, vec2(0.));
+  const e = min(to, size);
   const key = bitcast<u32>(1. - clamp(c.z, 0., 1.));
   for (let y: u32 = u32(a.y); f32(y) < e.y; y++) {
     for (let x: u32 = u32(a.x); f32(x) < e.x; x++) {
@@ -474,7 +484,7 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
       if (k < 1024) {
         atomicOr(table[k / 2], (b | (ix << 6)) << ((k & 1) * 16));
       } else {
-        putSun(b, ix, m, rx.xyz, ry.xyz, rz.xyz);
+        putSun(b, ix, seed, m, rx.xyz, ry.xyz, rz.xyz);
       }
     }
   }
@@ -482,7 +492,7 @@ export function voxelsSun(wid: builtin<"workgroup_id">, lid: builtin<"local_invo
   const n = min(atomicLoad(kept), 1024);
   for (let i: u32 = lid; i < n; i = i + 64) {
     const t = atomicLoad(table[i / 2]) >> ((i & 1) * 16);
-    putSun(t & 63, bits(t, 6, 6), m, rx.xyz, ry.xyz, rz.xyz);
+    putSun(t & 63, bits(t, 6, 6), seed, m, rx.xyz, ry.xyz, rz.xyz);
   }
 }
 // that map into the cascade's depth texture: the pass's first draw

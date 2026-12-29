@@ -4,7 +4,7 @@
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
-import { SunSpot, nearPart } from "./lib-sun.shade.ts";
+import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
@@ -68,7 +68,7 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   if (far) {
     map = frame.shadow1;
   }
-  const spot = SunSpot.at(map, world, n, select(frame.shadowInfo.y, frame.shadowInfo.z, far), frame.shadowInfo.w, frame.fog.w, select(0, 1, far));
+  const spot = SunSpot.at(map, world, n, select(frame.shadowInfo.y, frame.shadowInfo.z, far), frame.shadowInfo.w, frame.fog.w, select(i32(frame.was.w), 1, far));
   if (!spot.inside(frame.fog.w)) {
     return 1.;
   }
@@ -78,10 +78,11 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const b = (map * vec4(dy, 0.)).xy * vec2(0.5, -0.5);
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
   if (soft) {
-    if (wide > 9.) {
-      return spot.softOver(a, b, shadowMap, shadowSmp);
+    const spots = SunSpots.at(spot, world, n, frame.near0, frame.near1, frame.near2, frame.near3, frame.nearAt, frame.fog.w);
+    if (wide > 25.) {
+      return spots.over(a, b, shadowMap, shadowSmp);
     }
-    return spot.soft(shadowMap, shadowSmp);
+    return spots.soft(shadowMap, shadowSmp);
   }
   if (wide > 2.) {
     return spot.over(a, b, shadowMap, shadowSmp);

@@ -2,15 +2,14 @@
 
 // The sun's shadow on a surface: the place in a shadow map, and the ways to read it. Each surface chooses its way (design record 0113, section 12).
 // The soft way is that of percentage closer soft shadows (Fernando 2005): the wider the higher the caster is, as the sun is no point.
-import { SoftRow } from "./math/penumbra.shade.ts";
+import { SoftPair } from "./math/penumbra.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
 
-/** Half the width of the soft filter (texels): LEAST for a caster less than HIGH metres above the surface along the light, about as sharp as the
- *  narrow filter of four reads, and MOST for a higher one. The sun alone (0.53 degrees) makes an edge as wide as MOST at 23 m, with texels of
- *  3.1 cm. The filter is wider than that below: the map has a leaf in whole texels, and a narrow filter shows each step of a leaf in the wind
- *  (tools/sun measures it). */
-const LEAST = 1.75;
-const MOST = 3.5;
+/** The soft filter reads the four near maps (src/frame/near-maps.ts), each with HALF texels to a side: about as sharp as the narrow spline.
+ *  Where the casters are more than HIGH metres above the surface along the light, the reads of the maps lie up to APART texels from the place, each
+ *  map's in a corner of its own. So the edge gets wider and takes no more reads. */
+const HALF = 2.;
+const APART = 1.25;
 const HIGH = 1.5;
 
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
@@ -58,52 +57,72 @@ export class SunSpot {
     }
     return s;
   }
+}
 
-  /** the filter of half the width r (texels, up to 3.5): at most 16 reads. over: only the casters more than so many metres above the surface count */
-  filtered(r: f32, over: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const u = SoftRow.around(this.uv.x * this.size, r);
-    const v = SoftRow.around(this.uv.y * this.size, r);
-    const ref = this.ref - over / this.deep;
+/** a place in the four near maps */
+export class SunSpots {
+  u: vec4;       // texels, by map
+  v: vec4;
+  ref: vec4;     // the depth that a caster has to be under
+  layer: vec4;
+  size: f32;     // texels a side of a map
+  texel: f32;    // metres
+  deep: f32;     // metres from the depth 0 to 1
+
+  /** The place of `spot`, which is of the point world and its normal n, in the maps with the matrices m0 to m3. The filter reaches further along a
+   *  steep slope than four reads, and would find more of the slope itself: so the point is moved further along the normal */
+  static at(spot: SunSpot, world: vec3, n: vec3, m0: mat4, m1: mat4, m2: mat4, m3: mat4, layer: vec4, bias: f32): SunSpots {
+    const p = vec4(world + n * (spot.texel * 2.4), 1.);
+    const a = m0 * p;
+    const b = m1 * p;
+    const c = m2 * p;
+    const d = m3 * p;
+    return { u: (vec4(a.x, b.x, c.x, d.x) * 0.5 + 0.5) * spot.size, v: (0.5 - vec4(a.y, b.y, c.y, d.y) * 0.5) * spot.size, ref: vec4(a.z, b.z, c.z, d.z) - bias,
+      layer: layer, size: spot.size, texel: spot.texel, deep: spot.deep };
+  }
+  /** The mean of the four maps, four reads in each. apart: how far from the place each map is read (texels, along both axes). over: only the
+   *  casters more than so many metres above the surface count */
+  mean(apart: f32, over: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const x = this.u + vec4(-1., 1., 1., -1.) * apart;
+    const y = this.v + vec4(-1., 1., -1., 1.) * apart;
     let s = 0.;
-    for (let j: u32 = 0; j < 4; j++) {
-      if (v.w[j] > 0.) {
-        for (let i: u32 = 0; i < 4; i++) {
-          if (u.w[i] > 0.) {
-            s = s + u.w[i] * v.w[j] * textureSampleCompareLevel(map, smp, vec2(u.at[i], v.at[j]) / this.size, this.layer, ref);
-          }
-        }
-      }
+    for (let k: u32 = 0; k < 4; k++) {
+      const a = SoftPair.around(x[k], HALF);
+      const b = SoftPair.around(y[k], HALF);
+      const ref = this.ref[k] - over / this.deep;
+      const l = i32(this.layer[k]);
+      const p = vec4(a.at, b.at) / this.size;
+      s = s + b.w.x * (a.w.x * textureSampleCompareLevel(map, smp, p.xz, l, ref) + a.w.y * textureSampleCompareLevel(map, smp, p.yz, l, ref));
+      s = s + b.w.y * (a.w.x * textureSampleCompareLevel(map, smp, p.xw, l, ref) + a.w.y * textureSampleCompareLevel(map, smp, p.yw, l, ref));
     }
-    return s;
+    return 0.25 * s;
   }
-  /** Half the width of the shadow's edge here (texels): between LEAST and MOST by the share of the high casters among those that the widest filter
-   *  finds. shaded: the share that all of them take of it. Each read asks at the same height, so the width has no jump from place to place.
+  /** As wide as the casters are high. The widest filter comes first: it reads each texel that a narrower one may read, so a place that it finds
+   *  all in the sun or all in the shade is done after 16 reads. Another reads the same places once more, for the high casters alone: their share
+   *  of the shade sets the width. Then come 16 more reads where some casters are low.
    *  (A comparison is the only read of the map that TypeShade has: Rule 10.5) */
-  edge(shaded: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    return mix(LEAST, MOST, clamp((1. - this.filtered(MOST, HIGH, map, smp)) / shaded, 0., 1.));
-  }
-  /** (Each read asks half a texel above the surface: the filter reaches further along a slope than four reads, and would find more of the slope itself.)
-   *  As wide as the edge is. The widest filter comes first: it reads each texel that a narrower one may read, so a place that it finds
-   *  all in the sun or all in the shade is done after 16 reads. Another has 32, and up to 16 more where a caster is close */
   soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const s = this.filtered(MOST, 0.5 * this.texel, map, smp);
+    const s = this.mean(APART, 0., map, smp);
     if (s < 0.0005 || s > 0.9995) {
       return s;
     }
-    const r = this.edge(1. - s, map, smp);
-    if (r > MOST - 0.01) {
+    const high = clamp((1. - this.mean(APART, HIGH, map, smp)) / (1. - s), 0., 1.);
+    if (high > 0.99) {
       return s;
     }
-    return this.filtered(r, 0.5 * this.texel, map, smp);
+    return this.mean(APART * high, 0., map, smp);
   }
-  /** The same for a pixel with the sides a and b, that spans more texels than the filter: eight reads over it, and over the edge */
-  softOver(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const s = this.filtered(MOST, 0.5 * this.texel, map, smp);
-    let r = MOST;
-    if (s < 0.9995) {
-      r = this.edge(1. - s, map, smp);
+  /** 16 reads over a pixel that spans more texels than the filter, four in each map. a, b: its sides (parts of the map) */
+  over(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const least = 2. * HALF / this.size;
+    const p = a * max(1., least / max(length(a), 0.0000001));
+    const q = b * max(1., least / max(length(b), 0.0000001));
+    let s = 0.;
+    for (let i: u32 = 0; i < 16; i++) {
+      const k = i & 3;
+      const c = vec2(f32((i * 7) & 15), f32(i)) / 16. - 0.46875;
+      s = s + 0.0625 * textureSampleCompareLevel(map, smp, vec2(this.u[k], this.v[k]) / this.size + p * c.x + q * c.y, i32(this.layer[k]), this.ref[k]);
     }
-    const least = 1.5 * r / this.size;
-    return this.over(a * max(1., least / max(length(a), 0.0000001)), b * max(1., least / max(length(b), 0.0000001)), map, smp);
+    return s;
   }
 }

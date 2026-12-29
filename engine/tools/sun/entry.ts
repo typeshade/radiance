@@ -2,12 +2,13 @@
 // through each filter of shaders/lib-sun.shade.ts. window.result: the change of the light from frame to frame, by place, and pictures.
 import { StructData, structOf, type RasterPack } from '../../src/gpu/raster.ts';
 import { FRAME_DEFAULTS, SUN, frameValues } from '../../src/frame/uniforms.ts';
-import { cross, norm } from '../../src/scene/math.ts';
+import { NEAR_LAYERS, NearMaps } from '../../src/frame/near-maps.ts';
+import { basis, cross, norm } from '../../src/scene/math.ts';
 
 const pack = await (await fetch('program.json')).json() as RasterPack & { wgsl: string; bindings: { name: string; group: number; binding: number }[] };
 const adapter = (await navigator.gpu.requestAdapter())!, d = await adapter.requestDevice(); const errors: string[] = []; d.addEventListener('uncapturederror', (e) => errors.push((e as GPUUncapturedErrorEvent).error.message));
 const S = FRAME_DEFAULTS.shadowMap, N = 240, WIDE = 1.8, FRAMES = 240, module = d.createShaderModule({ code: pack.wgsl });
-const depth = d.createTexture({ size: [S, S, 2], format: 'depth32float', usage: 16 | 4 }), light = d.createTexture({ size: [N, N], format: 'r32float', usage: 16 | 1 });
+const maps = [2, NEAR_LAYERS].map((n) => d.createTexture({ size: [S, S, n], format: 'depth32float', usage: 16 | 4 })), light = d.createTexture({ size: [N, N], format: 'r32float', usage: 16 | 1 });
 const leafPipe = d.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vsLeaf' }, primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
 const groundPipe = d.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vsGround' }, fragment: { module, entryPoint: 'fsGround', targets: [{ format: 'r32float' }] } });
 const frameL = structOf(pack, 'frame'), lookL = structOf(pack, 'look'), frameB = d.createBuffer({ size: frameL.size, usage: 64 | 8 }), lookB = d.createBuffer({ size: lookL.size, usage: 64 | 8 });
@@ -31,34 +32,42 @@ function leaves(n: number, lo: number, hi: number): Float32Array<ArrayBuffer> {
 function plane(slope: number): Float32Array<ArrayBuffer> { const out: number[] = [], e = 0.031; for (let i = -45; i < 45; i++) for (let j = -45; j < 45; j++) { const x = i * e / Math.hypot(1, slope), p = [x, x * slope - e / 2, j * e]; out.push(...p, e / 2, ...p, 0); } return new Float32Array(out); }
 
 let casters: GPUBuffer, count = 0; const setCasters = (a: Float32Array<ArrayBuffer>): void => { casters = d.createBuffer({ size: a.byteLength, usage: 128 | 8 }); d.queue.writeBuffer(casters, 0, a); count = a.length / 8; };
-/** the light on the picture's places at a time of the wind, by filter */
+/** the light on the picture's places at a time of the wind, by filter. The soft one has the maps of the last frames */
+const rings = [new NearMaps(false), new NearMaps(false), new NearMaps(true)];
 async function draw(time: number, filters: readonly number[], slope = 0, wind = 1): Promise<Float32Array[]> {
-  const v = frameValues(cam as never, N, N, time, 0, { ...FRAME_DEFAULTS, soft: 1 }, { size: 100, heightMin: 0, grid: 2, groundDetail: 0 }).sets[0]!, F = new StructData(frameL); for (const f of frameL.fields) if (v[f.name]) F.put(f.name, v[f.name]!); d.queue.writeBuffer(frameB, 0, F.bytes);
   const out: Float32Array[] = [];
-  for (const [k, filter] of filters.entries()) {
-    const L = new StructData(lookL); L.put('right', [...right, 0]); L.put('up', [...up, 0]); L.put('way', [filter, WIDE, slope, wind]); d.queue.writeBuffer(lookB, 0, L.bytes);
+  for (const filter of filters) {
+    const ring = rings[filter]!, depth = maps[Number(filter > 1)]!, way = basis(cam.yaw, cam.pitch); ring.begin(true);
+    const v = frameValues(cam as never, N, N, time, 0, { ...FRAME_DEFAULTS, soft: 1, near: ring.layer, step: ring.step }, { size: 100, heightMin: 0, grid: 2, groundDetail: 0 }).sets[0]!; ring.drawn(v['shadow0'] as Float32Array, cam, way.f, way.u, sun, time);
+    const F = new StructData(frameL), all: Record<string, ArrayLike<number>> = { ...v, ...ring.values }; for (const f of frameL.fields) if (all[f.name]) F.put(f.name, all[f.name]!); d.queue.writeBuffer(frameB, 0, F.bytes);
+    const L = new StructData(lookL); L.put('right', [...right, 0]); L.put('up', [...up, Number(filter > 1)]); L.put('way', [filter, WIDE, slope, wind]); d.queue.writeBuffer(lookB, 0, L.bytes);
     const e = d.createCommandEncoder(), bind = (p: GPURenderPipeline, r: Record<string, GPUBindingResource>): GPUBindGroup => d.createBindGroup({ layout: p.getBindGroupLayout(group('frame')), entries: Object.entries(r).map(([n, resource]) => ({ binding: slot(n), resource })) });
-    if (!k) { const p = e.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: depth.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1 }), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } }); p.setPipeline(leafPipe); p.setBindGroup(group('frame'), bind(leafPipe, { frame: { buffer: frameB }, look: { buffer: lookB }, leaves: { buffer: casters } })); p.draw(6, count); p.end(); }
+    { const p = e.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: depth.createView({ dimension: '2d', baseArrayLayer: ring.layer, arrayLayerCount: 1 }), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } }); p.setPipeline(leafPipe); p.setBindGroup(group('frame'), bind(leafPipe, { frame: { buffer: frameB }, look: { buffer: lookB }, leaves: { buffer: casters } })); p.draw(6, count); p.end(); }
     const q = e.beginRenderPass({ colorAttachments: [{ view: light.createView(), loadOp: 'clear', storeOp: 'store' }] }); q.setPipeline(groundPipe); q.setBindGroup(group('frame'), bind(groundPipe, { frame: { buffer: frameB }, look: { buffer: lookB }, shadowMap: depth.createView({ dimension: '2d-array' }), shadowSmp: sampler })); q.draw(3); q.end();
     const b = d.createBuffer({ size: row * N, usage: 1 | 8 }); e.copyTextureToBuffer({ texture: light }, { buffer: b, bytesPerRow: row }, [N, N]); d.queue.submit([e.finish()]); await b.mapAsync(1);
-    const all = new Float32Array(b.getMappedRange()), a = new Float32Array(N * N); for (let y = 0; y < N; y++) a.set(all.subarray(y * row / 4, y * row / 4 + N), y * N); b.destroy(); out.push(a);
+    const got = new Float32Array(b.getMappedRange()), a = new Float32Array(N * N); for (let y = 0; y < N; y++) a.set(got.subarray(y * row / 4, y * row / 4 + N), y * N); b.destroy(); out.push(a);
   }
   return out;
 }
 const NAMES = ['four reads', 'spline', 'soft'], q = new URLSearchParams(location.search), frames = Number(q.get('frames') ?? FRAMES);
+/** the light of a picture, in the levels of a screen: from the shade to the sun */
+const LEVELS = 110, ALL = [...NAMES, 'over time'];
 async function run() {
-  const lines: string[] = [], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
-  for (const [name, n, lo, hi] of [['ground plants, 0.2 to 1 m', 60, 0.2, 1], ['low branches, 2 to 5 m', 60, 2, 5], ['crowns, 8 to 20 m', 60, 8, 20], ['both, 0.2 to 20 m', 60, 0.2, 20]] as const) {
-    setCasters(leaves(n, lo, hi)); let last: Float32Array[] | null = null; const sum = [0, 0, 0], most = [0, 0, 0], big = [0, 0, 0], mean = [0, 0, 0]; line[name] = [[], [], []]; let cells = 0;
-    for (let f = 0; f < frames; f++) {
-      const now = await draw(10 + f / 60, [0, 1, 2]);
-      now.forEach((a, k) => { line[name]![k]!.push(a[at]!); if (last) for (let i = 0; i < a.length; i += 7) { const s = Math.abs(a[i]! - last[k]![i]!); sum[k]! += s * s; mean[k]! += a[i]!; if (s > most[k]!) most[k] = s; if (s > 0.1) big[k]!++; } });
-      if (last) cells += Math.ceil(now[0]!.length / 7); last = now;
+  const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
+  for (const [name, n, lo, hi, wind] of [['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1], ['low branches, 2 to 5 m', 60, 2, 5, 1], ['crowns, 8 to 20 m', 60, 8, 20, 1], ['a dense crown, 8 to 20 m', 240, 8, 20, 1], ['a strong wind, 2 to 20 m', 60, 2, 20, 3]] as const) {
+    setCasters(leaves(n, lo, hi)); const K = ALL.map(() => ({ last: null as Float32Array | null, step: null as Int16Array | null, sum: 0, light: 0, n: 0, over: [0, 0, 0], back: 0 })); line[name] = ALL.map(() => []); let slow: Float32Array | null = null;
+    for (let f = -4; f < frames; f++) {
+      const now = await draw(10 + f / 60, [0, 1, 2], 0, wind); slow = slow ? slow.map((v, i) => v * 0.9 + now[1]![i]! * 0.1) : now[1]!; if (f < 0) continue;
+      [...now, slow].forEach((a, k) => {
+        const s = K[k]!, step = new Int16Array(a.length); line[name]![k]!.push(a[at]!);
+        for (let i = 0; i < a.length; i++) { s.light += a[i]!; if (!s.last) continue; const d = step[i] = Math.round(a[i]! * LEVELS) - Math.round(s.last[i]! * LEVELS), m = Math.abs(d); s.sum += m; s.n++; if (m >= 8) { s.over[0]!++; if (m >= 16) s.over[1]!++; if (m >= 32) s.over[2]!++; if (s.step && Math.abs(s.step[i]!) >= 8 && s.step[i]! * d < 0) s.back++; } }
+        s.step = s.last ? step : null; s.last = a;
+      });
     }
-    lines.push(name); NAMES.forEach((x, k) => { lines.push(`  ${x.padEnd(11)} mean light ${(mean[k]! / cells).toFixed(3)}  change a frame: rms ${Math.sqrt(sum[k]! / cells).toFixed(4)}  largest ${most[k]!.toFixed(2)}  over 0.1 in ${(100 * big[k]! / cells).toFixed(3)} % of the places`); pics[`${name.split(',')[0]} ${x}`] = Array.from(last![k]!, (v) => Math.round(v * 255)); });
+    lines.push(name); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
   }
   let fault = false; lines.push('a plane of voxels that nothing else shades: the least light on it (1: no acne)');
-  for (const slope of [0, 0.5, 1, -0.5, -1, -2]) { setCasters(plane(slope)); const a = await draw(0, [0, 1, 2], slope, 0), m = a.map((v) => { let l = 1; for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) l = Math.min(l, v[y * N + x]!); return l; }); if (m[2]! < Math.min(m[0]!, m[1]!) - 0.01) fault = true; lines.push(`  slope ${slope}: ${m.map((v, k) => `${NAMES[k]} ${v.toFixed(3)}`).join('  ')}`); }
+  for (const slope of [0, 0.5, 1, -0.5, -1, -2]) { setCasters(plane(slope)); for (let k = 0; k < 3; k++) await draw(0, [2], slope, 0); const a = await draw(0, [0, 1, 2], slope, 0), m = a.map((v) => { let l = 1; for (let y = 80; y < 160; y++) for (let x = 80; x < 160; x++) l = Math.min(l, v[y * N + x]!); return l; }); if (m[2]! < Math.min(m[0]!, m[1]!) - 0.01) fault = true; lines.push(`  slope ${slope}: ${m.map((v, k) => `${NAMES[k]} ${v.toFixed(3)}`).join('  ')}`); }
   return { text: lines.join('\n') + (errors.length ? '\n' + errors.join('\n') : ''), errors, fault, pics, line, n: N };
 }
 (window as unknown as { result: unknown }).result = run();
