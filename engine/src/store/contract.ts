@@ -64,6 +64,10 @@ export const LIMITS = {
   airBodies: 4,
   /** the places of `weather` (lib-weather.shade.ts Weather): each is asked for at every pixel of a rock */
   weatherPlaces: 12,
+  /** the places of the shore of `steam.pool`: the shader keeps it at 24 angles from its middle */
+  steamShore: 64,
+  /** the vents of `steam`: the shader has places for so many */
+  steamVents: 3,
   /** the terrain's layers are one array texture and one vec4 of weights */
   grounds: 4,
   /** the placement word holds the mesh index in 10 bits (place.shade.ts, cull.shade.ts) */
@@ -137,6 +141,8 @@ export interface SceneDoc {
      *  strongly each asset takes it (0..2), or that and the metres that it spans on this asset */ readonly detail?: { readonly piece: string; readonly metres: number; readonly assets: Readonly<Record<string, DetailOf>> } };
   /** what has come over the rocks that have texture tiles (optional): dust, the ground at their feet, streaks, stains and a painting (docs/weather.md) */
   readonly weather?: WeatherDoc;
+  /** steam over warm water (optional; units/steam.ts, docs/steam.md) */
+  readonly steam?: SteamDoc;
 }
 
 /** The weather of a scene (docs/weather.md). Every field is optional, and what is absent is not there. Colours are linear light */
@@ -186,6 +192,22 @@ export interface AirDoc {
   readonly motes?: number;
 }
 
+/** Steam over warm water (docs/steam.md): what a person can measure at the spring. Only `pool` is needed */
+export interface SteamDoc {
+  /** the shore of the water as places (x, z) in metres, one after another round it, 3 to 64, and the height of the water (m) */
+  readonly pool: { readonly outline: readonly (readonly [x: number, z: number])[]; readonly height: number };
+  /** the water and the air round it (C), and the share of the vapour that this air could hold, 0..1. Defaults: 42, 5 and 0.75 */
+  readonly water?: number; readonly air?: number; readonly humidity?: number;
+  /** the mean wind over the water (m/s); default [0.35, 0, -0.2] */
+  readonly wind?: Vec3;
+  /** the places where steam of boiling water blows out of the ground, at most three: the middle (x, z), the radius (m) and the mean speed (m/s). Default: none */
+  readonly vents?: readonly { readonly at: readonly [x: number, z: number]; readonly radius: number; readonly speed: number }[];
+  /** churn: how strongly the lift of hot steam breaks the air up below the size of a few cells, over the lift (0 to 10, 0). thin: how fast a draught high over the water takes the steam away (1/s, 0 to 5, 0) */
+  readonly churn?: number; readonly thin?: number;
+  /** the air outside (C, 0; and its humidity, 0.8), which falls through a level hole in the roof where there is one: its middle and its radii along x and z (m) */
+  readonly outside?: { readonly air?: number; readonly humidity?: number; readonly hole?: { readonly at: Vec3; readonly size: readonly [number, number] } };
+}
+
 /** Bare ground: crust, gravel, wind ripples and grain (docs/sand.md). Every field is optional */
 export interface SandDoc {
   /** how strong each part is: 0 none, 1 as it is, up to 2 */
@@ -227,6 +249,61 @@ function checkAir(a: AirDoc): string[] {
       if (!Array.isArray(v) || v.length > LIMITS.airBodies || v.some((b: { at?: unknown; size?: unknown; density?: unknown } | null) => !b || !isVec(b.at, 3) || !isVec(b.size, 3) || (b.size as number[]).some((x) => x < 0.1) || !isNum(b.density) || b.density < 0 || b.density > 1)) bad.push(`sky.air.bodies: at most ${LIMITS.airBodies} of { at: [x, y, z], size: [x, y, z] from 0.1 m, density: 0..1 }`);
     }
     else bad.push(`sky.air.${k}: not a field of the air (${[...Object.keys(AIR_LIMITS), 'color', 'drift', 'bodies'].join(', ')})`);
+  }
+  return bad;
+}
+
+/** the middle of a closed line by its area, and the area (m2) */
+export function middleOf(outline: readonly (readonly [number, number])[]): { at: readonly [number, number]; area: number } {
+  let a = 0, x = 0, z = 0; const [x0, z0] = outline[0]!;   // (from its first place: the numbers stay small far from the origin)
+  outline.forEach(([px, pz], i) => { const n = outline[(i + 1) % outline.length]!, ax = px - x0, az = pz - z0, bx = n[0] - x0, bz = n[1] - z0, c = ax * bz - bx * az; a += c; x += (ax + bx) * c; z += (az + bz) * c; });
+  return { at: a ? [x0 + x / (3 * a), z0 + z / (3 * a)] : [x0, z0], area: Math.abs(a) / 2 };
+}
+/** how far the line goes from a place on the way (dx, dz), 1 m long: its farthest crossing, 0 where there is none */
+export function reachOf(outline: readonly (readonly [number, number])[], [x, z]: readonly [number, number], dx: number, dz: number): number {
+  let far = 0;
+  outline.forEach(([px, pz], i) => {
+    const [qx, qz] = outline[(i + 1) % outline.length]!, ex = qx - px, ez = qz - pz, d = dx * ez - dz * ex; if (Math.abs(d) < 1e-12) return;
+    const t = ((px - x) * ez - (pz - z) * ex) / d, u = ((px - x) * dz - (pz - z) * dx) / d; if (u >= -1e-9 && u <= 1 + 1e-9) far = Math.max(far, t);
+  });
+  return far;
+}
+/** the least and the most of the numbers of `steam` and of `steam.outside` */
+const STEAM_LIMITS: Readonly<Record<string, readonly [least: number, most: number, unit: string]>> = { water: [0, 100, ' C'], air: [-40, 50, ' C'], humidity: [0, 1, ''], churn: [0, 10, ''], thin: [0, 5, ' a second'] };
+const POOL = { least: 1, side: 60 } as const;
+function checkSteam(s: SteamDoc, half: number): string[] {
+  const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!thing(s)) return ['steam: an object'];
+  const bad: string[] = [], number = (at: string, k: string, v: unknown): void => { const l = STEAM_LIMITS[k]!; if (!isNum(v) || v < l[0] || v > l[1]) bad.push(`${at}.${k}: ${l[0]} to ${l[1]}${l[2]}, not ${JSON.stringify(v)}`); };
+  const pool = s.pool as unknown, line = thing(pool) ? pool['outline'] : undefined;
+  if (!thing(pool) || !isNum(pool['height']) || !Array.isArray(line) || line.length < 3 || line.length > LIMITS.steamShore || !line.every((p) => isVec(p, 2)) || Object.keys(pool).length !== 2) bad.push(`steam.pool: { outline: 3 to ${LIMITS.steamShore} places [x, z] in metres round the water, height: the height of the water in metres }`);
+  else {
+    const l = line as [number, number][], m = middleOf(l), wide = [0, 1].map((k) => Math.max(...l.map((p) => p[k]!)) - Math.min(...l.map((p) => p[k]!)));
+    if (l.some((p) => Math.abs(p[0]) > half || Math.abs(p[1]) > half)) bad.push(`steam.pool.outline: reaches off the terrain (|x|, |z| <= ${half} m)`);
+    if (m.area < POOL.least || Math.max(...wide) > POOL.side) bad.push(`steam.pool.outline: a surface from ${POOL.least} m2, at most ${POOL.side} m long, not ${m.area.toFixed(2)} m2 and ${Math.max(...wide).toFixed(1)} m`);
+    else for (let i = 0; i < 24; i++) if (!(reachOf(l, m.at, Math.cos(i * Math.PI / 12), Math.sin(i * Math.PI / 12)) > 0)) { bad.push(`steam.pool.outline: its middle (${m.at.map((v) => v.toFixed(1)).join(', ')}) has to lie in the water`); break; }
+  }
+  for (const [k, v] of Object.entries(s) as [string, unknown][]) {
+    if (k === 'pool') continue;
+    if (k in STEAM_LIMITS) number('steam', k, v);
+    else if (k === 'wind') { if (!isVec(v, 3) || Math.hypot(...(v as number[])) > 10) bad.push('steam.wind: [x, y, z] in metres a second, at most 10'); }
+    else if (k === 'vents') {
+      if (!Array.isArray(v) || v.length > LIMITS.steamVents) { bad.push(`steam.vents: a list of at most ${LIMITS.steamVents}`); continue; }
+      const l = thing(pool) && Array.isArray(line) && line.every((p) => isVec(p, 2)) ? line as [number, number][] : [];
+      v.forEach((x: unknown, i) => {
+        if (!thing(x) || !isVec(x['at'], 2) || !isNum(x['radius']) || !isNum(x['speed']) || x['radius'] < 0.1 || x['radius'] > 2 || x['speed'] < 0 || x['speed'] > 5 || Object.keys(x).length !== 3) bad.push(`steam.vents[${i}]: { at: [x, z], radius: 0.1 to 2 m, speed: 0 to 5 m/s }`);
+        else if (l.length && !l.some((p) => Math.hypot(p[0] - (x['at'] as number[])[0]!, p[1] - (x['at'] as number[])[1]!) <= 10)) bad.push(`steam.vents[${i}]: at most 10 m from a place of the shore`);
+      });
+    }
+    else if (k === 'outside') {
+      if (!thing(v)) { bad.push('steam.outside: an object'); continue; }
+      for (const [j, x] of Object.entries(v)) {
+        if (j === 'air' || j === 'humidity') number('steam.outside', j, x);
+        else if (j === 'hole') { if (!thing(x) || !isVec(x['at'], 3) || !isVec(x['size'], 2) || (x['size'] as number[]).some((r) => r < 0.1 || r > 50) || (thing(pool) && isNum(pool['height']) && (x['at'] as number[])[1]! < pool['height'] + 1)) bad.push('steam.outside.hole: { at: [x, y, z] from 1 m over the water, size: its radii [x, z], 0.1 to 50 m }'); }
+        else bad.push(`steam.outside.${j}: not a field of the air outside (air, humidity, hole)`);
+      }
+    }
+    else bad.push(`steam.${k}: not a field of the steam (pool, water, air, humidity, wind, vents, churn, thin, outside)`);
   }
   return bad;
 }
@@ -362,6 +439,7 @@ export function checkScene(d: unknown): string[] {
   if (!o.sky || !isNum(o.sky.fog) || o.sky.fog < 0) bad.push('sky.fog: >= 0');
   else if (o.sky.air !== undefined) bad.push(...checkAir(o.sky.air));
   if (o.weather !== undefined) bad.push(...checkWeather(o.weather));
+  if (o.steam !== undefined) bad.push(...checkSteam(o.steam, half));
   if (o.opening !== undefined && (!isFile(o.opening?.file) || !(o.opening.early === undefined || (Array.isArray(o.opening.early) && o.opening.early.every((x: unknown) => typeof x === 'string'))))) bad.push('opening: { file: { p, n }, early: file names }');
   if (o.exposure !== undefined) {
     const x = o.exposure, pos = (v: unknown) => v === undefined || (isNum(v) && v > 0);

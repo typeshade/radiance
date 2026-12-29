@@ -2,7 +2,7 @@
 
 // The physics of steam and of the light in it, in real units: metres, seconds, degrees Celsius and grams of water in a cubic metre of air.
 // Steam is not a thing of its own here. The air carries heat and water, and where it holds more water than it can keep as vapour, the rest is droplets.
-import { eased } from "../../shaders/math/noise.shade.ts";
+import { eased } from "./math/noise.shade.ts";
 
 export class Steam {
   box: vec4;     // xyz: the low corner of the grid (m), w: the side of a cell (m)
@@ -20,6 +20,9 @@ export class Steam {
   tune: vec4;    // x: over-relaxation of the pressure, y: how much of the smear of the velocity is taken out (0: none, 1: all, as it is of heat and water), z: the hole's radius along z (m), w: seconds since the last step
   sun: vec4;     // xyz: toward the sun, w: the light of it
   hole: vec4;    // xyz: the middle of the hole in the roof (m), it lies level, w: its radius along x (m)
+  vents: array<vec4, 3>;   // the places where steam blows out of the rock: x, y: where (x and z, m), z: the radius (m), 0: there is none, w: how fast it blows now (m/s)
+  vent: vec4;    // x, y: the heat and the vapour of that steam above the cave's air (K, g/m3), z: how much light is turned many times in thick steam (0: the two rounds of `rounds` alone, 1: as in a cloud), w: how strongly the lift churns the air, over the lift
+  above: vec4;   // x: how fast the draught under the roof takes the heat and the water of the steam away (1/s): none in the lower third of the box, all of it at the top
   drop: vec4;    // x: the radius of a droplet (um), y: how uneven a cell is inside, z: the side of the noise that shows it (m), w: how long the noise is carried before it starts anew (s)
   eye: vec4;     // xyz, w: the length of a step along a ray (cells)
   right: vec4;   // xyz: to the right edge of the picture at 1 m, w: its width (pixels)
@@ -106,6 +109,17 @@ export function rounds(deep: f32, p: vec3): f32 {
   return p.x * exp(-deep) + (1. - exp(-deep)) * (0.6 * p.y * exp(-0.5 * deep) + 0.36 * p.z * exp(-0.2 * deep));
 }
 
+/** The light that comes through the optical depth `deep` of droplets after it was turned many times. Droplets take almost no light, they only turn it, and forward most of the time
+ *  (g about 0.85). So it falls off as in the two-stream solution for a cloud, slowly, and not as exp(-deep) does */
+export function throughMany(deep: f32): f32 {
+  return 1. / (1. + 0.75 * (1. - 0.85) * deep);
+}
+/** The share of the sun's light that thick steam sends evenly to all sides, for each unit of solid angle. Where nothing lies toward the sun, the light has come through once and has
+ *  not spread yet. Behind much steam less is left. Both ends are darker, so a billow has a bright side and a side in its own shadow */
+export function manyTurns(deep: f32): f32 {
+  return (0.35 + 0.65 * (1. - exp(-1.5 * deep))) * (0.72 * exp(-0.6 * deep) + 0.28 * throughMany(deep) * exp(-0.06 * deep)) / 12.566;
+}
+
 /** where p (m) lies in the grid's textures */
 export function placeOf(p: vec3, st: Steam): vec3 {
   return (p - st.box.xyz) / (st.box.w * st.cells.xyz);
@@ -115,7 +129,7 @@ export function withinBox(p: vec3, st: Steam): f32 {
   const size = st.box.w * st.cells.xyz;
   const q = p - st.box.xyz;
   const side = min(min(q.x, size.x - q.x), min(q.z, size.z - q.z));
-  return eased(clamp((side - st.box.w) / 2., 0., 1.)) * eased(clamp((size.y - st.box.w - q.y) / 2.5, 0., 1.));
+  return eased(clamp((side - st.box.w) / 2., 0., 1.)) * eased(clamp((size.y - st.box.w - q.y) / max(2.5, 0.4 * size.y), 0., 1.));
 }
 /** how far p lies from the body's skin (m) */
 export function toBody(p: vec3, st: Steam): f32 {
@@ -130,4 +144,49 @@ export function toShore(p: vec2, st: Steam): f32 {
   const i = u32(a) % 24;
   const j = (i + 1) % 24;
   return length(d) - mix(st.shore[i / 4][i % 4], st.shore[j / 4][j % 4], fract(a));
+}
+
+// ---- what a ray meets (the trial's draw.shade.ts and the engine's steam.shade.ts)
+const ASIDE = 3.5;                                               // (cells: at most about 0.7 of a cell)
+/** where a ray comes into the box and where it leaves it (m along it) */
+export function throughBox(from: vec3, way: vec3, st: Steam): vec2 {
+  const lo = (st.box.xyz - from) / way;
+  const hi = (st.box.xyz + st.box.w * st.cells.xyz - from) / way;
+  const a = min(lo, hi);
+  const b = max(lo, hi);
+  return vec2(max(max(a.x, a.y), max(a.z, 0.)), min(b.x, min(b.y, b.z)));
+}
+/** the place in the noise: no axis of the noise lies along one of the world, where its grid would show */
+function leaning(p: vec3, st: Steam): vec3 {
+  const q = p / st.drop.z;
+  return vec3(0.8 * q.x - 0.36 * q.y + 0.48 * q.z, 0.6 * q.x + 0.48 * q.y - 0.64 * q.z, 0.8 * q.y + 0.6 * q.z);
+}
+/** The noise inside a cell, carried by the air. w: how much more or less there is, -1 to 1, xyz: how far to look aside (about -0.2 to 0.2), so that no side of a cell shows as a line. Two copies of it go with the velocity of their place, each for a while and half a turn apart, so neither is pulled far. Each starts elsewhere.
+ *  The look goes back along the way only: so the noise is drawn out where the air is, and never pressed flat across its way */
+export function unevenness(p: vec3, v: vec3, st: Steam, noiseTex: texture_3d<f32>, repeating: sampler): vec4 {
+  const turn = st.wind.w / st.drop.w;
+  const a = fract(turn);
+  const b = fract(turn + 0.5);
+  const wa = 1. - abs(2. * a - 1.);
+  const wb = 1. - wa;
+  const na = textureSampleLevel(noiseTex, repeating, leaning(p - v * (a * st.drop.w), st) + floor(turn) * vec3(0.37, 0.61, 0.23), 0.);
+  const nb = textureSampleLevel(noiseTex, repeating, leaning(p - v * (b * st.drop.w), st) + floor(turn + 0.5) * vec3(0.37, 0.61, 0.23) + 0.5, 0.);
+  const n = wa * (na.w - 0.6 + 0.5 * (na.x - 0.5)) + wb * (nb.w - 0.6 + 0.5 * (nb.x - 0.5));
+  const even = 1. / sqrt(wa * wa + wb * wb);
+  return vec4((wa * (na.xyz - 0.5) + wb * (nb.xyz - 0.5)) * even, clamp(2.4 * n * even, -1., 1.));
+}
+
+/** The droplets at p (g/m3), where the air goes v. The grid moves in steps, and the picture shows the time since the last one too. fine: with the noise inside a cell */
+export function dropsSeen(p: vec3, v: vec3, st: Steam, fine: bool, wetTex: texture_3d<f32>, clamped: sampler, noiseTex: texture_3d<f32>, repeating: sampler): f32 {
+  let other = vec4(0.);
+  if (fine) {
+    other = unevenness(p, v, st, noiseTex, repeating);
+  }
+  const wet = textureSampleLevel(wetTex, clamped, placeOf(p - v * st.tune.w + other.xyz * (ASIDE * st.box.w), st), 0.);
+  let l = wet.z;
+  if (fine) {
+    const more = max(1. + st.drop.y * other.w, 0.05);
+    l = droplets(stillAir(p.y, st) + wet.x * more, st.air.y + wet.y * more);
+  }
+  return l * withinBox(p, st);
 }

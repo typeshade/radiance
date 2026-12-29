@@ -2,7 +2,7 @@
 
 // A cave to see the steam in: dark rock with a hole in its roof, a pool that mirrors it, a few boulders and dust in the beam. A stand-in: it is found once for a camera, by walking
 // a distance, and its time is no part of the steam's.
-import { SKY, Steam, dropPhase, outOfBeam, skyThrough, sunSeen, toShore } from "./lib-steam.shade.ts";
+import { SKY, Steam, dropPhase, outOfBeam, skyThrough, sunSeen, toShore } from "../../shaders/lib-steam.shade.ts";
 
 class Tile {
   from: vec4u;   // x, y: the first pixel of this run

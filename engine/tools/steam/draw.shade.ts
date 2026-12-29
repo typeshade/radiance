@@ -5,7 +5,7 @@
 //            On water the mirrored way is walked too, without the noise;
 //   resolve  the rays of a square of 2 x 2 rays begin at four places of a step: the mean by 1, 2, 1 has each of the four alike;
 //   vs, fs   the scene behind it at full size, the sun's part of it less what the steam keeps from it.
-import { SKY, Steam, dropPhase, droplets, extinction, outOfBeam, placeOf, rounds, stillAir, fromAround, sunSeen, toBody, withinBox } from "./lib-steam.shade.ts";
+import { Steam, dropPhase, dropsSeen, extinction, manyTurns, outOfBeam, placeOf, rounds, fromAround, sunSeen, throughBox, throughMany, toBody, withinBox } from "../../shaders/lib-steam.shade.ts";
 
 declare const st: uniform<Steam>;
 declare const lin: sampler;
@@ -22,21 +22,12 @@ declare const deep: storage<array<f32>, "read_write">;          // what `depths`
 
 const SUN = vec3(1., 0.93, 0.82);
 const MOST = 220;
-const ASIDE = 3.5;                                               // (cells: at most about 0.7 of a cell)
 const RAY: i32 = 3;                                                   // a ray for so many pixels each way (steam.ts has it too)
 
 /** the way of the ray through the place `at` of the picture (pixels), 1 m long */
 function wayOf(at: vec2): vec3 {
   const ndc = vec2(at.x / st.right.w * 2. - 1., 1. - at.y / st.up.w * 2.);
   return normalize(st.fwd.xyz + st.right.xyz * ndc.x + st.up.xyz * ndc.y);
-}
-/** where a ray comes into the box and where it leaves it (m along it) */
-function throughBox(from: vec3, way: vec3): vec2 {
-  const lo = (st.box.xyz - from) / way;
-  const hi = (st.box.xyz + st.box.w * st.cells.xyz - from) / way;
-  const a = min(lo, hi);
-  const b = max(lo, hi);
-  return vec2(max(max(a.x, a.y), max(a.z, 0.)), min(b.x, min(b.y, b.z)));
 }
 /** how far the body is along a ray, 1000 where it is not met */
 function bodyAlong(from: vec3, way: vec3): f32 {
@@ -54,33 +45,15 @@ function bodyAlong(from: vec3, way: vec3): f32 {
   return 1000.;
 }
 
-/** the place in the noise: no axis of the noise lies along one of the world, where its grid would show */
-function leaning(p: vec3): vec3 {
-  const q = p / st.drop.z;
-  return vec3(0.8 * q.x - 0.36 * q.y + 0.48 * q.z, 0.6 * q.x + 0.48 * q.y - 0.64 * q.z, 0.8 * q.y + 0.6 * q.z);
-}
-/** The noise inside a cell, carried by the air. w: how much more or less there is, -1 to 1, xyz: how far to look aside (about -0.2 to 0.2), so that no side of a cell shows as a line. Two copies of it go with the velocity of their place, each for a while and half a turn apart, so neither is pulled far. Each starts elsewhere.
- *  The look goes back along the way only: so the noise is drawn out where the air is, and never pressed flat across its way */
-function unevenness(p: vec3, v: vec3): vec4 {
-  const turn = st.wind.w / st.drop.w;
-  const a = fract(turn);
-  const b = fract(turn + 0.5);
-  const wa = 1. - abs(2. * a - 1.);
-  const wb = 1. - wa;
-  const na = textureSampleLevel(noiseR, around, leaning(p - v * (a * st.drop.w)) + floor(turn) * vec3(0.37, 0.61, 0.23), 0.);
-  const nb = textureSampleLevel(noiseR, around, leaning(p - v * (b * st.drop.w)) + floor(turn + 0.5) * vec3(0.37, 0.61, 0.23) + 0.5, 0.);
-  const n = wa * (na.w - 0.6 + 0.5 * (na.x - 0.5)) + wb * (nb.w - 0.6 + 0.5 * (nb.x - 0.5));
-  const even = 1. / sqrt(wa * wa + wb * wb);
-  return vec4((wa * (na.xyz - 0.5) + wb * (nb.xyz - 0.5)) * even, clamp(2.4 * n * even, -1., 1.));
-}
-
 /** the light that a droplet at p sends along the ray. shade: the texel of the light there, p3: dropPhase of the three rounds */
 function lightAt(p: vec3, shade: vec4, p3: vec3): vec3 {
   const out = outOfBeam(p, st);
-  const direct = sunSeen(out) * rounds(shade.x, p3);
+  const direct = sunSeen(out) * (rounds(shade.x, p3) + st.vent.z * manyTurns(shade.x));
   // (light that left the beam in the steam beside it)
   const beside = 0.012 * exp(-abs(out) / 1.4) * (exp(-0.3 * shade.x) - exp(-1.3 * shade.x));
-  return SUN * st.sun.w * (direct + beside) + fromAround(p, st) * exp(-0.45 * shade.y);
+  // Thick steam hands light on to its neighbours too, about as far as the light goes between two turns that count. So the beam has no edge like a knife's in it
+  const near = 0.03 * st.vent.z * exp(-max(out, 0.) / 1.1) * (1. - sunSeen(out)) * (1. - exp(-0.8 * shade.x - 0.8 * shade.y));
+  return SUN * st.sun.w * (direct + beside + near) + fromAround(p, st) * mix(exp(-0.45 * shade.y), throughMany(shade.y), st.vent.z);
 }
 
 /** along a ray from t0 to t1. rgb: what the steam adds, a: what it lets through. fine: with the noise inside a cell */
@@ -102,18 +75,7 @@ function walk(from: vec3, way: vec3, t0: f32, t1: f32, step: f32, phase: f32, fi
       continue;
     }
     const v = textureSampleLevel(airR, lin, at, 0.).xyz;
-    // (the grid moves in steps: the picture shows the time since the last one too)
-    let other = vec4(0.);
-    if (fine) {
-      other = unevenness(p, v);
-    }
-    const wet = textureSampleLevel(wetR, lin, placeOf(p - v * st.tune.w + other.xyz * (ASIDE * st.box.w), st), 0.);
-    let l = wet.z;
-    if (fine) {
-      const more = max(1. + st.drop.y * other.w, 0.05);
-      l = droplets(stillAir(p.y, st) + wet.x * more, st.air.y + wet.y * more);
-    }
-    l = l * withinBox(p, st);
+    const l = dropsSeen(p, v, st, fine, wetR, lin, noiseR, around);
     if (l > 0.) {
       const pass = exp(-extinction(l, st.drop.x) * clamp(t1 - t + 0.5 * step, 0., step));
       light = light + lightAt(p, shade, p3) * (left * (1. - pass));
@@ -136,7 +98,7 @@ export function march(gid: builtin<"global_invocation_id">): void {
   const far = min(textureLoad(sceneR, at, 0).w, bodyAlong(st.eye.xyz, way));
   const phase = (f32((gid.x & 1) * 2 + ((gid.x ^ gid.y) & 1)) + 0.5) / 4.;
   const step = st.eye.w * st.box.w;
-  const box = throughBox(st.eye.xyz, way);
+  const box = throughBox(st.eye.xyz, way, st);
   let s = vec4(0., 0., 0., 1.);
   if (box.x < min(box.y, far)) {
     s = walk(st.eye.xyz, way, box.x, min(box.y, far), step, phase, true);
@@ -144,7 +106,7 @@ export function march(gid: builtin<"global_invocation_id">): void {
   if (textureLoad(sunlitR, at, 0).w > 0.5 && s.w > 0.02) {
     const from = st.eye.xyz + way * far;
     const back = way * vec3(1., -1., 1.);
-    const m = walk(from, back, 0., throughBox(from, back).y, step, phase, false);
+    const m = walk(from, back, 0., throughBox(from, back, st).y, step, phase, false);
     s = vec4(s.rgb + s.w * mirrored(back.y) * m.rgb, s.w * m.w);
   }
   textureStore(steamW, gid.xy, s);
@@ -159,7 +121,7 @@ export function depths(gid: builtin<"global_invocation_id">): void {
   const at = (vec2(gid.xy) + 0.5) * vec2(st.right.w, st.up.w) / vec2(64., 36.);
   const way = wayOf(at);
   const far = textureLoad(sceneR, vec2i(at), 0).w;
-  const box = throughBox(st.eye.xyz, way);
+  const box = throughBox(st.eye.xyz, way, st);
   let d = -1.;
   if (box.x < min(box.y, far)) {
     d = -log(walk(st.eye.xyz, way, box.x, min(box.y, far), 0.5 * st.box.w, 0.5, true).w);

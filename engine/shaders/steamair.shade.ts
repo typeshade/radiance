@@ -11,8 +11,8 @@
 // The outer layer of cells at the sides and the top is the air outside: it has the wind's velocity and that of the cold
 // air on the ground, no steam and no pressure. So the sides and the top are open: the pressure moves the faces between it and the cells inside, and air comes and goes there.
 import { Steam, droplets, extinction, lift, stillAir, toBody, toShore, withinBox } from "./lib-steam.shade.ts";
-import { randomVec3 } from "../../shaders/math/random.shade.ts";
-import { eased5 } from "../../shaders/math/noise.shade.ts";
+import { randomVec3 } from "./math/random.shade.ts";
+import { eased5 } from "./math/noise.shade.ts";
 
 declare const st: uniform<Steam>;
 declare const lin: sampler;                                      // trilinear, clamped
@@ -89,6 +89,23 @@ function spring(p: vec2): f32 {
   return (1. - smoothstep(-0.5, 0.1, toShore(p, st))) * (0.3 + 2.8 * smoothstep(0.48, 0.72, a));
 }
 
+/** The steam that blows out of the rock at (x, z). x: how fast (m/s), y: the share of the cell that it fills. It is ground full of cracks: a few
+ *  mouths of about half a metre blow in it, and others open as these close, so no straight jet stands over it */
+function ventAt(p: vec2): vec2 {
+  let fast = 0.;
+  let share = 0.;
+  for (let i = 0; i < 3; i++) {
+    const v = st.vents[i];
+    if (v.z > 0.) {
+      const k = 1. - smoothstep(-0.5 * st.box.w, 0.5 * st.box.w, length(p - v.xy) - v.z);
+      const a = textureSampleLevel(noiseR, around, vec3(p.x / 2.6, st.wind.w * 0.37 + f32(i) * 0.31, p.y / 2.6), 0.).x;
+      fast = fast + k * v.w * 2.6 * smoothstep(0.48, 0.68, a);
+      share = max(share, k * smoothstep(0.44, 0.56, a));
+    }
+  }
+  return vec2(fast, share);
+}
+
 /** The cold air on the ground outside the box: it runs away from the place below the hole, in a layer, and swells and ebbs. xyz: its speed (m/s), w: its share of `cold` */
 function coldAir(p: vec3): vec4 {
   const d = p.xz - st.hole.xz;
@@ -116,10 +133,18 @@ export function settle(gid: builtin<"global_invocation_id">): void {
   }
   // (what rises comes to warmer still air, so it is less warm beside it)
   wet.x = wet.x - st.pool.z * way.y * st.box.w;
+  // (a dense billow keeps its droplets longer than a thin one, so the steam ends unevenly and not at a level)
+  const taken = exp(-dt * st.above.x * smoothstep(0.33, 0.95, p.y * n.y));
+  wet = vec4(wet.xy * taken, wet.zw);
   const outside = c.x == 0 || c.z == 0 || c.x == last.x || c.z == last.z || c.y == last.y;
   if (c.y == 0) {
     const share = 1. - exp(-st.pool.w * spring(at.xz) * dt / st.box.w);
     wet = wet + vec4(st.air.z - st.air.x - wet.x, st.air.w - st.air.y - wet.y, 0., 0.) * share;
+  }
+  const vent = ventAt(at.xz);
+  if (c.y == 0 && vent.y > 0.) {
+    // (what blows in takes the place of what was in the cell)
+    wet = mix(wet, vec4(st.vent.xy, 0., 0.), vent.y * (1. - exp(-vent.x * dt / st.box.w)));
   }
   const draught = coldAir(at);
   if (outside) {
@@ -130,14 +155,18 @@ export function settle(gid: builtin<"global_invocation_id">): void {
 
   // (the face lies between this cell and the one below)
   const under = textureSampleLevel(wetOne, lin, (p - Y) * n, 0.);
-  v.y = v.y + dt * lift(under.x, under.y, under.z, st.air.x);
+  const up = lift(under.x, under.y, under.z, st.air.x);
+  v.y = v.y + dt * up;
+  // What rises fast breaks up into whirls that are smaller than a few cells, which the grid loses. They are as strong as the lift that makes them, and they rise with the steam
+  const churn = textureSampleLevel(noiseR, around, (at - vec3(0., 1.1 * st.wind.w, 0.)) / 3.7 + 0.29 * st.wind.w * vec3(0.3, 0.1, -0.2), 0.).zxy - 0.5;
+  v = v + dt * st.vent.w * abs(up) * churn;
   // the wind drives all of the air alike, and its eddies are larger than the steam's own
   const eddy = textureSampleLevel(noiseR, around, at / 11. + vec3(0.013, 0.021, 0.017) * st.wind.w, 0.).xyz - 0.5;
   // Close to the water the air is stirred in small: by the edges of the pool and the stones, and by the water's own heat below the size of a cell. It breaks the plumes up
   const small = textureSampleLevel(noiseR, around, at.zxy / 4.3 + vec3(-0.05, 0.09, 0.04) * st.wind.w, 0.).yzx - 0.5;
   v = v + dt * (st.push.xyz + st.push.w * (eddy + 1.8 * exp(-at.y / 1.8) * small));
   if (c.y == 0) {
-    v = vec3(v.x * exp(-1.5 * dt), 0., v.z * exp(-1.5 * dt));
+    v = vec3(v.x * exp(-1.5 * dt), vent.x, v.z * exp(-1.5 * dt));
   }
   if (st.bodyA.w > 0.) {
     v = mix(st.bodyV.xyz, v, smoothstep(-0.5 * st.box.w, 0.7 * st.box.w, toBody(at, st)));

@@ -1,16 +1,16 @@
 // Steam over a hot spring on the GPU (the trial of design record 0116): the air of a box that stands still in the world, a step at a time, and its picture.
-// The kernels are sim.shade.ts and draw.shade.ts, the cave behind it is scene.shade.ts.
+// The kernels are shaders/steamair.shade.ts and draw.shade.ts, the cave behind it is scene.shade.ts.
 import type { PassClock } from '../../src/gpu/clock.ts';
 import type { EngineGpu } from '../../src/gpu/device.ts';
 import { BUF, TEX, type Binding, type Buf, type Resource, type Tex, type View } from '../../src/gpu/handles.ts';
 import type { RasterPack } from '../../src/gpu/raster.ts';
 import { made, Shader, viewOf, type Commands, type Draw, type Kernel, type Timed } from '../../src/gpu/work.ts';
 import { fromHalves, toHalf, type State } from './flow.ts';
-import { bodyAt, coldDraught, freeConvection, saturation, windAt, type Camera, type Settings, type V3 } from './settings.ts';
+import { bodyAt, coldDraught, freeConvection, saturation, ventsAt, windAt, type Camera, type Settings, type V3 } from './settings.ts';
 
 export type Eg = EngineGpu<'texprep'>;
 export interface Packs { readonly sim: RasterPack; readonly draw: RasterPack; readonly scene: RasterPack }
-const SIM = ['noise', 'carry', 'settle', 'split', 'red', 'black', 'project', 'shade'] as const, DRAW = ['march', 'resolve', 'depths'] as const, NOISE = 64, ROWS = 32, /** RAY of draw.shade.ts */ RAY = 3;
+const SIM = ['noise', 'carry', 'settle', 'split', 'red', 'black', 'project', 'shade'] as const, DRAW = ['march', 'resolve', 'depths'] as const, NOISE = 64, ROWS = 16, /** RAY of draw.shade.ts */ RAY = 3;
 type Sim = (typeof SIM)[number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a: V3): V3 => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; }, by = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
@@ -48,7 +48,7 @@ export class SteamAir {
     P.put('wind', [...w, t]); P.put('push', [...by(sub(later, w), 1 / s.dt), s.eddies]); P.put('tune', [s.relax, s.sharp, s.hole[4], this.rest]);
     const cold = coldDraught(s), k = s.draught; P.put('cold', [-cold.cool * k, -cold.dry * k, cold.speed * k, 0.1]);
     P.put('bodyA', body ? [...body.a, body.r] : [0, 0, 0, 0]); P.put('bodyB', [...(body?.b ?? [0, 0, 0]), 0]); P.put('bodyV', [...(body?.v ?? [0, 0, 0]), 0]);
-    const sun = unit(s.sun); P.put('sun', [...sun, s.sunLight]); P.put('hole', s.hole.slice(0, 4)); P.put('drop', [s.radius, s.uneven, s.noise, s.carried]);
+    const sun = unit(s.sun); P.put('sun', [...sun, s.sunLight]); P.put('hole', s.hole.slice(0, 4)); ventsAt(s, t).forEach((v, i) => { P.put('vents', v, 0, i); }); P.put('vent', [s.ventWarm - s.cave, saturation(s.ventWarm) - vapour, s.many, s.churn]); P.put('above', [s.thin, 0, 0, 0]); P.put('drop', [s.radius, s.uneven, s.noise, s.carried]);
     if (cam) {
       const f = unit(sub(cam.to, cam.eye)), r = unit(cross(f, [0, 1, 0])), k = Math.tan(cam.fov * Math.PI / 360);
       P.put('eye', [...cam.eye, s.step]); P.put('fwd', [...f, s.exposure]); P.put('up', [...by(cross(r, f), k), size[1]]); P.put('right', [...by(r, k * size[0] / size[1]), size[0]]);
@@ -82,14 +82,14 @@ export class SteamAir {
   }
 
   /** the cave from a camera, for pictures of this size, in runs of a few rows (it is slow) */
-  async look(cam: Camera, size: readonly [number, number], tick?: () => Promise<unknown>): Promise<void> {
+  async look(cam: Camera, size: readonly [number, number], tick?: () => Promise<unknown>, clock?: PassClock): Promise<void> {
     if (size[0] !== this.#size[0] || size[1] !== this.#size[1]) {
       this.eg.freeOwner('steam picture'); this.#groups.clear(); this.#size = [size[0], size[1]]; const half: [number, number] = [Math.ceil(size[0] / RAY), Math.ceil(size[1] / RAY)]; this.bytes.picture = 0;
       const flat = (n: string, s: readonly [number, number]): void => { this.bytes.picture += s[0] * s[1] * 8; this.#tex[n] = viewOf(this.eg.rawTexture({ size: [...s], format: 'rgba16float', usage: TEX.READ | TEX.STORAGE, label: 'steam ' + n }, s[0] * s[1] * 8, 'targets', 'steam picture')); };
       flat('scene', size); flat('sunlit', size); flat('ray', half); flat('smooth', half);
     }
     this.#put(this.time, cam); const T = this.#tex, g = this.#bind(this.#cave, 'cave', { sceneW: T['scene']!, sunlitW: T['sunlit']! });
-    for (let y = 0; y < size[1]; y += ROWS) { this.eg.work.write(this.#tileBuf, 0, new Uint32Array([0, y, 0, 0])); this.eg.work.now('steam cave', (c) => { c.compute().use(this.#cave).run(g, Math.ceil(size[0] / 8), ROWS / 8).end(); }); await (tick ? tick() : this.eg.work.done()); }
+    for (let y = 0; y < size[1]; y += ROWS) { this.eg.work.write(this.#tileBuf, 0, new Uint32Array([0, y, 0, 0])); this.eg.work.now('steam cave', (c) => { clock?.begin(); c.compute('steam cave', clock ? [clock, 'cave'] : undefined).use(this.#cave).run(g, Math.ceil(size[0] / 8), ROWS / 8).end(); if (clock) c.time(clock); }); clock?.read(); await (tick ? tick() : this.eg.work.done()); }
   }
   /** the picture of now into a target of the size of `look` */
   picture(cam: Camera, target: View, clock?: PassClock): void {

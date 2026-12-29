@@ -1,4 +1,4 @@
-// The kernels of sim.shade.ts on the CPU, for a test: the shader's own code through the compiler, over grids in memory that are stored as half floats and read as a device
+// The kernels of shaders/steamair.shade.ts on the CPU, for a test: the shader's own code through the compiler, over grids in memory that are stored as half floats and read as a device
 // reads a 3D texture. The compiler's CPU tier has no 3D texture (each of its texture builtins gives a fixed value there), so this puts one in its place.
 import { readFileSync } from 'node:fs';
 import { ENGINE, TYPESHADE_SRC } from '../env.ts';
@@ -30,14 +30,14 @@ export class Volume {
 const over = (name: string, fn: (v: Volume, a: readonly unknown[]) => unknown): void => { const was = GPU_STUBS[name]! as (...a: unknown[]) => unknown; GPU_STUBS[name] = ((...a: unknown[]) => a[0] instanceof Volume ? fn(a[0], a.slice(1)) : was(...a)) as never; };
 over('textureLoad', (v, [c]) => v.load(c as Vec)); over('textureStore', (v, [c, x]) => { v.store(c as Vec, x as Vec); return 0; }); over('textureSampleLevel', (v, [, uvw]) => v.sample(uvw as Vec));
 
-const FILE = `${ENGINE}/tools/steam/sim.shade.ts`;
+const FILE = `${ENGINE}/shaders/steamair.shade.ts`;
 /** the air of these settings, at rest, with no pool, wind or body but what `st` is told (the fields of the shader's Steam) */
 export function airOnCpu(s: Settings, more: Readonly<Record<string, Vec>> = {}) {
   const r = compile(readFileSync(FILE, 'utf8'), { fileName: FILE, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error'); if (bad.length) throw new Error(bad.map((d) => d.message).join('\n'));
   const code = compileModuleJs(r.module, { precision: 'f32', gpuStubs: true }), put = code.setBinding as (n: string, v: unknown) => void, sizes = new Map((packModule(r.module) as unknown as { entries: { name: string; workgroupSize: V3 }[] }).entries.map((e) => [e.name, e.workgroupSize]));
   const cells = s.cells, n = cells[0] * cells[1] * cells[2], none = [0, 0, 0, 0], vol = (): Volume => new Volume(cells), noise = new Volume([4, 4, 4], true); noise.data.fill(0.5);
   let air = vol(), wet = vol(); const air1 = vol(), wet1 = vol(), air2 = vol(); let wet2 = vol(); const gap = new Float32Array(n), press = new Float32Array(n);
-  const st: Record<string, Vec> = { box: [...s.low, s.side], cells: [...cells, s.dt], air: [s.cave, saturation(s.cave) * s.humidity, s.water, saturation(s.water)], pool: [1e4, 1e4, s.warmer, 0], shore: Array.from({ length: 6 }, () => [1, 1, 1, 1]) as unknown as Vec, wind: none, push: none, cold: none, bodyA: none, bodyB: none, bodyV: none, tune: [s.relax, s.sharp, 0, 0],
+  const st: Record<string, Vec> = { box: [...s.low, s.side], cells: [...cells, s.dt], air: [s.cave, saturation(s.cave) * s.humidity, s.water, saturation(s.water)], pool: [1e4, 1e4, s.warmer, 0], shore: Array.from({ length: 6 }, () => [1, 1, 1, 1]) as unknown as Vec, wind: none, push: none, cold: none, vents: [none, none, none] as unknown as Vec, vent: none, above: none, bodyA: none, bodyB: none, bodyV: none, tune: [s.relax, s.sharp, 0, 0],
     sun: [0, 1, 0, 1], hole: [0, 1e4, 0, 1], drop: [s.radius, s.uneven, s.noise, s.carried], eye: none, right: none, up: none, fwd: none, ...more };
   for (const [k, v] of Object.entries({ st, lin: {}, around: {}, noiseR: noise, gap, press })) put(k, v);
   const run = (entry: string, things: Readonly<Record<string, Volume>>): void => {
@@ -45,7 +45,7 @@ export function airOnCpu(s: Settings, more: Readonly<Record<string, Vec>> = {}) 
     for (let z = 0; z < cells[2]; z++) for (let y = 0; y < cells[1]; y++) for (let x = 0; x < x1; x++) fn([x, y, z]);
   };
   const rms = (): number => Math.sqrt(gap.reduce((a, g) => a + g * g, 0) / n) / s.side;
-  return { get air() { return air; }, get wet() { return wet; }, press, st,
+  return { get air() { return air; }, get wet() { return wet; }, press, st, noise,
     /** every cell by the place of its middle (m) */
     each(fn: (p: V3, i: number) => void): void { for (let z = 0, i = 0; z < cells[2]; z++) for (let y = 0; y < cells[1]; y++) for (let x = 0; x < cells[0]; x++, i += 4) fn([s.low[0] + (x + 0.5) * s.side, s.low[1] + (y + 0.5) * s.side, s.low[2] + (z + 0.5) * s.side], i); },
     /** a step as steam.ts gives it to the device. The mean gap (1/s) before and after its pressure */

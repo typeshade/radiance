@@ -4,7 +4,7 @@
     "loops": 6
   },
   "src/engine/open.ts": {
-    "made": 152,
+    "made": 150,
     "loops": 14
   },
   "src/engine/opening.ts": {
@@ -33,7 +33,7 @@
   },
   "src/gpu/raster.ts": {
     "made": 14,
-    "loops": 7
+    "loops": 8
   },
   "src/gpu/work.ts": {
     "made": 23,
@@ -69,7 +69,7 @@
   },
   "src/units/air.ts": {
     "made": 43,
-    "loops": 5
+    "loops": 4
   },
   "src/units/blocks.ts": {
     "made": 29,
@@ -113,7 +113,7 @@
   },
   "src/units/sand.ts": {
     "made": 24,
-    "loops": 8
+    "loops": 7
   },
   "src/units/tiles.ts": {
     "made": 29,

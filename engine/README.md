@@ -238,6 +238,8 @@ Indirect light that follows the sun is the switch `gi` (default 0): `docs/gi.md`
 
 Dust in the air, with the sun's beams in it, is the field `sky.air` of a scene and the switch `air`: `docs/air.md`.
 
+Steam over warm water is the field `steam` of a scene and the switch `steam`: `docs/steam.md`.
+
 Bare ground that the shader makes (crust, gravel, wind ripples) is the field `terrain.sand` and the switch `sand`: `docs/sand.md`.
 
 What has come over scanned rocks (dust, stains, streaks, a painting) is the field `weather` and the switch `weather`: `docs/weather.md`.

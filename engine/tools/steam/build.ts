@@ -5,7 +5,7 @@ import { ENGINE, REPORT, TYPESHADE_SRC } from '../env.ts';
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 const out = REPORT + '/steam', here = ENGINE + '/tools/steam'; mkdirSync(out, { recursive: true });
 const packs = Object.fromEntries(['sim', 'draw', 'scene'].map((name) => {
-  const file = `${here}/${name}.shade.ts`, r = compile(readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error');
+  const file = name === 'sim' ? ENGINE + '/shaders/steamair.shade.ts' : `${here}/${name}.shade.ts`, r = compile(readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error');
   if (bad.length) { console.log(bad.map((d) => `${name}: ${d.message}`).join('\n')); process.exit(1); } return [name, packModule(r.module)];
 }));
 writeFileSync(out + '/programs.json', JSON.stringify(packs));

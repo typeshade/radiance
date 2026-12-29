@@ -1,13 +1,13 @@
-// The physics of the steam trial (lib-steam.shade.ts) against tables, and a step of its air (sim.shade.ts) on the CPU: what is in the air stays in it, warm air rises, and
+// The physics of the steam trial (lib-steam.shade.ts) against tables, and a step of its air (shaders/steamair.shade.ts) on the CPU: what is in the air stays in it, warm air rises, and
 // there is steam only where the air holds more water than it can keep as vapour.
 // usage (from engine/): bun test tools/steam
 import { expect, test } from 'bun:test';
 import { shaderFns } from '../shader_cpu.ts';
 import { airOnCpu } from './cpu.ts';
 import { flowOf, thickness, whirlEnergy, whirls } from './flow.ts';
-import { bodyAt, coldDraught, freeConvection, saturation, SETTINGS, settingsOf, windAt, type Settings, type V3 } from './settings.ts';
+import { bodyAt, coldDraught, freeConvection, saturation, SETTINGS, settingsOf, ventsAt, windAt, type Settings, type V3 } from './settings.ts';
 
-const lib = shaderFns('../tools/steam/lib-steam'), num = (f: string, ...a: unknown[]): number => lib[f]!(...a) as number;
+const lib = shaderFns('lib-steam'), num = (f: string, ...a: unknown[]): number => lib[f]!(...a) as number;
 const LATENT = 2.073;
 
 test('saturation: the vapour that air can hold is that of the tables, to 1.5 %', () => {
@@ -99,3 +99,18 @@ test('wind and walker: the gust comes and goes, and the walker crosses the pool 
   const s = { ...SETTINGS, gust: 5, walk: 2 }, calm = { ...SETTINGS }, by = (t: number): number => windAt(s, t)[0] - windAt(calm, t)[0]; expect(by(4.9)).toBe(0); expect(by(5 + s.gustLong)).toBe(0); expect(Math.max(...Array.from({ length: 50 }, (_, i) => by(5 + i * s.gustLong / 50)))).toBeCloseTo(s.gustBy[0], 2);
   expect(bodyAt(s, 1)).toBeNull(); const at = (t: number): V3 => bodyAt(s, t)!.a; expect(Math.hypot(at(4)[0] - at(3)[0], at(4)[2] - at(3)[2])).toBeCloseTo(s.walkSpeed, 6);
 });
+test('presets: a query takes one and sets numbers over it, and an unknown name is refused', () => {
+  const s = settingsOf(new URLSearchParams('preset=jigoku&humidity=0.7')); expect([s.water, s.humidity, s.vents.length]).toEqual([98, 0.7, 12]); expect(settingsOf(new URLSearchParams('')).vents.length).toBe(0);
+  expect(settingsOf(new URLSearchParams('preset=jigoku&vents=')).vents).toEqual([]); expect(() => settingsOf(new URLSearchParams('preset=lake'))).toThrow("no preset 'lake': there are spring, bath, jigoku");
+});
+test('vents: they blow unevenly about the speed they are given, never inward, and none blows without one', () => {
+  const s = settingsOf(new URLSearchParams('preset=jigoku')), l = Array.from({ length: 2000 }, (_, i) => ventsAt(s, i * 0.1)[0]![3]), mean = l.reduce((a, b) => a + b) / l.length;
+  expect(Math.min(...l)).toBeGreaterThanOrEqual(-1e-9 - s.vents[3]! * 0.2); expect(Math.abs(mean / s.vents[3]! - 1)).toBeLessThan(0.15); expect(ventsAt(SETTINGS, 3)).toEqual([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]);
+});
+test('boiling steam: mixed with the cave\'s air in any share, what condenses leaves just the vapour that the warmed air holds', () => {
+  for (const share of [0.03, 0.1, 0.3, 0.6]) { const v = saturation(12) * 0.5, w = v + share * (saturation(99) - v), t = 12 + share * 87, l = num('droplets', t, w); expect(l).toBeGreaterThan(0); expect(Math.abs(w - l - saturation(t + LATENT * l)) / w).toBeLessThan(0.02); }
+});
+test('a vent: its steam rises, and the air stays finite and slow enough for the step', () => {
+  const s: Settings = { ...small, cave: 12, humidity: 0.5 }, a = airOnCpu(s, { vents: [[0, 0, 0.5, 1.2], [0, 0, 0, 0], [0, 0, 0, 0]] as unknown as readonly number[], vent: [87, saturation(99) - 0.5 * saturation(12), 1, 0] }); a.noise.data.fill(0.7); for (let i = 0; i < 20; i++) a.step();
+  let fastest = 0, high = 0; a.each((p, i) => { const v = Math.hypot(a.air.data[i]!, a.air.data[i + 1]!, a.air.data[i + 2]!); expect(Number.isFinite(v)).toBe(true); fastest = Math.max(fastest, v); if (a.wet.data[i + 2]! > 0.1) high = Math.max(high, p[1]); }); console.log(`vent: steam up to ${high.toFixed(2)} m, fastest ${fastest.toFixed(2)} m/s`); expect(high).toBeGreaterThan(1.5); expect(fastest).toBeLessThan(12);
+}, 120000);

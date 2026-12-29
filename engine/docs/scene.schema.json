@@ -119,6 +119,18 @@
           "density": { "type": "number", "minimum": 0, "maximum": 1 } } } },
         "reach": { "type": "number", "minimum": 1, "maximum": 1000 },
         "motes": { "type": "number", "minimum": 0, "maximum": 1 } } } } },
+    "steam": {
+      "description": "Steam over warm water (docs/steam.md). Only the pool is needed.",
+      "type": "object", "required": ["pool"], "additionalProperties": false, "properties": {
+        "pool": { "type": "object", "required": ["outline", "height"], "additionalProperties": false, "properties": {
+          "outline": { "type": "array", "minItems": 3, "maxItems": 64, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }, "height": { "type": "number" } } },
+        "water": { "type": "number", "minimum": 0, "maximum": 100 }, "air": { "type": "number", "minimum": -40, "maximum": 50 }, "humidity": { "type": "number", "minimum": 0, "maximum": 1 }, "churn": { "type": "number", "minimum": 0, "maximum": 10 }, "thin": { "type": "number", "minimum": 0, "maximum": 5 },
+        "wind": { "$ref": "#/$defs/vec3" },
+        "vents": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["at", "radius", "speed"], "additionalProperties": false, "properties": { "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "radius": { "type": "number", "minimum": 0.1, "maximum": 2 }, "speed": { "type": "number", "minimum": 0, "maximum": 5 } } } },
+        "outside": { "type": "object", "additionalProperties": false, "properties": {
+          "air": { "type": "number", "minimum": -40, "maximum": 50 }, "humidity": { "type": "number", "minimum": 0, "maximum": 1 },
+          "hole": { "type": "object", "required": ["at", "size"], "additionalProperties": false, "properties": { "at": { "$ref": "#/$defs/vec3" }, "size": { "type": "array", "items": { "type": "number", "minimum": 0.1, "maximum": 50 }, "minItems": 2, "maxItems": 2 } } } } } }
+    },
     "exposure": {
       "description": "How bright the picture is shown. fixed: this exposure (1: the light as it is). Else the engine measures the light of the picture, between min and max, and stops makes it brighter or darker. local: how far the shade and the bright parts of one picture are brought together (docs/picture.md).",
       "type": "object", "additionalProperties": false,

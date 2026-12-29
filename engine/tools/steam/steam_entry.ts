@@ -67,20 +67,25 @@ async function live({ eg, air }: Open): Promise<void> {
 async function time({ gpu, eg, air, s }: Open) {
   const lines = [`${gpu.info.vendor} ${gpu.info.architecture} ${gpu.info.description}, ${size.join(' x ')}, grid ${s.cells.join(' x ')}, ${s.rounds} rounds`, `memory: grid ${(air.bytes.grid / 1e6).toFixed(1)} MB`], errors = gpu.errors;
   if (!gpu.caps.timestamp) return { text: 'this device has no timestamp-query', errors: ['no clock'] };
-  const steps = new PassClock(eg, 8, 'steam step'), pics = new PassClock(eg, 4, 'steam picture'), target = viewOf(eg.rawTexture({ size, format: 'rgba8unorm', usage: 16 }, size[0] * size[1] * 4, 'targets', 'steam shot')); let over = '';
-  for (const c of [steps, pics]) c.seen = (ms) => { if (ms > MOST && !over) over = `a submission took ${ms.toFixed(1)} ms: stopped`; };
+  const steps = new PassClock(eg, 8, 'steam step'), pics = new PassClock(eg, 4, 'steam picture'), caves = new PassClock(eg, 1, 'steam cave'), target = viewOf(eg.rawTexture({ size, format: 'rgba8unorm', usage: 16 }, size[0] * size[1] * 4, 'targets', 'steam shot')); let over = '';
+  for (const c of [steps, pics, caves]) c.seen = (ms) => { if (ms > MOST && !over) over = `a submission took ${ms.toFixed(1)} ms: stopped`; };
   const settle = async (): Promise<void> => { await eg.work.done(); await new Promise((r) => setTimeout(r, 4)); };
   // (a small one first: it says whether the grid fits below MOST)
   const warm = num('warm', 300), n = num('n', 200); for (let i = 0; i < warm && !over; i++) { air.step(steps); await settle(); }
   for (const l of Object.values(steps.ms)) l.length = 0;
-  const mid = (l: number[]): string => { const a = [...l].sort((x, y) => x - y); return a.length ? `${a[a.length >> 1]!.toFixed(3)} (95 %: ${a[Math.floor(a.length * 0.95)]!.toFixed(3)})` : '-'; };
+  const mid = (l: number[]): string => { const a = [...l].sort((x, y) => x - y); return a.length ? `${a[a.length >> 1]!.toFixed(3)} (90 %: ${a[Math.floor(a.length * 0.9)]!.toFixed(3)}, ${a.length})` : '-'; };
+  const sorted = (l: number[]): number[] => [...l].sort((x, y) => x - y), shown: [string, number[]][] = [];
   const table = (c: PassClock, of: string): void => { for (const [k, l] of Object.entries(c.ms)) lines.push(`  ${of} ${k.padEnd(10)} ${mid(l)} ms`); };
   for (const name of q.get('view') ? [view] : Object.keys(VIEWS)) {
-    if (over) break; const cam = camera(name); await air.look(cam, size, settle); for (const l of Object.values(pics.ms)) l.length = 0;
+    if (over) break; const cam = camera(name); await air.look(cam, size, settle, caves); for (const l of Object.values(pics.ms)) l.length = 0;
     for (let i = 0; i < n && !over; i++) { if (i % 2 === 0) { air.step(steps); await settle(); } air.picture(cam, target, pics); await settle(); }
-    lines.push(name); table(pics, 'picture');
+    lines.push(name); table(pics, 'picture'); shown.push([name, sorted(pics.ms['frame']!)]);
   }
-  lines.push(`a step (one for two frames of 60 a second)`); table(steps, 'step'); if (over) lines.push(over);
+  lines.push(`a step`); table(steps, 'step');
+  // (60 frames a second: each has a picture, and one of so many has a step too)
+  const every = 60 * s.dt, one = sorted(steps.ms['frame']!), at = (l: number[], k: number): number => l[Math.min(Math.floor(l.length * k), l.length - 1)] ?? NaN;
+  lines.push(`a frame at 60 a second, by the medians: the mean, one with a step, and that one by the 90 % (ms)`); for (const [name, l] of shown) lines.push(`  ${name.padEnd(10)} ${(at(l, 0.5) + at(one, 0.5) / every).toFixed(3)}  ${(at(l, 0.5) + at(one, 0.5)).toFixed(3)}  ${(at(l, 0.9) + at(one, 0.9)).toFixed(3)}`);
+  lines.push(`memory: grid ${(air.bytes.grid / 1e6).toFixed(1)} MB, picture ${(air.bytes.picture / 1e6).toFixed(1)} MB (the stand-in's cave has ${(size[0] * size[1] * 16 / 1e6).toFixed(1)} of it)`); if (over) lines.push(over);
   return { text: lines.join('\n'), errors };
 }
 
