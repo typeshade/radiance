@@ -17,8 +17,8 @@
 //   triangles at most; a missing triangle is a point), and the dispatch of `scatter`.
 // - scatter (one thread an entry): each found cluster into its draw's run.
 // - chooseInst (64 threads a (plant, run of part instances) pair; engine-geo/2 assemblies, docs/scene.md "Assemblies"): a run
-//   is at most RUN instances of one cell. While the cell's error projects to a pixel or less none is drawn (its aggregate voxels
-//   are, in `choose`). Else the library parts' resident clusters go through the same rule with each instance's
+//   is at most RUN instances of one cell, or RUN_LOOSE without a cell. While the cell's error projects to a pixel or less
+//   none is drawn (its aggregate voxels are, in `choose`). Else the library parts' resident clusters go through the same rule with each instance's
 //   transform after the plant's, dealt out to the threads in one sequence.
 // Occlusion (stage vis, the camera's view, sel.occ.x = 1), in two phases with no hole and no lag:
 // - phase 1: a cluster that lay behind last frame's depth pyramid, seen from last frame's camera, waits in the upper half of
