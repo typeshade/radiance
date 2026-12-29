@@ -151,14 +151,15 @@ No tier uses it by default.
 
 1. After the picture, `shaders/contact.shade.ts` (`sun`) finds the point and the normal of each texel from the depth. It reads the four maps with the soft filter there.
 2. It finds the same point in the history of the last frame. Where that shows the same surface, half of the value comes from it (`keep` in `src/units/contact.ts`).
-   A texel holds the share of the sun, the distance and the main axis of the normal.
+   A texel holds the share of the sun, the root of the distance and the main axis of the normal. The kernel has two textures of its own, one to read and one to write, in turn.
 3. The ground, the sand and the meshes of the next frame read the result (`kept` in `lib-sun.shade.ts`). It takes the place of their reads of the maps.
 4. Where the history does not know the surface, they run the soft filter as before. So no shadow is missing at the side that comes in.
 
 The history has 1280 x 720 texels at each size of the picture. Leaves do not use it, because they move themselves. Past 30 m the far map stays as it is.
 The shadow comes one frame late. After a sudden change of the casters, 88 to 90 % of the change is there after six frames, and 95 % after seven. The soft filter needs four.
 
-- Memory: 10.1 MB for the history and its work texture, and the 50 MB of the four maps. With `hooks=1` it is always there.
+- Memory: 13.8 MB for the history and the two textures of the kernel, and the 50 MB of the four maps. With `hooks=1` it is always there.
+
 ### The same surface
 
 The first version compared the distances of two points, within 2 % and 2 cm. In a walk through a forest that was wrong (see below). There are three tests now:
@@ -188,21 +189,38 @@ Turns, orbits, the lag and the steps of a still camera are as with the first ver
 
 ### In the real forest
 
-These numbers are of the first version, from the RTX 2080 at 1280 x 720 with `gi=1`:
+These numbers are of the commit `22ed623`, from the RTX 2080 with `gi=1`. A pixel counts when it is 16 levels or more off a still camera's:
 
-| | narrow | soft | history |
+| | soft | history |
+| --- | --- | --- |
+| Walk of 8 m/s, 1280 x 720 | | 0.19 % |
+| Walk of 8 m/s, 2560 x 1440 | | 0.09 % |
+| Turn of 3 rad/s | 3.22 % | 1.58 % |
+| Turn of 6 rad/s | 2.10 % | 1.27 % |
+| Still camera, ground, from frame to frame | 0.35 to 0.99 % | 0.05 to 0.23 % |
+| Still camera, trunk, from frame to frame | 0.37 % | 0.09 % |
+
+The first version had 2.24 % in the walk. There are no dots round the plants now, and no shadow trails.
+The GPU time over the narrow filter, for the same commit:
+
+| | soft | history | limit |
 | --- | --- | --- | --- |
-| Ground, five places, 16 or more | | 0.35 to 0.99 % | 0.05 to 0.23 % |
-| Ground, five places, 8 or more | 1.0 to 2.3 % | | 0.42 to 1.88 % |
-| Trunk, 16 or more | | 0.37 % | 0.10 % |
-| Walk of 8 m/s, over 16 off a still camera | | 0.07 % | 2.24 % |
-| Main and contact pass, still | 0 | | +0.27 ms |
-| The same, walk of 8 m/s | 0 | +0.19 ms | +0.39 ms |
-| Still, 2560 x 1440 | 0 | | +0.33 ms |
-| Walk of 8 m/s, 2560 x 1440 | 0 | | +0.66 ms |
+| Still, 1280 x 720 | +0.14 ms | +0.34 ms | 0.35 ms |
+| Walk of 8 m/s, 1280 x 720 | +0.15 ms | +0.41 ms | 0.35 ms |
+| Still, 2560 x 1440 | | +0.85 ms | 1 ms |
+| Walk of 8 m/s, 2560 x 1440 | | +0.79 ms | 1 ms |
 
-Turns and orbits are like those of the soft filter. Contacts, sharpness and mean light are equal to it.
-The walk and the GPU time of the version of now are not measured on a device yet.
+In the walk at 1280 x 720 the main pass takes 0.30 ms of it, and the contact pass 0.11 ms.
+
+After that commit the work became less, and the time of it is not measured on a device yet:
+
+- No texture is copied. Before, 3.7 MB were copied in each frame.
+- The lookup (`kept`) tests the four texels at once. The root of the distance takes the place of its logarithm, so four powers are gone.
+  With a software GPU 7.4 million lookups took 0.63 s and not 1.04 s. The kernel and the draws both use it.
+- The draws ask the history first. They work out the place in the map only where the history does not know the surface.
+
+In the made scene the walk has 0.10 % as before, and the draws run the soft filter for 2 to 3.3 % of the picture.
+If a quarter of the four texels were enough, that would be 0.4 points less, and the walk would have 0.14 %.
 
 ### On the test page
 
