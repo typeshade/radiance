@@ -210,7 +210,7 @@ device().createBuffer {size:24 usage:136 label:library parts} -> buffer(library 
 device().createBuffer {size:80 usage:136 label:clustered models} -> buffer(clustered models)
 queue().writeBuffer buffer(clustered models), 32, 48B fb698ae6ce07
 device().createBuffer {size:16384 usage:136 label:cluster boxes} -> buffer(cluster boxes)
-device().createBuffer {size:16384 usage:136 label:cluster table} -> buffer(cluster table)
+device().createBuffer {size:262144 usage:136 label:cluster table} -> buffer(cluster table)
 device().createBuffer {size:16 usage:136 label:usable pages} -> buffer(usable pages)
 device().createBuffer {size:16 usage:140 label:wanted pages} -> buffer(wanted pages)
 device().createBuffer {size:252 usage:9 label:wanted back 0} -> buffer(wanted back 0)
