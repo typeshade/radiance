@@ -16,7 +16,7 @@
 //     its own BC4 block; 2 B a texel for the two, 1/2 of rgba8).
 //   - 'bc7': one BC7 mode 6 array of all four (1 B a texel, 1/4); `ro` is a 1 x 1 stand-in.
 //   The shaders read the planes from `nraTex` and `roTex`; a 1 x 1 `roTex` says that `nraTex` holds all four
-//   (mesh.shade.ts planes, terrain.shade.ts all4). Without the encoder: one rgba8 array of all four, as before.
+//   (mesh.shade.ts planes, terrain.shade.ts Soil). Without the encoder: one rgba8 array of all four, as before.
 // A phone has no BC. Where the adapter has `texture-compression-etc2`, shaders/etcenc.shade.ts writes blocks of the same size: ETC2 RGB for
 // BC1, ETC2 RGBA for BC3, EAC RG11 for BC5. With neither, the pair stays rgba8.
 // The scratch pair is freed as soon as its blocks are copied; at most two encodes at a time (`Encoder.lock`), so the

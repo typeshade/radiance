@@ -58,13 +58,16 @@ export function packInstances(d: AssemblyData): Float32Array {
 export const byCell = (d: AssemblyData): AssemblyData => ({ inst: d.inst.map((x, i) => [x, i] as const).sort((a, b) => a[0].cell - b[0].cell || a[1] - b[1]).map((x) => x[0]), cells: d.cells });
 /** the most part instances of a run (the cut takes a run in one workgroup) */
 export const RUN = 16;
+/** the same for instances without a cell. They are often whole rocks with thousands of clusters, and nothing leaves out a run of them:
+ *  many of them in one workgroup keep the whole cut waiting for it */
+export const RUN_LOOSE = 4;
 /** the runs of a model's instances (d: byCell), 2 vec4 each: the cell's sphere (or zeros), (its error or -1, first instance
  *  counted from `first`, instances, 0). The cut tests a run's cell once for all of it */
 export function packRuns(d: AssemblyData, first: number): Float32Array {
   const out: number[] = [];
   for (let i = 0; i < d.inst.length;) {
     const cell = d.inst[i]!.cell, c = cell !== 0xffffff ? d.cells[cell] : undefined; let n = 1;
-    while (n < RUN && d.inst[i + n]?.cell === cell) n++;
+    while (n < (c ? RUN : RUN_LOOSE) && d.inst[i + n]?.cell === cell) n++;
     out.push(...(c ? c.sphere : [0, 0, 0, 0]), c ? c.err : -1, first + i, n, 0); i += n;
   }
   return Float32Array.from(out);

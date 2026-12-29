@@ -4,6 +4,7 @@
 // small tile of unit variance (tools/bake_tex.py makes both). Three tile lookups on a triangle grid, each at a hashed offset,
 // blended so that the variance stays: no repetition shows, and nothing is stored at the source's size.
 import { murmurPair } from "./math/random.shade.ts";
+import { Triangle } from "./math/triangles.shade.ts";
 
 // Where grid vertex v reads the tile for source texel coordinate pc. cell: size of a grid cell in source texels.
 export function tileUV(pc: vec2, v: vec2, seed: u32, cell: f32, tile: f32, span: u32): vec2 {
@@ -15,23 +16,7 @@ export function tileUV(pc: vec2, v: vec2, seed: u32, cell: f32, tile: f32, span:
   return (pc - vec2(ax, ay) + cell + 1. + off) / tile;
 }
 
-// Weights and vertices of the triangle of the grid that holds pc.
-export class Tri {
-  w: vec3;
-  v0: vec2;
-  v1: vec2;
-  v2: vec2;
-}
-export function triGrid(pc: vec2, cell: f32): Tri {
-  const p = (pc - 0.5) / cell;
-  const s = vec2(p.x, -0.57735027 * p.x + 1.15470054 * p.y);
-  const b = floor(s);
-  const fr = s - b;
-  const fz = 1. - fr.x - fr.y;
-  const up = fz > 0.;
-  const w = max(select(vec3(-fz, 1. - fr.y, 1. - fr.x), vec3(fz, fr.y, fr.x), up), vec3(0.));
-  const v0 = select(b + vec2(1., 1.), b, up);
-  const v1 = select(b + vec2(1., 0.), b + vec2(0., 1.), up);
-  const v2 = select(b + vec2(0., 1.), b + vec2(1., 0.), up);
-  return { w: w, v0: v0, v1: v1, v2: v2 };
+/** the triangle of the grid that holds the source texel pc */
+export function triGrid(pc: vec2, cell: f32): Triangle {
+  return Triangle.at((pc - 0.5) / cell);
 }

@@ -41,6 +41,9 @@ export class Frame {
   near3: vec4;
 }
 
+// What a plant that can sway adds to its motion on the screen (clip space): about a thousandth of a pixel. The temporal filter knows a plant by it, also
+// where the wind is still or far off (post.shade.ts, sways)
+export const PLANT_MOVES: f32 = 0.000002;
 // How far a point has moved on the screen in the wind since the frame before (clip space, xy). world: its place now, swung: the
 // wind's offset now, last: the wind's offset then. What the camera did is not in it: the filter knows that from the depth.
 export function windMotion(prevProj: mat4, world: vec3, swung: vec3, last: vec3): vec2 {
