@@ -8,13 +8,58 @@ import { FIRST, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 class Look {
   right: vec4;    // the sun's axes over the map
   up: vec4;     
-  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one. y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
+  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5 and 7 those of two versions before (LikeForest). y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
 }
 declare const frame: uniform<Frame>;
 declare const look: uniform<Look>;
 declare const leaves: storage<array<vec4>>;   // two a voxel: its middle at rest, half its edge. The middle of its brick, the plant's phase
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
+
+/** Two versions whose steps are measured in a real forest (docs/sun-shadow.md), so that the page can be held against it: that of ff760d3, and the wide one of ccf0e1b */
+class LikeForest {
+  spots: SunSpots;
+  deep: f32;     // metres from the depth 0 to 1
+
+  eight(): f32 {
+    const x = vec4(-1., 1., 1., -1.);
+    const y = vec4(-1., 1., -1., 1.);
+    const a = this.spots.read(x * 0.75, y * 0.75, shadowMap, shadowSmp);
+    if (a < 0.0005 || a > 0.9995) {
+      return a;
+    }
+    return mix(a, this.spots.read(x * -0.25, y * -0.25, shadowMap, shadowSmp), 0.5 * clamp(min(a, 1. - a) / 0.1, 0., 1.));
+  }
+  /** 16 reads, `apart` texels from the place. over: for the casters more than so many metres above the surface */
+  mean(apart: f32, over: f32): f32 {
+    let s = 0.;
+    for (let k: u32 = 0; k < 4; k++) {
+      const p = vec2(this.spots.u[k] + select(-1., 1., k == 1 || k == 2) * apart, this.spots.v[k] + select(-1., 1., k == 1 || k == 3) * apart);
+      const d = floor(p - 1.5) + 0.5 - p;
+      const a0 = max(vec2(0.), 1. - d * d / 4.);
+      const b0 = max(vec2(0.), 1. - (d + 1.) * (d + 1.) / 4.);
+      const a1 = max(vec2(0.), 1. - (d + 2.) * (d + 2.) / 4.);
+      const b1 = max(vec2(0.), 1. - (d + 3.) * (d + 3.) / 4.);
+      const w0 = a0 + b0;
+      const w1 = a1 + b1;
+      const at0 = (p + d + b0 / max(w0, vec2(0.000001))) / this.spots.size;
+      const at1 = (p + d + 2. + b1 / max(w1, vec2(0.000001))) / this.spots.size;
+      const l = i32(this.spots.layer[k]);
+      const ref = this.spots.ref[k] - over / this.deep;
+      const low = w0.x * textureSampleCompareLevel(shadowMap, shadowSmp, at0, l, ref) + w1.x * textureSampleCompareLevel(shadowMap, shadowSmp, vec2(at1.x, at0.y), l, ref);
+      const top = w0.x * textureSampleCompareLevel(shadowMap, shadowSmp, vec2(at0.x, at1.y), l, ref) + w1.x * textureSampleCompareLevel(shadowMap, shadowSmp, at1, l, ref);
+      s = s + 0.25 * (w0.y * low + w1.y * top) / ((w0.x + w1.x) * (w0.y + w1.y));
+    }
+    return s;
+  }
+  wide(): f32 {
+    const s = this.mean(1.25, 0.);
+    if (s < 0.0005 || s > 0.9995) {
+      return s;
+    }
+    return this.mean(1.25 * clamp((1. - this.mean(1.25, 1.5)) / (1. - s), 0., 1.), 0.);
+  }
+}
 
 interface Cast {
   clip: builtin<"position">;
@@ -47,7 +92,12 @@ export function fsGround(f: Seen): vec4 {
   let s = 0.;
   if (look.way.x > 1.5) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
-    if (look.way.x > 3.5) {
+    const was: LikeForest = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
+    if (look.way.x > 6.5) {
+      s = was.wide();
+    } else if (look.way.x > 4.5) {
+      s = was.eight();
+    } else if (look.way.x > 3.5) {
       s = spots.read(vec4(-1., 1., 1., -1.) * FIRST, vec4(-1., 1., -1., 1.) * FIRST, shadowMap, shadowSmp);
     } else if (look.way.x > 2.5) {
       s = spots.leaf(shadowMap, shadowSmp);
