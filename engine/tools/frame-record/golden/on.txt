@@ -59,7 +59,7 @@ device().createTexture {size:[64 32 132] format:rgba8snorm dimension:3d usage:12
 device().createTexture {size:[960 540] format:r32float usage:12 label:contact} -> texture(contact)
 device().createBuffer {size:160 usage:200 label:gi place} -> buffer(gi place)
 device().createSampler {addressModeU:repeat addressModeV:repeat addressModeW:repeat magFilter:linear minFilter:linear} -> sampler()#5
-device().createTexture {size:[1024 1024 2] format:rgba16float usage:12 label:crown map} -> texture(crown map)
+device().createTexture {size:[512 512 3] format:rgba16float usage:12 label:caster map} -> texture(caster map)
 device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#6
 device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#7
 device().createShaderModule {label:mesh} -> module(mesh)
@@ -1019,16 +1019,17 @@ device().createBuffer {size:16 usage:9 label:contact timestamps back 1} -> buffe
 device().create {layout:auto compute:{module:module(contact) entryPoint:firstOne}} -> computePipeline(contact.firstOne)
 device().create {layout:auto compute:{module:module(contact) entryPoint:search}} -> computePipeline(contact.search)
 device().create {layout:auto compute:{module:module(contact) entryPoint:soften}} -> computePipeline(contact.soften)
-device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#12
-device().createShaderModule {label:crowns} -> module(crowns)
-device().createBuffer {size:624 usage:72 label:crowns frame} -> buffer(crowns frame)
-device().createBuffer {size:16 usage:72 label:crowns part} -> buffer(crowns part)
+device().createShaderModule {label:casters} -> module(casters)
+device().createBuffer {size:624 usage:72 label:casters frame} -> buffer(casters frame)
+device().createBuffer {size:16 usage:72 label:casters part} -> buffer(casters part)
 device().createQuerySet {type:timestamp count:2} -> querySet()#4
-device().createBuffer {size:16 usage:516 label:crowns timestamps} -> buffer(crowns timestamps)
-device().createBuffer {size:16 usage:9 label:crowns timestamps back 0} -> buffer(crowns timestamps back 0)
-device().createBuffer {size:16 usage:9 label:crowns timestamps back 1} -> buffer(crowns timestamps back 1)
-device().create {layout:auto compute:{module:module(crowns) entryPoint:crowns}} -> computePipeline(crowns.crowns)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#13
+device().createBuffer {size:16 usage:516 label:casters timestamps} -> buffer(casters timestamps)
+device().createBuffer {size:16 usage:9 label:casters timestamps back 0} -> buffer(casters timestamps back 0)
+device().createBuffer {size:16 usage:9 label:casters timestamps back 1} -> buffer(casters timestamps back 1)
+device().createTexture {size:[1024 1024] format:rgba16float usage:12 label:caster cells} -> texture(caster cells)
+device().create {layout:auto compute:{module:module(casters) entryPoint:cells}} -> computePipeline(casters.cells)
+device().create {layout:auto compute:{module:module(casters) entryPoint:casters}} -> computePipeline(casters.casters)
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#12
 device().createShaderModule {label:air} -> module(air)
 device().createBuffer {size:624 usage:72 label:air frame} -> buffer(air frame)
 device().createBuffer {size:272 usage:72 label:air values} -> buffer(air values)
@@ -1046,11 +1047,12 @@ device().createShaderModule {label:weather} -> module(weather)
 device().createBuffer {size:704 usage:72 label:weather values} -> buffer(weather values)
 device().createTexture {size:[64 64 64] dimension:3d format:rgba8unorm mipLevelCount:5 usage:6 label:weather noise} -> texture(weather noise)
 device().createTexture {size:[1 1] format:rgba8unorm usage:6 label:no painting} -> texture(no painting)
-device().createSampler {addressModeU:repeat addressModeV:repeat addressModeW:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#14
+device().createSampler {addressModeU:repeat addressModeV:repeat addressModeW:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#13
 queue().writeBuffer buffer(weather values), 0, 704B b673812f0685
 device().create {label:weather noise layout:auto compute:{module:module(weather) entryPoint:noise}} -> computePipeline(weather noise)
 device().create {label:weather soften layout:auto compute:{module:module(weather) entryPoint:soften}} -> computePipeline(weather soften)
-device().createBindGroup {label:crowns layout:computePipeline(crowns.crowns).layout0 entries:[{binding:0 resource:{buffer:buffer(crowns frame)}} {binding:1 resource:{buffer:buffer(crowns part)}} {binding:2 resource:view(texture()#3 {dimension:2d-array})} {binding:3 resource:sampler()#12} {binding:4 resource:view(texture()#3 {dimension:2d-array})} {binding:5 resource:view(texture()#6 {})} {binding:6 resource:view(texture(crown map) {dimension:2d-array})}]} -> bindGroup(crowns)
+device().createBindGroup {label:caster cells layout:computePipeline(casters.cells).layout0 entries:[{binding:0 resource:{buffer:buffer(casters frame)}} {binding:1 resource:{buffer:buffer(casters part)}} {binding:2 resource:view(texture()#3 {dimension:2d-array})} {binding:3 resource:view(texture(caster cells) {})}]} -> bindGroup(caster cells)
+device().createBindGroup {label:casters layout:computePipeline(casters.casters).layout0 entries:[{binding:0 resource:{buffer:buffer(casters frame)}} {binding:1 resource:{buffer:buffer(casters part)}} {binding:2 resource:view(texture()#3 {dimension:2d-array})} {binding:4 resource:view(texture(caster cells) {})} {binding:5 resource:view(texture()#6 {})} {binding:6 resource:view(texture(caster map) {dimension:2d-array})}]} -> bindGroup(casters)
 device().createBuffer {size:1396736 usage:132 label:weather noise words} -> buffer(weather noise words)
 device().createBuffer {size:1280 usage:72 label:weather noise levels} -> buffer(weather noise levels)
 queue().writeBuffer buffer(weather noise levels), 0, 1280B 5cdb943091a4
@@ -1071,8 +1073,8 @@ encoder(weather).finish  -> commands()#8
 queue().submit [commands()#8]
 buffer(weather noise words).destroy 
 buffer(weather noise levels).destroy 
-device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#15
-device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#16
+device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#14
+device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#15
 device().createBuffer {size:624 usage:72 label:sand frame} -> buffer(sand frame)
 device().createBuffer {size:96 usage:72 label:sand values} -> buffer(sand values)
 device().createBuffer {size:12288 usage:24 label:ground index list 32} -> buffer(ground index list 32)
@@ -1642,9 +1644,9 @@ queue().writeBuffer buffer(cluster table), 0, 128B 2c6d77e1f185
 queue().writeBuffer buffer(clustered models), 0, 32B 3c46be48baa3
 queue().writeBuffer buffer(usable pages), 0, 16B 6fd8f06c9d19
 queue().writeBuffer buffer(models), 0, 384B 158edf023848
-queue().writeBuffer buffer(frame 0), 0, 624B 1b9e1283ba90
-queue().writeBuffer buffer(frame 1), 0, 624B 3a85c265b074
-queue().writeBuffer buffer(frame 2), 0, 624B 30db6c42dab2
+queue().writeBuffer buffer(frame 0), 0, 624B 50fdd97027fb
+queue().writeBuffer buffer(frame 1), 0, 624B 7e80568591eb
+queue().writeBuffer buffer(frame 2), 0, 624B 7737e9b26a21
 queue().writeBuffer buffer(view 0), 0, 400B 3cb36cd36eae
 queue().writeBuffer buffer(view 1), 0, 400B 890bf4d67c46
 queue().writeBuffer buffer(view 2), 0, 400B 45621e041f06
@@ -2020,15 +2022,18 @@ bundleEncoder(clusters 2 shadow 0 true false).drawIndirect buffer(draw args 2), 
 bundleEncoder(clusters 2 shadow 0 true false).finish  -> bundle()#2
 renderPass()#2.executeBundles [bundle()#2]
 renderPass()#2.end 
-queue().writeBuffer buffer(crowns frame), 0, 624B 14ef55eb9416
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 0), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B ad90d4d98349
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
 queue().writeBuffer buffer(gi materials), 0, 16B 54a51f748590
 queue().writeBuffer buffer(gi materials), 16, 16B 54a51f748590
 encoder().beginComputePass {label:gi means} -> computePass(gi means)
@@ -2163,12 +2168,12 @@ device().createBindGroup {label: layout:computePipeline(vis.args).layout0 entrie
 device().createBindGroup {label: layout:computePipeline(vis.setup).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 0)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:{buffer:buffer(part instances)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:13 resource:{buffer:buffer(vis transforms)}} {binding:15 resource:{buffer:buffer(cluster boxes)}} {binding:16 resource:{buffer:buffer(visibility tiles 0)}}]} -> bindGroup(computePipeline(vis.setup).layout0)
 device().createBindGroup {label: layout:computePipeline(vis.voxels).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 0)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:8 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 0)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:16 resource:{buffer:buffer(visibility tiles 0)}} {binding:17 resource:{buffer:buffer(visibility buffer)}} {binding:18 resource:{buffer:buffer(vis pyramid 0)}} {binding:19 resource:view(texture(depth pyramid) {})}]} -> bindGroup(computePipeline(vis.voxels).layout0)
 device().createBindGroup {label: layout:computePipeline(vis.bricks).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 0)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 0)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:17 resource:{buffer:buffer(visibility buffer)}}]} -> bindGroup(computePipeline(vis.bricks).layout0)
-device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 0)}} {binding:41 resource:{buffer:buffer(visibility tiles 0)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)
+device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 0)}} {binding:41 resource:{buffer:buffer(visibility tiles 0)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)
 device().createBindGroup {label: layout:computePipeline(vis.args).layout0 entries:[{binding:1 resource:{buffer:buffer(vis set 1)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:10 resource:{buffer:buffer(late draw starts)}} {binding:11 resource:{buffer:buffer(vis dispatch 1)}} {binding:18 resource:{buffer:buffer(vis pyramid 1)}}]} -> bindGroup(computePipeline(vis.args).layout0)#4
 device().createBindGroup {label: layout:computePipeline(vis.setup).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 1)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:{buffer:buffer(part instances)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:13 resource:{buffer:buffer(vis transforms)}} {binding:15 resource:{buffer:buffer(cluster boxes)}} {binding:16 resource:{buffer:buffer(visibility tiles 1)}}]} -> bindGroup(computePipeline(vis.setup).layout0)#2
 device().createBindGroup {label: layout:computePipeline(vis.voxels).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 1)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:8 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 1)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:16 resource:{buffer:buffer(visibility tiles 1)}} {binding:17 resource:{buffer:buffer(visibility buffer)}} {binding:18 resource:{buffer:buffer(vis pyramid 1)}} {binding:19 resource:view(texture(depth pyramid) {})}]} -> bindGroup(computePipeline(vis.voxels).layout0)#2
 device().createBindGroup {label: layout:computePipeline(vis.bricks).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 1)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 1)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:17 resource:{buffer:buffer(visibility buffer)}}]} -> bindGroup(computePipeline(vis.bricks).layout0)#2
-device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 1)}} {binding:41 resource:{buffer:buffer(visibility tiles 1)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)#2
+device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 1)}} {binding:41 resource:{buffer:buffer(visibility tiles 1)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)#2
 encoder().clearBuffer buffer(visibility buffer)
 encoder().clearBuffer buffer(visibility tiles 0)
 encoder().beginComputePass {label:vis 0} -> computePass(vis 0)
@@ -2193,7 +2198,7 @@ renderPass()#3.setPipeline renderPipeline(mesh.vsResolve mesh.fsResolve)
 renderPass()#3.setBindGroup 0, bindGroup(vis resolve)
 renderPass()#3.drawIndirect buffer(vis dispatch 0), 48
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)
-device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#4 {})} {binding:5 resource:view(texture(nra)#4 {})} {binding:6 resource:view(texture(ro)#3 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)
+device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#4 {})} {binding:5 resource:view(texture(nra)#4 {})} {binding:6 resource:view(texture(ro)#3 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)
 renderPass()#3.setVertexBuffer 0, buffer(vertices chunk)
 renderPass()#3.setIndexBuffer buffer(indices chunk), uint32
 renderPass()#3.setBindGroup 0, bindGroup(draw 1)
@@ -2204,15 +2209,15 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 0 true true).setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 0 true true).setBindGroup 0, bindGroup(rock depth 0)
 bundleEncoder(clusters 0 opaque 0 true true).drawIndirect buffer(draw args 0), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#14} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#13} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)
 bundleEncoder(clusters 0 opaque 0 true true).setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 0 true true).setBindGroup 0, bindGroup(rock draw 0)
 bundleEncoder(clusters 0 opaque 0 true true).drawIndirect buffer(draw args 0), 0
 bundleEncoder(clusters 0 opaque 0 true true).finish  -> bundle()#3
 renderPass()#3.executeBundles [bundle()#3]
-queue().writeBuffer buffer(sand frame), 0, 624B 1b9e1283ba90
+queue().writeBuffer buffer(sand frame), 0, 624B 50fdd97027fb
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#15} {binding:22 resource:view(texture()#6 {})} {binding:23 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:view(texture(nra) {dimension:2d-array})} {binding:8 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#16} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(sand)
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#14} {binding:22 resource:view(texture()#6 {})} {binding:23 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:view(texture(nra) {dimension:2d-array})} {binding:8 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#15} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(sand)
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)
 renderPass()#3.setIndexBuffer buffer(ground index list 32), uint16
@@ -2221,14 +2226,14 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 device().createRenderBundleEncoder {label:clusters 0 cutout 0 true true colorFormats:[rg11b10ufloat rg16float] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 0 cutout 0 true true)
-device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)
+device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)
 bundleEncoder(clusters 0 cutout 0 true true).setPipeline renderPipeline(mesh.vsVoxel mesh.fsVoxel)
 bundleEncoder(clusters 0 cutout 0 true true).setBindGroup 0, bindGroup(voxel draw 2)
 bundleEncoder(clusters 0 cutout 0 true true).drawIndirect buffer(draw args 0), 80
 bundleEncoder(clusters 0 cutout 0 true true).finish  -> bundle()#4
 renderPass()#3.executeBundles [bundle()#4]
 device().createBuffer {size:624 usage:72} -> buffer()#31
-queue().writeBuffer buffer()#31, 0, 624B 1b9e1283ba90
+queue().writeBuffer buffer()#31, 0, 624B 50fdd97027fb
 device().createBindGroup {layout:bindGroupLayout()#2 entries:[{binding:0 resource:{buffer:buffer()#31}}]} -> bindGroup(bindGroupLayout()#2)
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
@@ -2296,14 +2301,14 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 1 true true).setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 1 true true).setBindGroup 0, bindGroup(rock depth 0)#2
 bundleEncoder(clusters 0 opaque 1 true true).drawIndirect buffer(late draw args), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#14} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#2
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#13} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#2
 bundleEncoder(clusters 0 opaque 1 true true).setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 1 true true).setBindGroup 0, bindGroup(rock draw 0)#2
 bundleEncoder(clusters 0 opaque 1 true true).drawIndirect buffer(late draw args), 0
 bundleEncoder(clusters 0 opaque 1 true true).finish  -> bundle()#5
 renderPass()#4.executeBundles [bundle()#5]
 device().createRenderBundleEncoder {label:clusters 0 cutout 1 true true colorFormats:[rg11b10ufloat rg16float] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 0 cutout 1 true true)
-device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)#2
+device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)#2
 bundleEncoder(clusters 0 cutout 1 true true).setPipeline renderPipeline(mesh.vsVoxel mesh.fsVoxel)
 bundleEncoder(clusters 0 cutout 1 true true).setBindGroup 0, bindGroup(voxel draw 2)#2
 bundleEncoder(clusters 0 cutout 1 true true).drawIndirect buffer(late draw args), 80
@@ -2314,7 +2319,7 @@ device().createTexture {size:[40 23 1] format:r32float usage:12 label:air deep} 
 device().createTexture {size:[80 45 63] format:rgba16float usage:12 label:air wide} -> texture(air wide)
 device().createTexture {size:[320 180 1] format:rg32uint usage:12 label:air lit} -> texture(air lit)
 device().createTexture {size:[320 180 21] format:rgba16float usage:12 label:air sun} -> texture(air sun)
-queue().writeBuffer buffer(air frame), 0, 624B 1b9e1283ba90
+queue().writeBuffer buffer(air frame), 0, 624B 50fdd97027fb
 queue().writeBuffer buffer(air values), 0, 272B 899b5bc202b1
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -2324,7 +2329,7 @@ computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
 encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
-device().createBindGroup {label:air fill layout:computePipeline(air fill).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:7 resource:view(texture()#4 {})} {binding:8 resource:view(texture()#6 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:10 resource:view(texture(gi cells 0) {})} {binding:11 resource:view(texture(gi cells 1) {})} {binding:12 resource:sampler()#5} {binding:13 resource:sampler()#13} {binding:14 resource:view(texture(air wide) {dimension:2d-array})}]} -> bindGroup(air fill)
+device().createBindGroup {label:air fill layout:computePipeline(air fill).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:7 resource:view(texture()#4 {})} {binding:8 resource:view(texture()#6 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:10 resource:view(texture(gi cells 0) {})} {binding:11 resource:view(texture(gi cells 1) {})} {binding:12 resource:sampler()#5} {binding:13 resource:sampler()#12} {binding:14 resource:view(texture(air wide) {dimension:2d-array})}]} -> bindGroup(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
@@ -2336,13 +2341,13 @@ computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
 encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
-device().createBindGroup {label:air gather layout:computePipeline(air gather).layout0 entries:[{binding:1 resource:{buffer:buffer(air values)}} {binding:13 resource:sampler()#13} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:17 resource:view(texture(air lit) {dimension:2d})} {binding:18 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air gather)
+device().createBindGroup {label:air gather layout:computePipeline(air gather).layout0 entries:[{binding:1 resource:{buffer:buffer(air values)}} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:17 resource:view(texture(air lit) {dimension:2d})} {binding:18 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
 encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
-device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#9 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#13} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)
+device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#9 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)
 renderPass(air picture).draw 3
 renderPass(air picture).setPipeline renderPipeline(air motes)
@@ -2495,7 +2500,7 @@ buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
-buffer(crowns timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
@@ -2504,12 +2509,12 @@ buffer(wanted back 0).unmap
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 
 buffer(contact timestamps back 0).unmap 
-buffer(crowns timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 2
-queue().writeBuffer buffer(frame 0), 0, 624B 4c0936365598
-queue().writeBuffer buffer(frame 1), 0, 624B cc57e9c9a651
-queue().writeBuffer buffer(frame 2), 0, 624B c0815fe178b5
+queue().writeBuffer buffer(frame 0), 0, 624B 94c27ae5fe3b
+queue().writeBuffer buffer(frame 1), 0, 624B 8f1b6fc91994
+queue().writeBuffer buffer(frame 2), 0, 624B 35f0991d89b8
 queue().writeBuffer buffer(view 0), 0, 400B f1fa0a4121f7
 queue().writeBuffer buffer(view 1), 0, 400B 2e2438758f56
 queue().writeBuffer buffer(view 2), 0, 400B 2e6ac6869d5e
@@ -2781,15 +2786,18 @@ renderPass()#2.setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).lay
 renderPass()#2.draw 3
 renderPass()#2.executeBundles [bundle()#2]
 renderPass()#2.end 
-queue().writeBuffer buffer(crowns frame), 0, 624B fb6b58066fa5
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 1), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B 49b187d0eb44
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 1), 0, 16
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B 00aa38a727a5
 encoder().clearBuffer buffer(visibility buffer)
@@ -2820,7 +2828,7 @@ renderPass()#3.setBindGroup 0, bindGroup(draw 1)
 renderPass()#3.drawIndexedIndirect buffer(args 0), 20
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#3.executeBundles [bundle()#3]
-queue().writeBuffer buffer(sand frame), 0, 624B 4c0936365598
+queue().writeBuffer buffer(sand frame), 0, 624B 94c27ae5fe3b
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)
@@ -2830,7 +2838,7 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#3.executeBundles [bundle()#4]
-queue().writeBuffer buffer()#31, 0, 624B 4c0936365598
+queue().writeBuffer buffer()#31, 0, 624B 94c27ae5fe3b
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#3.draw 3, 1
@@ -2894,7 +2902,7 @@ renderPass()#4.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#4.executeBundles [bundle()#5]
 renderPass()#4.executeBundles [bundle()#6]
 renderPass()#4.end 
-queue().writeBuffer buffer(air frame), 0, 624B 4c0936365598
+queue().writeBuffer buffer(air frame), 0, 624B 94c27ae5fe3b
 queue().writeBuffer buffer(air values), 0, 272B ad6bc3fd7df9
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -2919,7 +2927,7 @@ computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
 encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
-device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#10 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#13} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)#2
+device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#10 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#12} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)#2
 renderPass(air picture).setBindGroup 0, bindGroup(air one)#2
 renderPass(air picture).draw 3
 renderPass(air picture).setPipeline renderPipeline(air motes)
@@ -3048,7 +3056,7 @@ queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
-buffer(crowns timestamps back 1).mapAsync 1
+buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#5
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:nra usage:6} -> texture(nra)#5
@@ -3817,7 +3825,7 @@ buffer(block params)#7.destroy
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
-buffer(crowns timestamps back 1).unmap 
+buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 3
 queue().writeBuffer buffer(library parts), 0, 24B adff6ea7bc14
@@ -3825,9 +3833,9 @@ queue().writeBuffer buffer(cluster table), 0, 208B 59a277ef7eeb
 queue().writeBuffer buffer(clustered models), 0, 32B cd8a0cc3d1ee
 queue().writeBuffer buffer(usable pages), 0, 16B e12bd0e3e222
 queue().writeBuffer buffer(models), 0, 384B bffabd03f630
-queue().writeBuffer buffer(frame 0), 0, 624B 990646995621
-queue().writeBuffer buffer(frame 1), 0, 624B 2bb0efc6d4b3
-queue().writeBuffer buffer(frame 2), 0, 624B 4d000b72f0e4
+queue().writeBuffer buffer(frame 0), 0, 624B 933b5a2f996d
+queue().writeBuffer buffer(frame 1), 0, 624B 99024b521cb3
+queue().writeBuffer buffer(frame 2), 0, 624B 70535e064e1f
 queue().writeBuffer buffer(view 0), 0, 400B ebf6d1d3c9b4
 queue().writeBuffer buffer(view 1), 0, 400B 2040200289d4
 queue().writeBuffer buffer(view 2), 0, 400B a65a389a08fa
@@ -4076,15 +4084,18 @@ bundleEncoder(clusters 1 shadow 0 true false)#2.drawIndirect buffer(draw args 1)
 bundleEncoder(clusters 1 shadow 0 true false)#2.finish  -> bundle()#7
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
-queue().writeBuffer buffer(crowns frame), 0, 624B 820a162e98e1
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 0), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B a01f909fd01c
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
 queue().writeBuffer buffer(gi ask), 0, 96B c225338d37ee
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
@@ -4180,12 +4191,12 @@ device().createBindGroup {label: layout:computePipeline(vis.args).layout0 entrie
 device().createBindGroup {label: layout:computePipeline(vis.setup).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 0)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:{buffer:buffer(part instances)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:13 resource:{buffer:buffer(vis transforms)}} {binding:15 resource:{buffer:buffer(cluster boxes)}} {binding:16 resource:{buffer:buffer(visibility tiles 0)}}]} -> bindGroup(computePipeline(vis.setup).layout0)#3
 device().createBindGroup {label: layout:computePipeline(vis.voxels).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 0)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:8 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 0)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:16 resource:{buffer:buffer(visibility tiles 0)}} {binding:17 resource:{buffer:buffer(visibility buffer)}} {binding:18 resource:{buffer:buffer(vis pyramid 0)}} {binding:19 resource:view(texture(depth pyramid) {})}]} -> bindGroup(computePipeline(vis.voxels).layout0)#3
 device().createBindGroup {label: layout:computePipeline(vis.bricks).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 0)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 0)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:17 resource:{buffer:buffer(visibility buffer)}}]} -> bindGroup(computePipeline(vis.bricks).layout0)#3
-device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 0)}} {binding:41 resource:{buffer:buffer(visibility tiles 0)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)#3
+device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 0)}} {binding:41 resource:{buffer:buffer(visibility tiles 0)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)#3
 device().createBindGroup {label: layout:computePipeline(vis.args).layout0 entries:[{binding:1 resource:{buffer:buffer(vis set 1)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:10 resource:{buffer:buffer(late draw starts)}} {binding:11 resource:{buffer:buffer(vis dispatch 1)}} {binding:18 resource:{buffer:buffer(vis pyramid 1)}}]} -> bindGroup(computePipeline(vis.args).layout0)#7
 device().createBindGroup {label: layout:computePipeline(vis.setup).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 1)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:{buffer:buffer(part instances)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:13 resource:{buffer:buffer(vis transforms)}} {binding:15 resource:{buffer:buffer(cluster boxes)}} {binding:16 resource:{buffer:buffer(visibility tiles 1)}}]} -> bindGroup(computePipeline(vis.setup).layout0)#4
 device().createBindGroup {label: layout:computePipeline(vis.voxels).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 1)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:8 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 1)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:16 resource:{buffer:buffer(visibility tiles 1)}} {binding:17 resource:{buffer:buffer(visibility buffer)}} {binding:18 resource:{buffer:buffer(vis pyramid 1)}} {binding:19 resource:view(texture(depth pyramid) {})}]} -> bindGroup(computePipeline(vis.voxels).layout0)#4
 device().createBindGroup {label: layout:computePipeline(vis.bricks).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(vis set 1)}} {binding:2 resource:{buffer:buffer(vis parts)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(found 0)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:12 resource:{buffer:buffer(vis dispatch 1)}} {binding:14 resource:{buffer:buffer(vis transforms)}} {binding:17 resource:{buffer:buffer(visibility buffer)}}]} -> bindGroup(computePipeline(vis.bricks).layout0)#4
-device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 1)}} {binding:41 resource:{buffer:buffer(visibility tiles 1)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)#4
+device().createBindGroup {label:vis resolve layout:renderPipeline(mesh.vsResolve mesh.fsResolve).layout0 entries:[{binding:38 resource:{buffer:buffer(vis set 1)}} {binding:41 resource:{buffer:buffer(visibility tiles 1)}} {binding:0 resource:{buffer:buffer(frame 0)}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:24 resource:{buffer:buffer(found 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:39 resource:{buffer:buffer(visibility buffer)}} {binding:40 resource:{buffer:buffer(vis parts)}}]} -> bindGroup(vis resolve)#4
 encoder().clearBuffer buffer(visibility buffer)
 encoder().clearBuffer buffer(visibility tiles 0)
 encoder().beginComputePass {label:vis 0} -> computePass(vis 0)
@@ -4207,12 +4218,12 @@ renderPass()#2.setPipeline renderPipeline(mesh.vsResolve mesh.fsResolve)
 renderPass()#2.setBindGroup 0, bindGroup(vis resolve)#3
 renderPass()#2.drawIndirect buffer(vis dispatch 0), 48
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)
-device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:5 resource:view(texture(nra)#7 {})} {binding:6 resource:view(texture(ro)#6 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)
+device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:5 resource:view(texture(nra)#7 {})} {binding:6 resource:view(texture(ro)#6 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)
 renderPass()#2.setVertexBuffer 0, buffer(vertices chunk)
 renderPass()#2.setIndexBuffer buffer(indices chunk), uint32
 renderPass()#2.setBindGroup 0, bindGroup(draw 0)
 renderPass()#2.drawIndexedIndirect buffer(args 0), 0
-device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:5 resource:view(texture(nra)#7 {})} {binding:6 resource:view(texture(ro)#6 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)#2
+device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:5 resource:view(texture(nra)#7 {})} {binding:6 resource:view(texture(ro)#6 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)#2
 renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
@@ -4221,15 +4232,15 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 0 true true)#2.setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock depth 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#14} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#3
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#13} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock draw 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
 bundleEncoder(clusters 0 opaque 0 true true)#2.finish  -> bundle()#8
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B 990646995621
+queue().writeBuffer buffer(sand frame), 0, 624B 933b5a2f996d
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#15} {binding:22 resource:view(texture()#6 {})} {binding:23 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#16} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#14} {binding:22 resource:view(texture()#6 {})} {binding:23 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#15} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
 renderPass()#2.setIndexBuffer buffer(ground index list 32), uint16
@@ -4238,17 +4249,17 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 device().createRenderBundleEncoder {label:clusters 0 cutout 0 true true colorFormats:[rg11b10ufloat rg16float] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 0 cutout 0 true true)#2
-device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)
+device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)
 bundleEncoder(clusters 0 cutout 0 true true)#2.setPipeline renderPipeline(mesh.vsCluster mesh.fsCut)
 bundleEncoder(clusters 0 cutout 0 true true)#2.setBindGroup 0, bindGroup(cluster draw 2)
 bundleEncoder(clusters 0 cutout 0 true true)#2.drawIndirect buffer(draw args 0), 32
-device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)#3
+device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(draw starts 0)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)#3
 bundleEncoder(clusters 0 cutout 0 true true)#2.setPipeline renderPipeline(mesh.vsVoxel mesh.fsVoxel)
 bundleEncoder(clusters 0 cutout 0 true true)#2.setBindGroup 0, bindGroup(voxel draw 2)#3
 bundleEncoder(clusters 0 cutout 0 true true)#2.drawIndirect buffer(draw args 0), 80
 bundleEncoder(clusters 0 cutout 0 true true)#2.finish  -> bundle()#9
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B 990646995621
+queue().writeBuffer buffer()#31, 0, 624B 933b5a2f996d
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -4314,25 +4325,25 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 1 true true)#2.setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 1 true true)#2.setBindGroup 0, bindGroup(rock depth 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.drawIndirect buffer(late draw args), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#14} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#4
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:32 resource:{buffer:buffer(weather values)}} {binding:33 resource:view(texture(weather noise) {dimension:3d})} {binding:34 resource:sampler()#13} {binding:35 resource:view(texture()#6 {})} {binding:36 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})} {binding:29 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:30 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:31 resource:{buffer:buffer(tile table)}} {binding:37 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 1 true true)#2.setBindGroup 0, bindGroup(rock draw 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.drawIndirect buffer(late draw args), 0
 bundleEncoder(clusters 0 opaque 1 true true)#2.finish  -> bundle()#10
 renderPass()#3.executeBundles [bundle()#10]
 device().createRenderBundleEncoder {label:clusters 0 cutout 1 true true colorFormats:[rg11b10ufloat rg16float] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 0 cutout 1 true true)#2
-device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)#2
+device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:27 resource:{buffer:buffer(triangle masks)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)#2
 bundleEncoder(clusters 0 cutout 1 true true)#2.setPipeline renderPipeline(mesh.vsCluster mesh.fsCut)
 bundleEncoder(clusters 0 cutout 1 true true)#2.setBindGroup 0, bindGroup(cluster draw 2)#2
 bundleEncoder(clusters 0 cutout 1 true true)#2.drawIndirect buffer(late draw args), 32
-device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(crown map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)#4
+device().createBindGroup {label:voxel draw 2 layout:renderPipeline(mesh.vsVoxel mesh.fsVoxel).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:23 resource:{buffer:buffer(cluster list 0)}} {binding:24 resource:{buffer:buffer(found 0)}} {binding:25 resource:{buffer:buffer(late draw starts)}} {binding:26 resource:{buffer:buffer(pages chunk)}} {binding:28 resource:{buffer:buffer(part instances)}} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact) {})} {binding:19 resource:view(texture(caster map) {dimension:2d-array})} {binding:20 resource:sampler()#5} {binding:22 resource:view(texture()#4 {})}]} -> bindGroup(voxel draw 2)#4
 bundleEncoder(clusters 0 cutout 1 true true)#2.setPipeline renderPipeline(mesh.vsVoxel mesh.fsVoxel)
 bundleEncoder(clusters 0 cutout 1 true true)#2.setBindGroup 0, bindGroup(voxel draw 2)#4
 bundleEncoder(clusters 0 cutout 1 true true)#2.drawIndirect buffer(late draw args), 80
 bundleEncoder(clusters 0 cutout 1 true true)#2.finish  -> bundle()#11
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B 990646995621
+queue().writeBuffer buffer(air frame), 0, 624B 933b5a2f996d
 queue().writeBuffer buffer(air values), 0, 272B 05b3ab10861e
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -4483,7 +4494,7 @@ buffer(wanted back 1).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 1).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
-buffer(crowns timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
@@ -4491,12 +4502,12 @@ buffer(wanted back 1).unmap
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 1).unmap 
 buffer(contact timestamps back 0).unmap 
-buffer(crowns timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 4
-queue().writeBuffer buffer(frame 0), 0, 624B a9c53d5432d3
-queue().writeBuffer buffer(frame 1), 0, 624B db8f34ed7667
-queue().writeBuffer buffer(frame 2), 0, 624B 43397298bd3e
+queue().writeBuffer buffer(frame 0), 0, 624B dab02f7e6008
+queue().writeBuffer buffer(frame 1), 0, 624B 559558eb76e5
+queue().writeBuffer buffer(frame 2), 0, 624B f55a7d47fa50
 queue().writeBuffer buffer(view 0), 0, 400B f0a9535c3408
 queue().writeBuffer buffer(view 1), 0, 400B 79870345fe5f
 queue().writeBuffer buffer(view 2), 0, 400B 74734afdbef3
@@ -4679,15 +4690,18 @@ renderPass().setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).layou
 renderPass().draw 3
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
-queue().writeBuffer buffer(crowns frame), 0, 624B f4694a70af10
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 1), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B f4646e1e0068
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 1), 0, 16
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B 243127a9a2b1
 encoder().clearBuffer buffer(visibility buffer)
@@ -4719,7 +4733,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B a9c53d5432d3
+queue().writeBuffer buffer(sand frame), 0, 624B dab02f7e6008
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -4729,7 +4743,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B a9c53d5432d3
+queue().writeBuffer buffer()#31, 0, 624B dab02f7e6008
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -4792,7 +4806,7 @@ renderPass()#3.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#3.executeBundles [bundle()#10]
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B a9c53d5432d3
+queue().writeBuffer buffer(air frame), 0, 624B dab02f7e6008
 queue().writeBuffer buffer(air values), 0, 272B 4574d41a923a
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -4939,25 +4953,25 @@ queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
-buffer(crowns timestamps back 1).mapAsync 1
+buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
-buffer(crowns timestamps back 1).unmap 
+buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
--- frame 5: 501 calls c17cd649b143
--- frame 6: 604 calls f6a1117a70ab
--- frame 7: 501 calls b11ad93b4d7a
--- frame 8: 487 calls 7a7bb19ec3fd
--- frame 9: 501 calls 2abc5988c89e
--- frame 10: 580 calls 34de085e54e8
--- frame 11: 501 calls 64e02332af3e
--- frame 12: 491 calls a08a771888ee
+-- frame 5: 504 calls c1116fd83b69
+-- frame 6: 607 calls 63556c21ba3c
+-- frame 7: 504 calls 2d13b4060a68
+-- frame 8: 490 calls 4e431192cfe7
+-- frame 9: 504 calls 4aae6e1731e1
+-- frame 10: 583 calls 03ade2618b7b
+-- frame 11: 504 calls 6f90ce2b2754
+-- frame 12: 494 calls 52cc671c815c
 -- frame 13
-queue().writeBuffer buffer(frame 0), 0, 624B a21ea9947b75
-queue().writeBuffer buffer(frame 1), 0, 624B bb5c2f7daecb
-queue().writeBuffer buffer(frame 2), 0, 624B dcaa37c06c1c
+queue().writeBuffer buffer(frame 0), 0, 624B 668fd4779235
+queue().writeBuffer buffer(frame 1), 0, 624B 3f3658286f4d
+queue().writeBuffer buffer(frame 2), 0, 624B ec4db3ef4e23
 queue().writeBuffer buffer(view 0), 0, 400B c3114c0b6016
 queue().writeBuffer buffer(view 1), 0, 400B ba08f2fd51dc
 queue().writeBuffer buffer(view 2), 0, 400B 7f1c092c45c3
@@ -5086,15 +5100,18 @@ renderPass().setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).layou
 renderPass().draw 3
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
-queue().writeBuffer buffer(crowns frame), 0, 624B d0e4a8f88269
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 0), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B fd8e986a2a60
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
 queue().writeBuffer buffer(gi ask), 0, 96B 3e22358e5346
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
@@ -5215,7 +5232,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B a21ea9947b75
+queue().writeBuffer buffer(sand frame), 0, 624B 668fd4779235
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -5225,7 +5242,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B a21ea9947b75
+queue().writeBuffer buffer()#31, 0, 624B 668fd4779235
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -5289,7 +5306,7 @@ renderPass()#3.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#3.executeBundles [bundle()#10]
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B a21ea9947b75
+queue().writeBuffer buffer(air frame), 0, 624B 668fd4779235
 queue().writeBuffer buffer(air values), 0, 272B 0de5490db6e6
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -5439,14 +5456,14 @@ buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
-buffer(crowns timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 queue().copyExternalImageToTexture {source:bitmap(51e120b52f0e)}, {texture:texture(tile colour) premultipliedAlpha:false}, [528 528]
 queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
 encoder(tile).beginComputePass {label:tile} -> computePass(tile)
 computePass(tile).setPipeline computePipeline(tiles.join)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#17
-device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#17} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#3
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#16
+device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#16} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#3
 computePass(tile).setBindGroup 0, bindGroup(join)#3
 computePass(tile).dispatchWorkgroups 66, 66
 computePass(tile).setPipeline computePipeline(tiles.halve)
@@ -5475,8 +5492,8 @@ queue().copyExternalImageToTexture {source:bitmap(46244961792e)}, {texture:textu
 queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)#2}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
 encoder(tile)#2.beginComputePass {label:tile} -> computePass(tile)#2
 computePass(tile)#2.setPipeline computePipeline(tiles.join)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#18
-device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#18} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#4
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#17
+device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#17} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#4
 computePass(tile)#2.setBindGroup 0, bindGroup(join)#4
 computePass(tile)#2.dispatchWorkgroups 66, 66
 computePass(tile)#2.setPipeline computePipeline(tiles.halve)
@@ -5507,12 +5524,12 @@ buffer(wanted back 0).unmap
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 
 buffer(contact timestamps back 0).unmap 
-buffer(crowns timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 14
-queue().writeBuffer buffer(frame 0), 0, 624B 8c1eb63c8253
-queue().writeBuffer buffer(frame 1), 0, 624B 5d104b136849
-queue().writeBuffer buffer(frame 2), 0, 624B b61ad69ecb74
+queue().writeBuffer buffer(frame 0), 0, 624B 9057d55c8027
+queue().writeBuffer buffer(frame 1), 0, 624B 158d12f63b52
+queue().writeBuffer buffer(frame 2), 0, 624B e9c293bbeaca
 queue().writeBuffer buffer(view 0), 0, 400B f869d8eb9575
 queue().writeBuffer buffer(view 1), 0, 400B ba52637a1ba6
 queue().writeBuffer buffer(view 2), 0, 400B 17b3d27c6bab
@@ -5697,15 +5714,18 @@ renderPass()#2.setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).lay
 renderPass()#2.draw 3
 renderPass()#2.executeBundles [bundle()#12]
 renderPass()#2.end 
-queue().writeBuffer buffer(crowns frame), 0, 624B 8d59263470e8
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 1), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B 6039c73ef1ad
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 1), 0, 16
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B 8cd377dacbf4
 encoder().clearBuffer buffer(visibility buffer)
@@ -5737,7 +5757,7 @@ renderPass()#3.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#3.drawIndexedIndirect buffer(args 0), 20
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#3.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B 8c1eb63c8253
+queue().writeBuffer buffer(sand frame), 0, 624B 9057d55c8027
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)#2
@@ -5747,12 +5767,12 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#3.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B 8c1eb63c8253
+queue().writeBuffer buffer()#31, 0, 624B 9057d55c8027
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#3.draw 3, 1
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B 8c1eb63c8253
+queue().writeBuffer buffer(air frame), 0, 624B 9057d55c8027
 queue().writeBuffer buffer(air values), 0, 272B b09ed2ada495
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -5889,17 +5909,17 @@ queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
-buffer(crowns timestamps back 1).mapAsync 1
+buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
-buffer(crowns timestamps back 1).unmap 
+buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 15
-queue().writeBuffer buffer(frame 0), 0, 624B ce5b0494df81
-queue().writeBuffer buffer(frame 1), 0, 624B 989d9aa47305
-queue().writeBuffer buffer(frame 2), 0, 624B 33b23ff7a6e4
+queue().writeBuffer buffer(frame 0), 0, 624B 5f8ac06d97d1
+queue().writeBuffer buffer(frame 1), 0, 624B d0dca6cd4d8c
+queue().writeBuffer buffer(frame 2), 0, 624B a2b9ff1b32aa
 queue().writeBuffer buffer(view 0), 0, 400B afd3193cba7d
 queue().writeBuffer buffer(view 1), 0, 400B 77f344dc49e6
 queue().writeBuffer buffer(view 2), 0, 400B b2b4247d0cac
@@ -6027,15 +6047,18 @@ renderPass().setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).layou
 renderPass().draw 3
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
-queue().writeBuffer buffer(crowns frame), 0, 624B 433318820601
-queue().writeBuffer buffer(crowns part), 0, 16B 78522353869c
-encoder().beginComputePass {label:crowns timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(crowns)
-computePass(crowns).setPipeline computePipeline(crowns.crowns)
-computePass(crowns).setBindGroup 0, bindGroup(crowns)
-computePass(crowns).dispatchWorkgroups 65, 109
-computePass(crowns).end 
-encoder().resolveQuerySet querySet()#4, 0, 2, buffer(crowns timestamps), 0
-encoder().copyBufferToBuffer buffer(crowns timestamps), 0, buffer(crowns timestamps back 0), 0, 16
+queue().writeBuffer buffer(casters frame), 0, 624B f89c013f2146
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#4, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B b58f0e2e0f8b
 encoder().clearBuffer buffer(visibility buffer)
@@ -6067,7 +6090,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B ce5b0494df81
+queue().writeBuffer buffer(sand frame), 0, 624B 5f8ac06d97d1
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -6077,12 +6100,12 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B ce5b0494df81
+queue().writeBuffer buffer()#31, 0, 624B 5f8ac06d97d1
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
 renderPass()#2.end 
-queue().writeBuffer buffer(air frame), 0, 624B ce5b0494df81
+queue().writeBuffer buffer(air frame), 0, 624B 5f8ac06d97d1
 queue().writeBuffer buffer(air values), 0, 272B 5ebaab154bd1
 encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
@@ -6220,11 +6243,11 @@ buffer(needs back 0).mapAsync 1
 buffer(timestamps back 0).mapAsync 1
 buffer(wanted back 1).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
-buffer(crowns timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 buffer(wanted back 1).unmap 
 buffer(contact timestamps back 0).unmap 
-buffer(crowns timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 

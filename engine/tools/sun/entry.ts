@@ -41,12 +41,12 @@ let wall = false;   // the picture lies on a steep surface over flat ground: a t
 let drop = 0;   // how far (m) the scene's ground lies below the places of the picture: they are then on a trunk
 const setLand = (slope: number): void => { d.queue.writeTexture({ texture: landTex }, Float32Array.from({ length: LAND * LAND }, (_, i) => (wall ? 0 : (i % LAND / (LAND - 1) - 0.5) * 100 * slope) - drop), { bytesPerRow: LAND * 4 }, [LAND, LAND]); };
 // the map of the casters that the rays ask (casters.shade.ts)
-const RT = S / 4, cellMap = d.createTexture({ size: [S / 2, S / 2], format: 'rgba16float', usage: 8 | 4 }), casterMap = d.createTexture({ size: [RT, RT, 2], format: 'rgba16float', usage: 8 | 4 }), casterModule = d.createShaderModule({ code: casterPack.wgsl });
+const RT = S / 4, cellMap = d.createTexture({ size: [S / 2, S / 2], format: 'rgba16float', usage: 8 | 4 }), casterMap = d.createTexture({ size: [RT, RT, 3], format: 'rgba16float', usage: 8 | 4 }), casterModule = d.createShaderModule({ code: casterPack.wgsl });
 const casterSteps = ['cells', 'casters'].map((entryPoint) => d.createComputePipeline({ layout: 'auto', compute: { module: casterModule, entryPoint } })), RAYS = 14, tilesB = d.createBuffer({ size: 16, usage: 64 | 8 }), NEARBY = 40; d.queue.writeBuffer(tilesB, 0, new Float32Array([RT / 2 - NEARBY, RT / 2 - NEARBY, RT - 2 * NEARBY, RT - 2 * NEARBY]));
 /** the maps of the casters, from the newest near map: the tiles within 5 m, which the picture lies in */
 function castersOf(e: GPUCommandEncoder, depth: GPUTexture): void {
   const all: Record<string, GPUBindingResource> = { frame: { buffer: frameB }, part: { buffer: tilesB }, depths: depth.createView({ dimension: '2d-array' }), cellW: cellMap.createView(), cellTex: cellMap.createView(), heightTex: landTex.createView(), casterW: casterMap.createView({ dimension: '2d-array' }) };
-  const asks = [['frame', 'part', 'depths', 'cellW'], ['frame', 'part', 'cellTex', 'heightTex', 'casterW']], p = e.beginComputePass();
+  const asks = [['frame', 'part', 'depths', 'cellW'], ['frame', 'part', 'depths', 'cellTex', 'heightTex', 'casterW']], p = e.beginComputePass();
   casterSteps.forEach((pipe, k) => { const n = NEARBY / 4 * (k ? 1 : 2); p.setPipeline(pipe); p.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: asks[k]!.map((name) => ({ binding: casterPack.bindings.find((b) => b.name === name)!.binding, resource: all[name]! })) })); p.dispatchWorkgroups(n, n); }); p.end();
 }
 const partB = d.createBuffer({ size: 16, usage: 64 });
@@ -174,7 +174,21 @@ async function squares(pics: Record<string, number[]>): Promise<string[]> {
   }
   drop = 0; return lines;
 }
-/** The rays, with a temporal filter as post.shade.ts blend without its clamp: the light of now counts WEIGHT. For each scene and each rule: how far the mean over the frames is off the
+/** The next picture of the temporal filter, as post.shade.ts blend: the light of now counts `weight`, and the history is held to the light of the nine pixels round it. Without that hold reads
+ *  that are the same in all pixels of a frame look even, and flicker on the page. from: the pixels that the ground went to the left. free: what the history may lie off at least (calm of
+ *  blend: 0.25 before a still camera, 0 in a walk). The colours are kept as roots of the light, and the shade has SHADE of the sun's */
+const SHADE = 0.03, coded = (v: number): number => Math.sqrt(SHADE + (1 - SHADE) * v);
+function blended(slow: Float32Array, one: Float32Array, weight: number, from: number, free: number): Float32Array<ArrayBuffer> {
+  const next = new Float32Array(N * N), c = Float32Array.from(one, coded);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x; if (x + from >= N) { next[i] = one[i]!; continue; }
+    let sum = 0, square = 0, light = 0; for (let k = -1; k < 2; k++) for (let j = -1; j < 2; j++) { const q = Math.min(Math.max(y + k, 0), N - 1) * N + Math.min(Math.max(x + j, 0), N - 1); sum += c[q]!; square += c[q]! ** 2; light += one[q]!; }
+    const box = 3 * Math.sqrt(Math.max(square / 9 - (sum / 9) ** 2, 0)) + 0.002 + free, middle = coded(light / 9), was = middle + Math.min(Math.max(coded(slow[i + from]!) - middle, -box), box);
+    const v = (was * was - SHADE) / (1 - SHADE); next[i] = v + (one[i]! - v) * weight;
+  }
+  return next;
+}
+/** The rays, with a temporal filter (blended) before a still camera. For each scene and each rule: how far the mean over the frames is off the
  *  exact shadow, how far a filtered picture is, the changes from picture to picture, and the reads */
 const WEIGHT = 0.07, WARM = 48, KEPT = 8, highest = (a: Float32Array): number => { let h = 0; for (let i = 0; i < a.length; i += 8) h = Math.max(h, a[i]! * sun[0]! + a[i + 1]! * sun[1]! + a[i + 2]! * sun[2]!); return h; };
 type Way = { readonly name: string; readonly filter: number; readonly rays?: number; readonly steps?: number; readonly solid?: number; readonly blur?: number };
@@ -185,11 +199,11 @@ async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: 
     lines.push(`${name}: exact mean ${mean(truth).toFixed(3)} steepest ${outline(truth)[1].toFixed(1)}`); pics[`rays ${name.replaceAll(',', '')} exact`] = Array.from(truth, (v) => Math.round(v * 255));
     for (const w of ways) {
       Object.assign(rule, { rays: w.rays ?? 1, steps: w.steps ?? 1, solid: w.solid ?? 0, blur: w.blur ?? 0, top: highest(a) });
-      const all = new Float32Array(N * N), slow = new Float32Array(N * N); let one: Float32Array = all, reads = 0, most = 0, steps = new Steps(LEVELS); const n = w.filter > 12 ? WARM + KEPT : 1;
+      const all = new Float32Array(N * N); let slow = new Float32Array(N * N), one: Float32Array = all, reads = 0, most = 0, steps = new Steps(LEVELS); const n = w.filter > 12 ? WARM + KEPT : 1;
       for (let f = 0; f < n; f++) {
         rule.turn = f * 0.61803398875 % 1; one = (await draw(2 / 60, [w.filter], slope, 0, w.filter > 1 && w.filter !== RAYS))[0]!;
         if (w.filter > 12) one.forEach((v, i) => { const r = Math.floor(v / 2 + 1e-6); reads += r; most = Math.max(most, r); one[i] = v - 2 * r; });
-        one.forEach((v, i) => { all[i]! += v / n; slow[i]! += (v - slow[i]!) * Math.max(WEIGHT, 1 / (f + 1)); }); if (f >= WARM) steps.add(slow.slice());
+        one.forEach((v, i) => { all[i]! += v / n; }); slow = f ? blended(slow, one, Math.max(WEIGHT, 1 / (f + 1)), 0, 0.25) : one.slice(); if (f >= WARM) steps.add(slow.slice());
       }
       const share = (k: number): string => (100 * steps.over[k]! / Math.max(steps.n, 1)).toFixed(2), [, steep] = outline(all), said = [off(all, truth), off(slow, truth), off(one, truth), 100 * (mean(all) / mean(truth) - 1), steep, reads / (n * N * N), most, 100 * steps.over[0]! / Math.max(steps.n, 1), 100 * steps.over[1]! / Math.max(steps.n, 1)]; (sum.get(w.name) ?? sum.set(w.name, said.map(() => 0)).get(w.name)!).forEach((v, k, s) => { s[k] = v + Math.abs(said[k]!); });
       lines.push(`  ${w.name.padEnd(22)} off ${said.slice(0, 3).map((v) => v!.toFixed(1).padStart(5)).join(' ')}  light ${said[3]!.toFixed(1).padStart(5)} %  steepest ${steep.toFixed(1).padStart(5)}  8 ${share(0)}  16 ${share(1)}  reads ${said[5]!.toFixed(1)} ${most}`);
@@ -204,7 +218,7 @@ async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: 
   }
   return lines;
 }
-const cone = (n: number): Way => ({ name: `cone ${n}`, filter: RAYS, rays: n }), PLAIN: Way[] = [{ name: 'crown map', filter: 2 }, cone(8), cone(4)];
+const cone = (n: number): Way => ({ name: `cone ${n}`, filter: RAYS, rays: n }), PLAIN: Way[] = [{ name: 'crown map', filter: 2 }, cone(16), cone(8)];
 /** The changes of the filtered picture from frame to frame, in the wind or in a slow walk (WALK pixels of 7.5 mm a frame: 0.9 m/s). In the walk the history follows the ground */
 const WALK = 2;
 async function moving(ways: readonly Way[], pick: string, walk: boolean): Promise<string[]> {
@@ -215,10 +229,10 @@ async function moving(ways: readonly Way[], pick: string, walk: boolean): Promis
       Object.assign(rule, { rays: w.rays ?? 1, top: highest(a) }); for (let k = -4; k < 0; k++) await draw(10 + k / 60, [w.filter], 0, 1);
       let slow = new Float32Array(N * N); const over = [0, 0, 0]; let n = 0, sum = 0, light = 0; const all = WARM + 24;
       for (let f = 0; f < all; f++) {
-        rule.turn = f * 0.61803398875 % 1; rule.x = from * (f - all / 2) * WIDE / N; const one = (await draw(walk ? 10 + f % 4 / 6e6 : 10 + f / 60, [w.filter], 0, 1))[0]!, next = new Float32Array(N * N);
+        rule.turn = f * 0.61803398875 % 1; rule.x = from * (f - all / 2) * WIDE / N; const got = (await draw(walk ? 10 + f % 4 / 6e6 : 10 + f / 60, [w.filter], 0, 1))[0]!, one = w.filter > 12 ? got.map((v) => v - 2 * Math.floor(v / 2 + 1e-6)) : got, next = f ? blended(slow, one, Math.max(WEIGHT, 1 / (f + 1)), from, walk ? 0 : 0.25) : one.slice();
         for (let i = 0; i < one.length; i++) {
-          const x = i % N + from, v = w.filter > 12 ? one[i]! - 2 * Math.floor(one[i]! / 2 + 1e-6) : one[i]!, was = x < N ? slow[i + from]! : v; next[i] = was + (v - was) * (x < N ? Math.max(WEIGHT, 1 / (f + 1)) : 1);
-          if (f < WARM || x >= N - from * 28) continue; const m = Math.abs(Math.round(next[i]! * LEVELS) - Math.round(was * LEVELS)); n++; sum += m; light += v; [8, 16, 32].forEach((l, k) => { if (m >= l) over[k]!++; });
+          const x = i % N + from, v = one[i]!; if (f < WARM || x >= N - from * 28) continue;
+          const was = slow[i + from]!, m = Math.abs(Math.round(next[i]! * LEVELS) - Math.round(was * LEVELS)); n++; sum += m; light += v; [8, 16, 32].forEach((l, k) => { if (m >= l) over[k]!++; });
         }
         slow = next;
       }
@@ -229,7 +243,7 @@ async function moving(ways: readonly Way[], pick: string, walk: boolean): Promis
 }
 async function run() {
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
-  if (q.has('moving')) { const l = await moving([{ name: 'narrow', filter: 1 }, { name: 'crown map', filter: 2 }, cone(8), cone(4)], q.get('moving')!, q.has('walk')); return { text: ['', '', ...l, ...errors].join('\n'), errors, fault, pics, line, n: N }; }
+  if (q.has('moving')) { const l = await moving([{ name: 'narrow', filter: 1 }, { name: 'crown map', filter: 2 }, cone(16), cone(8)], q.get('moving')!, q.has('walk')); return { text: ['', '', ...l, ...errors].join('\n'), errors, fault, pics, line, n: N }; }
   if (q.has('rays')) { const l = await rays(PLAIN, pics, q.get('rays')!); return { text: l.concat(errors).join('\n'), errors, fault, pics, line, n: N }; }
   lines.push(...await squares(pics)); if (q.has('squares')) return { text: lines.join('\n') + errors.join('\n'), errors, fault, pics, line, n: N };
   for (const [name, n, lo, hi, wind, full] of [['low grass, 0.05 to 0.3 m', 60, 0.05, 0.3, 1, 0.45], ['closed leaves, 2 to 20 m', 90, 2, 20, 1, 1], ['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1, 0.45], ['low branches, 2 to 5 m', 60, 2, 5, 1, 0.45], ['crowns, 8 to 20 m', 60, 8, 20, 1, 0.45], ['a dense crown, 8 to 20 m', 240, 8, 20, 1, 0.45], ['a strong wind, 2 to 20 m', 60, 2, 20, 3, 0.45]] as const) {

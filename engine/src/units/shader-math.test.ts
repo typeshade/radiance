@@ -276,5 +276,5 @@ test('each function gives what the shaders had at commit 738348b, before they sh
   }
   // each function of the folder is in the table, but the ones that a test above holds alone
   const own = Object.keys(all).filter((f) => !(f in was)).sort();
-  expect(own).toEqual(['Disc_at', 'Disc_begin', 'Disc_eighth', 'Disc_next', 'Disc_quarter', 'Disc_turned', 'Disc_within', 'Quarters_of', 'Quarters_over', 'Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform', 'wound']);
+  expect(own).toEqual(['Disc_at', 'Disc_begin', 'Disc_next', 'Disc_turned', 'Quarters_of', 'Quarters_over', 'Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform', 'wound']);
 });

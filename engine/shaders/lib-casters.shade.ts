@@ -2,54 +2,69 @@
 
 // The share of the sun's disc that a place sees, by one rule for every caster (docs/sun-rays.md). The edge of a shadow is as wide as the way to its caster makes it. That way comes from a
 // small map of the casters (casters.shade.ts), which also tells where no caster is near the light and where casters hide all of it. There the shadow map is not read at all. Else a
-// few reads lie over the disc, at other places in each frame, and the temporal filter gathers them.
+// few reads lie over the disc, spread over the four near maps. They lie the same way in every pixel and in every frame. So no pixel differs from the next one by its reads alone, and nothing
+// changes from frame to frame where nothing moves. The temporal filter has nothing to gather: it holds its history to the pixels round a place, and would show reads that differ.
 // A height here is metres up the light, from the plane of the eye.
-import { SunSpot } from "./lib-sun.shade.ts";
+import { SunSpot, SunSpots } from "./lib-sun.shade.ts";
 import { Disc } from "./math/disc.shade.ts";
+import { Quarters } from "./math/quarters.shade.ts";
 
 /** the tangent of half the sun's width */
 export const HALF = 0.004625;
 /** the height of a caster that is not there */
 export const NONE = -1000.;
 // The least width of an edge, in texels: the grid of the map shows below it
-const LEAST = 0.25;
+const LEAST = 1.;
 // The edge of the high casters is this part of what their mean height makes it: the lower ones of them make more of the edges of a gap (measured against exact pictures, docs/sun-rays.md)
 const NARROW = 0.85;
-// So little counts what the wide reads tell of the low casters, where the crowns hide a part of the narrow reads (parts of the reads)
+// Where the reads next to a high caster tell nothing of the low ones, what the tiles tell counts so much (parts of the reads)
 const GUESS = 0.1;
-// So many of the narrow reads that no high caster hides tell enough of the low ones alone
-const SURE = 0.5;
+const NOTHING = 0.0015;
 
-/** The casters round a place, in two groups: a low one and a high one, parted half way up from the ground to the highest. The map has two layers of four numbers */
+/** The casters round a place, in two groups: a low one and a high one, parted half way up from the ground to the highest. The map has three layers of four numbers. A tile without the casters
+ *  that a height is of has 0 there, and its share (near, some) is taken out of the mean of the four tiles round the place. Else a height falls to the ground over the last tile, and the edge of
+ *  a shadow gets as narrow as at the ground */
 export class Casters {
-  high: f32;     // the highest one that may hide the sun from the ground here
-  cover: f32;    // the lowest of those that hide the whole disc, NONE where the sky shows between them
+  hidden: f32;   // the share of the tiles where casters hide all of the disc
+  cover: f32;    // the lowest of these casters, NONE where the sky shows between them. Where some of the tiles have none it lies far down
   mean: f32;     // the mean of the high group
   split: f32;    // where the high group begins
+  near: f32;     // the share of the tiles with a caster near the light
+  top: f32;      // over this height there is no caster
+  some: f32;     // the share of the tiles with a low group
+  lowTop: f32;   // over this height there is none of it
 
   static at(map: texture_2d_array<f32>, smp: sampler, uv: vec2): Casters {
-    const c = textureSampleLevel(map, smp, uv, 0, 0.);
-    return { high: c.x, cover: c.y, mean: c.z, split: c.w };
+    const a = textureSampleLevel(map, smp, uv, 0, 0.);
+    const b = textureSampleLevel(map, smp, uv, 1, 0.);
+    const all = 1. / max(b.x, 0.02);
+    return { hidden: a.x, cover: a.y, mean: a.z * all, split: a.w * all, near: b.x, top: b.y, some: b.z, lowTop: b.w / max(b.z, 0.02) };
+  }
+  /** How much of the light is left by the tiles round the place that have all of it hidden. A step to them would show as a square */
+  left(place: f32): f32 {
+    const lowest = (this.cover - (1. - this.hidden) * NONE) / max(this.hidden, 0.1);
+    return 1. - select(0., smoothstep(0.6, 1., this.hidden), lowest > place);
   }
 }
-/** the low group */
-export class LowCasters {
-  high: f32;     // the highest of them
-  mean: f32;
-  lowTop: f32;   // over this height there is none of them
-  top: f32;      // nor any other caster
+/** the shares of the texels round a place that no caster of the high group hides (x), and that nothing hides from the ground (y), and the height of the ground (z) */
+function openAt(map: texture_2d_array<f32>, smp: sampler, uv: vec2): vec3 {
+  return textureSampleLevel(map, smp, uv, 2, 0.).xyz;
+}
+/** What the reads tell of the light of a place */
+export class Told {
+  high: f32;     // the share of the sun past the high casters
+  free: f32;     // of all reads: the share that no caster hides, as far as they tell of the low casters
+  clear: f32;    // of the same reads: the share that no high caster hides
+  reads: f32;    // of the shadow map
 
-  static at(map: texture_2d_array<f32>, smp: sampler, uv: vec2): LowCasters {
-    const c = textureSampleLevel(map, smp, uv, 1, 0.);
-    return { high: c.x, mean: c.y, lowTop: c.z, top: c.w };
+  /** the low casters take nothing */
+  static of(high: f32, reads: f32): Told {
+    return { high: high, free: 1., clear: 1., reads: reads };
   }
-}
-/** The light with the low casters. high: the share of the wide reads that no high caster hides, bare: that no caster hides at all. both, clear: the same two of the narrow reads, both the one
- *  with no caster at all. A texel of the map holds its highest caster alone, so a read that a high one hides does not tell of the low ones: the other reads do. Where all are hidden the wide
- *  ones stand in, and so the light keeps its mean */
-export function lightOf(high: f32, bare: f32, both: f32, clear: f32): f32 {
-  const guess = GUESS * max(1. - clear / SURE, 0.);
-  return (high * both + guess * bare) / max(clear + guess, 0.0001);
+  /** The share of the sun. Where no read tells of the low casters they take nothing, so no line shows where they begin */
+  sun(): f32 {
+    return clamp(this.high * (this.free + NOTHING) / (this.clear + NOTHING), 0., 1.);
+  }
 }
 
 /** The reads for a question about the disc (Frame was.z). 0: the frame has another way for its shadow */
@@ -59,16 +74,10 @@ export function coneReads(edge: f32): u32 {
 
 /** Who asks for the light of a place */
 export class SunAsk {
-  turn: f32;     // another number for each frame, by even steps (Frame jit.z)
-  reads: u32;    // for the high casters: 4 or 8
+  reads: u32;    // for the high casters: 4, 8 or 16
   parts: bool;   // whether the two groups are asked apart. Without it the low casters have an edge as wide as the high ones: enough for a leaf
   a: vec2;       // the sides of what the pixel spans (parts of the map). 0: it is small
   b: vec2;
-}
-/** the light of a place, and what it took */
-export class Sunlight {
-  share: f32;    // of the sun
-  reads: u32;    // of the shadow map
 }
 
 // The steepest surface that the reads go along: metres up the light a metre across it
@@ -76,23 +85,30 @@ const STEEP = 6.;
 // SunSpot at moves the spot 1.8 texels off the surface. A quarter of that is left for the grain of the map
 const MOVED = 1.35;
 
+// From so many texels between the middle of the disc and its rim on the tiles stand in for the reads of the shadow map, and from so many on they do alone
+const FEW = 2.6;
+const MANY = 3.6;
+// What a read between four tiles adds to the square of that radius
+const TENT = 10.7;
+// The reads of the tiles lie at least so many texels from the middle: the four of them hide the squares
+const ROUND = 2.2;
+// The direction of the first reads (parts of a turn): along no axis of the map
+const START = 0.07;
+
 /** The cone from a place to the sun's disc */
 export class SunCone {
-  spot: SunSpot;
-  tilt: vec2;    // how much nearer to the sun the surface gets along the map's u and v (depth). What lies below it there hides nothing of the sun: a trunk does not shade itself
+  spots: SunSpots;
+  uv: vec2;      // the place in the map of the casters
+  texel: f32;    // of the shadow map (metres)
+  tilt: vec2;    // how much nearer to the sun the surface gets along the map's u and v (depth a texel). What lies below it there hides nothing of the sun: a trunk does not shade itself
   over: f32;     // how much nearer to the sun than the surface the spot lies already, at least (depth)
   place: f32;    // the height of the place
-  // Two numbers from 0 to 1, that go on by even steps from frame to frame. All pixels of a frame have the same. With a start of its own each pixel keeps a rest that the filter leaves, and
-  // the eye sees these as a pattern. So the reads of a frame have to be enough for an even edge (docs/sun-rays.md)
-  way: Disc;     // the direction of the first pair of reads
-  own: f32;      // how far out they lie
-  odd: bool;     // which half of the pairs is asked, where one is enough
-  a: vec2;       // the sides of the pixel (SunAsk)
+  a: vec2;       // the sides of the pixel (texels)
   b: vec2;
 
   /** map, n: the matrix of the map, and the normal of the surface */
-  static at(spot: SunSpot, map: mat4, n: vec3, ask: SunAsk): SunCone {
-    return { spot: spot, tilt: SunCone.along(map, n), over: SunCone.above(map, n, spot.texel), place: (0.5 - spot.ref) / spot.metre, way: Disc.turned(0.5 * ask.turn), own: fract(6. * ask.turn), odd: fract(10. * ask.turn) >= 0.5, a: ask.a, b: ask.b };
+  static at(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk): SunCone {
+    return { spots: spots, uv: spot.uv, texel: spot.texel, tilt: SunCone.along(map, n) / spot.size, over: SunCone.above(map, n, spot.texel), place: (0.5 - spot.ref) / spot.metre, a: ask.a * spot.size, b: ask.b * spot.size };
   }
   /** How much nearer to the sun a surface with the normal n gets along the map's u and v. The map is as wide as it is high */
   static along(map: mat4, n: vec3): vec2 {
@@ -111,67 +127,71 @@ export class SunCone {
   }
   /** how wide the edge of a caster at the height `mean` is: from its middle to its rim (texels) */
   radius(mean: f32): f32 {
-    const wide = HALF * max(mean - this.place, 0.) / this.spot.texel;
+    const wide = HALF * max(mean - this.place, 0.) / this.texel;
     return sqrt(wide * wide + LEAST * LEAST);
   }
-  /** Where the k-th pair of reads over the disc lies: one read there, the other across the middle (parts of the map). So where the light goes evenly from bright to dark each pair has the light
-   *  of the middle. way: its direction, pairs: how many there are, r: from the middle of the disc to its rim (texels) */
-  spread(way: Disc, k: u32, pairs: u32, r: f32): vec2 {
-    const z = fract(this.own + 0.5 * f32(k));
-    return way.within(k, pairs, z) * (r / this.spot.size) + this.a * (fract(z + 0.618034 * f32(k)) - 0.5) + this.b * ((f32(k) + this.own) / f32(pairs) - 0.5);
+  /** The k-th four of `fours` that lie evenly over the disc (texels). Each four lies on a ring of its own, turned from the last. turn: how far (parts of a turn), r: from the middle of the disc
+   *  to its rim */
+  ring(k: u32, fours: u32, turn: f32, r: f32): Quarters {
+    return Quarters.of(Disc.turned(START + turn).at(k, fours) * r).over(this.a, this.b, (k & 1) == 1);
   }
-  /** a pair of reads: the share of the texels there with no caster over the height with the depth `ref`, and none over the surface */
-  pair(off: vec2, ref: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const up = dot(off, this.tilt);
-    return 0.5 * (textureSampleCompareLevel(map, smp, this.spot.uv + off, this.spot.layer, min(ref, this.spot.ref - max(up - this.over, 0.)))
-                + textureSampleCompareLevel(map, smp, this.spot.uv - off, this.spot.layer, min(ref, this.spot.ref + min(up + this.over, 0.))));
+  /** four reads, one of each map: the share with no caster more than `up` (depth) over the spot, and none over the surface */
+  read(at: Quarters, up: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return this.spots.past(at, max(vec4(up), at.x * this.tilt.x + at.y * this.tilt.y - this.over), map, smp);
   }
-  /** the share of the sun, by the casters round the place */
-  light(n: u32, parts: bool, c: Casters, low: LowCasters, map: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
+  /** the light of the place, by the casters round it */
+  light(n: u32, parts: bool, c: Casters, casters: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): Told {
     // (up in a crown some of the group lie below the place: those above it are half way to the highest, on the mean)
-    const far = mix(this.place, max(c.mean, 0.5 * (this.place + low.top)), NARROW);
+    const far = mix(this.place, max(c.mean, 0.5 * (this.place + c.top)), NARROW);
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
-    const whole = !parts || low.lowTop <= this.place || c.split <= this.place;
-    const split = 0.5 - c.split * this.spot.metre;
-    const above = select(select(split, mix(this.spot.ref, min(split, this.spot.ref), 0.5), whole), this.spot.ref, !parts);
+    const low = select(0., smoothstep(0., 0.5, c.some) * smoothstep(0., 0.2, c.lowTop - this.place), parts);
+    const split = max(c.split - this.place, 0.) * this.spots.metre;
+    const above = select(0., split * mix(0.5, 1., low), parts);
     const r = this.radius(far);
-    const pairs = n / 2;
-    const next = this.way.quarter();
-    let one = this.spread(this.way, 0, pairs, r);
-    let two = this.spread(next, 1, pairs, r);
-    let share = 0.5 * (this.pair(one, above, map, smp) + this.pair(two, above, map, smp));
+    const fours = n / 4;
+    let share = this.read(this.ring(0, fours, 0., r), above, map, smp);
     if (n > 4) {
-      const three = this.spread(this.way.eighth(), 2, pairs, r);
-      const four = this.spread(next.eighth(), 3, pairs, r);
-      share = 0.5 * share + 0.25 * (this.pair(three, above, map, smp) + this.pair(four, above, map, smp));
-      one = select(one, two, this.odd);
-      two = select(three, four, this.odd);
+      share = 0.5 * (share + this.read(this.ring(1, fours, 0.125, r), above, map, smp));
     }
-    if (whole) {
-      return { share: share, reads: n };
+    if (n > 8) {
+      share = 0.5 * share + 0.25 * (this.read(this.ring(2, fours, 0.0625, r), above, map, smp) + this.read(this.ring(3, fours, 0.1875, r), above, map, smp));
     }
-    const bare = 0.5 * (this.pair(one, this.spot.ref, map, smp) + this.pair(two, this.spot.ref, map, smp));
-    // (two pairs over the smaller disc, each asked for both)
-    const s = this.radius(max(low.mean, 0.5 * (this.place + low.lowTop)));
-    const near = this.spread(this.way, 0, 2, s);
-    const by = this.spread(next, 1, 2, s);
-    const both = 0.5 * (this.pair(near, this.spot.ref, map, smp) + this.pair(by, this.spot.ref, map, smp));
-    const clear = 0.5 * (this.pair(near, split, map, smp) + this.pair(by, split, map, smp));
-    return { share: lightOf(share, bare, both, clear), reads: n + 12 };
+    if (!parts) {
+      return Told.of(share, f32(n));
+    }
+    // A wide disc has more texels than there are reads, and each hole between two leaves would show as many small spots. There the tiles tell how much of them is open
+    const wide = smoothstep(FEW, MANY, r) * smoothstep(0., 1., c.split - this.place);
+    const off = Disc.turned(START).way * (max(sqrt(0.5 * max(r * r - TENT, 0.)), ROUND) / this.spots.size);
+    const by = vec2(-off.y, off.x);
+    const open = 0.25 * (openAt(casters, lin, this.uv + off) + openAt(casters, lin, this.uv - off) + openAt(casters, lin, this.uv + by) + openAt(casters, lin, this.uv - by));
+    share = mix(share, open.x, wide);
+    if (low <= 0.) {
+      return Told.of(share, f32(n));
+    }
+    // (eight places over the smaller disc of the low casters, each asked for both. A texel of the map holds its highest caster alone, so a read that a high one hides does not tell of the low
+    // ones. Where all are hidden the tiles stand in, near the ground)
+    const s = this.radius(mix(this.place, c.lowTop, NARROW));
+    const guess = GUESS * (1. - smoothstep(0.3, 1.5, this.place - open.z));
+    const near = this.ring(0, 2, 0., s);
+    const next = this.ring(1, 2, 0.125, s);
+    const free = 0.5 * (this.read(near, 0., map, smp) + this.read(next, 0., map, smp)) + guess * open.y;
+    const clear = 0.5 * (this.read(near, split, map, smp) + this.read(next, split, map, smp)) + guess * open.x;
+    return { high: share, free: mix(clear, free, low), clear: clear, reads: f32(n + 16) };
   }
 }
-/** The share of the sun at the spot, for a surface with the normal n. map: the matrix of the shadow map. No read of it where no caster is near the light or where the casters hide all of it,
- *  ask.reads where all casters are of one group, else twelve more. All reads of a place start at once, with no loop and no step that waits for another: on the graphics card
+/** What the reads of a pixel tell of the sun at the spot, for a surface with the normal n. map: the matrix of the shadow map. No read of it where no caster is near the light or where the casters hide all of it,
+ *  ask.reads where all casters are of one group, else sixteen more. All reads of a place start at once, with no loop and no step that waits for another: on the graphics card
  *  that is half of what the question costs */
-export function sunLight(spot: SunSpot, map: mat4, n: vec3, ask: SunAsk, casters: texture_2d_array<f32>, lin: sampler, shadows: texture_depth_2d_array, smp: sampler_comparison): Sunlight {
+export function sunLight(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk, casters: texture_2d_array<f32>, lin: sampler, shadows: texture_depth_2d_array, smp: sampler_comparison): Told {
   const c = Casters.at(casters, lin, spot.uv);
-  const low = LowCasters.at(casters, lin, spot.uv);
   const place = (0.5 - spot.ref) / spot.metre;
-  if (low.top <= place) {
-    return { share: 1., reads: 0 };
+  if (c.top <= place) {
+    return Told.of(1., 0.);
   }
   if (c.cover > place) {
-    return { share: 0., reads: 0 };
+    return Told.of(0., 0.);
   }
-  return SunCone.at(spot, map, n, ask).light(ask.reads, ask.parts, c, low, shadows, smp);
+  const told = SunCone.at(spot, spots, map, n, ask).light(ask.reads, ask.parts, c, casters, lin, shadows, smp);
+  // (the light goes to that of the tiles with no caster over a part of a tile too)
+  return { high: mix(1., told.high, smoothstep(0., 0.4, c.near)) * c.left(place), free: told.free, clear: told.clear, reads: told.reads };
 }

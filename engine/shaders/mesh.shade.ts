@@ -669,12 +669,12 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far
   if (!spot.inside(frame.fog.w)) {
     return 1.;
   }
-  const reads = coneReads(frame.was.z);
-  if (soft && reads > 0) {
-    return sunLight(spot, map, n, { turn: frame.jit.z, reads: select(reads, 4, leaf), parts: !leaf, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).share;
-  }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
+    const reads = coneReads(frame.was.z);
+    if (reads > 0) {
+      return sunLight(spot, spots, map, n, { reads: select(reads, 4, leaf), parts: !leaf, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).sun();
+    }
     const crown = Crown.at(spot, crownTex, giSmp);
     if (leaf) {
       return spots.leaf(crown, crownTex, giSmp, shadowMap, shadowSmp);

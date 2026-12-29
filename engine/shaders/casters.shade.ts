@@ -1,11 +1,11 @@
 "use typeshade";
 
-// The map of the casters (lib-casters.shade.ts, docs/sun-rays.md), made from the newest near shadow map in each frame, in two steps:
+// The map of the casters (lib-casters.shade.ts, docs/sun-rays.md), made from the four near shadow maps in each frame, in two steps:
 //   cells    the highest and the lowest caster of 2 x 2 texels of the shadow map
 //   casters  for tiles of 2 x 2 cells: of the cells round it, those whose caster is in the light of the ground there, by groups
 // The reach of a caster is that of the sun's disc at its height. So a low plant counts only close by, and a crown up to 5 texels off.
 import { Beam } from "./lib-beam.shade.ts";
-import { Casters, HALF, LowCasters, NONE } from "./lib-casters.shade.ts";
+import { HALF, NONE } from "./lib-casters.shade.ts";
 import { Frame } from "./lib-common.shade.ts";
 
 class Part {
@@ -26,6 +26,8 @@ const EDGE = 1.5;         // texels that a caster reaches further than the sun's
 // A place lies between four tiles, and one of them may not have the caster that it looks for. So the heights over which there is none come from casters so many texels further off
 const FURTHER = 1.;
 const LOW_FURTHER = 2.;
+// So high over the ground (metres) a texel counts as hidden
+const PLANT = 0.3;
 
 /** the sum of some heights */
 class Heights {
@@ -44,16 +46,29 @@ class Heights {
   }
 }
 
+/** where a place lies in the near map m of the four from its place in the newest one (Frame near0). All four count, so a new map in the place of an old one changes little */
+function mapOf(m: u32): vec4 {
+  return select(select(frame.near0, frame.near1, m == 1), select(frame.near2, frame.near3, m == 3), m > 1);
+}
+/** the depth in that map at a texel of the newest one. 1 or more: no caster */
+function depthAt(texel: vec2, to: vec4): f32 {
+  const z = textureLoad(depths, vec2i(floor(texel + 0.5 + to.xy)), i32(to.w), 0).x;
+  return select(z - to.z, 1., z >= 1.);
+}
+
 @compute([8, 8, 1])
 export function cells(gid: builtin<"global_invocation_id">): void {
   const here = vec2u(gid.x + u32(part.cell.x), gid.y + u32(part.cell.y));
   const metre = length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z));
   let near = 1.;
   let far = 0.;
-  for (let k: u32 = 0; k < 4; k++) {
-    const z = textureLoad(depths, vec2u(here.x * 2 + (k & 1), here.y * 2 + (k >> 1)), i32(frame.was.w), 0).x;
-    near = min(near, z);
-    far = max(far, z);
+  for (let m: u32 = 0; m < 4; m++) {
+    const to = mapOf(m);
+    for (let k: u32 = 0; k < 4; k++) {
+      const z = depthAt(vec2(f32(here.x * 2 + (k & 1)), f32(here.y * 2 + (k >> 1))), to);
+      near = min(near, z);
+      far = max(far, z);
+    }
   }
   textureStore(cellW, here, vec4(select((0.5 - near) / metre, NONE, near >= 1.), select((0.5 - far) / metre, NONE, far >= 1.), 0., 0.));
 }
@@ -87,7 +102,6 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   const reach = HALF * highest / texel + EDGE;
   let cover = highest;
   let top = Heights.none();
-  let low = Heights.none();
   let lowTop = 0.;
   for (let y: i32 = 1 - FAR; y <= FAR; y++) {
     for (let x: i32 = 1 - FAR; x <= FAR; x++) {
@@ -96,15 +110,26 @@ export function casters(gid: builtin<"global_invocation_id">): void {
       cover = select(cover, min(cover, cell.y), far <= reach);
       for (let k: u32 = 0; k < 2; k++) {
         const up = cell[k];
-        const counts = reaches(up, far, texel);
-        top = top.with(up, counts && up > split);
-        low = low.with(up, counts && up <= split);
+        top = top.with(up, up > split && reaches(up, far, texel));
         lowTop = select(lowTop, max(lowTop, up), up <= split && reaches(up, far - LOW_FURTHER, texel));
       }
     }
   }
-  const all: Casters = { high: ground + highest, cover: select(NONE, ground + cover, cover > 0. && g.y < 0.5), mean: ground + top.mean(), split: ground + split };
-  const under: LowCasters = { high: ground + low.high, mean: ground + low.mean(), lowTop: ground + lowTop, top: ground + tallest };
-  textureStore(casterW, here, 0, vec4(all.high, all.cover, all.mean, all.split));
-  textureStore(casterW, here, 1, vec4(under.high, under.mean, under.lowTop, under.top));
+  const hidden = cover > 0. && g.y < 0.5;
+  const split0 = ground + split;
+  textureStore(casterW, here, 0, vec4(select(0., 1., hidden), select(NONE, ground + cover, hidden), select(0., ground + top.mean(), highest > 0.), select(0., split0, highest > 0.)));
+  textureStore(casterW, here, 1, vec4(select(0., 1., highest > 0.), ground + tallest, select(0., 1., lowTop > 0.), select(0., ground + lowTop, lowTop > 0.)));
+  // The shares of the tile's own texels that no caster of the high group hides, and that nothing over the ground hides.
+  let open = 0.;
+  let free = 0.;
+  for (let m: u32 = 0; m < 4; m++) {
+    const to = mapOf(m);
+    for (let k: u32 = 0; k < 16; k++) {
+      const z = depthAt(vec2(f32(here.x * 4 + (k & 3)), f32(here.y * 4 + (k >> 2))), to);
+      const up = (0.5 - z) / beam.metre;
+      open = open + select(0., 1. / 64., z >= 1. || up <= split0);
+      free = free + select(0., 1. / 64., z >= 1. || up <= ground + PLANT);
+    }
+  }
+  textureStore(casterW, here, 2, vec4(open, free, ground, 0.));
 }

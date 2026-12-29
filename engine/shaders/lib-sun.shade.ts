@@ -148,9 +148,13 @@ export class SunSpots {
   }
   /** One read a map, the mean of the four. at: by map (texels). up: only the casters more than so many metres up the light */
   read(at: Quarters, up: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return this.past(at, vec4(up * this.metre), map, smp);
+  }
+  /** the same, for the casters more than `up` (depth, by map) over the place */
+  past(at: Quarters, up: vec4, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const x = (this.u + at.x) / this.size;
     const y = (this.v + at.y) / this.size;
-    const ref = this.ref - up * this.metre;
+    const ref = this.ref - up;
     return 0.25 * (textureSampleCompareLevel(map, smp, vec2(x.x, y.x), i32(this.layer.x), ref.x) + textureSampleCompareLevel(map, smp, vec2(x.y, y.y), i32(this.layer.y), ref.y)
       + textureSampleCompareLevel(map, smp, vec2(x.z, y.z), i32(this.layer.z), ref.z) + textureSampleCompareLevel(map, smp, vec2(x.w, y.w), i32(this.layer.w), ref.w));
   }

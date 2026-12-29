@@ -35,7 +35,7 @@ export type ShadowEdge = 'soft' | 'narrow' | 'rays' | 'rays2';
 /** the edge that is asked for, or the tier's own: rays on a desktop and a laptop, narrow on a phone */
 export const edgeFor = (tier: { readonly soft: number }, asked?: ShadowEdge): ShadowEdge => asked ?? (tier.soft > 0 ? 'rays' : 'narrow');
 /** what the shaders get for it (Frame was.z): 0, 1, or one more than the reads (lib-casters.shade.ts coneReads) */
-export const edgeValue = (edge: ShadowEdge, gathered: boolean): number => (edge === 'narrow' ? 0 : edge === 'soft' || !gathered ? 1 : edge === 'rays' ? 5 : 9);
+export const edgeValue = (edge: ShadowEdge, gathered: boolean): number => (edge === 'narrow' ? 0 : edge === 'soft' || !gathered ? 1 : edge === 'rays' ? 9 : 17);
 /** whether the shadow texture has the layers for four near maps: for the soft edge, asked for or the tier's, and where the edge may change later. A phone has one map */
 export const fourMaps = (tier: { readonly name: string; readonly soft: number }, edge?: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || (edge ? edge !== 'narrow' : tier.soft > 0));
 

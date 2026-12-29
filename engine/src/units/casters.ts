@@ -9,8 +9,8 @@ import { pictureIn, type Part } from './crowns.ts';
 
 /** the texels of the near map a side of a tile of this map */
 export const TILE = 4;
-/** a tile holds two layers of four numbers, and the pass keeps the cells it is made from */
-export const casterTexture = (eg: EngineGpu<'texprep'>, near: number): Tex => { const n = near / TILE; return eg.rawTexture({ size: [n, n, 2], format: 'rgba16float', usage: TEX.READ | TEX.STORAGE, label: 'caster map' }, n * n * 16, 'shadow', 'shadow'); };
+/** a tile holds three layers of four numbers, and the pass keeps the cells it is made from */
+export const casterTexture = (eg: EngineGpu<'texprep'>, near: number): Tex => { const n = near / TILE; return eg.rawTexture({ size: [n, n, 3], format: 'rgba16float', usage: TEX.READ | TEX.STORAGE, label: 'caster map' }, n * n * 24, 'shadow', 'shadow'); };
 
 type Vec = ArrayLike<number>;
 /** The cells that the tiles of a part look at: a group of them more on each side. side: cells a side of the map */
@@ -34,7 +34,7 @@ export class CasterMap {
     const cells = shader.kernel('cells'), casters = shader.kernel('casters'), uniforms = { frame: { buffer: this.#frameBuf }, part: { buffer: this.#partBuf } };
     this.ready = made(cells, casters).then(() => {
       this.#steps = [{ kernel: cells, bound: cells.bind({ ...uniforms, depths: from.shadow, cellW: viewOf(cellTex) }, 'caster cells'), part: this.#cells },
-        { kernel: casters, bound: casters.bind({ ...uniforms, cellTex: viewOf(cellTex), heightTex: from.height, casterW: viewOf(out, { dimension: '2d-array' }) }, 'casters'), part: this.#at }];
+        { kernel: casters, bound: casters.bind({ ...uniforms, depths: from.shadow, cellTex: viewOf(cellTex), heightTex: from.height, casterW: viewOf(out, { dimension: '2d-array' }) }, 'casters'), part: this.#at }];
     });
   }
   /** whether it is made: its kernels are there */

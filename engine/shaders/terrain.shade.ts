@@ -80,13 +80,13 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   const a = (map * vec4(dx, 0.)).xy * vec2(0.5, -0.5);
   const b = (map * vec4(dy, 0.)).xy * vec2(0.5, -0.5);
   const wide = max(dot(a, a), dot(b, b)) * frame.shadowInfo.w * frame.shadowInfo.w;
-  const reads = coneReads(frame.was.z);
-  if (soft && reads > 0) {
-    const sides = select(0., 1., wide > 9.);
-    return sunLight(spot, map, n, { turn: frame.jit.z, reads: reads, parts: true, a: a * sides, b: b * sides }, crownTex, giSmp, shadowMap, shadowSmp).share;
-  }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
+    const reads = coneReads(frame.was.z);
+    if (reads > 0) {
+      const sides = select(0., 1., wide > 9.);
+      return sunLight(spot, spots, map, n, { reads: reads, parts: true, a: a * sides, b: b * sides }, crownTex, giSmp, shadowMap, shadowSmp).sun();
+    }
     if (wide > 9.) {
       return spots.over(Crown.at(spot, crownTex, giSmp), a, b, crownTex, giSmp, shadowMap, shadowSmp);
     }
