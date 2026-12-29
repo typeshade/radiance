@@ -36,7 +36,8 @@ const SPARE = { tries: 3, slowMs: 2000, timeoutMs: 8000, restMs: 120000 } as con
 const PACK_HELD_MB: Readonly<Record<string, number>> = { desktop: 32, laptop: 16, phone: 8 };
 import { PackCache } from '../resources/packs.ts';
 import { visBytes, visTileBytes } from '../units/vis.ts';
-import { GiLight, giTextures } from '../units/gi.ts';
+import { giTextures } from '../units/gi-cells.ts';
+import { GiLight } from '../units/gi.ts';
 import { lookedAt } from '../units/gi-focus.ts';
 import { Contact } from '../units/contact.ts';
 import { lookOf, Sand, type SandLook, sandPipelines } from '../units/sand.ts';

@@ -83,13 +83,17 @@
     "made": 15,
     "loops": 0
   },
+  "src/units/gi-means.ts": {
+    "made": 18,
+    "loops": 7
+  },
   "src/units/gi-work.ts": {
     "made": 3,
     "loops": 0
   },
   "src/units/gi.ts": {
-    "made": 28,
-    "loops": 7
+    "made": 10,
+    "loops": 0
   },
   "src/units/meshes.ts": {
     "made": 58,

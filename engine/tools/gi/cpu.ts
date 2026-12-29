@@ -8,7 +8,8 @@ import type { RasterPack } from '../../src/gpu/raster.ts';
 import { Work } from '../../src/gpu/work.ts';
 import type { ClusterRaster } from '../../src/units/clusters.ts';
 import { SIZE } from '../../src/units/gi-work.ts';
-import { GiLight, type GiTextures } from '../../src/units/gi.ts';
+import type { GiTextures } from '../../src/units/gi-cells.ts';
+import { GiLight } from '../../src/units/gi.ts';
 import type { MeshRaster } from '../../src/units/meshes.ts';
 import { ENGINE, TYPESHADE_SRC } from '../env.ts';
 import { buffersOf } from './buffers.ts';
@@ -124,7 +125,7 @@ export async function light(w: World, kernels?: Kernels) {
   await g.ready; let tick = 0; const held: Held = new Map();
   /** the blocks of the fine volume whose ways were traced last while a block was unknown */
   const guessed = new Set<number>();
-  /** what a frame did against the rules (rules.ts). since: the frames since a page was missing, for pages may wait for each other (gi.ts CUTS) */
+  /** what a frame did against the rules (rules.ts). since: the frames since a page was missing, for pages may wait for each other (gi-look.ts CUTS) */
   const faults: string[] = [], look = watch(); let since = 99;
   /** a frame. What its plan did, or null when it gave the device no work */
   const frame = async (x: number, z: number, sun: readonly [number, number, number] = [0, 1, 0], y = 8): Promise<Did | null> => {
@@ -136,7 +137,7 @@ export async function light(w: World, kernels?: Kernels) {
     return d;
   };
   const room = (): [number, number] => [...new Float32Array(named('gi ask').bytes, 16, 2)] as [number, number];
-  /** the device is so fast that a frame may do the most work that it ever may (gi.ts Pace) */
+  /** the device is so fast that a frame may do the most work that it ever may (gi-pace.ts) */
   const fast = (): void => { g.clock.seen!(0.01, tick, new Map()); };
   return { g, held, guessed, frame, faults, fast, /** where the volumes lie */ org: (): number[][] => { const I = new Int32Array(named('gi state').read(0, 32)); return [[...I.subarray(0, 3)], [...I.subarray(4, 7)]]; }, /** the first number of what the draws read (lib-gi.shade.ts GiPlace) */ shows: (): number => new Float32Array(named('gi place').read(0, 4))[0]!,
     /** until nothing is left to do: what the frames did */

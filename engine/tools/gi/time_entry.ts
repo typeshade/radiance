@@ -5,7 +5,7 @@
 // - assets=46, pages=757, models=119 with clusters, slots=512 page slots (PROGRESS.md).
 // No record says how the plants spread over the models. These are assumed: trees=4000 of the plants are large, asm=2 of the large models are made
 // of loose=300 part instances that no aggregate stands for, and the rest are small plants of one page.
-// room=0.5: the work of a frame (gi.ts Pace). s=4: seconds for each of the four parts.
+// room=0.5: the work of a frame (gi-pace.ts). s=4: seconds for each of the four parts.
 import { PassClock } from '../../src/gpu/clock.ts';
 import { ROOM } from '../../src/units/gi-work.ts';
 import type { Did } from './did.ts';

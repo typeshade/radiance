@@ -9,7 +9,9 @@ import type { RasterPack } from '../gpu/raster.ts';
 import { Work } from '../gpu/work.ts';
 import type { ClusterRaster } from './clusters.ts';
 import { AT, ORDER, SIZE } from './gi-work.ts';
-import { follow, GiLight, type GiTextures } from './gi.ts';
+import type { GiTextures } from './gi-cells.ts';
+import { follow } from './gi-focus.ts';
+import { GiLight } from './gi.ts';
 import type { MeshRaster } from './meshes.ts';
 
 interface Back { label: string; done: (() => void) | null; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }

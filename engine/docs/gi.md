@@ -4,6 +4,14 @@ With `gi=1` the light of the sky and of the bounces comes from two volumes round
 the engine uses the constant light of the sky and the cover map, as before.
 
 The code is `shaders/gi.shade.ts` (the kernels), `shaders/lib-gi.shade.ts` (the read in the draws) and `src/units/gi.ts` (what each frame does).
+In `src/units/`, each of these files has one part:
+
+- `gi-cells.ts`: the textures of the cells, and what the draws bind.
+- `gi-focus.ts`: the place that the volumes lie round, and how they follow it.
+- `gi-look.ts`: what changed since the last frame, and whether the light is at rest.
+- `gi-means.ts`: the mean colours of the materials and the grounds.
+- `gi-pace.ts`: the work that a frame may do.
+- `gi-work.ts`: the kernels of the plan (see The plan on the GPU).
 
 ## Switches
 
@@ -34,7 +42,7 @@ A voxel is one word: a colour (5, 6 and 5 bits, square root), a normal (5 and 5 
 - The pieces of an assembly stand in the volumes one by one.
 - A leaf also lets light through. Its share is kept for each cell.
 
-The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
+The mean colour of a material is read in one place: the buffer `mats` of `src/units/gi-means.ts`. It holds the mean of the material's images (kernel `mean`). For a rock with texture tiles it holds the mean of the tile index with the tint of the scene (`rockMean`).
 
 ## Where the volumes lie
 
@@ -142,7 +150,7 @@ Leaves keep their own light, `giLeaf`.
 ## The plan on the GPU
 
 Compute kernels choose the blocks that a frame fills and traces (design record 0113, step 5). The CPU makes no
-plan. It looks whether something changed, and records the passes.
+plan. It looks whether something changed (`src/units/gi-look.ts`), and records the passes.
 
 - `shaders/giplan.shade.ts` holds the kernels, and `shaders/lib-giplan.shade.ts` their arithmetic. `src/units/gi-work.ts` records them.
 - They read what the GPU holds already: the page slots, the cluster boxes, the instances and the part instances. The CPU sends the eye, the

@@ -13,3 +13,8 @@ export function lookedAt(out: Float64Array, pos: readonly number[], up: number, 
   const ahead = Math.min(over / Math.max(Math.tan(-pitch), 0.15), FAR), down = pitch <= -Math.PI / 2 ? 0 : ahead;
   out[0] = x + Math.sin(yaw) * down; out[2] = z - Math.cos(yaw) * down; out[1] = y - over + ground(out[0], out[2]) - (y - up);
 }
+
+/** the lowest block of a volume whose middle follows the eye e (in blocks): it moves when the eye is `slack` off the middle */
+export function follow(was: number | null, e: number, n: number, slack = 0.75): number {
+  return was !== null && Math.abs(e - (was + n / 2)) <= slack ? was : Math.round(e - n / 2);
+}

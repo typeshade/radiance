@@ -5,7 +5,7 @@
 // The voxels of the shadow cascades take the same way, before the camera's: their map is a part of the same buffer, a word a
 // texel, and one full triangle copies it into the cascade's depth (sun, drawSun).
 import type { EngineGpu } from '../gpu/device.ts';
-import type { GiViews } from './gi.ts';
+import type { GiViews } from './gi-cells.ts';
 import { BUF, type Binding, type Buf, type Format, type Resource, type Smp, type View } from '../gpu/handles.ts';
 import type { RasterPack, StructData } from '../gpu/raster.ts';
 import { made, Shader, type Draw, type Kernel } from '../gpu/work.ts';

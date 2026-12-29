@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { follow, Pace } from './gi.ts';
+import { follow } from './gi-focus.ts';
+import { Pace } from './gi-pace.ts';
 
 test('a volume follows the eye in whole blocks, and a small step back does not move it back', () => {
   expect(follow(null, 0.1, 8)).toBe(-4);

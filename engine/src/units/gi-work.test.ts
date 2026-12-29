@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { ENGINE, TYPESHADE_SRC } from '../../tools/env.ts';
 import { placeOf, pointOf, stood, turn, type V3 } from '../../tools/gi/reference.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
-import { follow } from './gi.ts';
+import { follow } from './gi-focus.ts';
 import { AT, GROUPS, ORDER, ROOM, SHAPES, SIZE, tablesOf, type GiScene } from './gi-work.ts';
 
 const lib = shaderFns('lib-giplan');
@@ -16,7 +16,7 @@ const quat = (): [number, number, number, number] => { const v = [span(-1, 1), s
 const v3 = (r: number): V3 => [span(-r, r), span(-r, r), span(-r, r)];
 interface Stand { p: ArrayLike<number>; q: { xyzw: ArrayLike<number> } }
 
-test('the volumes follow the eye, as gi.ts looks for them, and a block has the place of the reference', () => {
+test('the volumes follow the eye, as gi-look.ts looks for them, and a block has the place of the reference', () => {
   for (let i = 0; i < 3000; i++) {
     const e = span(-60, 60), n = i & 1 ? 8 : 4, was = Math.round(e - n / 2) + whole(-2, 3), had = i % 5 !== 0;
     expect(call<number>('follow', was, had, e, n)).toBe(follow(had ? was : null, e, n) + 0);

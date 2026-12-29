@@ -13,7 +13,7 @@
 // - Far pictures of the trees are not ported (stage B2): a model's batch of far pictures is none (info.z 0),
 //   so a tree is drawn with its meshes up to its draw distance.
 // Pure names: nothing here knows a scene; models, materials and files come from the store's tables.
-import type { GiViews } from './gi.ts';
+import type { GiViews } from './gi-cells.ts';
 import type { EngineGpu } from '../gpu/device.ts';
 import type { Gpu } from '../gpu/ext.ts';
 import { PAGE, ChunkPool, SlotPool, type PageRange, type SlotRange } from '../gpu/pool.ts';

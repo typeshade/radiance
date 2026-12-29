@@ -37,7 +37,7 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
   const coloured = new Uint8Array(s.draws.length); let grounds = false, sun = '';
   /** the pages and plants that came and went since the last frame, onto the GPU */
   const sync = (): void => { const come = bring(); if (come.pages) plan.version.pages++; if (come.plants) plan.version.plants++; plan.slots = w.mesh.inst.pool.high; };
-  /** the mean colours are found after the plan of a frame (gi.ts #means) */
+  /** the mean colours are found after the plan of a frame (gi-means.ts) */
   const colours = (): void => {
     if (!w.mesh.tex.size) return; let come = false;
     s.draws.forEach((d, i) => { if (coloured[i] || !((d.mat >= 0 && w.mesh.tex.has(d.mat)) || (d.tiles && C.rock))) return; coloured[i] = 1; come = true; eg.work.write(mats, i * 16, new Float32Array([0.2, 0.2, 0.2, 1])); });

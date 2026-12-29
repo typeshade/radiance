@@ -125,7 +125,7 @@ export class GiWork {
   /** a measurement: every kernel has a pass of its own on this clock */
   timed(clock: PassClock | null): void { this.#each = clock && ORDER.map(([name]) => [clock, name] as const); }
 
-  /** The kernels of a frame. room: the work that it may do when it fills, and when it traces (gi.ts Pace) */
+  /** The kernels of a frame. room: the work that it may do when it fills, and when it traces (gi-pace.ts) */
   record(work: Commands, x: number, y: number, z: number, fill: number, trace: number, plan?: Timed): void {
     const f = this.#f, u = this.#u, v = this.version, each = this.#each;
     f[0] = x; f[1] = y; f[2] = z; f[4] = fill; f[5] = trace; u[8] = v.pages; u[9] = v.plants; u[10] = v.light; u[11] = v.draws; u[20] = v.grounds; f[21] = this.off; u[14] = this.slots;
