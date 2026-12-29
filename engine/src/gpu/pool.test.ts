@@ -208,6 +208,28 @@ test('chunk pool churn: 10^5 alloc/free of mixed sizes, waste and refusals with 
 }, 120000);
 
 
+const slotPool = (step: number, ceiling: number) => {
+  const sizes: number[] = []; let slots = 0;
+  const host = { ledger: { setExternal() {} }, canGrow: (bytes: number) => slots + bytes <= ceiling, resize: (n: number) => { sizes.push(slots = n); },
+    range: (_n: number, _c: unknown, _o: string, _l?: string, onFree?: () => void) => ({ onFree }), free: (h: object) => { (h as { onFree?: () => void }).onFree?.(); } };
+  return { pool: new SlotPool(host, 'instances', step, 1, 'instances'), sizes };
+};
+test('slot pool: it grows by half, so few resizes, and by what it needs under a low ceiling', () => {
+  const a = slotPool(100, Infinity); for (let i = 0; i < 40; i++) a.pool.alloc(50, 'u' + i);
+  expect(a.sizes).toEqual([100, 200, 300, 500, 800, 1200, 1800, 2700]);
+  const b = slotPool(100, 1000); for (let i = 0; i < 20; i++) b.pool.alloc(50, 'u' + i);
+  expect(b.sizes).toEqual([100, 200, 300, 500, 800, 900, 1000]);
+  expect(() => b.pool.alloc(50, 'u')).toThrow(PoolFull);
+});
+test('slot pool: a run that comes and goes at the edge resizes it once, and it gets smaller when most of it is empty', () => {
+  const { pool, sizes } = slotPool(100, Infinity), live = [pool.alloc(800, 'a')]; expect(sizes).toEqual([800]);
+  for (let i = 0; i < 10; i++) pool.free(pool.alloc(50, 'b'));
+  expect(sizes).toEqual([800, 1200]);
+  live.push(pool.alloc(400, 'c')); pool.free(live[0]!); expect(sizes.length).toBe(2);   // (a run high in the buffer keeps it long)
+  const low = pool.alloc(100, 'd'); pool.free(live[1]!); expect(sizes).toEqual([800, 1200, 200]);
+  pool.free(low); expect(sizes[3]).toBe(0);
+});
+
 // The instance slot pool (B2): one buffer the kernels index, grown and shrunk in steps. Churn of 10^5 runs of
 // placement squares' sizes (50 to 3,000 instances) under a ceiling; the slots in use are never moved.
 test('slot pool churn: 10^5 alloc/free of instance runs, resizes, waste, refusals with room', () => {
