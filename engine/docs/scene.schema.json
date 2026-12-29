@@ -120,9 +120,9 @@
         "reach": { "type": "number", "minimum": 1, "maximum": 1000 },
         "motes": { "type": "number", "minimum": 0, "maximum": 1 } } } } },
     "exposure": {
-      "description": "How bright the picture is shown. fixed: this exposure (1: the light as it is). Else the engine measures the light of the picture, between min and max, and stops makes it brighter or darker. local: how far the shade and the bright parts of one picture are brought together (docs/picture.md).",
+      "description": "How bright the picture is shown. fixed: this exposure (1: the light as it is). Else the engine measures the light of the picture, between min and max, and stops makes it brighter or darker. share: the part of a change of that light that the exposure takes up. local: how far the shade and the bright parts of one picture are brought together (docs/picture.md).",
       "type": "object", "additionalProperties": false,
-      "properties": { "fixed": { "type": "number", "exclusiveMinimum": 0 }, "min": { "type": "number", "exclusiveMinimum": 0 }, "max": { "type": "number", "exclusiveMinimum": 0 }, "stops": { "type": "number" },
+      "properties": { "fixed": { "type": "number", "exclusiveMinimum": 0 }, "min": { "type": "number", "exclusiveMinimum": 0 }, "max": { "type": "number", "exclusiveMinimum": 0 }, "stops": { "type": "number" }, "share": { "type": "number", "minimum": 0, "maximum": 1 },
         "local": { "type": "object", "additionalProperties": false, "properties": { "contrast": { "type": "number", "minimum": 0, "maximum": 1 }, "shade": { "type": "number", "minimum": 0, "maximum": 0.95 }, "light": { "type": "number", "minimum": 0, "maximum": 0.95 }, "detail": { "type": "number", "minimum": 0, "maximum": 2 } } } }
     },
     "weather": {
