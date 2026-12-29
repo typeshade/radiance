@@ -12,6 +12,7 @@
 // - list: the clusters of the chosen blocks, as jobs. next: how many groups the lists that were just written need.
 import { terrainHeight } from "./lib-common.shade.ts";
 import { GiPlace, NIGH } from "./lib-gi.shade.ts";
+import { SETS } from "./lib-gifine.shade.ts";
 import { BLOCKS, Box, CLUSTER_COST, FILL_COST, SIDE, Stand, Sum, TRACE_COST, ballMeets, ballOf, blockAt, boxMeets, boxOf, clusterKey, follow as followed, highBlock, inCut, isAnew, isInside, keptAny, keyOf, lackOf, limitOf, lowBlock, partOf, placeOf } from "./lib-giplan.shade.ts";
 import { bits, hasBit } from "./math/bits.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
@@ -56,8 +57,9 @@ class Light {
   clears: u32;
   left: vec2u;
   items: u32;                 // the entries of `items`
-  spare: u32;
+  sets: u32;                  // this frame: the blocks that took a set of other ways
   all: vec4u;                 // since the start: x blocks filled, y blocks traced, w clusters that found no room among the jobs. z: the jobs of the last frame that had some
+  fine: vec4u;                // the other ways at rest (lib-gifine.shade.ts): x the sets that every open cell has, y the next block of the set at work, z steps until the light has them all, w: bit 0 something is left, bit 1 this frame took such a step
 }
 class Block {
   at: vec4<i32>;   // which block it is, w 1: there is one
@@ -135,6 +137,7 @@ const CHUNK: u32 = 32;
 const PARTS: u32 = 64;    // loose part instances of a group of reachParts
 const STEPS: u32 = 4;
 const ROUNDS: u32 = 8;
+const GLIDE: u32 = 32;    // steps in which the light of the cells goes to what all their ways say
 const ALL: u32 = 512;     // blocks of both volumes
 
 const GO_CUT: u32 = 0;
@@ -153,6 +156,7 @@ const GO_RELIGHT: u32 = 36;   // two: a volume each
 const GO_GATHER: u32 = 42;
 const GO_SPREAD: u32 = 45;
 const GO_WIPE: u32 = 48;
+const GO_FINER: u32 = 51;
 
 // the marks of a block
 const WANT: u32 = 3;         // this frame alone: 2 what stands in it is filled, 1 its colours
@@ -557,6 +561,7 @@ class Turn {
   rest: u32;        // the frame belongs to the light alone
   room: u32;
   sorts: u32;       // `order` is of use
+  next: u32;        // the first block that waits for its set of other ways
 }
 
 const T_FILL: u32 = 0;
@@ -816,6 +821,21 @@ function keep(i: u32): void {
   }
   blocksW[i].marks = f & LASTING;
 }
+// The open blocks from block i on that take a set of other ways in this frame, onto the list of the traced ones: none is traced in such a frame
+function takeSets(from: u32): u32 {
+  const room = limitOf(ask.room.y);
+  let n: u32 = 0;
+  let i = from;
+  while (i < ALL && n < TRACES && (n == 0 || (n + 1) * TRACE_COST <= room)) {
+    if (isSet(flags[i], OPEN)) {
+      atWork[FILLS + n] = vec4i(blockAt(cornerOf(i), i % BLOCKS) * 16, i32(i));
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  turn.next = i;
+  return n;
+}
 // the round of the light, and what the CPU and the next kernels read
 function finish(): void {
   const clears = atomicLoad(tally[T_CLEAR]);
@@ -836,6 +856,7 @@ function finish(): void {
   const end = step + steps;
   lightW.wait = select(lightW.wait + 1, u32(0), lit || todo == 0);
   lightW.step = end % STEPS;
+  const before = todo;
   if (lit && end == STEPS) {
     todo = todo - 1;
     haste = max(haste, 1) - 1;
@@ -845,6 +866,30 @@ function finish(): void {
       lightW.mid[v] = vec4((vec3(lightW.org[v].xyz) + vec3(4., 2., 4.)) * (ask.room[v + 2] * SIDE), 0.);
     }
   }
+  // Nothing is left of the light and of its 32 ways: a frame gives some blocks a set of others, or takes a step to what all sets say
+  const anew = busy || lightW.ver.z != ask.ver.z;
+  let fine: vec4u = lightW.fine;
+  if (anew) {
+    fine = vec4u(0, 0, GLIDE, 1);
+  }
+  const waits = atomicLoad(tally[T_FILL]) > turn.done || atomicLoad(tally[T_TRACES]) > turn.through;
+  const calm = !anew && !waits && shown && steps == 0 && todo == 0;
+  const set = u32(fine.x);
+  let sets: u32 = 0;
+  let glide = 0.;
+  if (calm && set < SETS) {
+    sets = takeSets(u32(fine.y));
+    fine.y = turn.next;
+    if (turn.next == ALL) {
+      fine.x = set + 1;
+      fine.y = 0;
+    }
+  } else if (calm && fine.z > 0) {
+    glide = 1. / f32(fine.z);
+    fine.z = fine.z - 1;
+  }
+  fine.w = flag(fine.x < SETS || fine.z > 0) | (flag(glide > 0.) << 1);
+  lightW.fine = fine;
   lightW.ver.z = ask.ver.z;
   lightW.shown = flag(shown);
   lightW.blind = flag(blind);
@@ -856,7 +901,8 @@ function finish(): void {
   lightW.traces = turn.trace;
   lightW.first = step;
   lightW.steps = steps;
-  lightW.work = work;
+  lightW.work = work + sets * TRACE_COST;
+  lightW.sets = sets;
   lightW.unseen = atomicLoad(tally[T_UNSEEN]);
   lightW.clears = clears;
   lightW.left = vec2u(atomicLoad(tally[T_FILL]) - turn.done, atomicLoad(tally[T_TRACES]) - turn.through);
@@ -873,16 +919,18 @@ function finish(): void {
   for (let v: u32 = 0; v < 2; v++) {
     giW.lo[v] = vec4(vec3(lightW.org[v].xyz) * SIDE, ask.room[v + 2]);
   }
-  giW.dark = vec4(f32(flag(lightW.unseen > 0)), 0., 0., 0.);
+  // (what belongs to the last light goes in the rounds that follow a change, all of it by the last one)
+  giW.dark = vec4(f32(flag(lightW.unseen > 0)), f32(set), glide, select(0., 1. / f32(max(before, 1)), lit && glide == 0.));
   send(GO_LIST, flag(turn.jobs > 0) * ((min(atomicLoad(asked[1]), ITEMS) + 63) / 64), 1, 1);
   send(GO_GROUND, flag(turn.fill > 0) * 2, 2, turn.fill);
   send(GO_RESOLVE, flag(turn.fill > 0) * 64, turn.fill, 1);
   send(GO_TRACE, flag(traced) * 8, turn.trace, 1);
   send(GO_RELIGHT, flag(step == 0 && end > 0) * 32, 16, 32);
   send(GO_RELIGHT + 3, flag(step <= 1 && end > 1) * 32, 16, 32);
-  send(GO_GATHER, flag(step <= 2 && end > 2) * 2048, 1, 1);
-  send(GO_SPREAD, flag(end > 3) * 2048, 1, 1);
+  send(GO_GATHER, flag((step <= 2 && end > 2) || glide > 0.) * 2048, 1, 1);
+  send(GO_SPREAD, flag(end > 3 || glide > 0.) * 2048, 1, 1);
   send(GO_WIPE, clears, 1, 1);
+  send(GO_FINER, flag(sets > 0) * 8, sets, 1);
 }
 @compute([128, 1, 1])
 export function choose(lid: builtin<"local_invocation_index">): void {

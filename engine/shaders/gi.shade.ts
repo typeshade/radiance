@@ -11,15 +11,18 @@
 //   round adds a bounce.
 // - gather, spread: the light of each cell from its ways, then the mean with the cells round it that it sees. 27 neighbours have 27 different
 //   sets of ways, so together they look into 864 evenly spread directions.
+// - finer: at rest each cell looks along SETS times as many other ways, once. What they find goes into its light by steps (lib-gifine.shade.ts).
 import { terrainHeight, terrainHeightGrad } from "./lib-common.shade.ts";
 import { Inst, Part, voxelColour, voxelLeaf } from "./lib-plant.shade.ts";
-import { DARK, GiPlace, giRead, giFacing } from "./lib-gi.shade.ts";
+import { DARK, GiPlace, giOver, giFacing } from "./lib-gi.shade.ts";
+import { Found, GREY, Mend, SETS } from "./lib-gifine.shade.ts";
 import { bits, byteOf, cubeIndex, cubePlace, hasBit } from "./math/bits.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
 import { Octahedral } from "./math/octahedral.shade.ts";
 import { bytes2, Rgb565, Rgb9e5, shorts3, unorm } from "./math/packed.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
 import { randomOf } from "./math/random.shade.ts";
+import { evenly } from "./math/sphere.shade.ts";
 
 class Gi {
   sun: vec4;            // xyz toward the sun
@@ -56,6 +59,9 @@ declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 op
 declare const cells: storage<array<u32>>;
 declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: the share of its ways that is known, of the last: the share of leaves)
 declare const raw: storage<array<vec4u>>;
+declare const moreW: storage<array<vec4u>, "read_write">; // per cell: what the sets of other ways have found so far (Found)
+declare const more: storage<array<vec4u>>;
+declare const mendW: storage<array<vec4u>, "read_write">; // per cell: what they do to its light (Mend)
 declare const giAW: texture_storage_3d<"rgba16float", "write">;   // the four textures that giA, giR, giG and giB read: `spread` writes them
 declare const giRW: texture_storage_3d<"rgba8snorm", "write">;
 declare const giGW: texture_storage_3d<"rgba8snorm", "write">;
@@ -79,6 +85,7 @@ const ACC: u32 = 11;         // words of acc per voxel
 const UNIT: f32 = 1024.;     // of an area of a voxel's face
 const WORDS: u32 = 24;       // of rays per cell
 const CELLS: u32 = 131072;   // of a volume
+const TIGHT: f32 = 1.4;      // how much less a cell that has looked along all sets takes of the cells round it (as land.w of the others)
 const HALF: f32 = 0.5;       // the share of a voxel that a wall covers at least
 const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23 the sky, 0 nothing
 const SKY: u32 = 8388608;
@@ -151,6 +158,7 @@ export function wipe(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
   }
   for (let k = lid; k < 512; k = k + 128) {
     cellW[b * 512 + k] = 0;
+    mendW[b * 512 + k] = vec4u(0, 0, 0, 0);
   }
   fullW[b * 128 + lid] = 0;
 }
@@ -495,23 +503,17 @@ function solidAt(lv: u32, v: vec3<i32>): bool {
 }
 // the way k of RAYS of the cell c: 864 directions, evenly spread, dealt out to 27 cells
 function wayOf(c: vec3<i32>, k: u32): vec3 {
-  const o = u32((c.x + 3000000) % 3) + u32((c.y + 3000000) % 3) * 3 + u32((c.z + 3000000) % 3) * 9;
-  const i = f32(k * 27 + o);
-  const y = 1. - (2. * i + 1.) / 864.;
-  const r = sqrt(max(1. - y * y, 0.));
-  const f = i * 2.39996323;
-  return vec3(r * cos(f), y, r * sin(f));
+  return evenly(k * 27 + dealtTo(c), 864);
 }
-// run.a.x: the first of the blocks; 8 groups a block
-@compute([64, 1, 1])
-export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
-  const b = blocks[run.a.x + wid.y];
-  const lv = u32(b.w) >> 8;
-  const vs = giAt.lo[lv].w;
-  const li = wid.x * 64 + lid;
-  const c = vec3<i32>(b.x >> 1, b.y >> 1, b.z >> 1) + vec3i(cubePlace(li, 3));
-  const at = u32(b.w) * 512 + li;
-  const v0 = c * 2;
+// the way k of the set s that the cell c looks along at rest: SETS times as many directions, dealt out alike
+function otherWay(c: vec3<i32>, s: u32, k: u32): vec3 {
+  return evenly((k * SETS + s) * 27 + dealtTo(c), 864 * SETS);
+}
+function dealtTo(c: vec3<i32>): u32 {
+  return u32((c.x + 3000000) % 3) + u32((c.y + 3000000) % 3) * 3 + u32((c.z + 3000000) % 3) * 9;
+}
+// where the cell whose lowest voxel is v0 looks from (voxels). w: 0 it does, 1 it lies in a wall or under the ground, -1 nothing is near it
+function placeOf(lv: u32, v0: vec3<i32>): vec4 {
   // the walls in the cell, and whether anything is near it
   let near = false;
   let walls: u32 = 0;
@@ -535,8 +537,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     if ((full[q * 2] | full[q * 2 + 1]) != 0) { near = true; }
   }
   if (!near || walls == 8) {
-    cellW[at] = select(u32(0), SHUT, near);
-    return;
+    return vec4(0., 0., 0., select(-1., 1., near));
   }
   // the place: the middle, or the mean of the open voxels in front of the wall
   let p = vec3f(v0) + 1.;
@@ -552,8 +553,7 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
       }
     }
     if (k < 0.5) {
-      cellW[at] = SHUT;
-      return;
+      return vec4(0., 0., 0., 1.);
     }
     p = sum / k;
     // (the mean may lie in a wall: then the open voxel nearest to it)
@@ -568,10 +568,24 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
       p = to;
     }
   }
-  if (under(p, vs) > 0.) {
-    cellW[at] = SHUT;
+  return vec4(p, select(0., 1., under(p, giAt.lo[lv].w) > 0.));
+}
+// run.a.x: the first of the blocks; 8 groups a block
+@compute([64, 1, 1])
+export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const b = blocks[run.a.x + wid.y];
+  const lv = u32(b.w) >> 8;
+  const vs = giAt.lo[lv].w;
+  const li = wid.x * 64 + lid;
+  const c = vec3<i32>(b.x >> 1, b.y >> 1, b.z >> 1) + vec3i(cubePlace(li, 3));
+  const at = u32(b.w) * 512 + li;
+  const v0 = c * 2;
+  const from = placeOf(lv, v0);
+  if (from.w != 0.) {
+    cellW[at] = select(u32(0), SHUT, from.w > 0.);
     return;
   }
+  const p: vec3 = from.xyz;
   let backs: u32 = 0;
   let w0: u32 = 0;   // the bits that wait for a whole word
   let met = 0.;
@@ -610,6 +624,53 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     if (open || i == 13) { sees = sees | (u32(1) << i); }
   }
   cellW[at] = 2147483648 | sees | (u32(round(leaves / max(met, 1.) * 15.)) << 27);
+}
+
+// The set giAt.dark.y of other ways of the open cells: what they find joins what the sets before it found. Blocks and groups as `trace`
+@compute([64, 1, 1])
+export function finer(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  const b = blocks[run.a.x + wid.y];
+  const lv = u32(b.w) >> 8;
+  const li = wid.x * 64 + lid;
+  const c = vec3<i32>(b.x >> 1, b.y >> 1, b.z >> 1) + vec3i(cubePlace(li, 3));
+  const at = u32(b.w) * 512 + li;
+  if ((cells[at] >> 31) == 0) {
+    return;
+  }
+  const from = placeOf(lv, c * 2);
+  const set = u32(giAt.dark.y);
+  let sky = vec4(0.);
+  let light = vec3(0.);
+  let way = vec3(0.);
+  let all = 0.;
+  let n = f32(RAYS);
+  for (let k: u32 = 0; k < RAYS; k++) {
+    const d = otherWay(c, set, k);
+    const h = cast(lv, from.xyz * giAt.lo[lv].w, d, (at * (SETS + 1) + set + 1) * RAYS + k + 77);
+    if ((h & DIM) == SKY) {
+      sky = sky + vec4(d, 1.);
+    } else if ((h & DIM) == HIT) {
+      const e = lamp[h & (HIT - 1)];
+      if (e == NEW) {
+        n = n - 1.;
+        continue;
+      }
+      const l = Rgb9e5.unpack(e);
+      const w = dot(l, GREY);
+      light = light + l;
+      way = way + d * w;
+      all = all + w;
+    } else if (h == DIM) {
+      n = n - 1.;
+    }
+  }
+  const now: Found = { sky: sky / max(n, 1.), light: light / max(n, 1.), from: way / max(all, 0.0000001) };
+  let sum = now;
+  if (set > 0) {
+    const was = Found.unpack(moreW[at]);
+    sum = was.and(now, select(0., 1. / f32(set + 1), n > 0.));
+  }
+  moreW[at] = sum.pack();
 }
 
 // ---- the light. run.a.x: the volume
@@ -659,7 +720,7 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
     if (c > 0.) {
       l = u.sunCol.rgb * (c * sunAt(q + u.sun.xyz * (vs * 0.6), n, vs * 0.35));
     }
-    const g = giRead(q + n * (vs * 0.25), n, vec4(giAt.gi.xyz, 0.5), giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
+    const g = giOver(vec3(0.), q + n * (vs * 0.25), n, vec4(giAt.gi.xyz, 0.5), giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + giFacing(g, n) * (g.w * u.land.z));
   } else {
     // leaves, or a wall seen from all its sides: half of the light of the sun goes back and half on. The leaves of a voxel shade each other:
@@ -673,7 +734,7 @@ export function relight(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
       }
     }
     l = u.sunCol.rgb * (0.5 * lit);
-    const g = giRead(p, vec3(0.), giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
+    const g = giOver(vec3(0.), p, vec3(0.), giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     l = alb * (l + g.j * (2. * g.w * u.land.z));
   }
   lampW[at] = Rgb9e5.pack(l);
@@ -691,6 +752,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   const w = vec3i(vec3u(b & 7, bits(b, 3, 2), b >> 5) * 8 + cubePlace(gid.x & 511, 3));
   const lo = vec3i(giAt.lo[run.a.x].xyz) / 2;
   const c = lo + ((w - lo) & vec3<i32>(63, 31, 63));
+  let sky = vec4(0.);   // the ways to the sky, and how many
   let j = vec3(0.);
   let dr = vec3(0.);
   let dg = vec3(0.);
@@ -707,17 +769,18 @@ export function gather(gid: builtin<"global_invocation_id">): void {
       n = n - 1.;
       continue;
     }
-    let l = u.sky.rgb;
-    if ((h & HIT) != 0) {
-      const e = lamp[h & (HIT - 1)];
-      if (e == NEW) {
-        n = n - 1.;
-        continue;
-      }
-      l = Rgb9e5.unpack(e);
-    }
-    j = j + l;
     const way = wayOf(c, k);
+    if ((h & HIT) == 0) {
+      sky = sky + vec4(way, 1.);
+      continue;
+    }
+    const e = lamp[h & (HIT - 1)];
+    if (e == NEW) {
+      n = n - 1.;
+      continue;
+    }
+    const l = Rgb9e5.unpack(e);
+    j = j + l;
     dr = dr + way * l.r;
     dg = dg + way * l.g;
     db = db + way * l.b;
@@ -727,8 +790,27 @@ export function gather(gid: builtin<"global_invocation_id">): void {
     rawW[at] = vec4u(0, 0, 0, 0);
     return;
   }
-  const m = max(j, vec3(0.0000001));
-  rawW[at] = vec4u(Rgb9e5.pack(j / n), pack4x8snorm(vec4(dr / m.r, n / f32(RAYS))), pack4x8snorm(vec4(dg / m.g, 0.)), pack4x8snorm(vec4(db / m.b, unorm(st, 27, 4))));
+  // what other ways know better
+  const own: Found = { sky: sky / n, light: j / n, from: (dr * GREY.r + dg * GREY.g + db * GREY.b) / max(dot(j, GREY), 0.0000001) };
+  let mend = Mend.unpack(mendW[at]);
+  if (giAt.dark.z > 0. || giAt.dark.w > 0.) {
+    if (giAt.dark.z > 0.) {
+      mend = mend.toward(Mend.between(own, Found.unpack(more[at])), giAt.dark.z);
+    } else {
+      mend = mend.faded(giAt.dark.w);
+    }
+    mendW[at] = mend.pack();
+  }
+  const seen = mend.skyOf(own.sky);
+  const times = mend.times();
+  const met = own.light * times;
+  const all = met + u.sky.rgb * seen.w;
+  const turn = mend.turn();
+  const m = max(all, vec3(0.0000001));
+  const red = (dr * (times.r / n) + turn * met.r + seen.xyz * u.sky.r) / m.r;
+  const green = (dg * (times.g / n) + turn * met.g + seen.xyz * u.sky.g) / m.g;
+  const blue = (db * (times.b / n) + turn * met.b + seen.xyz * u.sky.b) / m.b;
+  rawW[at] = vec4u(Rgb9e5.pack(all), pack4x8snorm(vec4(red, n / f32(RAYS))), pack4x8snorm(vec4(green, mend.sure)), pack4x8snorm(vec4(blue, unorm(st, 27, 4))));
 }
 @compute([64, 1, 1])
 export function spread(gid: builtin<"global_invocation_id">): void {
@@ -738,6 +820,7 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   // a cell in rock takes the light of the open ones round it with a small weight: it shows only where a read finds no open cell
   const open = (cells[at] >> 31) != 0;
   const st = select(u32(134217727), cells[at], open);
+  const tight = mix(u.land.w, max(u.land.w, TIGHT), max(unpack4x8snorm(raw[at].z).w, 0.));
   let j = vec3(0.);
   let dr = vec3(0.);
   let dg = vec3(0.);
@@ -754,7 +837,7 @@ export function spread(gid: builtin<"global_invocation_id">): void {
       continue;
     }
     // (a cell farther off says less of this place: its ways fill the gaps between the cell's own)
-    const f = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z)) * unpack4x8snorm(r.y).w;
+    const f = exp(-tight * f32(o.x * o.x + o.y * o.y + o.z * o.z)) * unpack4x8snorm(r.y).w;
     const l = Rgb9e5.unpack(r.x) * f;
     j = j + l;
     dr = dr + unpack4x8snorm(r.y).xyz * l.r;

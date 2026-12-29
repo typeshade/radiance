@@ -6,6 +6,8 @@ import { expect, test } from 'bun:test';
 import { light } from '../../tools/gi/cpu.ts';
 import { randomSpec, some } from '../../tools/gi/random_spec.ts';
 import { blockAt, compare, contents, none } from '../../tools/gi/reference.ts';
+import type { Did } from '../../tools/gi/did.ts';
+import { GLIDE, SETS } from '../../tools/gi/rules.ts';
 import { PAGES, random, world, type Run, type World } from '../../tools/gi/world.ts';
 
 type Light = Awaited<ReturnType<typeof light>>;
@@ -98,6 +100,24 @@ test('under a sun that moves in every frame the light takes one step a frame onc
   const w = world(), l = await light(w); all(w); w.land([[0, 2, 2]]); await l.rest(0, 0); let at = 0;
   const turn = async (n: number): Promise<number> => { const { rounds } = l.g.stats; for (let i = 0; i < n; i++) await l.frame(0, 0, [Math.sin(++at / 1000), Math.cos(at / 1000), 0]); return l.g.stats.rounds - rounds; };
   expect(await turn(400)).toBe(100); w.land([[0, 4, 4]]); await turn(400); expect(await turn(400)).toBe(100); expect(l.faults).toEqual([]);
+});
+
+/** the other ways: how many sets each block took in these frames, and the steps of the light to them */
+const finer = (did: readonly Did[]): { sets: Set<number>; steps: number; at: number } => { const n = new Map<number, number>(); for (const d of did) for (const b of d.sets) n.set(b, (n.get(b) ?? 0) + 1); return { sets: new Set(n.values()), steps: did.filter((d) => d.glides).length, at: did.findIndex((d) => d.sets.length > 0) }; };
+test('once the light has gone its rounds each open block looks along eight sets of 32 other ways, then nothing runs. A sun or a block that changes starts it again', async () => {
+  const w = world(), l = await light(w); all(w); w.land([[0, 2, 2], [1, -8, 6]]); const whole = { sets: new Set([SETS]), steps: GLIDE };
+  const sure = async (did: Did[], rounds: number): Promise<void> => {
+    const f = finer(did); expect(f).toMatchObject(whole); expect(did.slice(f.at).every((d) => d.steps === 0)).toBe(true); expect(did[f.at]!.rounds).toBeGreaterThanOrEqual(rounds);
+    expect(l.g.atRest).toBe(true); for (let i = 0; i < 40; i++) expect(await l.frame(0, 0, sun)).toBeNull(); expect(l.g.atRest).toBe(true); expect(l.faults).toEqual([]);
+  }; let sun: [number, number, number] = [0, 1, 0]; await sure(await l.rest(0, 0), 8);
+  // another sun, at rest: 8 rounds and all sets again. And one that moves on while the sets are at work
+  sun = [0.6, 0.8, 0]; let was = l.g.stats.rounds; await sure(await l.rest(0, 0, 8, sun), was + 8);
+  sun = [0.8, 0.6, 0]; let seen: Did | null = null; while (!seen?.sets.length) { seen = await l.frame(0, 0, sun); l.fast(); }
+  sun = [0, 0.6, 0.8]; was = l.g.stats.rounds; const did = await l.rest(0, 0, 8, sun); expect(did[0]!.sets).toEqual([]); expect(did[0]!.fine).toBe(0); await sure(did, was + 8);
+  // a plant that comes
+  was = l.g.stats.rounds; w.land([[0, -3, 5]]); await sure(await l.rest(0, 0, 8, sun), was + 8);
+  // `even` tells when the light was as good as 32 ways make it: before the sets
+  sun = [0, 1, 0]; let even = 0, n = 0; while (!l.g.atRest || n < 3) { await l.frame(0, 0, sun); n++; if (l.g.even && !even && n > 3) even = n; } expect(even).toBeGreaterThan(7); expect(even).toBeLessThan(n - GLIDE);
 });
 
 test('an image that comes while the light is at rest wakes it', async () => {

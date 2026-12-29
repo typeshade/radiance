@@ -6,6 +6,8 @@
 // and the green one's w is the weight, the blue one's the share of leaves among what the cell sees). A cell in rock has almost no weight, so a read between cells takes the light of the open ones alone. The volumes wrap: the
 // place decides the texel, whatever the camera does. Both lie in the same textures, the fine one below the coarse one along z.
 
+import { cubePlace } from "./math/bits.shade.ts";
+
 /** cells of a volume */
 export const GCX: f32 = 64.;
 export const GCY: f32 = 32.;
@@ -16,6 +18,9 @@ export const DARK: f32 = 0.02;
 const SURE: f32 = 64.;
 /** cells over which the coarse volume gives way to the light by rule at its sides: 8 m, about the width of a crown, so no line shows */
 const FADE: f32 = 4.;
+/** half the side of the square (cells) over which the draws take the mean of the light. The slope of a linear read breaks at each cell. The slope of
+ *  this mean turns over twice that length */
+export const SOFT: f32 = 0.25;
 /** the first number of GiPlace while the light is made: the draws take the light by rule alone, in the strength that the volumes will have */
 export const NIGH: f32 = 0.25;
 
@@ -26,7 +31,7 @@ export class GiPlace {
   mid1: vec4;           // the coarse one's
   lo: array<vec4, 2>;   // per volume: xyz its lowest voxel, w metres a voxel
   known: array<vec4u, 4>;   // a bit for each block of both volumes that was filled
-  dark: vec4;           // x: 1 some block is not filled yet
+  dark: vec4;           // x: 1 some block is not filled yet. For lib-gifine.shade.ts, y: the set of ways that `finer` looks along, z: how far a cell goes to what all sets say, w: how much of what belongs to the last light goes
 }
 
 export class GiLight {
@@ -53,20 +58,58 @@ export function placeIn(p: vec3, lv: f32): vec3 {
   return vec3(p.x / GCX, p.y / GCY, (fract(p.z / GCZ) * GCZ + 1. + lv * (GCZ + 2.)) / (2. * GCZ + 4.));
 }
 
-// The light at p. n: the way off the surface; the read lies `off` cells along it, so the cells behind a wall take no part.
+/** What the four textures hold at a place: the light and the ways of its three colours, each times the weight */
+class Cells {
+  a: vec4;
+  r: vec4;
+  g: vec4;
+  b: vec4;
+}
+/** The mean of the linear reads over the box with the half sides h (cells) round the place p (cells) of volume lv, exactly. A linear read bends only
+ *  at the middle of a cell, so a box on one side of it has its mean at its own middle. A box across it is two such boxes, one read each */
+function boxRead(p: vec3, h: vec3, lv: f32, lightTex: texture_3d<f32>, redTex: texture_3d<f32>, greenTex: texture_3d<f32>, blueTex: texture_3d<f32>, smp: sampler): Cells {
+  const c = floor(p) + 0.5;
+  const cut = clamp((c - p + h) / max(2. * h, vec3(0.0001)), vec3(0.), vec3(1.));   // the share of the box before the bend
+  const low = select((p - h + c) * 0.5, p, cut >= vec3(1.));
+  const high = select((p + h + c) * 0.5, p, cut <= vec3(0.));
+  let a = vec4(0.);
+  let r = vec4(0.);
+  let g = vec4(0.);
+  let b = vec4(0.);
+  for (let i: u32 = 0; i < 8; i++) {
+    const after = vec3(cubePlace(i, 1)) > vec3(0.5);
+    const part = select(cut, 1. - cut, after);
+    const w = part.x * part.y * part.z;
+    if (w > 0.) {
+      const uv = placeIn(select(low, high, after), lv);
+      a = a + textureSampleLevel(lightTex, smp, uv, 0.) * w;
+      r = r + textureSampleLevel(redTex, smp, uv, 0.) * w;
+      g = g + textureSampleLevel(greenTex, smp, uv, 0.) * w;
+      b = b + textureSampleLevel(blueTex, smp, uv, 0.) * w;
+    }
+  }
+  return { a: a, r: r, g: g, b: b };
+}
+
+// The light at p. n: the way off the surface; the read lies `off` cells along it, so the cells behind a wall take no part. The mean over SOFT goes
+// along the surface alone.
 export function giRead(p: vec3, n: vec3, gi: vec4, mid0: vec3, mid1: vec3, lightTex: texture_3d<f32>, redTex: texture_3d<f32>, greenTex: texture_3d<f32>, blueTex: texture_3d<f32>, smp: sampler): GiLight {
+  return giOver((1. - n * n) * SOFT, p, n, gi, mid0, mid1, lightTex, redTex, greenTex, blueTex, smp);
+}
+/** the same with the half sides h of the box */
+export function giOver(h: vec3, p: vec3, n: vec3, gi: vec4, mid0: vec3, mid1: vec3, lightTex: texture_3d<f32>, redTex: texture_3d<f32>, greenTex: texture_3d<f32>, blueTex: texture_3d<f32>, smp: sampler): GiLight {
   const p0 = p + n * (gi.w * gi.y);
   const e0 = insideOf(p0, mid0, gi.y);
-  let a = vec3(0.);
+  let a = vec4(0.);
   let r = vec4(0.);
-  let g = vec3(0.);
+  let g = vec4(0.);
   let b = vec4(0.);
   if (e0 > 0.) {
-    const uv = placeIn(p0 / gi.y, 0.);
-    a = textureSampleLevel(lightTex, smp, uv, 0.).rgb * e0;
-    r = textureSampleLevel(redTex, smp, uv, 0.) * e0;
-    g = textureSampleLevel(greenTex, smp, uv, 0.).xyz * e0;
-    b = textureSampleLevel(blueTex, smp, uv, 0.) * e0;
+    const c = boxRead(p0 / gi.y, h, 0., lightTex, redTex, greenTex, blueTex, smp);
+    a = c.a * e0;
+    r = c.r * e0;
+    g = c.g * e0;
+    b = c.b * e0;
   }
   const have = min(r.w * 4., 1.);
   let inside = have;
@@ -75,17 +118,16 @@ export function giRead(p: vec3, n: vec3, gi: vec4, mid0: vec3, mid1: vec3, light
     const e1 = insideFar(p1, mid1, gi.z);
     const k = e1 * (1. - have);
     if (k > 0.) {
-      const uv = placeIn(p1 / gi.z, 1.);
-      const r1 = textureSampleLevel(redTex, smp, uv, 0.);
-      inside = max(have, e1 * min(r1.w * SURE, 1.));
-      a = a + textureSampleLevel(lightTex, smp, uv, 0.).rgb * k;
-      r = r + r1 * k;
-      g = g + textureSampleLevel(greenTex, smp, uv, 0.).xyz * k;
-      b = b + textureSampleLevel(blueTex, smp, uv, 0.) * k;
+      const c = boxRead(p1 / gi.z, h, 1., lightTex, redTex, greenTex, blueTex, smp);
+      inside = max(have, e1 * min(c.r.w * SURE, 1.));
+      a = a + c.a * k;
+      r = r + c.r * k;
+      g = g + c.g * k;
+      b = b + c.b * k;
     }
   }
   const inv = 1. / max(r.w, 0.0001);
-  return { j: a * inv, r: r.xyz * inv, g: g * inv, b: b.xyz * inv, thin: clamp(b.w * inv, 0., 1.), w: inside };
+  return { j: a.rgb * inv, r: r.xyz * inv, g: g.xyz * inv, b: b.xyz * inv, thin: clamp(b.w * inv, 0., 1.), w: inside };
 }
 
 // The light that a plain surface facing n gets (its irradiance over pi), from the mean and the ways: a curve that is right for light from all

@@ -93,7 +93,7 @@ async function main(): Promise<void> {
       if (s.lost && s.tier.name === 'phone' && !back && keep(tab, { at: location.search, pos: cam.pos, yaw: cam.yaw, pitch: cam.pitch, note: `GPU lost at ${mb(s.gpu.total)} MB, peak ${mb(s.gpu.peak)}, ${(performance.now() / 1000).toFixed(0)} s, ${s.error ?? ''}` })) { location.reload(); return; }
       if (s.error) panel.fail(back ? `${s.error}\n${back.note}` : s.error);
       // the box goes when the view is whole, or when someone walks off before that: what comes from then on is in the line below it
-      else if (panel.shown && s.ready && (((s.settled || s.caughtUp) && (!s.gi || s.gi.atRest)) || Math.hypot(cam.pos[0] - v.pos[0], cam.pos[2] - v.pos[2]) > 0.5)) panel.stop();
+      else if (panel.shown && s.ready && (((s.settled || s.caughtUp) && (!s.gi || s.gi.even)) || Math.hypot(cam.pos[0] - v.pos[0], cam.pos[2] - v.pos[2]) > 0.5)) panel.stop();
       hud.hidden = panel.shown;
       hud.textContent = s.error ? 'error: ' + s.error : `${e.name}  net ${s.network.requests} req ${mb(s.network.bytes)} MB  GPU ${mb(s.gpu.total)} MB  frame ${s.frame.ms.toFixed(1)} ms${s.frame.gpuMs !== null ? ` GPU ${s.frame.gpuMs.toFixed(1)} ms` : ''}  triangles ${(s.triangles[0]! / 1e6).toFixed(2)}M + shadows ${((s.triangles[1]! + s.triangles[2]!) / 1e6).toFixed(2)}M  ${s.settled ? 'settled' : `${s.owed} units to come`}  ${s.tier.name} x${s.tier.samples}  textures ${s.textures.format}${s.tiles ? ` ${s.tiles.resident}/${s.tiles.slots} tiles` : ''}${s.clusters && s.clusters.coarser > 1 ? `  tau x${s.clusters.coarser.toFixed(2)}` : ''}${s.refused ? `  ${s.refused}` : ''}${back ? `  ${back.note}, low` : ''}`;
     }

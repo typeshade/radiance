@@ -63,7 +63,7 @@ const stats = (l: readonly number[]): string => { const s = [...l].sort((a, b) =
   const wide = (s: string): string => s.padEnd(35);
   // the GPU
   const g = stage(spec, tiles), d = await device(eg, packs, g.w, { slots: O.slots, plants: O.plants, jobs: 0, place: true }); let last: Did | undefined; const most = [0, 0, 0, 0], see = (l: Did[]): void => l.forEach((x) => { last = x; x.asked.forEach((n, k) => { most[k] = Math.max(most[k]!, n); }); });
-  for (const end = performance.now() + 2 * O.s * 1000; performance.now() < end && !last?.done;) { while (!d.frame(3.3, 8.2, 5.1, '', 3)); see(await d.read()); }
+  for (const end = performance.now() + 2 * O.s * 1000; performance.now() < end && (!last?.done || last.finer);) { while (!d.frame(3.3, 8.2, 5.1, '', 3)); see(await d.read()); }
   line(`GPU: ${last!.done ? 'all blocks are filled and traced' : `blocks left to fill and trace: ${last!.left}`} before the parts begin. Bytes of the plan's own buffers: ${d.plan.bytes}`);
   const mean: Record<string, number> = {};
   for (const p of PARTS) {

@@ -5,8 +5,8 @@
 //   It is filled again when finer pages of what stands in it have come, and when a plant in it came or went.
 // - The cells of a block are traced when it or one next to it was filled, and once more when all else is done. The coarse volume comes first:
 //   until it is there the picture has the old light. A way that comes to a block that is not filled yet counts as unknown, never as the sky.
-// - The light goes round in rounds of STEPS steps, each round a bounce more. ROUNDS of them follow every change (the sun, a fill, a trace), then
-//   nothing runs: a scene at rest costs the reads alone.
+// - The light goes round in rounds of STEPS steps, each round a bounce more. ROUNDS of them follow every change (the sun, a fill, a trace). Then each
+//   cell looks along other ways once, and nothing runs any more: a scene at rest costs the reads alone.
 // The kernels of units/gi-work.ts say what a frame does, on what the GPU holds already. They write where the volumes lie (GiPlace) for the draws and
 // the passes of the same frame. The CPU looks whether something changed (gi-look.ts), and records the passes.
 import type { EngineGpu } from '../gpu/device.ts';
@@ -44,7 +44,7 @@ export interface GiOptions {
   readonly work: RasterPack;
 }
 
-const KERNELS = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty'] as const;
+const KERNELS = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty', 'finer'] as const;
 type Pipes = Record<(typeof KERNELS)[number], Kernel>;
 const PASSES = ['plan', 'fill', 'trace', 'light'] as const;
 /** the units of work of the GPU (lib-giplan.shade.ts UNIT) in one of the pace: a filled block takes a sixth, a traced one an eighth */
@@ -63,7 +63,7 @@ export class GiLight {
   #live = false;
   #pipes!: Pipes;
   #u: StructData; #uBuf: Buf; #runBuf: Buf; #acc: Buf; #mats: Buf;
-  #vol: Buf; #lamp: Buf; #full: Buf; #rays: Buf; #cells: Buf; #raw: Buf; #parts: Buf;
+  #vol: Buf; #lamp: Buf; #full: Buf; #rays: Buf; #cells: Buf; #raw: Buf; #more: Buf; #mend: Buf; #parts: Buf;
   #bg: Record<string, Binding> | null = null; #boundTo = -1; #boundPool: Buf | null = null; readonly #four = new Float32Array(4);
   /** the passes that the clock times, by their kind */
   readonly #timed: Readonly<Record<(typeof PASSES)[number], Timed>>;
@@ -83,7 +83,7 @@ export class GiLight {
     this.#mats = buf((ND + NG) * 16, S, 'gi materials');
     const V = 2 * BLOCKS;
     this.#vol = buf(V * 4096 * 4, S, 'gi voxels'); this.#lamp = buf(V * 4096 * 4, S, 'gi voxel light'); this.#full = buf(V * 64 * 8, S, 'gi bricks');
-    this.#rays = buf(V * 512 * 32 * 3, S, 'gi ways'); this.#cells = buf(V * 512 * 4, S, 'gi cells'); this.#raw = buf(V * 512 * 16, S, 'gi cell light');
+    this.#rays = buf(V * 512 * 32 * 3, S, 'gi ways'); this.#cells = buf(V * 512 * 4, S, 'gi cells'); this.#raw = buf(V * 512 * 16, S, 'gi cell light'); this.#more = buf(V * 512 * 16, S, 'gi other ways'); this.#mend = buf(V * 512 * 16, S, 'gi mends');
     this.stats.bytes += CELL_FORMATS.reduce((a, [, bytes]) => a + bytes, 0) * CELLS[0] * CELLS[1] * 2 * LAYERS + 2 * NEAR[0] * NEAR[1] * 4;
     // the part values of the draws, one after another: the cut's own, else a record that no job reads
     this.#parts = clusters?.partValues ?? buf(1024, S, 'gi parts');
@@ -101,6 +101,9 @@ export class GiLight {
   /** nothing is left to do for the scene and the sun of now */
   get atRest(): boolean { return !this.on || this.#look.calm; }
 
+  /** its light has gone all its rounds: from here on it only gets finer */
+  get even(): boolean { return !this.on || this.#look.even; }
+
   /** a frame begins, after the table of the usable pages is made (clusters.settle) */
   frame(f: GiFrame): void { this.#f = f; }
   /** the buffer of the cluster pages, or a stand-in that nothing is read of */
@@ -112,10 +115,10 @@ export class GiLight {
   #bind(): void {
     const pool = this.#pool; if (this.#bg && this.#boundTo === this.mesh.version && this.#boundPool === pool) return; this.#boundTo = this.mesh.version; this.#boundPool = pool;
     const b = (buffer: Buf) => ({ buffer }), run = (k: number) => ({ buffer: this.#runBuf, offset: k * RUN, size: 16 }), v = this.tex.views, P = this.#pipes, W = this.#work;
-    const r: Record<string, Resource> = { u: b(this.#uBuf), giAt: b(this.tex.at), insts: b(this.mesh.inst.insts), parts: b(this.#parts), pages: b(pool), jobs: b(W.jobs), pinst: b(this.clusters?.partInst.buf ?? this.#mats), blocks: b(W.atWork), acc: b(this.#acc), matsR: b(this.#mats), volW: b(this.#vol), vol: b(this.#vol), lampW: b(this.#lamp), lamp: b(this.#lamp), fullW: b(this.#full), full: b(this.#full), raysW: b(this.#rays), rays: b(this.#rays), cellW: b(this.#cells), cells: b(this.#cells), rawW: b(this.#raw), raw: b(this.#raw), giAW: v.giA, giRW: v.giR, giGW: v.giG, giBW: v.giB,
+    const r: Record<string, Resource> = { u: b(this.#uBuf), giAt: b(this.tex.at), insts: b(this.mesh.inst.insts), parts: b(this.#parts), pages: b(pool), jobs: b(W.jobs), pinst: b(this.clusters?.partInst.buf ?? this.#mats), blocks: b(W.atWork), acc: b(this.#acc), matsR: b(this.#mats), volW: b(this.#vol), vol: b(this.#vol), lampW: b(this.#lamp), lamp: b(this.#lamp), fullW: b(this.#full), full: b(this.#full), raysW: b(this.#rays), rays: b(this.#rays), cellW: b(this.#cells), cells: b(this.#cells), rawW: b(this.#raw), raw: b(this.#raw), moreW: b(this.#more), more: b(this.#more), mendW: b(this.#mend), giAW: v.giA, giRW: v.giR, giGW: v.giG, giBW: v.giB,
       giA: v.giA, giR: v.giR, giG: v.giG, giB: v.giB, giSmp: v.giSmp, heightTex: this.o.height, shadowMap: this.o.shadow, shadowSmp: this.o.shadowSmp };
     const g = (e: keyof Pipes, k: number) => P[e].bind({ ...r, run: run(k) }, 'gi ' + e);
-    this.#bg = { splat: g('splat', 0), ground: g('ground', 0), resolve: g('resolve', 0), trace: g('trace', 2), relight0: g('relight', 0), relight1: g('relight', 1), gather0: g('gather', 0), gather1: g('gather', 1), spread0: g('spread', 0), spread1: g('spread', 1) };
+    this.#bg = { splat: g('splat', 0), ground: g('ground', 0), resolve: g('resolve', 0), trace: g('trace', 2), finer: g('finer', 2), relight0: g('relight', 0), relight1: g('relight', 1), gather0: g('gather', 0), gather1: g('gather', 1), spread0: g('spread', 0), spread1: g('spread', 1) };
     W.bind(pool, this.mesh.inst.insts); this.#bg['wipe'] = P.wipe.bind({ ...r, wipes: b(W.wipes) }, 'gi wipe'); this.#bg['empty'] = P.empty.bind({ accW: b(this.#acc) }, 'gi empty');
   }
   /** the frame's work, after the shadow maps and before the draws that read the light */
@@ -137,7 +140,7 @@ export class GiLight {
     this.#bind(); this.#values(f, map); const W = this.#work, bg = this.#bg!, P = this.#pipes, T = this.#timed, go = W.go, e = f.eye; W.off = this.tune.off;
     W.record(work, e[0]!, e[1]!, e[2]!, this.#pace[0].room, this.#pace[1].room, T.plan);
     work.compute('gi fill', T.fill).use(P.wipe).runBy(bg['wipe']!, go, GROUPS.wipe * 4).use(P.empty).runBy(bg['empty']!, go, GROUPS.resolve * 4).use(P.splat).runBy(bg['splat']!, go, GROUPS.splat * 4).use(P.ground).runBy(bg['ground']!, go, GROUPS.ground * 4).use(P.resolve).runBy(bg['resolve']!, go, GROUPS.resolve * 4).end();
-    work.compute('gi trace', T.trace).use(P.trace).runBy(bg['trace']!, go, GROUPS.trace * 4).end();
+    work.compute('gi trace', T.trace).use(P.trace).runBy(bg['trace']!, go, GROUPS.trace * 4).use(P.finer).runBy(bg['finer']!, go, GROUPS.finer * 4).end();
     work.compute('gi light', T.light).use(P.relight).runBy(bg['relight0']!, go, GROUPS.relight * 4).runBy(bg['relight1']!, go, GROUPS.relight * 4 + 12)
       .use(P.gather).runBy(bg['gather0']!, go, GROUPS.gather * 4).runBy(bg['gather1']!, go, GROUPS.gather * 4).use(P.spread).runBy(bg['spread0']!, go, GROUPS.spread * 4).runBy(bg['spread1']!, go, GROUPS.spread * 4).end();
     this.#look.sent(this.#tick, W.keep(work, this.#tick));
@@ -147,7 +150,7 @@ export class GiLight {
   read(): void { this.#work.read(); this.clock.read(); }
   /** the GPU told of a frame (units/gi-work.ts Seen) */
   #hear(): void {
-    const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.traced = s.traces > 0; d.lit = s.steps > 0;
+    const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.traced = s.traces > 0 || s.sets > 0; d.lit = s.steps > 0 || s.glides;
     t.fills = s.allFills; t.traces = s.allTraces; t.rounds = s.rounds; t.left[0] = s.fill; t.left[1] = s.trace; t.unseen = s.unseen; t.jobs = s.jobs; t.over = s.over;
   }
   /** The time of the frame `tick`. Its passes are always there, so a kind that had no work is taken out. The pace is that of the fills and the ways: the plan has a time of its own */

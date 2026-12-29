@@ -28,7 +28,7 @@ async function light() {
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue: { writeBuffer() {} }, querySet: () => null, nativeEncoder: () => enc };
   const eg = { raster, work: new Work(raster as unknown as RasterOps), buffer } as unknown as EngineGpu<'texprep'>;
   const vec = (names: string[]) => names.map((name, i) => ({ name, offset: i * 64, layout: { kind: 'vector', type: 'f32' } })), entry = (name: string) => ({ name, stage: 'compute', bindings: [] });
-  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: { kind: 'struct', size: 512, fields: vec(['sun', 'sunCol', 'sky', 'shadow', 'map', 'land']) } }, { name: 'giAt', group: 0, binding: 1 }], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty'].map(entry) } as unknown as RasterPack;
+  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: { kind: 'struct', size: 512, fields: vec(['sun', 'sunCol', 'sky', 'shadow', 'map', 'land']) } }, { name: 'giAt', group: 0, binding: 1 }], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty', 'finer'].map(entry) } as unknown as RasterPack;
   const work = { wgsl: '', bindings: [], entries: [...new Set(ORDER.map(([n]) => n))].map(entry) } as unknown as RasterPack;
   // (a frame may not go through the clusters on the CPU. Of the plants there is nothing here to go through)
   const no = (o: object, k: string): void => { Object.defineProperty(o, k, { get() { throw new Error(`the CPU reads ${k}`); } }); }; const C = w.clusters, M = w.mesh; for (const k of ['kept', 'usable', 'slot']) no(C, k); no(M, 'runs'); M.inst.pool.high = 4;

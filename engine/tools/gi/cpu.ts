@@ -93,7 +93,7 @@ interface Group { readonly things: Map<string, unknown>; readonly at: number }
 const COLOUR = new Float32Array([0.2, 0.2, 0.2, 1]);
 function standIn(K: Kernels) {
   const mean = [{ name: 'run', group: 0, binding: 0 }, { name: 'mats', group: 0, binding: 1 }], struct = (name: string, size: number, fields: string[]) => ({ name, group: 0, binding: 2, layout: { kind: 'struct', size, fields: fields.map((n, i) => ({ name: n, offset: i * 64, layout: { kind: 'vector', type: 'f32' } })) } });
-  const gi = { wgsl: '', bindings: [...mean, struct('u', 512, ['sun', 'sunCol', 'sky', 'shadow', 'map', 'land'])], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty'].map((name) => ({ name, stage: 'compute', bindings: name === 'mean' ? mean : [] })) } as unknown as RasterPack;
+  const gi = { wgsl: '', bindings: [...mean, struct('u', 512, ['sun', 'sunCol', 'sky', 'shadow', 'map', 'land'])], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty', 'finer'].map((name) => ({ name, stage: 'compute', bindings: name === 'mean' ? mean : [] })) } as unknown as RasterPack;
   const names = { gi: gi.bindings, giplan: K.pack.bindings } as Record<string, RasterPack['bindings']>, held: Memory[] = []; let use = { of: '', entry: '' }, bound: Group | null = null, passes = 0;
   const go = (n: number): void => {
     if (use.of === 'giplan') K.run(use.entry, n, bound!.things);
@@ -113,7 +113,7 @@ function standIn(K: Kernels) {
   return { eg, gi, passes: () => passes, /** the last buffer of that name */ named: (label: string): Memory => [...held].reverse().find((b) => b.label === label)! };
 }
 /** what the passes of gi.shade.ts alone use takes no memory here */
-const gone = new Set(['gi splats', 'gi voxels', 'gi voxel light', 'gi bricks', 'gi ways', 'gi cells', 'gi cell light']);
+const gone = new Set(['gi splats', 'gi voxels', 'gi voxel light', 'gi bricks', 'gi ways', 'gi cells', 'gi cell light', 'gi other ways', 'gi mends']);
 /** A light of the engine on that device. kernels: those of another text (kernelsOf) */
 export async function light(w: World, kernels?: Kernels) {
   const K = kernels ?? (whole ??= kernelsOf()), { eg, gi, passes, named } = standIn(K), any = {} as never, S = w.spec;
@@ -141,7 +141,7 @@ export async function light(w: World, kernels?: Kernels) {
   const fast = (): void => { g.clock.seen!(0.01, tick, new Map()); };
   return { g, held, guessed, frame, faults, fast, /** where the volumes lie */ org: (): number[][] => { const I = new Int32Array(named('gi state').read(0, 32)); return [[...I.subarray(0, 3)], [...I.subarray(4, 7)]]; }, /** the first number of what the draws read (lib-gi.shade.ts GiPlace) */ shows: (): number => new Float32Array(named('gi place').read(0, 4))[0]!,
     /** until nothing is left to do: what the frames did */
-    async rest(x: number, z: number, y = 8): Promise<Did[]> {
-      const out: Did[] = []; for (let i = 0, still = 0; still < 13; i++) { if (i > 3000) throw new Error('the light finds no rest'); const d = await frame(x, z, undefined, y); fast(); if (d) out.push(d); still = g.atRest ? still + 1 : 0; } return out;
+    async rest(x: number, z: number, y = 8, sun: readonly [number, number, number] = [0, 1, 0]): Promise<Did[]> {
+      const out: Did[] = []; for (let i = 0, still = 0; still < 13; i++) { if (i > 3000) throw new Error('the light finds no rest'); const d = await frame(x, z, sun, y); fast(); if (d) out.push(d); still = g.atRest ? still + 1 : 0; } return out;
     } };
 }

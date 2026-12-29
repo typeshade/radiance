@@ -53,8 +53,10 @@ export class GiLook {
     const o = this.plan.seen.org; for (let v = 0; v < 2; v++) for (let a = 0; a < 3; a++) { const n = NB[a]!, e = f.eye[a]! / (this.voxel * (v ? this.ratio : 1) * SIDE) + (a === 1 ? 0.2 * n : 0), at = o[4 * v + a]!; if (follow(at, e, n) !== at) return true; }
     return false;
   }
-  /** the GPU has told of a frame after the last change, and nothing was left to do then */
-  get #done(): boolean { const s = this.plan.seen; return s.tick >= this.#changed && !s.todo && !s.fill && !s.trace; }
+  /** the GPU has told of a frame after the last change, and the light had gone all its rounds then. What is left are its other ways (lib-gifine.shade.ts) */
+  get even(): boolean { const s = this.plan.seen; return s.tick >= this.#changed && !s.todo && !s.fill && !s.trace; }
+  /** and nothing was left to do at all */
+  get #done(): boolean { return this.even && !this.plan.seen.finer; }
   /** The GPU has told of the last frame that it was given, that frame left nothing to do, and no page waits for the plan */
   get calm(): boolean { return this.#done && this.plan.seen.shown && this.plan.seen.tick === this.#sent && (!this.clusters || this.clusters.made === this.#cutOf && this.clusters.settled !== false); }
 }

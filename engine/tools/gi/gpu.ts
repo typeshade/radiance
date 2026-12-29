@@ -63,7 +63,7 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
     },
     /** until nothing is left to do. How many frames it took, and what they did */
     async rest(x: number, y: number, z: number, light = ''): Promise<Did[]> {
-      const out: Did[] = []; for (;;) { while (!this.frame(x, y, z, light)); out.push(...await read()); if (out.slice(-3).every((d) => d.done)) return out; if (out.length > 20000) throw new Error('the plan on the GPU finds no rest'); }
+      const out: Did[] = []; for (;;) { while (!this.frame(x, y, z, light)); out.push(...await read()); if (out.slice(-3).every((d) => d.done && !d.finer)) return out; if (out.length > 20000) throw new Error('the plan on the GPU finds no rest'); }
     },
     /** the records of the plants */
     async records(): Promise<Float32Array> {

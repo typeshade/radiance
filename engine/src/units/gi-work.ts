@@ -15,11 +15,11 @@ import { made, Shader, type Commands, type Kernel, type Timed } from '../gpu/wor
 export const ORDER = [['follow'], ['cutCount', 0], ['cutStart', 3], ['cutFill', 0], ['enclose', 6], ['stand', 9], ['reach', 12], ['next'], ['reachParts', 15], ['next'], ['mark', 18], ['choose'], ['list', 21], ['next']] as const;
 type Name = (typeof ORDER)[number][0];
 /** where the groups of the passes of gi.shade.ts lie in `go`. relight: two, a volume each. wipe: the blocks to clear */
-export const GROUPS = { splat: 24, ground: 27, resolve: 30, trace: 33, relight: 36, gather: 42, spread: 45, wipe: 48 } as const;
+export const GROUPS = { splat: 24, ground: 27, resolve: 30, trace: 33, relight: 36, gather: 42, spread: 45, wipe: 48, finer: 51 } as const;
 /** how many entries each list holds (giplan.shade.ts CUTS, ITEMS, CROWDS, JOBS). Before the cuts lie the balls of SHAPES shapes */
 export const SHAPES = 4096, ROOM = { cuts: 262144, items: 262144, crowds: 16384, jobs: 32768 } as const;
 /** bytes: of `ask`, of the state, of a shape, of a block (Ask, Light, Shape, Block), of a frame's blocks at work */
-export const SIZE = { ask: 96, light: 256, place: 160, shape: 96, block: 64, atWork: 36 * 16 } as const;
+export const SIZE = { ask: 96, light: 272, place: 160, shape: 96, block: 64, atWork: 36 * 16 } as const;
 const BLOCKS = 512, MODELS = 1024;
 
 /** what is fixed while a scene is open */
@@ -70,10 +70,10 @@ export function tablesOf(s: GiScene): { table: Uint32Array; at: { tour: number; 
 
 /** what the CPU knows of the light: the state after the frame `tick` (-1: none yet) */
 export interface Seen { tick: number; /** the lowest block of each volume */ readonly org: Int32Array; shown: boolean; /** rounds that still follow */ todo: number; /** blocks to fill and to trace */ fill: number; trace: number; unseen: number; rounds: number;
-  /** of that frame: blocks filled, blocks traced, the light's steps, the work (lib-giplan.shade.ts UNIT) */ fills: number; traces: number; steps: number; work: number;
+  /** of that frame: blocks filled, blocks traced, the light's steps, the work (lib-giplan.shade.ts UNIT) */ fills: number; traces: number; steps: number; work: number; /** blocks that took a set of other ways */ sets: number; /** (giplan.shade.ts Light fine.w) such sets, or steps to them, are left */ finer: boolean; /** it took such a step */ glides: boolean;
   /** since the start: blocks filled, blocks traced, entries that found no room. The clusters of the last frame that had some */ allFills: number; allTraces: number; over: number; jobs: number }
 /** the places of the read numbers in the state (giplan.shade.ts Light), in words */
-export const AT = { shown: 38, todo: 45, fills: 48, traces: 49, steps: 51, work: 52, rounds: 53, unseen: 54, left: 56, all: 60 } as const;
+export const AT = { shown: 38, todo: 45, fills: 48, traces: 49, steps: 51, work: 52, rounds: 53, unseen: 54, left: 56, sets: 59, all: 60, fine: 64 } as const;
 const ASKED = SIZE.light / 4, BACKS = 3, STEPS = 14;
 /** lists of the plan that are fuller than their room lose blocks' contents: cuts, items, plants with loose part instances (the jobs are counted on the GPU) */
 const lost = (asked: number, room: number): number => (asked > room ? asked - room : 0);
@@ -92,7 +92,7 @@ export class GiWork {
   slots = 0; off = 0.6;
   /** `seen` holds a later frame now */
   told: (() => void) | null = null;
-  readonly seen: Seen = { tick: -1, org: new Int32Array(8), shown: false, todo: 0, fill: 0, trace: 0, unseen: 0, rounds: 0, fills: 0, traces: 0, steps: 0, work: 0, allFills: 0, allTraces: 0, over: 0, jobs: 0 };
+  readonly seen: Seen = { tick: -1, org: new Int32Array(8), shown: false, todo: 0, fill: 0, trace: 0, unseen: 0, rounds: 0, fills: 0, traces: 0, steps: 0, work: 0, sets: 0, finer: false, glides: false, allFills: 0, allTraces: 0, over: 0, jobs: 0 };
   readonly #ask: ArrayBuffer = new ArrayBuffer(SIZE.ask); readonly #f = new Float32Array(this.#ask); readonly #u = new Uint32Array(this.#ask); readonly #askBuf: Buf;
   readonly #steps: readonly { readonly kernel: Kernel; readonly name: Name; readonly at: number; bind: Binding | null }[]; readonly #own: Record<string, Resource>;
   /** the read-back buffers, the frame that each holds (-1: free), and the one that this frame was copied to */
@@ -105,7 +105,7 @@ export class GiWork {
     const buf = (n: number, use: number, label: string): Buf => { this.bytes += n; return eg.buffer(n, use, 'images', 'gi', label); };
     const b = (buffer: Buf): Resource => ({ buffer });
     this.#askBuf = buf(SIZE.ask, BUF.UNIFORM | BUF.COPY_DST, 'gi ask'); this.light = buf(SIZE.light, R, 'gi state'); this.blocks = buf(BLOCKS * SIZE.block, R, 'gi block states'); this.asked = buf(16, R, 'gi asked');
-    this.go = buf(51 * 4, R | BUF.INDIRECT, 'gi groups'); this.jobs = buf(ROOM.jobs * 16, R, 'gi jobs'); this.atWork = buf(SIZE.atWork, R, 'gi blocks'); this.wipes = buf(BLOCKS * 4, R, 'gi wipes');
+    this.go = buf(54 * 4, R | BUF.INDIRECT, 'gi groups'); this.jobs = buf(ROOM.jobs * 16, R, 'gi jobs'); this.atWork = buf(SIZE.atWork, R, 'gi blocks'); this.wipes = buf(BLOCKS * 4, R, 'gi wipes');
     const table = buf(T.table.byteLength, S, 'gi tables'), shapes = buf(T.shapes.byteLength, S, 'gi shapes'), cuts = buf((SHAPES + ROOM.cuts) * 16, S, 'gi cuts'), items = buf(ROOM.items * 12 + ROOM.crowds * 8, S, 'gi items'), sums = buf(BLOCKS * 32, S, 'gi sums');
     eg.work.write(table, 0, T.table); eg.work.write(shapes, 0, T.shapes);
     this.#f[3] = scene.size; this.#f[6] = scene.voxel; this.#f[7] = scene.voxel * scene.ratio;
@@ -148,7 +148,7 @@ export class GiWork {
   #take(tick: number, bytes: ArrayBuffer): void {
     const s = this.seen, u = new Uint32Array(bytes); if (tick < s.tick) return;
     s.tick = tick; s.org[0] = u[0]!; s.org[1] = u[1]!; s.org[2] = u[2]!; s.org[4] = u[4]!; s.org[5] = u[5]!; s.org[6] = u[6]!; s.shown = u[AT.shown] !== 0; s.todo = u[AT.todo]!; s.fill = u[AT.left]!; s.trace = u[AT.left + 1]!; s.unseen = u[AT.unseen]!; s.rounds = u[AT.rounds]!;
-    s.fills = u[AT.fills]!; s.traces = u[AT.traces]!; s.steps = u[AT.steps]!; s.work = u[AT.work]!; s.allFills = u[AT.all]!; s.allTraces = u[AT.all + 1]!; s.jobs = u[AT.all + 2]!;
+    s.fills = u[AT.fills]!; s.traces = u[AT.traces]!; s.steps = u[AT.steps]!; s.work = u[AT.work]!; s.sets = u[AT.sets]!; s.finer = (u[AT.fine + 3]! & 1) !== 0; s.glides = (u[AT.fine + 3]! & 2) !== 0; s.allFills = u[AT.all]!; s.allTraces = u[AT.all + 1]!; s.jobs = u[AT.all + 2]!;
     s.over = u[AT.all + 3]! + lost(u[ASKED]!, ROOM.cuts) + lost(u[ASKED + 1]!, ROOM.items) + lost(u[ASKED + 2]!, ROOM.crowds);
     this.told?.();
   }
