@@ -45,6 +45,7 @@ it imports nothing but its own files and TypeShade, and it declares no binding. 
 | `packed.shade.ts`     | Fractions and places that share a word, and the colour formats `Rgb565` and `Rgb9e5`         |
 | `octahedral.shade.ts` | `Octahedral`: a direction as two numbers, or as two fields of a word                         |
 | `quat.shade.ts`       | `Quat`: a rotation with the methods `rotate`, `times` and `inverse`                          |
+| `quarters.shade.ts`   | `Quarters`: four places round a middle, a quarter turn apart, for the reads of a filter      |
 | `random.shade.ts`     | Random numbers from whole numbers and from places                                            |
 | `noise.shade.ts`      | Value noise, interleaved gradient noise and the two curves that ease from 0 to 1             |
 | `spline.shade.ts`     | The Catmull-Rom weights, and the cubic B-spline of a texture in four reads (`Taps`)          |

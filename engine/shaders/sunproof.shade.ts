@@ -3,12 +3,13 @@
 // The proof of the soft shadow (tools/sun/build.ts): leaves of voxels over a flat ground, in the wind of the engine, through the engine's own
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
 import { Frame, windOffset } from "./lib-common.shade.ts";
+import { Quarters } from "./math/quarters.shade.ts";
 import { FIRST, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
   right: vec4;    // the sun's axes over the map
   up: vec4;     
-  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5 and 7 those of two versions before (LikeForest). y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
+  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5, 7 and 8 those of three versions before (Before), 9 that of a pixel three texels wide. y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
 }
 declare const frame: uniform<Frame>;
 declare const look: uniform<Look>;
@@ -16,19 +17,30 @@ declare const leaves: storage<array<vec4>>;   // two a voxel: its middle at rest
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
 
-/** Two versions whose steps are measured in a real forest (docs/sun-shadow.md), so that the page can be held against it: that of ff760d3, and the wide one of ccf0e1b */
-class LikeForest {
+/** The versions before. The steps of two are measured in a real scene (docs/sun-shadow.md), so that the page can be held against it: `eight` of ff760d3, and `wide` of ccf0e1b. `twelve` is that of 1b0498d */
+class Before {
   spots: SunSpots;
   deep: f32;     // metres from the depth 0 to 1
 
   eight(): f32 {
     const x = vec4(-1., 1., 1., -1.);
     const y = vec4(-1., 1., -1., 1.);
-    const a = this.spots.read(x * 0.75, y * 0.75, shadowMap, shadowSmp);
+    const a = this.spots.read({ x: x * 0.75, y: y * 0.75 }, 0., shadowMap, shadowSmp);
     if (a < 0.0005 || a > 0.9995) {
       return a;
     }
-    return mix(a, this.spots.read(x * -0.25, y * -0.25, shadowMap, shadowSmp), 0.5 * clamp(min(a, 1. - a) / 0.1, 0., 1.));
+    return mix(a, this.spots.read({ x: x * -0.25, y: y * -0.25 }, 0., shadowMap, shadowSmp), 0.5 * clamp(min(a, 1. - a) / 0.1, 0., 1.));
+  }
+  /** 4 reads, 12 at an edge, as wide at every height */
+  twelve(): f32 {
+    const x = vec4(-1., 1., 1., -1.);
+    const y = vec4(-1., 1., -1., 1.);
+    const a = this.spots.read({ x: x * 0.72, y: y * 0.72 }, 0., shadowMap, shadowSmp);
+    if (a < 0.0005 || a > 0.9995) {
+      return a;
+    }
+    const more = this.spots.read({ x: x * -0.65, y: y * 0.25 }, 0., shadowMap, shadowSmp) + this.spots.read({ x: x * 0.25, y: y * -0.65 }, 0., shadowMap, shadowSmp);
+    return mix(a, (a + more) / 3., clamp(min(a, 1. - a) / 0.1, 0., 1.));
   }
   /** 16 reads, `apart` texels from the place. over: for the casters more than so many metres above the surface */
   mean(apart: f32, over: f32): f32 {
@@ -92,13 +104,17 @@ export function fsGround(f: Seen): vec4 {
   let s = 0.;
   if (look.way.x > 1.5) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
-    const was: LikeForest = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
-    if (look.way.x > 6.5) {
+    const was: Before = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
+    if (look.way.x > 8.5) {
+      s = spots.over(vec2(3.2, 0.4) / frame.shadowInfo.w, vec2(-0.1, 0.4) / frame.shadowInfo.w, shadowMap, shadowSmp);
+    } else if (look.way.x > 7.5) {
+      s = was.twelve();
+    } else if (look.way.x > 6.5) {
       s = was.wide();
     } else if (look.way.x > 4.5) {
       s = was.eight();
     } else if (look.way.x > 3.5) {
-      s = spots.read(vec4(-1., 1., 1., -1.) * FIRST, vec4(-1., 1., -1., 1.) * FIRST, shadowMap, shadowSmp);
+      s = spots.read(Quarters.of(FIRST), 0., shadowMap, shadowSmp);
     } else if (look.way.x > 2.5) {
       s = spots.leaf(shadowMap, shadowSmp);
     } else {

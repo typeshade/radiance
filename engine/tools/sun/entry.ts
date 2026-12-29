@@ -7,7 +7,7 @@ import { basis, cross, norm } from '../../src/scene/math.ts';
 
 const pack = await (await fetch('program.json')).json() as RasterPack & { wgsl: string; bindings: { name: string; group: number; binding: number }[] };
 const adapter = (await navigator.gpu.requestAdapter())!, d = await adapter.requestDevice(); const errors: string[] = []; d.addEventListener('uncapturederror', (e) => errors.push((e as GPUUncapturedErrorEvent).error.message));
-const S = FRAME_DEFAULTS.shadowMap, N = 240, WIDE = 1.8, FRAMES = 240, module = d.createShaderModule({ code: pack.wgsl });
+const S = Number(new URLSearchParams(location.search).get('map') ?? FRAME_DEFAULTS.shadowMap), N = 240, WIDE = 1.8, FRAMES = 240, module = d.createShaderModule({ code: pack.wgsl });
 const maps = [2, NEAR_LAYERS].map((n) => d.createTexture({ size: [S, S, n], format: 'depth32float', usage: 16 | 4 })), light = d.createTexture({ size: [N, N], format: 'r32float', usage: 16 | 1 });
 const leafPipe = d.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vsLeaf' }, primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.5 } });
 const groundPipe = d.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vsGround' }, fragment: { module, entryPoint: 'fsGround', targets: [{ format: 'r32float' }] } });
@@ -17,10 +17,10 @@ const sampler = d.createSampler({ compare: 'less-equal', magFilter: 'linear', mi
 const cam = { pos: [0, 1.7, 0] as [number, number, number], yaw: 0, pitch: 0, fov: 1, aspect: 1, height: N, eye: 1.7 }, sun = norm([...SUN]), right = norm(cross([0, 1, 0], sun)), up = cross(sun, right);
 
 /** the voxels of leaves whose shadow falls near the middle: `n` bricks of 4 x 4 voxels, each turned its own way, between the heights lo and hi (along the light). full: the share of the voxels that are there */
-function leaves(n: number, lo: number, hi: number, full = 0.45): Float32Array<ArrayBuffer> {
+function leaves(n: number, lo: number, hi: number, full = 0.45, side = 0): Float32Array<ArrayBuffer> {
   let s = 7; const r = (): number => (s = s * 48271 % 2147483647) / 2147483647, out: number[] = [];
   for (let i = 0; i < n; i++) {
-    const x = (r() - 0.5) * WIDE * 1.4, z = (r() - 0.5) * WIDE * 1.4, h = lo + r() * (hi - lo), phase = r(), turn = r() * Math.PI, edge = 0.023 + r() * 0.023, m = [x + sun[0]! * h, sun[1]! * h, z + sun[2]! * h];
+    const x = (r() - 0.5) * WIDE * 1.4, z = (r() - 0.5) * WIDE * 1.4, h = lo + r() * (hi - lo), phase = r(), turn = r() * Math.PI, edge = side || 0.023 + r() * 0.023, m = [x + sun[0]! * h, sun[1]! * h, z + sun[2]! * h];
     for (let u = 0; u < 4; u++) for (let v = 0; v < 4; v++) {
       if (r() > full) continue; const a = (u - 1.5) * edge, b = (v - 1.5) * edge, p = a * Math.cos(turn) - b * Math.sin(turn), q = a * Math.sin(turn) + b * Math.cos(turn);
       out.push(...m.map((c, k) => c + right[k]! * p + up[k]! * q), edge / 2, ...m, phase);
@@ -41,7 +41,7 @@ async function draw(time: number, filters: readonly number[], slope = 0, wind = 
     // (TRUE: the four reads through one map whose grid lies elsewhere in each picture. So its mean has no error of the grid)
     const filter = asked === TRUE ? 0 : asked, k = Math.round(time * 60), fresh = filter < 2 || !drawn.size; if (filter > 1) drawn.add(filter);   // (the filters of the four maps share them)
     const ring = rings[Math.min(filter, 2)]!, depth = maps[Number(filter > 1)]!, way = basis(cam.yaw, cam.pitch); if (fresh) ring.begin(true);
-    const v = frameValues(cam as never, N, N, time, 0, { ...FRAME_DEFAULTS, soft: 1, near: ring.layer, step: asked === TRUE ? [k * 0.755 % 1, k * 0.57 % 1] : ring.step }, { size: 100, heightMin: 0, grid: 2, groundDetail: 0 }).sets[0]!; if (fresh) ring.drawn(v['shadow0'] as Float32Array, cam, way.f, way.u, sun, time);
+    const v = frameValues(cam as never, N, N, time, 0, { ...FRAME_DEFAULTS, shadowMap: S, soft: 1, near: ring.layer, step: asked === TRUE ? [k * 0.755 % 1, k * 0.57 % 1] : ring.step }, { size: 100, heightMin: 0, grid: 2, groundDetail: 0 }).sets[0]!; if (fresh) ring.drawn(v['shadow0'] as Float32Array, cam, way.f, way.u, sun, time);
     const F = new StructData(frameL), all: Record<string, ArrayLike<number>> = { ...v, ...ring.values }; for (const f of frameL.fields) if (all[f.name]) F.put(f.name, all[f.name]!); d.queue.writeBuffer(frameB, 0, F.bytes);
     const L = new StructData(lookL); L.put('right', [...right, 0]); L.put('up', [...up, 0]); L.put('way', [filter, WIDE, slope, wind]); d.queue.writeBuffer(lookB, 0, L.bytes);
     const e = d.createCommandEncoder(), bind = (p: GPURenderPipeline, r: Record<string, GPUBindingResource>): GPUBindGroup => d.createBindGroup({ layout: p.getBindGroupLayout(group('frame')), entries: Object.entries(r).map(([n, resource]) => ({ binding: slot(n), resource })) });
@@ -52,7 +52,7 @@ async function draw(time: number, filters: readonly number[], slope = 0, wind = 
   }
   return out;
 }
-const NAMES = ['four reads', 'spline', 'soft', 'leaf'], FILTERS = [0, 1, 2, 3], q = new URLSearchParams(location.search), frames = Number(q.get('frames') ?? FRAMES);
+const NAMES = ['four reads', 'spline', 'soft', 'leaf', 'soft before', 'far pixel'], FILTERS = [0, 1, 2, 3, 8, 9], q = new URLSearchParams(location.search), frames = Number(q.get('frames') ?? FRAMES);
 /** The light of a picture, in the levels of a screen: from the shade to the sun. The steps of the narrow filter in a real forest are as large as with 200 (like) */
 const LEVELS = 200, ALL = [...NAMES, 'over time'];
 /** the changes from picture to picture, of light that has `levels` levels from the shade to the sun */
@@ -81,9 +81,52 @@ async function like(frames: number): Promise<string[]> {
   }
   return lines;
 }
+const TURN = 1.2247, SUN_HALF = 0.265 * Math.PI / 180;
+/** how a place of the picture lies along the map's axes: [right, up] of its x and z (m), and their inverse */
+const LIE = [right[0]!, right[2]!, up[0]!, up[2]!], DET = LIE[0]! * LIE[3]! - LIE[1]! * LIE[2]!;
+/** the shaders ask for the shadow so far above the ground (m), against acne: SunSpot.at. So the exact one is that of a ground which lies there */
+const LIFT = 1.8 * 2 * 1.06 * FRAME_DEFAULTS.split / S;
+/** The shadow with no map: the share of the sun's disc that each place sees past the casters, by `rays` rays. round: each square as a round leaf of its area */
+function exact(a: Float32Array, round: boolean, rays = 256): Float32Array {
+  const seen = new Float32Array(N * N).fill(1), shut = new Int32Array(N * N).fill(-1), cell = WIDE / N, px = (i: number): number => (i + 0.5) * cell - WIDE / 2;
+  for (let j = 0; j < rays; j++) {
+    const far = Math.sqrt((j + 0.5) / rays) * Math.tan(SUN_HALF), way = j * 2.399963, wr = far * Math.cos(way), wu = far * Math.sin(way);
+    for (let i = 0; i < a.length; i += 8) {
+      const half = a[i + 3]!, m = [0, 1, 2].map((k) => a[i + k]! + sun[k]! * half - (k === 1 ? LIFT : 0)), side = half * TURN, reach = round ? side * 2 / Math.sqrt(Math.PI) : side, dot3 = (b: ArrayLike<number>): number => m[0]! * b[0]! + m[1]! * b[1]! + m[2]! * b[2]!, t = dot3(sun); if (t < 0) continue;
+      const cr = dot3(right) - wr * t, cu = dot3(up) - wu * t, x = (cr * LIE[3]! - cu * LIE[1]!) / DET, z = (cu * LIE[0]! - cr * LIE[2]!) / DET, ex = reach * (Math.abs(LIE[3]!) + Math.abs(LIE[1]!)) / Math.abs(DET), ez = reach * (Math.abs(LIE[0]!) + Math.abs(LIE[2]!)) / Math.abs(DET);
+      for (let u = Math.max(0, Math.ceil((x - ex + WIDE / 2) / cell - 0.5)); u < N && px(u) <= x + ex; u++) for (let v = Math.max(0, Math.ceil((z - ez + WIDE / 2) / cell - 0.5)); v < N && px(v) <= z + ez; v++) {
+        const at = (N - 1 - v) * N + u; if (shut[at] === j) continue; const p = px(u) * LIE[0]! + px(v) * LIE[1]! - cr, q = px(u) * LIE[2]! + px(v) * LIE[3]! - cu;
+        if (round ? p * p + q * q < reach * reach : Math.max(Math.abs(p), Math.abs(q)) < reach) { shut[at] = j; seen[at]! -= 1 / rays; }
+      }
+    }
+  }
+  return seen;
+}
+/** What the eye takes for squares: the share of the outline that lies along the axes of the map (1: all of it, as of squares, 0: no way more than another, as of round
+ *  spots), and the steepest hundredth of the light's changes, in levels a centimetre */
+function outline(a: Float32Array): readonly [number, number] {
+  let sum = 0, along = 0; const steep: number[] = [], cell = WIDE / N;
+  for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+    const gx = (a[y * N + x + 1]! - a[y * N + x - 1]!) / (2 * cell), gz = (a[(y - 1) * N + x]! - a[(y + 1) * N + x]!) / (2 * cell), r = (gx * LIE[3]! - gz * LIE[2]!) / DET, u = (gz * LIE[0]! - gx * LIE[1]!) / DET, g = r * r + u * u;
+    if (g > 0) { sum += g; along += g * Math.cos(4 * Math.atan2(u, r)); } steep.push(Math.sqrt(g));
+  }
+  steep.sort((p, q) => q - p); return [along / Math.max(sum, 1e-9), steep.slice(0, steep.length / 100).reduce((p, v) => p + v, 0) / (steep.length / 100) * LEVELS / 100];
+}
+const off = (a: Float32Array, b: Float32Array): number => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]!) ** 2, 0) / a.length) * LEVELS;
+async function squares(pics: Record<string, number[]>): Promise<string[]> {
+  const lines = ['squares: how far the light is off the exact shadow of round leaves, and of the squares themselves (rms, levels); the share of the outline along the map\'s axes; the steepest hundredth (levels a cm); mean light'], up = 1 / sun[1]!;
+  const sets: [string, Float32Array<ArrayBuffer>][] = [['crown squares, 8 to 20 m', leaves(26, 8 * up, 20 * up, 0.45, 0.0735)], ['crown squares, 8 to 12 m', leaves(20, 8 * up, 12 * up, 0.45, 0.0735)], ['crown squares, 18 to 22 m', leaves(20, 18 * up, 22 * up, 0.45, 0.0735)], ['a dense crown of squares', leaves(130, 8 * up, 20 * up, 0.45, 0.0735)], ['squares 4 to 6 m', leaves(20, 4 * up, 6 * up, 0.45, 0.0735)],
+    ['a crown over low grass', new Float32Array([...leaves(20, 8 * up, 20 * up, 0.45, 0.0735), ...leaves(40, 0.05, 0.3)])], ['low grass', leaves(60, 0.05, 0.3)], ['ground plants, 0.2 to 1 m', leaves(60, 0.2, 1)]];
+  for (const [name, a] of sets) {
+    setCasters(a); const ask = [1, 8, 2, 3]; for (let k = 0; k < 3; k++) await draw(k / 60, [8], 0, 0); const got = await draw(3 / 60, ask, 0, 0), truth = exact(a, true), own = exact(a, false);
+    lines.push(name); [['exact, round', truth], ['exact, squares', own], ['spline', got[0]!], ['soft before', got[1]!], ['soft', got[2]!], ['leaf', got[3]!]].forEach(([n, p]) => { const l = p as Float32Array, [along, steep] = outline(l); lines.push(`  ${(n as string).padEnd(15)} off round ${off(l, truth).toFixed(1).padStart(5)}  off squares ${off(l, own).toFixed(1).padStart(5)}  along the axes ${along.toFixed(3)}  steepest ${steep.toFixed(1).padStart(5)}  mean ${(l.reduce((s, v) => s + v, 0) / l.length).toFixed(3)}`); pics[`squares ${name.replaceAll(',', '')} ${(n as string).replace(',', '')}`] = Array.from(l, (v) => Math.round(v * 255)); });
+  }
+  return lines;
+}
 async function run() {
   let fault = false;
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
+  lines.push(...await squares(pics)); if (q.has('squares')) return { text: lines.join('\n') + errors.join('\n'), errors, fault, pics, line, n: N };
   for (const [name, n, lo, hi, wind, full] of [['low grass, 0.05 to 0.3 m', 60, 0.05, 0.3, 1, 0.45], ['closed leaves, 2 to 20 m', 90, 2, 20, 1, 1], ['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1, 0.45], ['low branches, 2 to 5 m', 60, 2, 5, 1, 0.45], ['crowns, 8 to 20 m', 60, 8, 20, 1, 0.45], ['a dense crown, 8 to 20 m', 240, 8, 20, 1, 0.45], ['a strong wind, 2 to 20 m', 60, 2, 20, 3, 0.45]] as const) {
     setCasters(leaves(n, lo, hi, full)); const K = ALL.map(() => new Steps(LEVELS)); line[name] = ALL.map(() => []); let slow: Float32Array | null = null, light = 0;
     for (let f = -4; f < frames; f++) {
@@ -98,7 +141,7 @@ async function run() {
     first.forEach((v, i) => { if (v < 0.0005 || v > 0.9995) return; edge++; if (Math.min(v, 1 - v) < 0.02) rim.push(Math.abs(soft[i]! - v) * LEVELS); });
     // where the first reads are all but done the filter gives what they do: no hard line
     rim.sort((a, b) => a - b); const jump = rim[Math.floor(rim.length * 0.95)] ?? 0; if (jump > 4) { fault = true; lines.push('a hard line where the first reads agree:'); }
-    lines.push(`${name}: ${(100 * edge / first.length).toFixed(1)} % of the places are an edge, reads a place: ${(4 + 8 * edge / first.length).toFixed(1)}, the line where the first reads agree ${jump.toFixed(1)} levels, mean light ${(light / (N * N * frames)).toFixed(3)}`); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
+    lines.push(`${name}: ${(100 * edge / first.length).toFixed(1)} % of the places are an edge, reads a place: ${(4 + 12 * edge / first.length).toFixed(1)}, the line where the first reads agree ${jump.toFixed(1)} levels, mean light ${(light / (N * N * frames)).toFixed(3)}`); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
   }
   if (q.has('like')) lines.push(...await like(frames));
   lines.push('a plane of voxels that nothing else shades: the least light on it (1: no acne)');
