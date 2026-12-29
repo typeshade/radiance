@@ -18,6 +18,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "tools/**/*.ts", "types/**/*.d.ts"],
-  "exclude": ["tools/**/*.shade.ts"]
+  "include": ["src/**/*.ts", "tools/**/*.ts", "types/**/*.d.ts"]
 }

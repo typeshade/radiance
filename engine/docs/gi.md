@@ -126,13 +126,9 @@ the reference, it runs with `giplan=0` alone, and it goes when the forest is mea
 - **Pages.** A page that comes waits 12 frames at most for others. A page that leaves counts at once.
 - A list that is full drops what does not fit. `stats().gi.over` counts it.
 
-`bun tools/gi/build.ts` builds three pages. `node tools/gi/run.cjs <page> <query>` opens one in Chrome and prints its result.
+`bun tools/gi/build.ts` builds two pages. `node tools/gi/run.cjs <page> <query>` opens one in Chrome and prints its result.
 
 - `proof` runs the kernels on the device and `gi.ts` beside them, on the same scenes, and compares the clusters of each block. The query names
   the part: `part=frames`, `part=histories` or `part=scenes`. `seed=1&n=10` takes ten random scenes from the first on.
 - `time` measures each kernel with the clock of the GPU, and `plan()` on the CPU, on one synthetic scene. `tools/gi/time_entry.ts` lists the
   numbers of the scene that the query can change. It takes less than a minute.
-- `texels` compares the textures of `spread` with the textures of the kernel before it, which filled a buffer for four copies
-  (`tools/gi/spread_before.shade.ts`). It compares each texel and filtered reads of both. Then it measures the old way and the new way with the
-  clock of the GPU. Each submission stays under 10 ms, and the page stops when one passes that (`limit=10`). `n` sets the number of bursts
-  of 10 samples. The page and the old kernel go when the desktop measurement is done.
