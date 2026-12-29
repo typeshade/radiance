@@ -26,7 +26,7 @@ export class GiPlace {
   mid1: vec4;           // the coarse one's
   lo: array<vec4, 2>;   // per volume: xyz its lowest voxel, w metres a voxel
   known: array<vec4u, 4>;   // a bit for each block of both volumes that was filled
-  dark: vec4;           // x: 1 some block is not filled yet. For lib-gifine.shade.ts, y: the set of ways that `finer` looks along, z: how far a cell goes to what all sets say, w: how much of what belongs to the last light goes
+  dark: vec4;           // x: 1 some block is not filled yet. z: how far the light of a cell goes in this frame to what its other ways say (lib-gifine.shade.ts)
 }
 
 export class GiLight {

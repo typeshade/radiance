@@ -83,7 +83,7 @@ At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. T
 4. `relight` gives each voxel its light, one volume in a frame.
 5. `gather` and `spread` give each cell its light and one direction for each colour. The cells go into the textures.
 
-Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. In the 8 rounds after a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. Then the cells look along other ways one time (see Other ways at rest), and nothing runs any more.
+Steps 4 and 5 are a round of 4 parts. Under a sun that moves alone, a frame takes one part. In the 8 rounds after a change of the volumes, a frame that fills and traces nothing takes all that is left of the round. 8 rounds follow each change of the sun, of the volumes or of the pages that cast shadows. The cells also look along other ways one time (see Other ways at rest). Then nothing runs any more.
 
 The scene's plants come and go in runs, as the camera moves (`placedVersion` in `src/units/meshes.ts` counts them). The plan reads their records on the GPU. When a run comes or goes, only the blocks round its plants are filled again. The light still goes round for each run, because a plant outside the volumes can throw its shadow into them.
 
@@ -106,31 +106,53 @@ A frame fills or traces, never both. How much it does follows the measured time 
 
 A cell keeps what its 32 ways meet, and the 32 ways are always the same. So the error of a cell stayed at its place in the world, and the ground showed the cells.
 
-- When the rounds are done, each open cell looks along 8 sets of 32 other ways (kernel `finer`). A frame gives a set to 10 blocks at most.
-- What these ways find is added up in the buffer `more`, 16 bytes a cell. The ways are not kept.
-- When all blocks have all sets, the light goes to what they say in 32 steps, one a frame. So the picture changes with no jump. Then nothing runs.
-- The buffer `mend` keeps the difference to the 32 ways, 16 bytes a cell (`shaders/lib-gifine.shade.ts`). `gather` puts it on the light of each round.
-- **Another sun.** How much of the sky a cell sees depends on the place alone. That part of the difference stays. The part that belongs to the last light goes away in the 8 rounds that follow a change. Then the cells look again.
-- **Another block.** A block that leaves loses its difference. After each fill or trace all cells look again when the rounds are done.
-- Nobody waits for the sets, so they take 0.45 of the time that a frame may give to traces (`CALM` in `giplan.shade.ts`). At the full time they took 1.3 ms a frame on an RTX 2080, for 176 to 257 frames.
-- `atRest` waits for the other ways. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
+Nearly all of the error is in how much of the sky a cell sees. That depends on the place alone and holds under every sun. So a cell looks along some sets of 32 other ways one time (kernel `finer`), and what they say of the sky is kept.
+
+- **Which cells.** Only a cell that a surface reads: a wall lies in it, next to it, or two cells off along an axis. The air and the leaves keep 32 ways. `finer` counts these cells for each block first. A layer of a block without such a cell takes no time.
+- **How many sets.** 4 for a cell of 0.5 m and 8 for a cell of 2 m.
+- **When.** In each frame that fills and traces nothing, once the light shows. The near blocks come first, and a block takes one set in a frame.
+- **How the light takes them.** The buffer `more` holds what the sets of a cell say beyond its 32 ways. The buffer `mend` holds how much of that the light has taken. Each has 8 bytes a cell (`shaders/lib-gifine.shade.ts`).
+- **The steps.** At rest four frames take sets, then one gathers the light of the cells and one spreads it. Each such step goes 0.15 of the way that is left (`EASE`). After the last set 8 steps go the rest. So the picture gets better from the first second on, with no jump.
+- **Another sun** asks for no set. The rounds of the light are all that it takes.
+- **Another block.** When something comes or goes, only the blocks next to it begin again. After a change farther off, a cell traces its 32 ways again and its sets count on.
+- **The pace.** The sets have a pace of their own, by the time of the pass `trace` in the frames that take some. The aim is 0.55 ms, and one block is the least. A frame before the first measured time takes one block.
+- `atRest` waits for the sets. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
 
 The test `src/units/gi-ground.test.ts` runs the shader's own code over a made dense wood, against 1,024 ways a cell. The error is the standard deviation of the ratio.
 
-| cells | 32 ways | 256 ways |
-|---|---|---|
-| 0.5 m | 9.5 % | 2.8 % |
-| 2 m | 14.8 % | 3.1 % |
+| cells | 32 ways | at rest | at rest, after a step to a low sun |
+|---|---|---|---|
+| 0.5 m | 9.1 % | 5.0 % | 5.1 % |
+| 2 m | 12.6 % | 5.5 % | 6.7 % |
 
-**The read of the draws.** A draw reads each of the four textures one time, with the linear filter. Its slope breaks at the middle of each cell, and the size of the break follows the error of the cells. With 256 ways the bends at the cells fall from 0.149 to 0.041 for cells of 0.5 m, and from 0.188 to 0.090 for cells of 2 m. So no smoother filter is needed.
+What is left comes from the bounced light, which keeps its 32 ways. With 8 sets for all cells, and the bounced light in them, the error was 2.8 % and 3.1 %. That took 10 blocks a frame over 415 frames on an RTX 2080, after each step of the sun. The frames had 1.25 ms at the middle and 2.4 ms at the highest 5 %.
+
+**The work now**, reckoned for a made wood with trunks. A full block is one set for its 512 cells, and takes about 0.125 ms on the RTX 2080:
+
+| | before | now |
+|---|---|---|
+| full blocks after the page opens | 2,560 to 3,584 | about 520 |
+| full blocks after a step of the sun | the same | 0 |
+| frames with 0.55 ms for sets, and all until rest | 415 | 129, and 212 |
+
+The error in the same reckoning, from the frame on in which the light shows. The eye stands over the ground that is looked at:
+
+| cells | at first | 0.5 s | 1 s | 2 s | at rest (3.5 s) |
+|---|---|---|---|---|---|
+| 0.5 m | 9.1 % | 5.8 % | 5.1 % | 5.0 % | 5.0 % |
+| 2 m | 12.6 % | 12.6 % | 9.4 % | 5.2 % | 5.5 % |
+
+The largest change that one place on the ground took in a step was 4.6 %.
+
+**The read of the draws.** A draw reads each of the four textures one time, with the linear filter. Its slope breaks at the middle of each cell, and the size of the break follows the error of the cells. With the sets the bends at the cells fall from 0.149 to 0.070 for cells of 0.5 m, and from 0.188 to 0.103 for cells of 2 m. So no smoother filter is needed.
 
 Three things were tried and left:
 
 - A mean over a box of half a cell in the draws. It took 2.25 reads of each texture on average. On an RTX 2080 the main pass took 0.6 to 1.3 ms more at 1280 x 720, and 1.5 to 3.1 ms more at 2560 x 1440.
-- A smaller share of the cells round a cell in `spread` (1.4 in place of 0.8). It gave more error (3.6 % and 3.9 %) and larger bends (0.092 and 0.153).
+- A smaller share of the cells round a cell in `spread` (1.4 in place of 0.8). It gave more error (3.6 % and 3.9 %, against 2.8 % and 3.1 % at that time) and larger bends.
 - The way of the open part from the depth of the picture (see The shade of what stands close by).
 
-**On the desktop.** An RTX 2080 ran the real forest at `90469ca` against `32d4d70`. The blotches in the dense wood were clearly less. Against a path tracer the light went from 1.35 to 1.18 at 20 m, from 0.91 to 0.89 at 24 m, and from 1.16 to 1.15 in the glade.
+**On the desktop.** An RTX 2080 ran the real forest at `fc6ed9c`, with the 8 sets for all cells. The blotches in the dense wood had the strength 3.84, against 4.95 on `main`. The path tracer's floor was 2.36 to 3.00. The version of now has not run there yet. Against the path tracer the light was 1.25 at 20 m, 0.91 at 24 m and 1.16 in the glade.
 
 ## The textures of the cells
 
@@ -168,7 +190,7 @@ Leaves keep their own light, `giLeaf`.
 
 ## Limits
 
-- Under a sun that moves all the time, and while blocks come in, a cell has its 32 ways and what it learned of the sky before.
+- Under a sun that moves all the time, and while blocks come in, the bounced light of a cell has its 32 ways alone.
 - When a scene opens, or when the camera jumps out of the coarse volume, the first seconds have the light by rule.
 - A cell is two voxels wide (0.5 m). The light of the cells does not show a hollow that is smaller. The shade of what stands close by does, when it is in the picture.
 - The sun on the voxels comes from the far shadow map (0.19 m a texel, up to 0.33 m for an eye over 100 m high). It is not there past its edge. A scene smaller than 237 m has a map that stands still over it, with finer texels (0.056 m on 72 m).

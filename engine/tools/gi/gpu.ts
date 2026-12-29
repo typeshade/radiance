@@ -6,13 +6,13 @@ import { openGpu, type Gpu } from '../../src/gpu/ext.ts';
 import type { PassClock } from '../../src/gpu/clock.ts';
 import type { RasterPack } from '../../src/gpu/raster.ts';
 import { Shader, viewOf } from '../../src/gpu/work.ts';
-import { GiWork, SIZE } from '../../src/units/gi-work.ts';
+import { GiWork, GROUPS, SIZE } from '../../src/units/gi-work.ts';
 import { buffersOf } from './buffers.ts';
 import { didOf, keep, PART, type Did, type Held } from './did.ts';
 import { HEIGHTS, LAND, PARAMS, type Run, type World } from './world.ts';
 
 export type Eg = EngineGpu<'texprep'>;
-export interface Packs { readonly giplan: RasterPack; readonly place: RasterPack }
+export interface Packs { readonly giplan: RasterPack; readonly place: RasterPack; readonly count: RasterPack }
 export async function open(): Promise<{ gpu: Gpu; eg: Eg }> { const gpu = await openGpu(document.createElement('canvas')); return { gpu, eg: await openEngineGpu(gpu, {}) as unknown as Eg }; }
 
 const BACK = 16;
@@ -29,11 +29,12 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
   eg.work.write(models, 0, new Float32Array(s.balls.flatMap(() => [...Array<number>(16).fill(0), PARAMS.smin, PARAMS.smax, PARAMS.lean, PARAMS.sink, ...Array<number>(12).fill(0)])));
   const n = LAND.n, height: Tex = eg.rawTexture({ size: [n, n], format: 'r32float', usage: TEX.READ | TEX.COPY_DST }, n * n * 4, 'images', 'gi');
   eg.raster.queue.writeTexture({ texture: height as GPUTexture }, Float32Array.from(HEIGHTS, (h) => h / 65535 * (LAND.max - LAND.min) + LAND.min), { bytesPerRow: n * 4 }, [n, n]);
-  const heightTex = viewOf(height), place = new Shader(eg.raster, packs.place, 'place').kernel('place');
+  const heightTex = viewOf(height), place = new Shader(eg.raster, packs.place, 'place').kernel('place'), count = new Shader(eg.raster, packs.count, 'count').kernel('count');
   const plan = new GiWork(eg, packs.giplan, { models: C.models, pages: C.assets.map((a) => a.pages.length), base: s.base, draws: s.draws.length, parts: s.inst, balls: s.balls, size: s.size, voxel: 0.25, ratio: 4, mesh: s.mesh }, { cbox, slots, pinst, mats, heightTex, place: spot });
-  await Promise.all([plan.ready, place.ready]); plan.bind(pages, insts);
+  await Promise.all([plan.ready, place.ready, count.ready]); plan.bind(pages, insts);
   const placed = place.bind({ placing: { buffer: placing }, packed: { buffer: packed }, models: { buffer: models }, insts: { buffer: insts }, heightTex });
 
+  const counted = count.bind({ blocks: { buffer: plan.atWork }, setsW: plan.sets });
   const coloured = new Uint8Array(s.draws.length); let grounds = false, sun = '';
   /** the pages and plants that came and went since the last frame, onto the GPU */
   const sync = (): void => { const come = bring(); if (come.pages) plan.version.pages++; if (come.plants) plan.version.plants++; plan.slots = w.mesh.inst.pool.high; };
@@ -55,7 +56,7 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
       sync(); const now = `${light} ${C.moves} ${w.mesh.version} ${w.mesh.placedVersion} ${w.mesh.tex.size}`; if (now !== sun) { sun = now; plan.version.light++; }
       plan.timed(each ?? null); const k = queue.length; queue.push(pageIn.slice());
       eg.work.now('gi plan', (c) => {
-        each?.begin(); plan.record(c, x, y, z, room, room);
+        each?.begin(); plan.record(c, x, y, z, room, room, room / 4); const p = c.compute(); p.use(count).runBy(counted, plan.go, GROUPS.finer * 4); p.end();
         for (const [b, at, size] of [[plan.light, PART.light, SIZE.light], [plan.asked, PART.asked, 16], [plan.atWork, PART.atWork, SIZE.atWork], [plan.wipes, PART.wipes, 2048], [plan.jobs, PART.jobs, o.jobs * 16]] as const) if (size) c.copy(b, 0, back, k * ROW + at, size);
         if (each) c.time(each);
       });

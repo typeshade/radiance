@@ -28,7 +28,7 @@ async function frames(eg: Eg, packs: Packs, seed: number): Promise<void> {
   for (let leg = 0; leg < 8; leg++) {
     const wide = leg > 5 ? 220 : 30, eye = [(R() - 0.5) * wide, 3 + R() * 20, (R() - 0.5) * wide] as const, did = await gpu.rest(...eye);
     did.forEach((d, i) => {
-      const where = `seed ${seed} eye ${leg} frame ${i}`; said.frames++; note('fills', d.fills.length); note('traces', d.traces.length); for (const f of look(d, eye, [0.5, 0.5], !gone)) fault(`${where}: ${f}`);
+      const where = `seed ${seed} eye ${leg} frame ${i}`; said.frames++; note('fills', d.fills.length); note('traces', d.traces.length); for (const f of look(d, eye, [0.5, 0.5, 0.125], !gone)) fault(`${where}: ${f}`);
       if (d.fills.length) hold(compare(w, new Map(d.fills.map((f) => [f.block, { at: f.at, jobs: f.jobs.map((j) => j.join()), over: f.over }])), contents(w, d.org, new Set(d.fills.map((f) => f.block))), none(), rec), where);
     });
     whole(w, gpu, did.at(-1)!, `seed ${seed} after eye ${leg}`, rec);

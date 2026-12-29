@@ -11,11 +11,11 @@
 //   round adds a bounce.
 // - gather, spread: the light of each cell from its ways, then the mean with the cells round it that it sees. 27 neighbours have 27 different
 //   sets of ways, so together they look into 864 evenly spread directions.
-// - finer: at rest each cell looks along SETS times as many other ways, once. What they find goes into its light by steps (lib-gifine.shade.ts).
+// - finer: the cells that a surface reads look along some sets of other ways, once. What they say of the sky goes into the light by steps (lib-gifine.shade.ts).
 import { terrainHeight, terrainHeightGrad } from "./lib-common.shade.ts";
 import { Inst, Part, voxelColour, voxelLeaf } from "./lib-plant.shade.ts";
 import { DARK, GiPlace, giRead, giFacing } from "./lib-gi.shade.ts";
-import { Found, GREY, Mend, SETS } from "./lib-gifine.shade.ts";
+import { ONE_CELL, TO_COUNT, learned, packSky, setAt, setsOf, skyOf, unpackSky } from "./lib-gifine.shade.ts";
 import { bits, byteOf, cubeIndex, cubePlace, hasBit } from "./math/bits.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
 import { Octahedral } from "./math/octahedral.shade.ts";
@@ -59,9 +59,10 @@ declare const cellW: storage<array<u32>, "read_write">;   // per cell: bit 31 op
 declare const cells: storage<array<u32>>;
 declare const rawW: storage<array<vec4u>, "read_write">;  // per cell: light (rgb9e5), the ways of red, green and blue (snorm8 x 4 each; w of the first: the share of its ways that is known, of the last: the share of leaves)
 declare const raw: storage<array<vec4u>>;
-declare const moreW: storage<array<vec4u>, "read_write">; // per cell: what the sets of other ways have found so far (Found)
-declare const more: storage<array<vec4u>>;
-declare const mendW: storage<array<vec4u>, "read_write">; // per cell: what they do to its light (Mend)
+declare const moreW: storage<array<vec2u>, "read_write">; // per cell: what the sets of other ways say of the sky beyond its own (lib-gifine.shade.ts learned)
+declare const more: storage<array<vec2u>>;
+declare const mendW: storage<array<vec2u>, "read_write">; // per cell: how much of that its light has taken so far
+declare const setsW: storage<array<atomic<u32>>, "read_write">;   // per block: which of its cells are of use (lib-gifine.shade.ts)
 declare const giAW: texture_storage_3d<"rgba16float", "write">;   // the four textures that giA, giR, giG and giB read: `spread` writes them
 declare const giRW: texture_storage_3d<"rgba8snorm", "write">;
 declare const giGW: texture_storage_3d<"rgba8snorm", "write">;
@@ -90,6 +91,8 @@ const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23
 const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
 const NEW: u32 = 4160749568; // lamp: a voxel that was filled after the last round of the light. It reads as black, and black has another code
+const WALLS: u32 = 13;       // cells: the bit of an open cell that a wall runs through it. (It would say that the cell sees itself)
+const FRESH: u32 = 512;      // blocks: no way was traced at this place before
 const SHUT: u32 = 1;         // cells: traced, and it lies in a wall, in the rock or under the ground. 0: nobody has looked, or nothing is near
 const DIM: u32 = 12582912;   // HIT and SKY: it came to a block that is not filled yet, so nobody knows what it meets
 
@@ -157,7 +160,8 @@ export function wipe(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
   }
   for (let k = lid; k < 512; k = k + 128) {
     cellW[b * 512 + k] = 0;
-    mendW[b * 512 + k] = vec4u(0, 0, 0, 0);
+    moreW[b * 512 + k] = vec2u(0, 0);
+    mendW[b * 512 + k] = vec2u(0, 0);
   }
   fullW[b * 128 + lid] = 0;
 }
@@ -504,10 +508,6 @@ function solidAt(lv: u32, v: vec3<i32>): bool {
 function wayOf(c: vec3<i32>, k: u32): vec3 {
   return evenly(k * 27 + dealtTo(c), 864);
 }
-// the way k of the set s that the cell c looks along at rest: SETS times as many directions, dealt out alike
-function otherWay(c: vec3<i32>, s: u32, k: u32): vec3 {
-  return evenly((k * SETS + s) * 27 + dealtTo(c), 864 * SETS);
-}
 function dealtTo(c: vec3<i32>): u32 {
   return u32((c.x + 3000000) % 3) + u32((c.y + 3000000) % 3) * 3 + u32((c.z + 3000000) % 3) * 9;
 }
@@ -573,11 +573,16 @@ function placeOf(lv: u32, v0: vec3<i32>): vec4 {
 @compute([64, 1, 1])
 export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const b = blocks[run.a.x + wid.y];
-  const lv = u32(b.w) >> 8;
+  const block = u32(b.w) & 511;
+  const lv = block >> 8;
   const vs = giAt.lo[lv].w;
   const li = wid.x * 64 + lid;
   const c = vec3<i32>(b.x >> 1, b.y >> 1, b.z >> 1) + vec3i(cubePlace(li, 3));
-  const at = u32(b.w) * 512 + li;
+  const at = block * 512 + li;
+  if ((u32(b.w) & FRESH) != 0) {
+    moreW[at] = vec2u(0, 0);
+    mendW[at] = vec2u(0, 0);
+  }
   const v0 = c * 2;
   const from = placeOf(lv, v0);
   if (from.w != 0.) {
@@ -620,56 +625,78 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     for (let k: u32 = 1; k < 4; k++) {
       if (solidAt(lv, vec3i(floor(mix(p, q, f32(k) * 0.25))))) { open = false; }
     }
-    if (open || i == 13) { sees = sees | (u32(1) << i); }
+    if (open && i != WALLS) { sees = sees | (u32(1) << i); }
+  }
+  for (let i: u32 = 0; i < 8; i++) {
+    if (isWall(vol[voxelAt(lv, v0 + vec3i(cubePlace(i, 1)))])) { sees = sees | (u32(1) << WALLS); }
   }
   cellW[at] = 2147483648 | sees | (u32(round(leaves / max(met, 1.) * 15.)) << 27);
 }
 
-// The set giAt.dark.y of other ways of the open cells: what they find joins what the sets before it found. Blocks and groups as `trace`
+// whether a surface reads the light of the cell c: it lies in it, next to it or two cells off along an axis
+function isOfUse(lv: u32, c: vec3<i32>): bool {
+  for (let i: u32 = 0; i < 33; i++) {
+    const o = select(vec3<i32>(i32(i % 3), i32((i / 3) % 3), i32(i / 9)) - 1, vec3i(cubePlace(u32(1) << (i % 3), 1)) * select(i32(-2), i32(2), i > 29), i > 26);
+    const w = cells[cellAt(lv, c + o)];
+    if (w == SHUT || (w >> 31 != 0 && hasBit(w, WALLS))) {
+      return true;
+    }
+  }
+  return false;
+}
+// the way k of the cell at `at`, as `trace` kept it
+function keptAt(at: u32, k: u32): u32 {
+  const i = at * WORDS + (k >> 2) * 3 + (k & 3);
+  const s = (k & 3) * 8;
+  return select((rays[i - min(k & 3, u32(1))] >> (32 - max(s, u32(1)))) | (rays[i] << s), rays[i], s == 0) & 16777215;
+}
+// A set of other ways of the cells that a surface reads, or their count (lib-gifine.shade.ts). A group is a layer of a block, so a layer with no
+// such cell takes no time
 @compute([64, 1, 1])
 export function finer(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
   const b = blocks[run.a.x + wid.y];
-  const lv = u32(b.w) >> 8;
-  const li = wid.x * 64 + lid;
+  const block = u32(b.w) & 511;
+  const lv = block >> 8;
+  const set = bits(u32(b.w), 10, 4);
+  if (set != TO_COUNT && !hasBit(u32(b.w), 16 + wid.x)) {
+    return;
+  }
+  const li = (lid & 7) + wid.x * 8 + (lid >> 3) * 64;
   const c = vec3<i32>(b.x >> 1, b.y >> 1, b.z >> 1) + vec3i(cubePlace(li, 3));
-  const at = u32(b.w) * 512 + li;
-  if ((cells[at] >> 31) == 0) {
+  const at = block * 512 + li;
+  if ((cells[at] >> 31) == 0 || !isOfUse(lv, c)) {
+    return;
+  }
+  if (set == TO_COUNT) {
+    atomicOr(setsW[block], u32(1) << wid.x);
+    atomicAdd(setsW[block], ONE_CELL);
     return;
   }
   const from = placeOf(lv, c * 2);
-  const set = u32(giAt.dark.y);
+  const all = setsOf(lv);
+  const s = setAt(set, all);
   let sky = vec4(0.);
-  let light = vec3(0.);
-  let way = vec3(0.);
-  let all = 0.;
+  let own = vec4(0.);
   let n = f32(RAYS);
+  let m = f32(RAYS);
   for (let k: u32 = 0; k < RAYS; k++) {
-    const d = otherWay(c, set, k);
-    const h = cast(lv, from.xyz * giAt.lo[lv].w, d, (at * (SETS + 1) + set + 1) * RAYS + k + 77);
-    if ((h & DIM) == SKY) {
-      sky = sky + vec4(d, 1.);
-    } else if ((h & DIM) == HIT) {
-      const e = lamp[h & (HIT - 1)];
-      if (e == NEW) {
-        n = n - 1.;
-        continue;
-      }
-      const l = Rgb9e5.unpack(e);
-      const w = dot(l, GREY);
-      light = light + l;
-      way = way + d * w;
-      all = all + w;
-    } else if (h == DIM) {
+    const d = evenly((k * all + s) * 27 + dealtTo(c), 864 * all);
+    const h = cast(lv, from.xyz * giAt.lo[lv].w, d, (at * 9 + set + 1) * RAYS + k + 77);
+    if ((h & DIM) == DIM) {
       n = n - 1.;
+    } else if ((h & DIM) == SKY) {
+      sky = sky + vec4(d, 1.);
+    }
+    const g = keptAt(at, k);
+    if ((g & DIM) == DIM) {
+      m = m - 1.;
+    } else if ((g & DIM) == SKY) {
+      own = own + vec4(wayOf(c, k), 1.);
     }
   }
-  const now: Found = { sky: sky / max(n, 1.), light: light / max(n, 1.), from: way / max(all, 0.0000001) };
-  let sum = now;
-  if (set > 0) {
-    const was = Found.unpack(moreW[at]);
-    sum = was.and(now, select(0., 1. / f32(set + 1), n > 0.));
+  if (n > 0. && m > 0.) {
+    moreW[at] = packSky(learned(unpackSky(moreW[at]), set, sky / n, own / m));
   }
-  moreW[at] = sum.pack();
 }
 
 // ---- the light. run.a.x: the volume
@@ -763,9 +790,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   let spin = spiralTurn(f32(dealt) - 27.);
   for (let k: u32 = 0; k < RAYS; k++) {
     spin = turnedBy(spin, step);
-    const i = at * WORDS + (k >> 2) * 3 + (k & 3);
-    const s = (k & 3) * 8;
-    const h = select((rays[i - min(k & 3, u32(1))] >> (32 - max(s, u32(1)))) | (rays[i] << s), rays[i], s == 0) & 16777215;
+    const h = keptAt(at, k);
     if (h == 0) {
       continue;
     }
@@ -794,26 +819,18 @@ export function gather(gid: builtin<"global_invocation_id">): void {
     rawW[at] = vec4u(0, 0, 0, 0);
     return;
   }
-  // what other ways know better
-  const own: Found = { sky: sky / n, light: j / n, from: (dr * GREY.r + dg * GREY.g + db * GREY.b) / max(dot(j, GREY), 0.0000001) };
-  let mend = Mend.unpack(mendW[at]);
-  if (giAt.dark.z > 0. || giAt.dark.w > 0.) {
-    if (giAt.dark.z > 0.) {
-      mend = mend.toward(Mend.between(own, Found.unpack(more[at])), giAt.dark.z);
-    } else {
-      mend = mend.faded(giAt.dark.w);
-    }
-    mendW[at] = mend.pack();
+  // what other ways know of the sky
+  let add = unpackSky(mendW[at]);
+  if (giAt.dark.z > 0.) {
+    add = mix(add, unpackSky(more[at]), giAt.dark.z);
+    mendW[at] = packSky(add);
   }
-  const seen = mend.skyOf(own.sky);
-  const times = mend.times();
-  const met = own.light * times;
-  const all = met + u.sky.rgb * seen.w;
-  const turn = mend.turn();
+  const seen = skyOf(sky / n, add);
+  const all = j / n + u.sky.rgb * seen.w;
   const m = max(all, vec3(0.0000001));
-  const red = (dr * (times.r / n) + turn * met.r + seen.xyz * u.sky.r) / m.r;
-  const green = (dg * (times.g / n) + turn * met.g + seen.xyz * u.sky.g) / m.g;
-  const blue = (db * (times.b / n) + turn * met.b + seen.xyz * u.sky.b) / m.b;
+  const red = (dr / n + seen.xyz * u.sky.r) / m.r;
+  const green = (dg / n + seen.xyz * u.sky.g) / m.g;
+  const blue = (db / n + seen.xyz * u.sky.b) / m.b;
   rawW[at] = vec4u(Rgb9e5.pack(all), pack4x8snorm(vec4(red, n / f32(RAYS))), pack4x8snorm(vec4(green, 0.)), pack4x8snorm(vec4(blue, unorm(st, 27, 4))));
 }
 @compute([64, 1, 1])
@@ -823,7 +840,7 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   const at = cellAt(lv, w);
   // a cell in rock takes the light of the open ones round it with a small weight: it shows only where a read finds no open cell
   const open = (cells[at] >> 31) != 0;
-  const st = select(u32(134217727), cells[at], open);
+  const st = select(u32(134217727), cells[at] | (u32(1) << WALLS), open);
   let j = vec3(0.);
   let dr = vec3(0.);
   let dg = vec3(0.);

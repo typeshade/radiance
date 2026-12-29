@@ -7,14 +7,14 @@ import type { RasterOps } from '../../src/gpu/ext.ts';
 import type { RasterPack } from '../../src/gpu/raster.ts';
 import { Work } from '../../src/gpu/work.ts';
 import type { ClusterRaster } from '../../src/units/clusters.ts';
-import { SIZE } from '../../src/units/gi-work.ts';
+import { SETS_AT, SIZE } from '../../src/units/gi-work.ts';
 import type { GiTextures } from '../../src/units/gi-cells.ts';
 import { GiLight } from '../../src/units/gi.ts';
 import type { MeshRaster } from '../../src/units/meshes.ts';
 import { ENGINE, TYPESHADE_SRC } from '../env.ts';
 import { buffersOf } from './buffers.ts';
 import { didOf, keep, PART, type Did, type Held } from './did.ts';
-import { watch } from './rules.ts';
+import { cellsOf, watch } from './rules.ts';
 import { HEIGHTS, LAND, sceneOf, type World } from './world.ts';
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 const { compileModuleJs } = await import(TYPESHADE_SRC + '/index.ts') as typeof import('typeshade');
@@ -95,13 +95,16 @@ function standIn(K: Kernels) {
   const mean = [{ name: 'run', group: 0, binding: 0 }, { name: 'mats', group: 0, binding: 1 }], struct = (name: string, size: number, fields: string[]) => ({ name, group: 0, binding: 2, layout: { kind: 'struct', size, fields: fields.map((n, i) => ({ name: n, offset: i * 64, layout: { kind: 'vector', type: 'f32' } })) } });
   const gi = { wgsl: '', bindings: [...mean, struct('u', 512, ['sun', 'sunCol', 'sky', 'shadow', 'map', 'land'])], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty', 'finer'].map((name) => ({ name, stage: 'compute', bindings: name === 'mean' ? mean : [] })) } as unknown as RasterPack;
   const names = { gi: gi.bindings, giplan: K.pack.bindings } as Record<string, RasterPack['bindings']>, held: Memory[] = []; let use = { of: '', entry: '' }, bound: Group | null = null, passes = 0;
+  /** the kernel `finer` counts the cells of a block. Here there are no voxels, so the numbers are made up */
+  const count = (n: number): void => { const at = new Int32Array(named('gi blocks').read(0, SIZE.atWork)), sets = named('gi wipes'); for (let i = 0; i < n; i++) { const w = at[4 * (12 + i) + 3]!, b = w & 511, c = cellsOf(b); if ((w >> 10 & 15) === 15) sets.write(SETS_AT + 4 * b, new Uint32Array([new Uint32Array(sets.read(SETS_AT + 4 * b, 4))[0]! + c.layers + c.cells * 256])); } };
+  const named = (label: string): Memory => [...held].reverse().find((b) => b.label === label)!;
   const go = (n: number): void => {
     if (use.of === 'giplan') K.run(use.entry, n, bound!.things);
     // (the kernel `mean` finds the mean colour of an image. Here each is the same)
     else if (use.entry === 'mean') (bound!.things.get('mats') as Memory).write(16 * new Uint32Array((bound!.things.get('run') as Memory).bytes, bound!.at, 1)[0]!, COLOUR);
   };
   const pass = { setPipeline(p: typeof use) { use = p; }, setBindGroup(_: number, g: Group) { bound = g; }, dispatchWorkgroups: go, end() {},
-    dispatchWorkgroupsIndirect(b: Memory, at: number) { if (use.of !== 'giplan') return; const [x, y, z] = new Uint32Array(b.read(at, 12)) as unknown as [number, number, number]; if (y !== 1 || z !== 1) throw new Error('groups in one row alone'); go(x); } };
+    dispatchWorkgroupsIndirect(b: Memory, at: number) { if (use.of !== 'giplan' && use.entry !== 'finer') return; const [x, y, z] = new Uint32Array(b.read(at, 12)) as unknown as [number, number, number]; if (use.entry === 'finer') { if (x) count(y); return; } if (y !== 1 || z !== 1) throw new Error('groups in one row alone'); go(x); } };
   const enc = { beginComputePass() { passes++; return pass; }, copyBufferToBuffer(a: Memory, at: number, b: Memory, to: number, n: number) { b.write(to, a.read(at, n)); } };
   const raster = {
     module: (_: string, label: string) => label, computeAsync: async (d: { compute: { module: string; entryPoint: string } }) => ({ of: d.compute.module, entry: d.compute.entryPoint, getBindGroupLayout: () => d.compute.module }), querySet: () => null, nativeEncoder: () => enc,
@@ -110,7 +113,7 @@ function standIn(K: Kernels) {
   const eg = { raster, work: new Work(raster as unknown as RasterOps), buffer(size: number, _use: number, _a: string, _b: string, label: string) {
     const m = Object.assign(new Memory(label.startsWith('gi ') && gone.has(label) ? 16 : size, label), { mapAsync: async () => {}, getMappedRange: (): ArrayBuffer => m.bytes, unmap() {} }); held.push(m); return m;
   } } as unknown as EngineGpu<'texprep'>;
-  return { eg, gi, passes: () => passes, /** the last buffer of that name */ named: (label: string): Memory => [...held].reverse().find((b) => b.label === label)! };
+  return { eg, gi, passes: () => passes, /** the last buffer of that name */ named };
 }
 /** what the passes of gi.shade.ts alone use takes no memory here */
 const gone = new Set(['gi splats', 'gi voxels', 'gi voxel light', 'gi bricks', 'gi ways', 'gi cells', 'gi cell light', 'gi other ways', 'gi mends']);
@@ -136,7 +139,7 @@ export async function light(w: World, kernels?: Kernels) {
     const d = didOf(bytes.buffer, 0, scene.pageIn, jobs); keep(held, d); faults.push(...look(d, [x, y, z], room(), since > 14).map((s) => `frame ${tick}: ${s}`)); for (const c of d.clears) guessed.delete(c); for (const t of d.traces) if (t < 256) { if (d.unseen) guessed.add(t); else guessed.delete(t); }
     return d;
   };
-  const room = (): [number, number] => [...new Float32Array(named('gi ask').bytes, 16, 2)] as [number, number];
+  const room = (): [number, number, number] => { const f = new Float32Array(named('gi ask').bytes); return [f[4]!, f[5]!, f[22]!]; };
   /** the device is so fast that a frame may do the most work that it ever may (gi-pace.ts) */
   const fast = (): void => { g.clock.seen!(0.01, tick, new Map()); };
   return { g, held, guessed, frame, faults, fast, /** where the volumes lie */ org: (): number[][] => { const I = new Int32Array(named('gi state').read(0, 32)); return [[...I.subarray(0, 3)], [...I.subarray(4, 7)]]; }, /** the first number of what the draws read (lib-gi.shade.ts GiPlace) */ shows: (): number => new Float32Array(named('gi place').read(0, 4))[0]!,

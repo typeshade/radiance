@@ -1,76 +1,54 @@
 "use typeshade";
 
 // What more ways than the kept 32 say of a cell of the indirect light (docs/gi.md, More ways at rest). The 32 ways of a cell are always the same, so
-// their error stays at its place in the world. At rest the cell looks along SETS times as many others, and the difference is kept:
-// - how much more or less of the sky it sees, and where. That is a matter of the place alone, so it holds under every sun;
-// - how many times brighter what it sees is, and where that lies. That belongs to one light, so it fades when the light changes.
+// their error stays at its place in the world. Most of it is in how much of the sky the cell sees, and that is a matter of the place alone: it holds
+// under every sun. So a cell looks along some sets of other ways one time, and what they say of the sky beyond the 32 is kept.
+// A sky is the sum of the ways that came to it (xyz) and their number (w), as a mean over all ways.
 // It declares no binding, so a test runs each function on the CPU.
-import { Rgb9e5 } from "./math/packed.shade.ts";
 
-/** sets of 32 other ways that a cell looks along at rest */
-export const SETS: u32 = 8;
-/** how many stops brighter or darker the ways that are kept can be made */
-const STOPS: f32 = 2.;
-export const GREY: vec3 = vec3(0.2126, 0.7152, 0.0722);
-
-/** What some ways of a cell found, as a mean over them */
-export class Found {
-  sky: vec4;     // xyz the ways that came to the sky (their sum), w how many
-  light: vec3;   // the light of what the others met
-  from: vec3;    // where that comes from: the mean way, weighed by its light
-
-  static unpack(w: vec4u): Found {
-    return { sky: vec4(unpack2x16snorm(w.x), unpack2x16snorm(w.y)), light: Rgb9e5.unpack(w.z), from: unpack4x8snorm(w.w).xyz };
-  }
-  pack(): vec4u {
-    return vec4u(pack2x16snorm(this.sky.xy), pack2x16snorm(this.sky.zw), Rgb9e5.pack(this.light), pack4x8snorm(vec4(this.from, 0.)));
-  }
-  /** the mean of this and of `more`, which has the share t of all ways */
-  and(more: Found, t: f32): Found {
-    const a = dot(this.light, GREY) * (1. - t);
-    const b = dot(more.light, GREY) * t;
-    return { sky: mix(this.sky, more.sky, t), light: mix(this.light, more.light, t), from: (this.from * a + more.from * b) / max(a + b, 0.0000001) };
-  }
+/** sets of 32 other ways that a cell looks along, by its volume. The ways of a coarse cell differ more */
+export function setsOf(lv: u32): u32 {
+  return select(u32(4), u32(8), lv == 1);
+}
+/** which of n sets comes as number s: those that follow each other lie apart */
+export function setAt(s: u32, n: u32): u32 {
+  return s * 3 % n;
+}
+export function packSky(s: vec4): vec2u {
+  return vec2u(pack2x16snorm(s.xy), pack2x16snorm(s.zw));
+}
+export function unpackSky(w: vec2u): vec4 {
+  return vec4(unpack2x16snorm(w.x), unpack2x16snorm(w.y));
+}
+/** What is to be added to the sky of the 32 ways, once the set number s (from 0 on) found `found` and they found `own`. was: what the sets before it said */
+export function learned(was: vec4, s: u32, found: vec4, own: vec4): vec4 {
+  return mix(was, found - own, 1. / f32(s + 2));
+}
+/** the sky that a cell sees whose own ways found `own` */
+export function skyOf(own: vec4, more: vec4): vec4 {
+  const share = clamp(own.w + more.w, 0., 1.);
+  const way = own.xyz + more.xyz;
+  return vec4(way * min(1., share / max(length(way), 0.0000001)), share);
 }
 
-/** What is to be done to the 32 ways of a cell. All words zero: nothing */
-export class Mend {
-  sky: vec4;     // is added to Found sky
-  gain: vec3;    // stops / STOPS, for each colour of the light
-  from: vec3;    // is added to Found from
-
-  static unpack(w: vec4u): Mend {
-    const g = unpack4x8snorm(w.z);
-    return { sky: vec4(unpack2x16snorm(w.x), unpack2x16snorm(w.y)), gain: g.xyz, from: unpack4x8snorm(w.w).xyz };
-  }
-  pack(): vec4u {
-    return vec4u(pack2x16snorm(this.sky.xy), pack2x16snorm(this.sky.zw), pack4x8snorm(vec4(this.gain, 0.)), pack4x8snorm(vec4(this.from, 0.)));
-  }
-  /** what makes `all` of `few` */
-  static between(few: Found, all: Found): Mend {
-    const least = vec3(0.000001);
-    return { sky: all.sky - few.sky, gain: clamp(log2(max(all.light, least) / max(few.light, least)) / STOPS, vec3(-1.), vec3(1.)), from: (all.from - few.from) * 0.5 };
-  }
-  /** the share t of the way to `to` */
-  toward(to: Mend, t: f32): Mend {
-    return { sky: mix(this.sky, to.sky, t), gain: mix(this.gain, to.gain, t), from: mix(this.from, to.from, t) };
-  }
-  /** another light: the share t of what belongs to the last one goes */
-  faded(t: f32): Mend {
-    return { sky: this.sky, gain: this.gain * (1. - t), from: this.from * (1. - t) };
-  }
-  /** the sky that a cell sees whose own ways found `sky` */
-  skyOf(sky: vec4): vec4 {
-    const share = clamp(sky.w + this.sky.w, 0., 1.);
-    const way = sky.xyz + this.sky.xyz;
-    return vec4(way * min(1., share / max(length(way), 0.0000001)), share);
-  }
-  /** is added to the mean way of the light of what they met */
-  turn(): vec3 {
-    return this.from * 2.;
-  }
-  /** how many times brighter each colour is */
-  times(): vec3 {
-    return exp2(this.gain * STOPS);
-  }
+// ---- what the plan knows of a block (giplan.shade.ts), in one word: a bit for each layer of cells with a cell of use << 0, how many such cells << 8,
+// the sets that they have << 20, and whether they were counted << 31. The kernel `finer` counts them
+export const COUNTED: u32 = 2147483648;
+export const ONE_SET: u32 = 1048576;
+export const ONE_CELL: u32 = 256;
+/** in place of the number of a set: the cells are counted */
+export const TO_COUNT: u32 = 15;
+export function cellsIn(w: u32): u32 {
+  return (w >> 8) & 1023;
+}
+export function setsIn(w: u32): u32 {
+  return (w >> 20) & 15;
+}
+/** what a block of that volume waits for: 2 its count, 1 a set, 0 nothing */
+export function waitsFor(w: u32, lv: u32): u32 {
+  return select(select(u32(0), u32(1), cellsIn(w) > 0 && setsIn(w) < setsOf(lv)), u32(2), (w & COUNTED) == 0);
+}
+/** the block i on the list of a frame: its set, and the layers */
+export function setEntry(i: u32, w: u32): i32 {
+  return i32(i | (select(setsIn(w), TO_COUNT, (w & COUNTED) == 0) << 10) | ((w & 255) << 16));
 }

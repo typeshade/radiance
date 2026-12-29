@@ -576,19 +576,22 @@ its test is the start of the reference. Also, the work on the owner's desktop
   tests keep a smaller one, with no state from frame to frame. It says what each block holds. The order of
   the blocks and the work of a frame are rules of their own (`engine/tools/gi/rules.ts`). The same tests run the
   kernels on the CPU, and the page `proof` runs them on a device.
-- **Step 5, the grid of section 10, built on 2026-12-29.** At rest a cell looks along 256 other ways. On the
-  shader's own code the error of the light on the ground falls. It goes from 9.5 % to 2.8 % for cells of 0.5 m,
-  and from 14.8 % to 3.1 % for cells of 2 m. On an RTX 2080 the blotches in the dense wood were clearly less. Against a path
-  tracer the light went from 1.35 to 1.18 at 20 m, and from 0.91 to 0.89 at 24 m. In the glade it went from
-  1.16 to 1.15.
+- **Step 5, the grid of section 10, built on 2026-12-29.** At rest a cell that a surface reads looks along 128
+  other ways (cells of 0.5 m) or 256 (2 m). What they say of the sky is kept. On the shader's own code the error of
+  the light on the ground falls. It goes from 9.1 % to 5.0 % for cells of 0.5 m, and from 12.6 % to 5.5 % for cells of
+  2 m. Under a low sun, with no new ways, it is 5.1 % and 6.7 %.
+- **The cost of the version before, `fc6ed9c`.** All cells took 256 ways again after each step of the sun, the bounced
+  light too. The error was 2.8 % and 3.1 %. On an RTX 2080 the pass took 1.25 ms at the middle and 2.4 ms at the
+  highest 5 %, over 415 frames. The page was at rest after 15 to 19 s. The blotches in the dense wood fell from 4.95
+  to 3.84. The version of now does a fifth of that work after the page opens, and none after a step of the sun. It
+  has not run on that card yet.
 - **Deviation, open.** Section 10 asks for a smoother filter in the draws. A mean over half a cell was measured
   on the RTX 2080 at `90469ca`. The main pass took 0.59 to 1.25 ms more at 1280 x 720, and 1.51 to 3.14 ms more at
-  2560 x 1440. The limits were 0.3 and 0.8 ms. The draws read each texture one time again. The 256 ways alone
-  make the bends at the cells 0.27 and 0.48 times as large.
+  2560 x 1440. The limits were 0.3 and 0.8 ms. The draws read each texture one time again. The other ways alone
+  make the bends at the cells 0.47 and 0.55 times as large.
 - **Deviation, open.** Section 10 asks for the direction of what is open from the depth of the picture. It was
   built and measured. The shade at the feet of trunks looked nearly the same, so it left. The share that the
   search finds near a corner is too open, and that is the larger error.
-- **Deviation, open.** Section 10 says that a cell takes other ways in each round. It takes them one time, after
-  the rounds. The light at first is as good as before, at most 0.4 s later. After a sun step the
-  sets took 1.3 ms a frame. They now take 0.45 of the time for traces, over about twice as many frames.
+- **Deviation, open.** Section 10 says that a cell takes other ways in each round. It takes them one time, in the
+  frames that fill and trace nothing. A cell takes them again only when something comes or goes next to its block.
 - **Validation.** Does not yet apply.

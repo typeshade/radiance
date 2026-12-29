@@ -2,10 +2,11 @@
 // usage (from engine/): bun tools/gi/build.ts
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ENGINE, REPORT, TYPESHADE_SRC } from '../env.ts';
+import { COUNT } from './count.ts';
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 const out = REPORT + '/gi'; mkdirSync(out, { recursive: true });
-const packs = Object.fromEntries(['giplan', 'place'].map((name) => {
-  const file = `${ENGINE}/shaders/${name}.shade.ts`, r = compile(readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error');
+const packs = Object.fromEntries(['giplan', 'place', 'count'].map((name) => {
+  const file = `${ENGINE}/${name === 'count' ? 'tools/gi' : 'shaders'}/${name}.shade.ts`, r = compile(name === 'count' ? COUNT : readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error');
   if (bad.length) { console.log(bad.map((d) => `${name}: ${d.message}`).join('\n')); process.exit(1); } return [name, packModule(r.module)];
 }));
 writeFileSync(out + '/programs.json', JSON.stringify(packs));
