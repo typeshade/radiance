@@ -577,9 +577,10 @@ its test is the start of the reference. Also, the work on the owner's desktop
   the blocks and the work of a frame are rules of their own (`engine/tools/gi/rules.ts`). The same tests run the
   kernels on the CPU, and the page `proof` runs them on a device.
 - **Step 5, the grid of section 10, built on 2026-12-29.** At rest a cell looks along 256 other ways. On the
-  shader's own code the error of the light on the ground falls from 9.5 % to 2.8 % for cells of 0.5 m, and from
-  14.8 % to 3.1 % for cells of 2 m. On an RTX 2080 the blotches in the dense wood were clearly less. Against a path
-  tracer the light went from 1.35 to 1.18 at 20 m, from 0.91 to 0.89 at 24 m, and from 1.16 to 1.15 in the glade.
+  shader's own code the error of the light on the ground falls. It goes from 9.5 % to 2.8 % for cells of 0.5 m,
+  and from 14.8 % to 3.1 % for cells of 2 m. On an RTX 2080 the blotches in the dense wood were clearly less. Against a path
+  tracer the light went from 1.35 to 1.18 at 20 m, and from 0.91 to 0.89 at 24 m. In the glade it went from
+  1.16 to 1.15.
 - **Deviation, open.** Section 10 asks for a smoother filter in the draws. A mean over half a cell was measured
   on the RTX 2080 at `90469ca`. The main pass took 0.59 to 1.25 ms more at 1280 x 720, and 1.51 to 3.14 ms more at
   2560 x 1440. The limits were 0.3 and 0.8 ms. The draws read each texture one time again. The 256 ways alone
