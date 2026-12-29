@@ -59,29 +59,21 @@ The sides of the coarse volume fade over 8 m, about the width of a crown. Its fl
 Outside the volumes, and in a block that waits for its ways, the draws take the light by rule (`shadeLight` in `lib-common.shade.ts`). It reads the cover map.
 
 - With `gi=0` it has the numbers that were chosen for a picture without volumes. Under crowns these are far brighter than the volumes.
-- With `gi=1` the share of the open sky under a cover c is `0.01 + 0.99 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
+- With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
 
 **The number 6.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
 
 - Light from all sides crosses a layer on longer ways than light from above. For a flat layer the factor is 1.66 (the known diffusivity factor).
 - A crown is deeper than the cover map says. The map gives the middle of a canopy tree the depth 0.9.
 
-The power is a fit on the software GPU: 3,852 places on the ground of a dense forest and of a glade in it. The first target was 1.46 times the volumes under closed crowns, and the volumes divided by 1.21 in the glade. These factors came from the desktop, before the volumes got their present light.
+The power is a fit on the software GPU: 3,852 places on the ground of a dense forest and of a glade in it. The target is the light of the settled volumes, corrected toward the path tracer:
 
-**The target now.** The desktop has the volumes at 1.18 and 0.89 times the path tracer under the crowns, and at 1.15 in the glade. The same formula gives 0.98 under the crowns. So the target is the light of the volumes as it is, and the light does not change much when they take over.
+- Under closed crowns the target is 1.46 times the volumes. On the desktop the volumes had 0.85 and 0.55 times the light of the path tracer, from 24 m and from 20 m.
+- In the glade the target is the volumes divided by 1.21, from the same comparison.
 
-| least share, power | under the crowns | darkest tenth | glade |
-|---|---|---|---|
-| 0.02, 6 (before) | +0.54 stops | +1.20 | -0.15 |
-| 0.01, 6 (now) | +0.40 | +1.03 | -0.27 |
-| 0.01, 7 | +0.06 | +0.70 | -0.56 |
-| 0.02, 7 | +0.24 | +0.92 | -0.41 |
+At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
 
-A power of 7 makes the glade too dark. The limit is 0.3 stops.
-
-**The least share, 0.01.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open. The rule adds two lights under closed crowns, that of the sky and the sunlight that comes through. Each has the least share, and there they are about as strong. With 0.02 the two made 0.0126, which is twice the measured light. With 0.01 they make 0.0063.
-
-**What the rule cannot do.** For a cover of more than 0.6 it gives nearly one light to all dense places. After a jump the desktop had 5.9 times the path tracer at 20 m and 2.0 times at 24 m, with the least share of 0.02. The new share can halve this at most. The rest goes when the volumes take over, within 1 s.
+**The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 
 ## The order of the work
 
