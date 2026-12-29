@@ -6,11 +6,13 @@ import { nearFind } from "./lib-gi.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
 
 /** The soft filter reads the four near maps (src/frame/near-maps.ts), each at a place of its own. First one read a map, FIRST texels from the place along
- *  both axes. Where they agree that all is sun or all is shade, that is the result. At an edge each map gives one read more, on the other side of the
- *  place and SECOND texels from it. It reaches as far as the narrow filter, so a shadow is as dark at its contact. SEAM: the second reads come in over so
- *  much of the first ones' light, so there is no line where the first ones begin to differ. tools/sun measures it, and docs/sun-shadow.md has the numbers. */
-export const FIRST = 0.75;
-const SECOND = 0.25;
+ *  both axes. Where they agree that all is sun or all is shade, that is the result. At an edge each map gives two reads more, to the two sides of the
+ *  first: OUT texels from the place along one axis and IN along the other. It reaches as far as the narrow filter, so a shadow is as dark at its contact.
+ *  SEAM: the further reads come in over so much of the first ones' light, so there is no line where the first ones begin to differ. tools/sun measures it,
+ *  and docs/sun-shadow.md has the numbers. */
+export const FIRST = 0.72;
+const OUT = -0.65;
+const IN = 0.25;
 const SEAM = 0.1;
 /** the corner of each map */
 const CX = vec4(-1., 1., 1., -1.);
@@ -95,16 +97,13 @@ export class SunSpots {
   leaf(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     return this.read(vec4(0.), vec4(0.), map, smp);
   }
-  /** four reads at (ax, ay), and at an edge four more at (bx, by) */
-  pair(ax: vec4, ay: vec4, bx: vec4, by: vec4, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const first = this.read(ax, ay, map, smp);
+  soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const first = this.read(CX * FIRST, CY * FIRST, map, smp);
     if (first < 0.0005 || first > 0.9995) {
       return first;
     }
-    return mix(first, this.read(bx, by, map, smp), 0.5 * clamp(min(first, 1. - first) / SEAM, 0., 1.));
-  }
-  soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    return this.pair(CX * FIRST, CY * FIRST, CX * -SECOND, CY * -SECOND, map, smp);
+    const more = this.read(CX * OUT, CY * IN, map, smp) + this.read(CX * IN, CY * OUT, map, smp);
+    return mix(first, (first + more) / 3., clamp(min(first, 1. - first) / SEAM, 0., 1.));
   }
   /** the reads that suit a pixel of these sides (parts of the map) */
   across(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
@@ -113,12 +112,16 @@ export class SunSpots {
     }
     return this.soft(map, smp);
   }
-  /** A pixel that spans many texels. a, b: its sides (parts of the map). The reads lie all over it */
+  /** A pixel that spans many texels. a, b: its sides (parts of the map). The reads lie all over it: four, and four more at an edge */
   over(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const p = a * this.size;
     const q = b * this.size;
     const s = vec4(-0.125, 0.375, -0.375, 0.125);
     const t = vec4(-0.375, -0.125, 0.125, 0.375);
-    return this.pair(p.x * s + q.x * t, p.y * s + q.y * t, q.x * t - p.x * s, q.y * t - p.y * s, map, smp);
+    const first = this.read(p.x * s + q.x * t, p.y * s + q.y * t, map, smp);
+    if (first < 0.0005 || first > 0.9995) {
+      return first;
+    }
+    return mix(first, this.read(q.x * t - p.x * s, q.y * t - p.y * s, map, smp), 0.5 * clamp(min(first, 1. - first) / 0.1, 0., 1.));
   }
 }
