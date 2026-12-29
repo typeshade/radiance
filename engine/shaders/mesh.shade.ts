@@ -572,7 +572,7 @@ function voxelLit(f: VOut, base: vec3, through: vec3, ro: vec2, shine: f32): vec
     n = -n;
   }
   const albedo = base * mix(0.82, 1.12, f.misc.z);
-  const l = lightOf(albedo, n, n, f.world.xyz, f.clip.xy, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x, false, shine);
+  const l = lightOf(albedo, n, n, f.world.xyz, ro.y, max(ro.x, 0.08), through, f.misc.w, 1., 1., 0., 0., f.misc.x, false, shine);
   let outc = lightOut(l.rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 4.5 && frame.opts.y < 5.5) { outc = base ** vec3(1. / 2.2); }
@@ -659,7 +659,7 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
 
 // Share of the sun that reaches the point (lib-sun.shade.ts). leaf: the soft filter takes one read a map. spline: without the soft filter, near the eye the reads go
 // through a cubic B-spline, so a texel does not show as a square.
-function mapShare(world: vec3, n: vec3, pixel: vec2, away: f32, spline: bool, leaf: bool, far: bool, soft: bool): f32 {
+function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far: bool, soft: bool): f32 {
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
   let map = frame.shadow0;
   if (far) {
@@ -671,7 +671,7 @@ function mapShare(world: vec3, n: vec3, pixel: vec2, away: f32, spline: bool, le
   }
   const reads = coneReads(frame.was.z);
   if (soft && reads > 0) {
-    return sunLight(spot, map, n, { pixel: pixel, turn: frame.jit.z, reads: select(reads, 2, leaf), parts: !leaf, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).share;
+    return sunLight(spot, map, n, { turn: frame.jit.z, reads: select(reads, 4, leaf), parts: !leaf, a: vec2(0.), b: vec2(0.) }, crownTex, giSmp, shadowMap, shadowSmp).share;
   }
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
@@ -688,16 +688,16 @@ function mapShare(world: vec3, n: vec3, pixel: vec2, away: f32, spline: bool, le
   const o = 0.6 / frame.shadowInfo.w;
   return spot.taps({ p: vec4(spot.uv - o, spot.uv + o), w: vec4(0.25) }, shadowMap, shadowSmp);
 }
-function sunShadow(world: vec3, n: vec3, pixel: vec2, spline: bool, leaf: bool): f32 {
+function sunShadow(world: vec3, n: vec3, spline: bool, leaf: bool): f32 {
   const away = distance(world, frame.eye.xyz);
   const soft = frame.was.z > 0.5;
   const near = nearPart(away, frame.shadowInfo.x, soft);
   let s = 0.;
   if (near > 0.) {
-    s = near * mapShare(world, n, pixel, away, spline, leaf, false, soft);
+    s = near * mapShare(world, n, away, spline, leaf, false, soft);
   }
   if (near < 1.) {
-    s = s + (1. - near) * mapShare(world, n, pixel, away, spline, leaf, true, false);
+    s = s + (1. - near) * mapShare(world, n, away, spline, leaf, true, false);
   }
   return mix(1., s, frame.sun.w);
 }
@@ -797,7 +797,7 @@ function bumped(ng: vec3, dp1: vec3, dp2: vec3, du1: vec2, du2: vec2, nxy: vec2)
 // shine: the reflectance straight on of a material with a look (Part lod.z), 0 for every other surface. A leaf of such a
 // material passes light as it reflects it, by the cosine on the side the light falls on (a path tracer shows it so: straight
 // on, at the side and against the sun), and it passes the light of the sky and the ground too.
-function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, pixel: vec2, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32, spline: bool, shine: f32): vec4 {
+function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: f32, thr: vec3, under: f32, geo: f32, own: f32, wrap: f32, many: f32, open: f32, spline: bool, shine: f32): vec4 {
   const L = frame.sun.xyz;
   const toEye = frame.eye.xyz - world;
   const V = normalize(toEye);
@@ -805,7 +805,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, pixel: vec2, occ:
   // the crowns above hide the sky, and beyond the shadow maps they stand in for the shadow
   const cover = textureSampleLevel(coverTex, smpTile, world.xz / frame.ground.x + 0.5, 0.).r * under;
   // (a surface that stands for leaves, and one that the sun does not reach, take the four reads of a leaf)
-  const lit = mix(1., sunShadow(world, ng, pixel, spline, thr.x + thr.y + thr.z > 0. || many > 0. || wrap > 0. || ndl <= 0.), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
+  const lit = mix(1., sunShadow(world, ng, spline, thr.x + thr.y + thr.z > 0. || many > 0. || wrap > 0. || ndl <= 0.), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
   // (its wood passes no light: thr is 0, and the formulas of a leaf are those of any surface)
   const thin = spline || shine > 0.;
@@ -989,7 +989,7 @@ function surface(f: VOut, front: bool, samples: bool, look: bool, known: bool): 
   const cell = floor(cellOf(f, tl)) + vec2(f.tile.w * 131., f.misc.y * 57.);
   nxy = nxy + (vec2(randomAt(cell), randomAt(cell + 19.)) - 0.5) * (wide * (1. - smoothstep(0.25, 0.7, foot)));
   const n = bumped(ng, dp1, dp2, du1, du2, nxy);
-  const l = lightOf(albedo, n, ng, f.world.xyz, f.clip.xy, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x, look, select(0., part.lod.z, look));
+  const l = lightOf(albedo, n, ng, f.world.xyz, occ, max(rough, 0.08), thr, f.misc.w, 1., 1., 0., 0.8 * wide, f.misc.x, look, select(0., part.lod.z, look));
   let outc = lightOut(l.rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5) + shown * 6.; }
@@ -1174,7 +1174,7 @@ function litRock(c: RockVar, s: Skin): Lit {
   const slant = max(dot(ng, frame.sun.xyz), 0.0001);
   const bend = clamp(dot(n, ng), 0.05, 1.);
   const own = 2. / (1. + sqrt(1. + clamp(0.125 * (1. - bend * bend) / (bend * bend), 0., 1.) * (1. - slant * slant) / (slant * slant)));
-  const r = lightOf(albedo, n, ng, c.world, c.clip.xy, occ, max(s.rough, 0.08), vec3(0.), c.misc.w, 1., own, 0., 0., c.misc.x, false, 0.);
+  const r = lightOf(albedo, n, ng, c.world, occ, max(s.rough, 0.08), vec3(0.), c.misc.w, 1., own, 0., 0., c.misc.x, false, 0.);
   let outc = lightOut(r.rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 1.5 && frame.opts.y < 2.5) { outc = vec3(0.5); }
@@ -1557,7 +1557,7 @@ export function fsImp(f: VOut): Lit {
   // is near 0.85, and what is under that is the shape's. The product stays what the picture holds.
   const both = b0.z * inv;
   const fine = max(both, 0.85);
-  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, f.clip.xy, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine, false, 0.);
+  const l = lightOf(a0.rgb * inv * mix(0.82, 1.12, f.misc.z), n, L, world, fine, 0.7, throughOf(b0.w * inv, 0., vec3(0.)), f.misc.w, 0., own, 0.6 * leaf, 0., both / fine, false, 0.);
   let outc = lightOut(l.rgb, frame.opts.y);
   if (frame.opts.y > 0.5 && frame.opts.y < 1.5) { outc = n * 0.5 + 0.5; }
   if (frame.opts.y > 2.5 && frame.opts.y < 3.5) { outc = vec3(l.a); }

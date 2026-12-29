@@ -204,7 +204,7 @@ async function rays(ways: readonly Way[], pics: Record<string, number[]>, pick: 
   }
   return lines;
 }
-const cone = (n: number): Way => ({ name: `cone ${n}`, filter: RAYS, rays: n }), PLAIN: Way[] = [{ name: 'crown map', filter: 2 }, cone(4), cone(2)];
+const cone = (n: number): Way => ({ name: `cone ${n}`, filter: RAYS, rays: n }), PLAIN: Way[] = [{ name: 'crown map', filter: 2 }, cone(8), cone(4)];
 /** The changes of the filtered picture from frame to frame, in the wind or in a slow walk (WALK pixels of 7.5 mm a frame: 0.9 m/s). In the walk the history follows the ground */
 const WALK = 2;
 async function moving(ways: readonly Way[], pick: string, walk: boolean): Promise<string[]> {
@@ -229,7 +229,7 @@ async function moving(ways: readonly Way[], pick: string, walk: boolean): Promis
 }
 async function run() {
   const lines: string[] = ['changes from frame to frame, in levels of 255 (sun and shade are ' + LEVELS + ' apart). back: two changes of 8 or more in a row, one up and one down', '"over time": the spline, a tenth of each new picture, as a temporal filter without its clamp does'], pics: Record<string, number[]> = {}, line: Record<string, number[][]> = {}, at = 100 * N + 120;
-  if (q.has('moving')) { const l = await moving([{ name: 'narrow', filter: 1 }, { name: 'crown map', filter: 2 }, cone(4), cone(2)], q.get('moving')!, q.has('walk')); return { text: ['', '', ...l, ...errors].join('\n'), errors, fault, pics, line, n: N }; }
+  if (q.has('moving')) { const l = await moving([{ name: 'narrow', filter: 1 }, { name: 'crown map', filter: 2 }, cone(8), cone(4)], q.get('moving')!, q.has('walk')); return { text: ['', '', ...l, ...errors].join('\n'), errors, fault, pics, line, n: N }; }
   if (q.has('rays')) { const l = await rays(PLAIN, pics, q.get('rays')!); return { text: l.concat(errors).join('\n'), errors, fault, pics, line, n: N }; }
   lines.push(...await squares(pics)); if (q.has('squares')) return { text: lines.join('\n') + errors.join('\n'), errors, fault, pics, line, n: N };
   for (const [name, n, lo, hi, wind, full] of [['low grass, 0.05 to 0.3 m', 60, 0.05, 0.3, 1, 0.45], ['closed leaves, 2 to 20 m', 90, 2, 20, 1, 1], ['ground plants, 0.2 to 1 m', 60, 0.2, 1, 1, 0.45], ['low branches, 2 to 5 m', 60, 2, 5, 1, 0.45], ['crowns, 8 to 20 m', 60, 8, 20, 1, 0.45], ['a dense crown, 8 to 20 m', 240, 8, 20, 1, 0.45], ['a strong wind, 2 to 20 m', 60, 2, 20, 3, 0.45]] as const) {

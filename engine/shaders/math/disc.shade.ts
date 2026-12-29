@@ -24,6 +24,10 @@ export class Disc {
   quarter(): Disc {
     return { way: vec2(-this.way.y, this.way.x) };
   }
+  /** an eighth of a turn on */
+  eighth(): Disc {
+    return { way: 0.70710678 * vec2(this.way.x - this.way.y, this.way.x + this.way.y) };
+  }
   /** a golden angle on */
   next(): Disc {
     return { way: vec2(-0.73736888 * this.way.x - 0.67549029 * this.way.y, 0.67549029 * this.way.x - 0.73736888 * this.way.y) };

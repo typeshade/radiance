@@ -30,10 +30,10 @@ class Drawn {
 }
 const copy = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 16; i++) to[i] = from[i]!; }, copy3 = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 3; i++) to[i] = from[i]!; };
 
-/** the edge of the near shadow: narrow (one filter), soft (the crowns as wide as the sun makes them), rays (every caster so, with this many reads for a question; it needs the temporal filter) */
+/** the edge of the near shadow: narrow (one filter), soft (the crowns as wide as the sun makes them), rays (every caster so; it needs the temporal filter), rays2 (the same with twice the reads for the high casters) */
 export type ShadowEdge = 'soft' | 'narrow' | 'rays' | 'rays2';
 /** what the shaders get for it (Frame was.z): 0, 1, or one more than the reads (lib-casters.shade.ts coneReads) */
-export const edgeValue = (edge: ShadowEdge, gathered: boolean): number => (edge === 'narrow' ? 0 : edge === 'soft' || !gathered ? 1 : edge === 'rays' ? 5 : 3);
+export const edgeValue = (edge: ShadowEdge, gathered: boolean): number => (edge === 'narrow' ? 0 : edge === 'soft' || !gathered ? 1 : edge === 'rays' ? 5 : 9);
 /** whether the shadow texture has the layers for four near maps: for the soft edge, asked for or the tier's, and where the edge may change later. A phone has one map */
 export const fourMaps = (tier: { readonly name: string; readonly soft: number }, edge?: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || (edge ? edge !== 'narrow' : tier.soft > 0));
 
