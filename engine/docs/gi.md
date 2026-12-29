@@ -117,6 +117,7 @@ A cell keeps what its 32 ways meet, and the 32 ways are always the same. So the 
 - The buffer `mend` keeps the difference to the 32 ways, 16 bytes a cell (`shaders/lib-gifine.shade.ts`). `gather` puts it on the light of each round.
 - **Another sun.** How much of the sky a cell sees depends on the place alone. That part of the difference stays. The part that belongs to the last light goes away in the 8 rounds that follow a change. Then the cells look again.
 - **Another block.** A block that leaves loses its difference. After each fill or trace all cells look again when the rounds are done.
+- For 320 to 448 open blocks the sets take 112 to 152 frames on a fast GPU, and the steps 32 more. That is about 3 s at 60 frames a second. A GPU with no clock gives 4 blocks a frame, and needs about 15 s.
 - `atRest` waits for the other ways. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
 
 A cell with all its ways takes less of the cells round it (1.4 in place of 0.8 in `spread`), because it needs their mean less.

@@ -197,7 +197,8 @@ export function tiltOf(c: f32): vec3 {
   const y = floor(c / 256.) - x * 256.;
   return (vec3(x, y, c - floor(c / 256.) * 256.) - 127.) / 127.;
 }
-// w: the openness of the point p, xyz: how far what is open leans from its normal (tiltCode). proj: world -> clip of the picture that tex was made from; near: x, y its texels, z how strong, w 1 when it is there
+// w: the openness of the point p, xyz: how far what is open lies from its normal (tiltCode). proj: world -> clip of the picture that tex was made from;
+// near: x, y its texels, z how strong, w 1 when it is there
 export function nearRead(p: vec3, proj: mat4, near: vec4, tex: texture_2d<f32>): vec4 {
   const c = proj * vec4(p, 1.);
   if (near.w < 0.5 || c.w < 0.1) {
