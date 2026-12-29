@@ -35,10 +35,14 @@ The temporal filter reads the last result where each point was.
 - The old colour is held to the colours round the pixel (3 standard deviations).
 - Where nothing near a pixel moves, the old colour may lie a quarter of the range further off (`calm`). A leaf thinner than a pixel is
   in some frames and not in others, and without this it came and went. A walk of the camera and the wind's motion end it. A turn does not.
-- Near white one step of the pressed scale is far more light: about 25 times more at 4 times white. So the distance that the old colour may lie off
-  shrinks with what is left up to 1 (`room`). Without this rule a walk left a line in the sky for each frame, along the edge of a near rock.
-- The mean of the strongest channel is made on its own (`whole`). In light that is almost white, the rounding of `rg11b10ufloat` makes now red and
-  now green the strongest. The mean of such colours alone is up to 13 % too dark (calculated), and the sky of a cave had dark bands.
+- Near white one step of the pressed scale is far more light. At 4 times white, 0.01 of the scale is 23 % of the light. So where an edge went by a
+  few frames ago, the distance that the old colour may lie off shrinks with what is left up to 1 (`room`). There the strongest channel of the old
+  colour is also held to those of the nine pixels. Without these two rules a walk left a line in the sky for each frame, along the edge of a near rock.
+- An edge of two motions holds no more than 4 frames, and that marks the pixels which an edge went by. Elsewhere `calm` stays whole, so a far twig
+  before a bright sky does not flicker.
+- The mean of the strongest channel is made on its own, near white only (`whole`). In light that is almost white, the rounding of `rg11b10ufloat`
+  makes now red and now green the strongest. The mean of such colours alone is 15 % too dark at 4.2 times white and 20 % at 8.2 (simulated), and the
+  sky of a cave had dark bands.
 - A pixel that has only one or two frames takes a part of its neighbours while the camera turns (`young`). A turn brings new places in at one side of the picture.
 - A jump of the camera, of the clock or of the sun, and a new size, drop the history (`isCut`).
 - A picture in which nothing moves gathers up to 40 frames and comes to rest. After 8 frames the old colour is no longer held to those of now (`rest`).

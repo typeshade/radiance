@@ -87,11 +87,12 @@ function strongest(c: vec3): f32 {
 }
 // A mean t of pressed colours, with the mean `top` of their strongest channels as its own strongest one. Where the light is nearly white, the rounding of
 // the light's format makes now red and now green the strongest. The mean of such colours has no channel as strong as they had, and so close to
-// 1 a hundredth less is a quarter of the light: the sky had a dark band where its blue goes over into its yellow. (No more than WHOLE: the
-// mean of a red and of a green leaf is darker than both, and right)
-const WHOLE: f32 = 1.03;
+// 1 a hundredth less is a quarter of the light: the sky had a dark band where its blue goes over into its yellow. (Only near white, and no more
+// than WHOLE more in a frame: the mean of a red and of a green leaf is darker than both, and right. The gain comes back with the history, so in
+// weaker light it would grow from frame to frame)
+const WHOLE: f32 = 0.03;
 function whole(t: vec3, top: f32): vec3 {
-  return t * clamp(top / max(strongest(t), 0.0001), 1., WHOLE);
+  return t * clamp(top / max(strongest(t), 0.0001), 1., 1. + WHOLE * smoothstep(0.85, 0.95, top));
 }
 function toYCoCg(c: vec3): vec3 {
   return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
@@ -241,8 +242,10 @@ export function blend(p: builtin<"position">): vec4 {
   const go = step * post.size.xy;
   const calm = select(post.calm.x * (1. - smoothstep(0., post.calm.y, sqrt(max(fast, dot(go, go))))), 0., beside);
   // (near white the same step of a pressed value is far more light, and the local exposure shows it: the edge of a rock that a walk moves over the
-  // sky left a line there for each frame. So what the history may lie off shrinks with what is left up to 1)
-  const room = clamp((1. - high) * 2.5, 0.02, 1.);
+  // sky left a line there for each frame. So where an edge went by a few frames ago, what the history may lie off shrinks with what is left up to 1.
+  // Not elsewhere: a far twig before the sky needs all of it)
+  const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
+  const room = select(1., clamp((1. - high) * 2.5, 0.02, 1.), held < 7.5);
   const box = sqrt(max(m2 / 9. - m1 * m1, vec3(0.))) * select(post.taa.y, post.calm.w, beside) + (0.002 + calm) * room;
   // (the history is a mean of pressed values, so its box lies round such a mean: the mean of their roots is less, and a history
   // that is held to it grows darker where leaves are seen before the sky)
@@ -256,7 +259,6 @@ export function blend(p: builtin<"position">): vec4 {
   const u = abs(v / box);
   const far = max(max(u.x, u.y), u.z);
   const hc = mix(clamp(fromYCoCg(m1 + v / max(far, 1.)), vec3(0.), vec3(1.)), h, post.hide.w);
-  const held = heldOf(textureLoad(history, vec2i(from * post.size.xy), 0).a);
   // a sample far from the pixel's middle says less of it (a picture that is enlarged)
   const say = clamp(ws * post.fine.y, 0., 1.);
   // (between the texels of the history every reading takes some of its detail: there this frame counts for more)
@@ -271,12 +273,13 @@ export function blend(p: builtin<"position">): vec4 {
   const w = (select(max(post.taa.x, 1. / (held + 1.)), post.taa.x, held > 7.5) + max(post.fine.w * off, post.hide.y * split)) * say;
   // 1 -> 2 -> 4 -> 8: a step up in one, a half and a quarter of the frames
   const up = select(1., 0., interleaved(p.yx + 17., post.jit.w) * max(held, 1.) > 1.);
-  const level = clamp(log2(held) + up, 0., 3.);
+  // (an edge of two motions holds no more than 4 frames: when it has gone by, the pixel is known by that)
+  const level = clamp(log2(held) + up, 0., select(3., 2., beside || split > 0.01));
   // (the rounding of the light's format moves a colour that is nearly white, and its strongest channel hardly at all: that one is held closer)
   const slack = (0.002 + calm) * room * room;
   const old = hc * hc;
   const top = strongest(old);
-  const past = old * mix(clamp(top, low - slack, high + slack) / max(top, 0.0001), 1., post.hide.w);
+  const past = old * mix(clamp(top, low - slack, high + slack) / max(top, 0.0001), 1., select(1., post.hide.w, held < 7.5));
   return stored(kept(whole(mix(past, cur, w), mix(strongest(past), strongest(cur), w))), p.xy, level / 3.);
 }
 
