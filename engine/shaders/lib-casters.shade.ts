@@ -72,14 +72,18 @@ export class SunCone {
   spot: SunSpot;
   tilt: vec2;    // how far up the light the surface goes, a texel on in the map (metres). What lies below it there hides nothing of the sun: a trunk does not shade itself
   place: f32;    // the height of the place
-  noise: f32;    // 0 to 1, another one for each pixel and frame
-  own: f32;      // 0 to 1, the pixel's own: neighbours with the same noise do not read at the same place, or lines show
+  // Three numbers from 0 to 1. Each pixel begins with its own, and goes on by the same steps from frame to frame. So the frames of a pixel lie more even over the disc than random ones, and
+  // the filtered light has half the grain (docs/sun-rays.md)
+  noise: f32;    // the angle of the reads
+  own: f32;      // how far out they lie
+  pick: f32;     // which pair is asked, where one is enough
   a: vec2;       // the sides of what the pixel spans in the map (texels). 0: it is small
   b: vec2;
 
   /** map, n: the matrix of the map, and the normal of the surface */
   static at(spot: SunSpot, map: mat4, n: vec3, pixel: vec2, turn: f32): SunCone {
-    return { spot: spot, tilt: SunCone.along(map, n) * spot.texel, place: (0.5 - spot.ref) / spot.metre, noise: interleaved(pixel, turn), own: interleaved(pixel.yx + 31., 0.), a: vec2(0.), b: vec2(0.) };
+    const far = interleaved(pixel.yx + 31., 0.);
+    return { spot: spot, tilt: SunCone.along(map, n) * spot.texel, place: (0.5 - spot.ref) / spot.metre, noise: fract(interleaved(pixel, 0.) + turn), own: fract(far + 6. * turn), pick: fract(7.3 * far + 10. * turn), a: vec2(0.), b: vec2(0.) };
   }
   /** for the point `world` of the picture that right, up and fwd (Frame camRight, camUp, camFwd) look at. turn: another noise for each frame (Frame jit.z) */
   static of(spot: SunSpot, map: mat4, n: vec3, world: vec3, eye: vec3, right: vec4, up: vec4, fwd: vec3, turn: f32): SunCone {
@@ -99,7 +103,7 @@ export class SunCone {
   }
   /** a pixel that spans many texels. a, b: its sides (parts of the map) */
   over(a: vec2, b: vec2): SunCone {
-    return { spot: this.spot, tilt: this.tilt, place: this.place, noise: this.noise, own: this.own, a: a * this.spot.size, b: b * this.spot.size };
+    return { spot: this.spot, tilt: this.tilt, place: this.place, noise: this.noise, own: this.own, pick: this.pick, a: a * this.spot.size, b: b * this.spot.size };
   }
   /** how wide the edge of a caster at the height `mean` is: from its middle to its rim (texels) */
   radius(mean: f32): f32 {
@@ -115,12 +119,12 @@ export class SunCone {
    *  casters are */
   open(pairs: u32, first: u32, count: u32, mean: f32, above: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const r = this.radius(mean);
-    let disc = Disc.turned(this.noise + 0.25 * f32(first));
+    let disc = Disc.turned(0.5 * this.noise + 0.25 * f32(first));
     let s = 0.;
     // Two by two, one across the middle from the other. So where the light goes evenly from bright to dark each pair has the light of the middle, and the reads of a frame differ little from
     // those of the next
     for (let k = first; k < first + count; k++) {
-      const z = fract(7. * this.noise + this.own + 0.5 * f32(k));
+      const z = fract(this.own + 0.5 * f32(k));
       const off = disc.within(k, pairs, z) * r + this.a * (fract(z + 5. * this.noise) - 0.5) + this.b * ((f32(k) + this.own) / f32(pairs) - 0.5);
       s = s + this.read(off, above, map, smp) + this.read(-off, above, map, smp);
       disc = disc.quarter();
@@ -138,7 +142,7 @@ export class SunCone {
       return { share: 0., reads: 0 };
     }
     // (up in a crown some of the group lie below the place: those above it are half way to the highest, on the mean)
-    const far = max(c.mean, 0.5 * (this.place + c.high));
+    const far = max(c.mean, 0.5 * (this.place + low.top));
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
     const pairs = n / 2;
     const one = low.lowTop <= this.place || c.split <= this.place;
@@ -146,7 +150,7 @@ export class SunCone {
     if (one || share <= 0.) {
       return { share: share, reads: n };
     }
-    const mean = max(low.mean, 0.5 * (this.place + low.high));
+    const mean = max(low.mean, 0.5 * (this.place + low.lowTop));
     const few = select(pairs, 1, this.radius(mean) < SMALL);
     const both = this.open(few, 0, few, mean, this.place, map, smp);
     if (both >= 1.) {
@@ -157,7 +161,7 @@ export class SunCone {
       return { share: lightOf(share, 0., both, clear), reads: n + 4 * few };
     }
     // (one pair of the high reads is enough, any of them: the frames gather it)
-    const any = u32(fract(13. * this.noise + this.own) * f32(pairs));
+    const any = u32(this.pick * f32(pairs));
     return { share: lightOf(share, this.open(pairs, any, 1, far, this.place, map, smp), both, clear), reads: n + 4 * few + 2 };
   }
 }

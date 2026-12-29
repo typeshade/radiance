@@ -7,7 +7,7 @@ import { shaderFns } from '../../tools/shader_cpu.ts';
 
 const lib = shaderFns('lib-casters'), map = shaderFns('casters'), disc = shaderFns('math/disc');
 const texel = 0.031, spot = { uv: [0, 0], ref: 0.5, size: 2048, texel, metre: 0.005, layer: 0, mid: [0, 0] };
-const cone = (place: number) => ({ spot, tilt: [0, 0], place, noise: 0, own: 0, a: [0, 0], b: [0, 0] });
+const cone = (place: number) => ({ spot, tilt: [0, 0], place, noise: 0, own: 0, pick: 0, a: [0, 0], b: [0, 0] });
 
 test('the switch: the draws know the edge by one number, and the cone reads that less one. Without the temporal filter the soft edge stands in', () => {
   const reads = (edge: 'soft' | 'narrow' | 'rays' | 'rays2', gathered: boolean): number => lib['coneReads']!(edgeValue(edge, gathered)) as number;
