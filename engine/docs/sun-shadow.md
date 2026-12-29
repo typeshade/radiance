@@ -76,7 +76,8 @@ from frame to frame, in levels of 255. The columns are the narrow filter, the ve
 - In a turn of 3 and 6 rad/s, 2.50 and 2.24 % of the pixels are more than 16 levels off a still camera's. With `ccf0e1b` they were 0.34 and 0.66 %.
   They match 2 to 3 frames after the stop, and no shadow is missing.
 
-The version of now, with 12 reads at an edge, is not measured there yet.
+The version of now, with 12 reads at an edge, has 17 to 26 % fewer steps of 16 or more there than the one with 8. Steps of 8 or more fall by 4 to 12 %.
+They stay above those of the narrow filter at each of the five places, and are 1.7 to 1.9 times as many at g and m.
 
 ### Why the test page missed it
 
