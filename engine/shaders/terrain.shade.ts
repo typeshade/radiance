@@ -231,7 +231,7 @@ function groundAt(f: VOut): vec4 {
     col = clamp(col + wgt * (c0 - ca + dc), vec3(0.), vec3(1.));
     nxy = nxy + wgt * Soil.turnedBack(lead, (n0 - na) * 2. + dn);
   }
-  // large patches of lighter and darker ground, so the repeat of the textures does not show from above
+  // large patches of lighter and darker ground, as light and damp vary over a forest floor
   const macro = 0.5 + 0.45 * valueNoise(p * 0.13 + 5.) * valueNoise(p * 0.031 + 9.);
   // moss: green where the ground stays damp, most under the crowns
   const cover = textureSampleLevel(coverTex, smpTile, p / frame.ground.x + 0.5, 0.).r;

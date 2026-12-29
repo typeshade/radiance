@@ -560,6 +560,10 @@ its test is the start of the reference. Also, the work on the owner's desktop
   accepted sections 8 to 10 and the merge of this record: "네". Later that day the owner accepted
   section 11: "네, #160 승인하고 데스크탑 작업도 백업해주세요". On 2026-12-29 the owner accepted section 12 and its merge: "네".
 - **Amendment, 2026-12-29.** Section 12 names the ground without a repeat, and section 1 names it as an exception.
+  The owner reported the fault on 2026-12-29: "그리고 숲 데모에서 바닥에 패턴이 보여요". Later that day the owner asked for the
+  delivery of the repair: "다 고쳐지면 바로 배포해주세요".
+- **Deviation, 2026-12-29, closed.** The amendment on the ground and its code are one pull request, not two. The repair
+  is one shader, and the amendment names no other change.
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for
   `units/gi.ts` after #166 had changed the indirect light. A change of each unit at once was too large to review.
   No file is left out of the scan in `engine/src/layers.test.ts`.
