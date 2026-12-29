@@ -11,7 +11,7 @@
 // - choose: one group. It compares the sums with what each block holds, and takes the first blocks within the work of the frame.
 // - list: the clusters of the chosen blocks, as jobs. next: how many groups the lists that were just written need.
 import { terrainHeight } from "./lib-common.shade.ts";
-import { BLOCKS, CLUSTER_COST, FILL_COST, SIDE, Stand, Sum, TRACE_COST, ballMeets, ballOf, blockAt, boxMeets, clusterKey, follow as followed, highBlock, inCut, isAnew, isInside, keptAny, keyOf, lackOf, limitOf, lowBlock, partOf, placeOf } from "./lib-giplan.shade.ts";
+import { BLOCKS, Box, CLUSTER_COST, FILL_COST, SIDE, Stand, Sum, TRACE_COST, ballMeets, ballOf, blockAt, boxMeets, boxOf, clusterKey, follow as followed, highBlock, inCut, isAnew, isInside, keptAny, keyOf, lackOf, limitOf, lowBlock, partOf, placeOf } from "./lib-giplan.shade.ts";
 import { bits, hasBit } from "./math/bits.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
 
@@ -63,7 +63,7 @@ class Block {
   look: u32;       // the versions of the colours then: the grounds', the draws'
   paint: u32;
   marks: u32;      // the bits below
-  mine: u32;       // its place among the frame's filled blocks + 1, or 0
+  spare: u32;
 }
 class Shape {
   ball: vec4;                      // round its clusters in its frame; w below zero: nothing is known of it
@@ -106,22 +106,23 @@ declare const mats: storage<array<vec4>>;      // per draw: the mean colour, w 0
 declare const shapes: storage<array<Shape>, "read_write">;
 declare const forms: storage<array<Form>>;
 declare const formsW: storage<array<Form>, "read_write">;
-declare const cuts: storage<array<vec4u>>;     // the clusters of the cuts: page slot << 8 | cluster, draw, page in the scene << 8 | cluster, how much too coarse it is
+declare const cuts: storage<array<vec4u>>;     // the ball round each shape, SHAPES of them. Then the clusters of the cuts: page slot << 8 | cluster, draw, page in the scene << 8 | cluster, how much too coarse it is
 declare const cutsW: storage<array<vec4u>, "read_write">;
-declare const items: storage<array<u32>>;      // three words each: plant; (part instance + 1) << 9 | volume << 8 | place of the block; first of `cuts` << 6 | how many
+declare const items: storage<array<u32>>;      // what stands in a volume, three words each: plant << 12 | shape; (part instance + 1) << 1 | volume; first of `cuts` << 6 | how many
 declare const itemsW: storage<array<u32>, "read_write">;   // after ITEMS of them the plants with loose part instances, two words each: plant; first loose one << 7 | how many
 declare const sums: storage<array<u32>>;       // eight words a block (lib-giplan.shade.ts Sum)
 declare const sumsW: storage<array<atomic<u32>>, "read_write">;
-declare const blocks: storage<array<Block>>;
 declare const blocksW: storage<array<Block>, "read_write">;
 declare const asked: storage<array<atomic<u32>>, "read_write">;   // how many entries were asked for, more than fit or not: [0] cuts, [1] items, [2] plants with loose part instances, [3] jobs
 declare const go: storage<array<u32>, "read_write">;              // the groups of each kernel, three words each (GO_*)
 declare const jobsW: storage<array<vec4u>, "read_write">;         // gi.shade.ts jobs
-declare const atWork: storage<array<vec4<i32>>, "read_write">;    // gi.shade.ts blocks
+declare const atWork: storage<array<vec4<i32>>, "read_write">;    // gi.shade.ts blocks. A place for a filled block that is not used has w -1
+declare const workR: storage<array<vec4<i32>>>;
 declare const wipes: storage<array<u32>, "read_write">;           // the blocks to clear: volume << 8 | place
 declare const heightTex: texture_2d<f32>;
 
-const CUTS: u32 = 65536;
+const SHAPES: u32 = 4096;
+const CUTS: u32 = 262144;
 const ITEMS: u32 = 262144;
 const CROWDS: u32 = 16384;
 const JOBS: u32 = 32768;
@@ -265,15 +266,16 @@ export function cutCount(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
 }
 @compute([1, 1, 1])
 export function cutStart(): void {
-  let at: u32 = 0;
+  let at = SHAPES;
   for (let i: u32 = 0; i < ask.num.y; i++) {
+    cutsW[i] = bitcast<vec4u>(formsW[i].ball);
     formsW[i].any = formsW[formsW[i].model].here;
     for (let v: u32 = 0; v < 2; v++) {
       const n = formsW[i].count[v];
-      const from = min(at, CUTS);
+      const from = min(at, SHAPES + CUTS);
       formsW[i].start[v] = from;
       formsW[i].put[v] = from;
-      formsW[i].n[v] = min(n, CUTS - from);
+      formsW[i].n[v] = min(n, SHAPES + CUTS - from);
       formsW[i].count[v] = 0;
       at = at + n;
     }
@@ -281,7 +283,7 @@ export function cutStart(): void {
   for (let i: u32 = 0; i < ask.num.y; i++) {
     formsW[i].here = 0;
   }
-  atomicStore(asked[0], at);
+  atomicStore(asked[0], at - SHAPES);
 }
 @compute([64, 1, 1])
 export function cutFill(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
@@ -298,7 +300,7 @@ export function cutFill(wid: builtin<"workgroup_id">, lid: builtin<"local_invoca
       const lack = u32(f.lack[v]);
       if (f.shape != 0 && lack != 0) {
         const at = atomicAdd(shapes[f.shape - 1].put[v], 1);
-        if (at < CUTS) {
+        if (at < SHAPES + CUTS) {
           cutsW[at] = vec4u(((slot - 1) << 8) | c, f.draw, (page << 8) | c, lack - 1);
         }
       }
@@ -324,8 +326,8 @@ export function enclose(gid: builtin<"global_invocation_id">): void {
   const to = from + formsW[i].n.y;
   let lack = 0.;
   for (let k = from; k < to; k++) {
-    lack = lack + f32(cuts[k].w);
-    const e = cuts[k].x;
+    lack = lack + f32(cutsW[k].w);
+    const e = cutsW[k].x;
     const b = ((e >> 8) * 128 + (e & 255)) * 2;
     const mid: vec4 = cbox[b];
     const half: vec4 = cbox[b + 1];
@@ -340,7 +342,9 @@ export function enclose(gid: builtin<"global_invocation_id">): void {
   const h = (hi - lo) * 0.5;
   const r = length(h);
   if (was.w < 0. || length(lo + h - was.xyz) + r > was.w) {
-    formsW[i].ball = vec4(lo + h, r * 1.05 + 0.1);
+    const ball = vec4(lo + h, r * 1.05 + 0.1);
+    formsW[i].ball = ball;
+    cutsW[i] = bitcast<vec4u>(ball);
   }
 }
 
@@ -375,7 +379,7 @@ export function stand(gid: builtin<"global_invocation_id">): void {
     atomicStore(sumsW[i * 8 + k], 0);
   }
 }
-// a plant or a part instance (tag) of the shape i, onto the blocks that its ball reaches
+// a plant or a part instance (tag) of the shape i: its word onto the blocks that its ball reaches, and its clusters onto the list
 function put(slot: u32, tag: u32, i: u32, s: Stand): void {
   const form: vec4 = forms[i].ball;
   if (form.w < 0.) {
@@ -389,11 +393,11 @@ function put(slot: u32, tag: u32, i: u32, s: Stand): void {
   for (let v: u32 = 0; v < 2; v++) {
     const size = ask.room[v + 2] * SIDE;
     const org: vec4<i32> = light.org[v];
-    const lo = lowBlock(org.xyz, ball.xyz, ball.w, size);
-    const hi = highBlock(org.xyz, ball.xyz, ball.w, size);
+    const lo = lowBlock(org.xyz, ball.xyz - ball.w, size);
+    const hi = highBlock(org.xyz, ball.xyz + ball.w, size);
     const start = forms[i].start[v];
     const n = forms[i].n[v];
-    const many = (n + CHUNK - 1) / CHUNK;
+    let here = false;
     for (let z = lo.z; z <= hi.z; z++) {
       for (let y = lo.y; y <= hi.y; y++) {
         for (let x = lo.x; x <= hi.x; x++) {
@@ -404,19 +408,21 @@ function put(slot: u32, tag: u32, i: u32, s: Stand): void {
           const b = v * BLOCKS + placeOf(c);
           atomicAdd(sumsW[b * 8], word);
           atomicAdd(sumsW[b * 8 + 1], blank);
-          if (many == 0) {
-            continue;
-          }
-          const at = atomicAdd(asked[1], many);
-          for (let k: u32 = 0; k < many; k++) {
-            if (at + k < ITEMS) {
-              const w = (at + k) * 3;
-              itemsW[w] = slot;
-              itemsW[w + 1] = (tag << 9) | b;
-              itemsW[w + 2] = ((start + k * CHUNK) << 6) | min(n - k * CHUNK, CHUNK);
-            }
-          }
+          here = true;
         }
+      }
+    }
+    if (!here || n == 0) {
+      continue;
+    }
+    const many = (n + CHUNK - 1) / CHUNK;
+    const at = atomicAdd(asked[1], many);
+    for (let k: u32 = 0; k < many; k++) {
+      if (at + k < ITEMS) {
+        const w = (at + k) * 3;
+        itemsW[w] = (slot << 12) | i;
+        itemsW[w + 1] = (tag << 1) | v;
+        itemsW[w + 2] = ((start + k * CHUNK) << 6) | min(n - k * CHUNK, CHUNK);
       }
     }
   }
@@ -470,45 +476,54 @@ function standOf(slot: u32, tag: u32): Stand {
   }
   return partOf(plant, pinst[(tag - 1) * 4], pinst[(tag - 1) * 4 + 1]);
 }
-function touches(s: Stand, e: u32, lo: vec3, size: f32): bool {
+function boxIn(s: Stand, e: u32): Box {
   const b = ((e >> 8) * 128 + (e & 255)) * 2;
   const mid: vec4 = cbox[b];
   const half: vec4 = cbox[b + 1];
-  return boxMeets(s, mid.xyz, half.xyz, lo, size);
+  return boxOf(s, mid.xyz, half.xyz);
 }
 @compute([64, 1, 1])
 export function mark(gid: builtin<"global_invocation_id">): void {
   if (gid.x >= light.items) {
     return;
   }
+  const w0 = items[gid.x * 3];
   const w1 = items[gid.x * 3 + 1];
   const w2 = items[gid.x * 3 + 2];
-  const slot = items[gid.x * 3];
-  const tag = w1 >> 9;
-  const b = w1 & 511;
-  const s = standOf(slot, tag);
-  const size = ask.room[(b >> 8) + 2] * SIDE;
-  const lo = vec3(blockAt(light.org[b >> 8].xyz, b & 255)) * size;
-  const word = keyOf(slot, tag, s.p, s.q.xyzw);
-  let what: u32 = 0;
-  let lack: u32 = 0;
-  let count: u32 = 0;
-  let pale: u32 = 0;
+  const v = w1 & 1;
+  const s = standOf(w0 >> 12, w1 >> 1);
+  const ball = ballOf(s, bitcast<vec4>(cuts[w0 & 4095]));
+  const word = keyOf(w0 >> 12, w1 >> 1, s.p, s.q.xyzw);
+  const size = ask.room[v + 2] * SIDE;
+  const org: vec4<i32> = light.org[v];
   const n = w2 & 63;
   for (let k: u32 = 0; k < n; k++) {
     const e: vec4u = cuts[(w2 >> 6) + k];
-    if (touches(s, e.x, lo, size)) {
-      what = what + clusterKey(word, e.z, e.y);
-      lack = lack + e.w;
-      count = count + 1;
-      pale = pale + flag(mats[e.y].w == 0.);
+    const box = boxIn(s, e.x);
+    const lo = lowBlock(org.xyz, box.c - box.h, size);
+    const hi = highBlock(org.xyz, box.c + box.h, size);
+    const what = clusterKey(word, e.z, e.y);
+    const pale = flag(mats[e.y].w == 0.);
+    for (let z = lo.z; z <= hi.z; z++) {
+      for (let y = lo.y; y <= hi.y; y++) {
+        for (let x = lo.x; x <= hi.x; x++) {
+          const c = vec3i(x, y, z);
+          const at = vec3(c) * size;
+          if (!boxMeets(box, at, size) || !ballMeets(ball, at, size)) {
+            continue;
+          }
+          const b = (v * BLOCKS + placeOf(c)) * 8;
+          atomicAdd(sumsW[b + 2], what);
+          atomicAdd(sumsW[b + 4], 1);
+          if (e.w != 0) {
+            atomicAdd(sumsW[b + 3], e.w);
+          }
+          if (pale != 0) {
+            atomicAdd(sumsW[b + 5], 1);
+          }
+        }
+      }
     }
-  }
-  if (count != 0) {
-    atomicAdd(sumsW[b * 8 + 2], what);
-    atomicAdd(sumsW[b * 8 + 3], lack);
-    atomicAdd(sumsW[b * 8 + 4], count);
-    atomicAdd(sumsW[b * 8 + 5], pale);
   }
 }
 
@@ -519,7 +534,6 @@ let many: workgroup<array<u32, 512>>;      // the clusters in it
 let blank: workgroup<array<u32, 512>>;     // what stands in it and has no page here
 let order: workgroup<array<u32, 512>>;
 let near: workgroup<array<u32, 512>>;      // 1: something is in a block next to it, or in itself
-let mine: workgroup<array<u32, 512>>;
 let tally: workgroup<array<atomic<u32>, 10>>;
 let seenBits: workgroup<array<atomic<u32>, 16>>;
 let turn: workgroup<Turn>;
@@ -649,7 +663,6 @@ function settle(i: u32, n: u32): void {
     turn.fill = turn.fill + 1;
     turn.jobs = turn.jobs + n;
     turn.work = turn.work + FILL_COST + n * CLUSTER_COST;
-    mine[i] = turn.fill;
   }
   if ((f & WANT) == 2 && (some || had)) {
     for (let k: u32 = 0; k < 27; k++) {
@@ -686,6 +699,9 @@ function takeFills(): void {
       }
       settle(i, n);
     }
+  }
+  for (let k = u32(turn.fill); k < FILLS; k++) {
+    atWork[k] = vec4i(0, 0, 0, -1);
   }
   // what a way meets may lie far off: once all are filled, every block's ways are traced again. Those of the coarse volume never enter the fine one
   if ((turn.done > 0 && turn.done == fills) || (lightW.blind != 0 && !blind)) {
@@ -766,7 +782,6 @@ function keep(i: u32): void {
     blocksW[i].paint = ask.ver.w;
   }
   blocksW[i].marks = f & LASTING;
-  blocksW[i].mine = mine[i];
 }
 // the round of the light, and what the CPU and the next kernels read
 function finish(): void {
@@ -865,25 +880,33 @@ export function list(gid: builtin<"global_invocation_id">): void {
   if (gid.x >= min(atomicLoad(asked[1]), ITEMS)) {
     return;
   }
+  const w0 = items[gid.x * 3];
   const w1 = items[gid.x * 3 + 1];
-  const b = w1 & 511;
-  const to = blocks[b].mine;
-  if (to == 0) {
+  const w2 = items[gid.x * 3 + 2];
+  const s = standOf(w0 >> 12, w1 >> 1);
+  const ball = ballOf(s, bitcast<vec4>(cuts[w0 & 4095]));
+  const voxel = ask.room[(w1 & 1) + 2];
+  let on: u32 = 0;
+  for (let i: u32 = 0; i < FILLS; i++) {
+    const b: vec4<i32> = workR[i];
+    if ((b.w >> 8) == i32(w1 & 1) && ballMeets(ball, vec3(b.xyz) * voxel, voxel * SIDE)) {
+      on = on | (u32(1) << i);
+    }
+  }
+  if (on == 0) {
     return;
   }
-  const w2 = items[gid.x * 3 + 2];
-  const slot = items[gid.x * 3];
-  const tag = w1 >> 9;
-  const s = standOf(slot, tag);
-  const size = ask.room[(b >> 8) + 2] * SIDE;
-  const lo = vec3(blocks[b].at.xyz) * size;
   const n = w2 & 63;
   for (let k: u32 = 0; k < n; k++) {
     const e: vec4u = cuts[(w2 >> 6) + k];
-    if (touches(s, e.x, lo, size)) {
+    const box = boxIn(s, e.x);
+    for (let i: u32 = 0; i < FILLS; i++) {
+      if ((on & (u32(1) << i)) == 0 || !boxMeets(box, vec3(workR[i].xyz) * voxel, voxel * SIDE)) {
+        continue;
+      }
       const at = atomicAdd(asked[3], 1);
       if (at < JOBS) {
-        jobsW[at] = vec4u(e.x, slot, e.y, (tag << 8) | (to - 1));
+        jobsW[at] = vec4u(e.x, w0 >> 12, e.y, ((w1 >> 1) << 8) | i);
       }
     }
   }

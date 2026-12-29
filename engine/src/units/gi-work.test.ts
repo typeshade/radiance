@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { ENGINE, TYPESHADE_SRC } from '../../tools/env.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 import { follow, placeOf, stood, turn } from './gi.ts';
-import { GROUPS, ORDER, ROOM, SIZE, tablesOf, type GiScene } from './gi-work.ts';
+import { GROUPS, ORDER, ROOM, SHAPES, SIZE, tablesOf, type GiScene } from './gi-work.ts';
 
 const lib = shaderFns('lib-giplan');
 const call = <T>(f: string, ...a: unknown[]): T => lib[f]!(...a) as T;
@@ -41,12 +41,12 @@ test('a part instance stands as today, and a box and a ball touch a block as tod
     // the box: the sums of gi.ts #jobsOf
     const mid = v3(2), half = v3(1.5).map(Math.abs) as V3, size = i & 1 ? 4 : 16, lo = [0, 1, 2].map((k) => Math.floor(want.p[k]! / size + span(-1, 1)) * size); let out = false;
     for (const r of [0, 1, 2]) { const [a, b, e] = [want.m[3 * r]!, want.m[3 * r + 1]!, want.m[3 * r + 2]!], c = want.p[r]! + want.s * (a * mid[0] + b * mid[1] + e * mid[2]), h = want.s * (Math.abs(a) * half[0] + Math.abs(b) * half[1] + Math.abs(e) * half[2]); if (c + h < lo[r]! || c - h > lo[r]! + size) out = true; }
-    expect(call<boolean>('boxMeets', S, mid, half, lo, size)).toBe(!out); if (!out) hits++;
+    expect(call<boolean>('boxMeets', call('boxOf', S, mid, half), lo, size)).toBe(!out); if (!out) hits++;
     const ball = call<ArrayLike<number>>('ballOf', S, [...mid, 1]), c = [0, 1, 2].map((r) => want.p[r]! + want.s * (want.m[3 * r]! * mid[0] + want.m[3 * r + 1]! * mid[1] + want.m[3 * r + 2]! * mid[2])), R = want.s + 0.1;
     let d = 0; for (const r of [0, 1, 2]) d += Math.max(lo[r]! - c[r]!, c[r]! - lo[r]! - size, 0) ** 2;
     expect(call<boolean>('ballMeets', ball, lo, size)).toBe(d <= R * R);
     // the blocks that are looked at hold each one that the ball touches
-    const org = lo.map((x) => x / size - 2), a = call<number[]>('lowBlock', org, ball, ball[3], size), z = call<number[]>('highBlock', org, ball, ball[3], size);
+    const org = lo.map((x) => x / size - 2), a = call<number[]>('lowBlock', org, [0, 1, 2].map((r) => ball[r]! - ball[3]!), size), z = call<number[]>('highBlock', org, [0, 1, 2].map((r) => ball[r]! + ball[3]!), size);
     if (d <= R * R) for (const r of [0, 1, 2]) { expect(a[r]!).toBeLessThanOrEqual(lo[r]! / size); expect(z[r]!).toBeGreaterThanOrEqual(Math.min(lo[r]! / size, org[r]! + [7, 3, 7][r]!)); }
   }
   expect(hits).toBeGreaterThan(400); expect(hits).toBeLessThan(3600);
@@ -97,12 +97,12 @@ test('the kernels compile, none binds more than eight storage buffers, and the u
   expect(made.diagnostics.filter((d) => d.category === 'error').map((d) => d.message)).toEqual([]);
   const pack = packModule(made.module) as unknown as { bindings: { name: string; layout?: Layout }[]; entries: { name: string; bindings: { name: string }[] }[] }, layout = (n: string): Layout => pack.bindings.find((b) => b.name === n)!.layout!;
   const most = Object.fromEntries(pack.entries.map((e) => [e.name, e.bindings.filter((b) => b.name !== 'ask' && b.name !== 'heightTex').length]));
-  expect(most).toEqual({ follow: 3, cutCount: 5, cutStart: 2, cutFill: 6, enclose: 3, stand: 3, reach: 7, reachParts: 8, mark: 8, choose: 7, list: 8, next: 3 });
-  expect([layout('ask').size, layout('light').size, layout('shapes').stride, layout('forms').stride, layout('blocks').stride]).toEqual([SIZE.ask, SIZE.light, SIZE.shape, SIZE.shape, SIZE.block]);
+  expect(most).toEqual({ follow: 3, cutCount: 5, cutStart: 3, cutFill: 6, enclose: 3, stand: 3, reach: 7, reachParts: 8, mark: 8, choose: 7, list: 8, next: 3 });
+  expect([layout('ask').size, layout('light').size, layout('shapes').stride, layout('forms').stride, layout('blocksW').stride]).toEqual([SIZE.ask, SIZE.light, SIZE.shape, SIZE.shape, SIZE.block]);
 });
 test('the unit and the shader agree on the lists and on where the groups of a kernel lie', () => {
   const number = (n: string): number => Number(new RegExp(`const ${n}: u32 = (\\d+);`).exec(text)![1]);
-  expect([number('CUTS'), number('ITEMS'), number('CROWDS'), number('JOBS')]).toEqual([ROOM.cuts, ROOM.items, ROOM.crowds, ROOM.jobs]);
+  expect([number('CUTS'), number('ITEMS'), number('CROWDS'), number('JOBS'), number('SHAPES')]).toEqual([ROOM.cuts, ROOM.items, ROOM.crowds, ROOM.jobs, SHAPES]);
   const at = { cutCount: 'CUT', cutFill: 'CUT', cutStart: 'ONCE', enclose: 'ENCLOSE', stand: 'STAND', reach: 'REACH', reachParts: 'PARTS', mark: 'MARK', list: 'LIST' } as Record<string, string>;
   for (const [n, k] of ORDER) if (k !== undefined) expect([n, k]).toEqual([n, number('GO_' + at[n]!) as never]); else expect(at[n]).toBeUndefined();
   for (const [n, k] of Object.entries(GROUPS)) expect([n, k]).toEqual([n, number('GO_' + n.toUpperCase()) as never]);

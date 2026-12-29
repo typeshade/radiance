@@ -3,8 +3,9 @@
 // - face: a cluster that one of them has in a block and the other has not, whose box ends less than 1 mm from a side of the block. ball: the same for
 //   the ball round the plant. (The GPU counts with 32 bits a number, the CPU with 64.)
 // - place (with &place=1 alone): the record that the placement kernel made of the plant lies a little off today's, and by it the GPU is right.
-// - fault: every other difference.
+// - fault: every other difference. A block with more clusters than a list holds is not compared: notes counts these.
 import { stood, turn } from '../../src/units/gi.ts';
+import { ROOM } from '../../src/units/gi-work.ts';
 import type { InstanceRun } from '../../src/units/meshes.ts';
 import { device, open, type Did, type Eg, type Packs } from './gpu.ts';
 import { light, page, PAGES, random, recordOf, world, type Cl, type Spec, type World } from './world.ts';
@@ -58,7 +59,7 @@ function margins(w: World, block: number, at: string, job: string, rec?: Float32
   if (tag) return { box, ball: Infinity }; const P = s.balls[T.mi]!; let d = 0; for (const r of [0, 1, 2]) { const o = on(P, r); d += Math.max(lo[r]! - o, o - lo[r]! - size, 0) ** 2; }
   return { box, ball: P[3]! * T.s + 0.1 - Math.sqrt(d) };
 }
-type Held = Map<number, { at: string; jobs: string[] }>;
+type Held = Map<number, { at: string; jobs: string[]; over?: boolean }>;
 /** the blocks of the light on the CPU, with the page of each cluster in place of its slot */
 function named(w: World, held: ReadonlyMap<number, readonly string[]>, only?: readonly number[]): Held {
   const pageIn = new Map<number, number>(); w.clusters.usable.forEach((u, g) => { if (u) pageIn.set(w.clusters.slot[g]!, g); });
@@ -71,6 +72,8 @@ function compare(w: World, a: Held, b: Held, where: string, rec?: Float32Array):
   for (const k of new Set([...a.keys(), ...b.keys()])) {
     const x = a.get(k), y = b.get(k); said.blocks++; said.jobs += y?.jobs.length ?? 0;
     if (x && y && x.at !== y.at) { fault(`${where}: block ${k} is ${x.at} and ${y.at}`); continue; }
+    // (neither light has room for all of them, and each leaves others out)
+    if (x?.over) { note('blocks with more clusters than a list holds'); if (x.jobs.length !== ROOM.jobs || y?.jobs.length !== ROOM.jobs) fault(`${where}: block ${k} has ${x.jobs.length} and ${y?.jobs.length} of too many clusters`); continue; }
     const X = new Set(x?.jobs), Y = new Set(y?.jobs); if (X.size !== (x?.jobs.length ?? 0)) fault(`${where}: block ${k} has a cluster twice`); let near = 0, far = 0;
     for (const [has, other, who] of [[X, Y, 'the GPU'], [Y, X, 'the CPU']] as const) for (const j of has) if (!other.has(j)) {
       const m = margins(w, k, (x ?? y)!.at, j); if (Math.abs(m.box) < 1e-3) { said.face++; near++; } else if (Math.abs(m.ball) < 1e-3) { said.ball++; near++; } else {
@@ -100,12 +103,12 @@ async function frames(eg: Eg, packs: Packs, seed: number): Promise<void> {
   const R = random(seed), w = seed % 5 === 0 ? world() : world(randomSpec(R)), n = w.spec.balls.length; for (let i = 0, k = 4 + Math.floor(R() * 12); i < k; i++) w.land(some(R, n, 40, 60));
   // (in two of three scenes some pages are not here)
   const gone = seed % 3 ? 0.3 : 0; w.spec.pages.forEach((_, g) => w.page(g, R() >= gone));
-  const cpu = await light(w), gpu = await device(eg, packs, w, { slots: w.spec.pages.length, plants: 1024, jobs: 20000, place }), log: { last: typeof cpu.last; held: Map<number, string[]>; rounds: number; unseen: number; left: number[]; shown: boolean }[] = [];
-  let bad = false;
+  const cpu = await light(w), gpu = await device(eg, packs, w, { slots: w.spec.pages.length, plants: 1024, jobs: 32768, place }), log: { last: typeof cpu.last; held: Map<number, string[]>; rounds: number; unseen: number; left: number[]; shown: boolean }[] = [];
+  gpu.sync(); const rec = place ? await gpu.records() : undefined; let bad = false;
   const check = (did: Did[]): void => did.forEach((d, i) => {
     const c = log[i]!, where = `seed ${seed} frame ${said.frames++}`; if (bad) return; const before = said.fault, s = (l: number[]): string => [...l].sort((a, b) => a - b).join();
     if (d.fills.map((f) => f.block).join() !== c.last.fills.join()) fault(`${where}: filled ${d.fills.map((f) => f.block)} and ${c.last.fills}, work ${d.work}`);
-    else compare(w, new Map(d.fills.map((f) => [f.block, { at: 'at ' + f.at, jobs: f.jobs.map((j) => j.join()) }])), named(w, c.held), where);
+    else compare(w, new Map(d.fills.map((f) => [f.block, { at: 'at ' + f.at, jobs: f.jobs.map((j) => j.join()), over: f.over }])), named(w, c.held), where, rec);
     if (d.traces.join() !== c.last.traces.join()) fault(`${where}: traced ${d.traces} and ${c.last.traces}`); if (s(d.clears) !== s(c.last.clears)) fault(`${where}: cleared ${s(d.clears)} and ${s(c.last.clears)}`);
     let odd = 0;
     const known = c.last.known; if (known) d.known.forEach((x, k) => { for (let i = 0; i < 32; i++) if (((x ^ known[k]!) >>> i) & 1) {
@@ -130,7 +133,7 @@ async function frames(eg: Eg, packs: Packs, seed: number): Promise<void> {
 async function histories(eg: Eg, packs: Packs, seed: number): Promise<void> {
   const R = random(seed * 7919), pick = (n: number): number => Math.floor(R() * n), w = seed % 4 === 0 ? world() : world(randomSpec(R)), n = w.spec.balls.length, NP = w.spec.pages.length, slots = NP + 3, runs: InstanceRun[] = [];
   const free = (): number => { const used = new Set([...w.clusters.usable].flatMap((u, g) => (u ? [w.clusters.slot[g]!] : []))); let s = pick(slots); while (used.has(s)) s = (s + 1) % slots; return s; }, turnPage = (g: number, here: boolean): void => w.page(g, here, here && !w.clusters.usable[g] ? free() : undefined);
-  const gpu = await device(eg, packs, w, { slots, plants: 4096, jobs: 20000, place }); let [x, y, z] = [0, 8, 0];
+  const gpu = await device(eg, packs, w, { slots, plants: 4096, jobs: 32768, place }); let [x, y, z] = [0, 8, 0];
   for (let step = 0; step < 120; step++) {
     const k = pick(11);
     if (k < 4) runs.push(w.land(some(R, n, 24)));
@@ -155,7 +158,7 @@ async function histories(eg: Eg, packs: Packs, seed: number): Promise<void> {
 
 /** the scenes of src/units/gi-plan.test.ts, one after another: what each asks of today's light, asked of the GPU's */
 async function scenes(eg: Eg, packs: Packs): Promise<void> {
-  const start = async (all = true) => { const w = world(); if (all) PAGES.forEach((_, g) => w.page(g, true)); const l = await device(eg, packs, w, { slots: 5, plants: 256, jobs: 20000, place }); return { w, l, rest: async (x: number, z: number, y = 8) => { const d = await l.rest(x, y, z); said.frames += d.length; return { fills: d.reduce((a, b) => a + b.fills.length, 0), traces: d.reduce((a, b) => a + b.traces.length, 0), rounds: d.at(-1)!.rounds, unseen: d.at(-1)!.unseen, shown: d.at(-1)!.shown, did: d }; } }; };
+  const start = async (all = true) => { const w = world(); if (all) PAGES.forEach((_, g) => w.page(g, true)); const l = await device(eg, packs, w, { slots: 5, plants: 256, jobs: 32768, place }); return { w, l, rest: async (x: number, z: number, y = 8) => { const d = await l.rest(x, y, z); said.frames += d.length; return { fills: d.reduce((a, b) => a + b.fills.length, 0), traces: d.reduce((a, b) => a + b.traces.length, 0), rounds: d.at(-1)!.rounds, unseen: d.at(-1)!.unseen, shown: d.at(-1)!.shown, did: d }; } }; };
   const must = (name: string, ok: boolean, more: unknown = ''): void => { note('scenes'); if (!ok) fault(`${name}: ${JSON.stringify(more)}`); }, same = async (name: string, w: World, held: Held, x: number, z: number): Promise<void> => { const c = await light(w); c.rest(x, z); compare(w, held, named(w, c.held), name); };
   { const { w, l, rest } = await start(); w.land([[0, 20, 20], [1, -20, 10]]); await rest(0, 0); await same('two plants', w, l.held, 0, 0); const before = JSON.stringify([...l.held].sort((a, b) => a[0] - b[0])), run = w.land([[0, 2, 2]]), r = await rest(0, 0); must('a run that comes', r.fills > 0 && r.fills < 60, r.fills); await same('three plants', w, l.held, 0, 0);
     w.drop(run); await rest(0, 0); must('a run that goes', JSON.stringify([...l.held].sort((a, b) => a[0] - b[0])) === before); l.close(); }
@@ -168,7 +171,7 @@ async function scenes(eg: Eg, packs: Packs): Promise<void> {
   { const { w, l, rest } = await start(); w.clusters.draws[1]!.mat = 5; w.mesh.tex.set(0, { color: {} }); w.land([[1, 2, 2]]); await rest(0, 0); w.mesh.tex.set(5, { color: {} }); const a = await rest(0, 0); must('an image that comes', a.fills > 0 && a.traces > 0, [a.fills, a.traces]); l.close(); }
   { const { w, l, rest } = await start(); w.land([[1, 2, 2]]); await rest(0, 0); must('only sky comes in', (await rest(0, 0, 14)).traces > 0); l.close(); }
   { const { w, l, rest } = await start(); w.land([[0, 2, 2], [1, -8, 6]]); await rest(0, 0, 4); const guess = new Set<number>(), see = (d: Did[]): void => { for (const f of d) { for (const c of f.clears) guess.delete(c); for (const t of f.traces) if (t < 256) { if (f.unseen) guess.add(t); else guess.delete(t); } } }; for (let i = 0; i < 7; i++) l.frame(4, 4, 0); see(await l.read()); see((await rest(4, 0, 8)).did); must('ways traced while the sky was unknown', guess.size === 0, [...guess]); l.close(); }
-  { const spec = world().spec, w = world({ ...spec, balls: [spec.balls[0]!, [0, 24, 0, 9]], draws: [{ mat: 0 }, { mat: 1 }, { mat: 1 }] }), l = await device(eg, packs, w, { slots: 5, plants: 256, jobs: 20000, place }), rest = async (): Promise<Did[]> => { const d = await l.rest(0, 8, 0); said.frames += d.length; return d; };
+  { const spec = world().spec, w = world({ ...spec, balls: [spec.balls[0]!, [0, 24, 0, 9]], draws: [{ mat: 0 }, { mat: 1 }, { mat: 1 }] }), l = await device(eg, packs, w, { slots: 5, plants: 256, jobs: 32768, place }), rest = async (): Promise<Did[]> => { const d = await l.rest(0, 8, 0); said.frames += d.length; return d; };
     [0, 1].forEach((g) => w.page(g, true)); w.land([[1, 70, 2]]); must('its page is not here', (await rest()).at(-1)!.unseen > 0); w.mesh.tex.set(0, { color: {} }); w.land([[0, 126, 126]]); await rest(); w.mesh.tex.set(1, { color: {} }); w.page(2, true); const d = await rest(); must('a first page that brings only sky', d.at(-1)!.unseen === 0 && d.some((f) => f.traces.length > 0)); l.close(); }
 }
 

@@ -99,9 +99,10 @@ export async function light(w: World) {
   const tex = { tex: [{}, {}, {}, {}], views: {} } as unknown as GiTextures, any = {} as never;
   const g = new GiLight(eg, pack, w.mesh as unknown as MeshRaster, w.clusters as unknown as ClusterRaster, tex, { scene: sceneOf(w), heights: HEIGHTS, height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19 });
   await g.ready;
+  const plan = (x: number, z: number, y = 8, sun: readonly [number, number, number] = [0, 1, 0]): void => g.plan({ eye: [x, y, z], sun, sunCol: [1, 1, 1], sky: [1, 1, 1] });
   const frame = (x: number, z: number, sun: readonly [number, number, number] = [0, 1, 0], y = 8): void => {
-    const S = g.stats, t = S.traces; jobN = 0; last.fills = []; last.traces = []; last.clears = []; last.known = null; g.plan({ eye: [x, y, z], sun, sunCol: [1, 1, 1], sky: [1, 1, 1] }); g.record({}, { vp: new Float32Array(16), on: true, bias: 0 });
+    const S = g.stats, t = S.traces; jobN = 0; last.fills = []; last.traces = []; last.clears = []; last.known = null; plan(x, z, y, sun); g.record({}, { vp: new Float32Array(16), on: true, bias: 0 });
     for (let i = 0; i < S.traces - t; i++) { const word = blocks[(FILL + i) * 4 + 3]!; last.traces.push(word); if (word >> 8) continue; if (S.unseen) guessed.add(word & 255); else guessed.delete(word & 255); }
   };
-  return { g, held, last, guessed, frame, /** (finer pages are looked for every 12 frames) */ rest(x: number, z: number, y = 8): void { for (let i = 0, still = 0; still < 13; i++) { if (i > 20000) throw new Error('the light finds no rest'); frame(x, z, undefined, y); still = g.atRest ? still + 1 : 0; } } };
+  return { g, held, last, guessed, plan, frame, /** (finer pages are looked for every 12 frames) */ rest(x: number, z: number, y = 8): void { for (let i = 0, still = 0; still < 13; i++) { if (i > 20000) throw new Error('the light finds no rest'); frame(x, z, undefined, y); still = g.atRest ? still + 1 : 0; } } };
 }

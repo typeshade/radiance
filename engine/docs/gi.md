@@ -92,3 +92,16 @@ Leaves keep their own light, `giLeaf`.
 - A model that is not drawn from cluster pages is not in the volumes.
 - There are no mirror reflections. `giShine` knows the light of a cell and shows no picture of the room.
 - A cell with nothing within about four voxels holds no light. The air (`docs/air.md`) takes the light by rule there.
+
+## The plan on the GPU (a trial)
+
+Step 5 of design record 0113 moves the choice of the blocks from the CPU (`GiLight.plan()`) to compute kernels. The kernels are there, and the
+engine does not run them yet.
+
+- `shaders/giplan.shade.ts` holds the kernels, and `shaders/lib-giplan.shade.ts` their arithmetic. `src/units/gi-work.ts` records them.
+- `bun tools/gi/build.ts` builds two pages. `node tools/gi/run.cjs <page> <query>` opens one in Chrome and prints its result.
+- `proof` runs the kernels on the device and `gi.ts` beside them, on the same scenes, and compares the clusters of each block. The query names
+  the part: `part=frames`, `part=histories` or `part=scenes`. `seed=1&n=10` takes ten random scenes from the first on.
+- `time` measures each kernel with the clock of the GPU, and `plan()` on the CPU, on one synthetic scene. `tools/gi/time_entry.ts` lists the
+  numbers of the scene that the query can change. It takes less than a minute.
+- A list that is full drops what does not fit. `GiWork.asked` counts what was asked for, and `time` says when a list was too short.

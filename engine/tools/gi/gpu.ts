@@ -7,7 +7,7 @@ import type { PassClock } from '../../src/gpu/clock.ts';
 import { structOf, type RasterPack } from '../../src/gpu/raster.ts';
 import { Shader, viewOf } from '../../src/gpu/work.ts';
 import type { InstanceRun } from '../../src/units/meshes.ts';
-import { GiWork, SIZE } from '../../src/units/gi-work.ts';
+import { GiWork, ROOM, SIZE } from '../../src/units/gi-work.ts';
 import { HEIGHTS, LAND, PARAMS, recordOf, type World } from './world.ts';
 
 export type Eg = EngineGpu<'texprep'>;
@@ -15,7 +15,7 @@ export interface Packs { readonly giplan: RasterPack; readonly place: RasterPack
 export async function open(): Promise<{ gpu: Gpu; eg: Eg }> { const gpu = await openGpu(document.createElement('canvas')); return { gpu, eg: await openEngineGpu(gpu, {}) as unknown as Eg }; }
 
 /** what a frame did. A block: volume * 256 + its place. jobs: `[page in the scene << 8 | cluster, plant, draw, part instance + 1]`, by filled block */
-export interface Did { fills: { block: number; at: string; jobs: number[][] }[]; traces: number[]; clears: number[]; todo: number; shown: boolean; steps: number; rounds: number; unseen: number; /** a bit for each block that is known */ known: Uint32Array; left: number[]; work: number; asked: number[]; done: boolean; /** the lowest blocks of the volumes */ org: number[][] }
+export interface Did { fills: { block: number; at: string; jobs: number[][]; /** it has more clusters than a frame's list holds */ over: boolean }[]; traces: number[]; clears: number[]; todo: number; shown: boolean; steps: number; rounds: number; unseen: number; /** a bit for each block that is known */ known: Uint32Array; left: number[]; work: number; asked: number[]; done: boolean; /** the lowest blocks of the volumes */ org: number[][] }
 const PAGE = 65536, REC = 16, FILL = 12, BACK = 16;
 
 /** o.place: the placement kernel makes the records of the plants, as in the engine. Else they are today's (gi.ts #rise), rounded to 32 bits. o.slots: page slots, o.plants: slots of plants, o.jobs: jobs read back of a frame at most */
@@ -60,19 +60,19 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
   };
   const word = new Map(structOf(packs.giplan, 'light').fields.map((f) => [f.name, f.offset / 4]));
   const part = { light: 0, asked: SIZE.light, atWork: SIZE.light + 16, wipes: SIZE.light + 16 + SIZE.atWork, jobs: SIZE.light + 16 + SIZE.atWork + 2048 }, ROW = Math.ceil((part.jobs + o.jobs * 16) / 256) * 256;
-  const back = buf(ROW * BACK, 1 | 8), held = new Map<number, { at: string; jobs: string[] }>();
+  const back = buf(ROW * BACK, 1 | 8), held = new Map<number, { at: string; jobs: string[]; over?: boolean }>();
   let queue: { slots: Int32Array }[] = [];
   const read = async (): Promise<Did[]> => {
     const out: Did[] = [], q = queue; queue = []; if (!q.length) return out;
     await eg.work.read(back, (bytes) => q.forEach(({ slots: pageOf }, k) => {
       const at = k * ROW, U = new Uint32Array(bytes, at, ROW / 4), I = new Int32Array(bytes, at, ROW / 4), L = (name: string, i = 0): number => U[word.get(name)! + i]!, W = part.atWork / 4;
-      const asked = [0, 1, 2, 3].map((i) => U[part.asked / 4 + i]!), fills = L('fills'), traces = L('traces'), clears = L('clears'); if (asked[3]! > o.jobs && o.jobs) throw new Error(`${asked[3]} jobs, more than are read back`);
+      const asked = [0, 1, 2, 3].map((i) => U[part.asked / 4 + i]!), fills = L('fills'), traces = L('traces'), clears = L('clears'); if (Math.min(asked[3]!, ROOM.jobs) > o.jobs && o.jobs) throw new Error(`${asked[3]} jobs, more than are read back`);
       const d: Did = { fills: [], traces: [], clears: [...U.subarray(part.wipes / 4, part.wipes / 4 + clears)], shown: L('shown') !== 0, todo: L('todo'), steps: L('steps'), work: L('work'), rounds: L('rounds'), unseen: L('unseen'), known: U.slice(word.get('known')!, word.get('known')! + 16), left: [L('left'), L('left', 1)], asked, done: false, org: [0, 1].map((v) => [...I.subarray(word.get('org')! + v * 4, word.get('org')! + v * 4 + 3)]) };
       d.done = d.shown && !d.todo && !d.left[0] && !d.left[1];
-      for (let i = 0; i < fills; i++) d.fills.push({ block: I[W + 4 * i + 3]!, at: I.slice(W + 4 * i, W + 4 * i + 3).join(), jobs: [] });
+      for (let i = 0; i < fills; i++) d.fills.push({ block: I[W + 4 * i + 3]!, at: I.slice(W + 4 * i, W + 4 * i + 3).join(), jobs: [], over: asked[3]! > ROOM.jobs });
       for (let i = 0; i < traces; i++) d.traces.push(I[W + 4 * (FILL + i) + 3]!);
       for (let i = 0, J = part.jobs / 4; i < Math.min(asked[3]!, o.jobs); i++) { const j = U.subarray(J + 4 * i, J + 4 * i + 4), f = d.fills[j[3]! & 255]; if (!f) throw new Error('a job of a block that is not at work'); f.jobs.push([pageOf[j[0]! >>> 8]! * 256 + (j[0]! & 255), j[1]!, j[2]!, j[3]! >>> 8]); }
-      for (const c of d.clears) held.delete(c); for (const f of d.fills) held.set(f.block, { at: 'at ' + f.at, jobs: f.jobs.map((j) => j.join()).sort() }); out.push(d);
+      for (const c of d.clears) held.delete(c); for (const f of d.fills) held.set(f.block, { at: 'at ' + f.at, jobs: f.jobs.map((j) => j.join()).sort(), over: f.over }); out.push(d);
     })); return out;
   };
   return { plan, held, sync, /** the frames since the last read */ read,

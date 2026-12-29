@@ -1,4 +1,4 @@
-// Builds the pages of tools/gi into out/report/gi. Then tools/gi/run.cjs opens one.
+// Builds the pages of tools/gi into out/report/gi: proof.html (proof_entry.ts) and time.html (time_entry.ts). Then tools/gi/run.cjs opens one.
 // usage (from engine/): bun tools/gi/build.ts
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ENGINE, REPORT, TYPESHADE_SRC } from '../env.ts';
@@ -10,7 +10,7 @@ const packs = Object.fromEntries(['giplan', 'place'].map((name) => {
 }));
 writeFileSync(out + '/programs.json', JSON.stringify(packs));
 const plugin = { name: 'typeshade-runtime', setup(b: { onResolve(o: { filter: RegExp }, f: () => { path: string }): void }) { b.onResolve({ filter: /^typeshade\/runtime$/ }, () => ({ path: TYPESHADE_SRC + '/runtime.ts' })); } };
-for (const page of ['proof']) {
+for (const page of ['proof', 'time']) {
   const b = await Bun.build({ entrypoints: [`${ENGINE}/tools/gi/${page}_entry.ts`], outdir: out, target: 'browser', format: 'esm', plugins: [plugin] }); if (!b.success) { console.log(b.logs); process.exit(1); }
   writeFileSync(`${out}/${page}.html`, `<!doctype html><meta charset="utf-8"><title>gi ${page}</title><pre id="out">running</pre><script type="module" src="${page}_entry.js"></script><script type="module">window.result.then((r) => { document.getElementById('out').textContent = r.text ?? JSON.stringify(r, null, 1); });</script>`);
 }

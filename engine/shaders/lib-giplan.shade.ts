@@ -38,12 +38,13 @@ export function keptAny(was: vec3<i32>, org: vec3<i32>): bool {
   const d = abs(org - was);
   return d.x < SPAN.x && d.y < SPAN.y && d.z < SPAN.z;
 }
-/** the lowest and the highest block of the volume that the ball (c, r) may reach. size: metres a block a side */
-export function lowBlock(org: vec3<i32>, c: vec3, r: f32, size: f32): vec3<i32> {
-  return max(vec3i(floor((c - r) / size)), org);
+/** the lowest and the highest block of the volume that something reaches from its lowest corner `at` on, and to its highest. size: metres a block
+ *  a side */
+export function lowBlock(org: vec3<i32>, at: vec3, size: f32): vec3<i32> {
+  return max(vec3i(ceil(at / size)) - 1, org);
 }
-export function highBlock(org: vec3<i32>, c: vec3, r: f32, size: f32): vec3<i32> {
-  return min(vec3i(floor((c + r) / size)), org + SPAN - 1);
+export function highBlock(org: vec3<i32>, at: vec3, size: f32): vec3<i32> {
+  return min(vec3i(floor(at / size)), org + SPAN - 1);
 }
 
 // ---- what stands where
@@ -69,12 +70,23 @@ export function ballMeets(ball: vec4, lo: vec3, size: f32): bool {
   const d = max(max(lo - ball.xyz, ball.xyz - (lo + size)), vec3(0.));
   return dot(d, d) <= ball.w * ball.w;
 }
-/** whether a box of the model's frame (its middle and half sides) touches that block */
-export function boxMeets(s: Stand, mid: vec3, half: vec3, lo: vec3, size: f32): bool {
+/** a box along the axes of the world: its middle and half sides */
+export class Box {
+  c: vec3;
+  h: vec3;
+}
+/** the box round a box of the model's frame */
+export function boxOf(s: Stand, mid: vec3, half: vec3): Box {
   const p: vec4 = s.p;
   const turn = Quat.of(s.q.xyzw);
   const c = p.xyz + turn.rotate(mid) * p.w;
   const h = (abs(turn.rotate(vec3(half.x, 0., 0.))) + abs(turn.rotate(vec3(0., half.y, 0.))) + abs(turn.rotate(vec3(0., 0., half.z)))) * p.w;
+  return { c: c, h: h };
+}
+/** whether a box touches that block */
+export function boxMeets(box: Box, lo: vec3, size: f32): bool {
+  const c: vec3 = box.c;
+  const h: vec3 = box.h;
   const hi = lo + size;
   return c.x + h.x >= lo.x && c.y + h.y >= lo.y && c.z + h.z >= lo.z && c.x - h.x <= hi.x && c.y - h.y <= hi.y && c.z - h.z <= hi.z;
 }

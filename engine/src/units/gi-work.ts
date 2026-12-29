@@ -14,8 +14,8 @@ export const ORDER = [['follow'], ['cutCount', 0], ['cutStart', 3], ['cutFill', 
 type Name = (typeof ORDER)[number][0];
 /** where the groups of the passes of gi.shade.ts lie in `go`. relight: two, a volume each. wipe: the blocks to clear */
 export const GROUPS = { splat: 24, ground: 27, resolve: 30, trace: 33, relight: 36, gather: 42, spread: 45, wipe: 48 } as const;
-/** how many entries each list holds (giplan.shade.ts CUTS, ITEMS, CROWDS, JOBS) */
-export const ROOM = { cuts: 65536, items: 262144, crowds: 16384, jobs: 32768 } as const;
+/** how many entries each list holds (giplan.shade.ts CUTS, ITEMS, CROWDS, JOBS). Before the cuts lie the balls of SHAPES shapes */
+export const SHAPES = 4096, ROOM = { cuts: 262144, items: 262144, crowds: 16384, jobs: 32768 } as const;
 /** bytes: of `ask`, of the state, of a shape, of a block (Ask, Light, Shape, Block), of a frame's blocks at work */
 export const SIZE = { ask: 96, light: 240, shape: 96, block: 64, atWork: 36 * 16 } as const;
 const BLOCKS = 512, MODELS = 1024;
@@ -58,7 +58,7 @@ export function tablesOf(s: GiScene): { table: Uint32Array; at: { tour: number; 
     }
     first.push(at, loose.length / 2 - at);
   });
-  if (s.parts.length / 16 >= 1 << 23 || loose.length / 2 >= 1 << 25) throw new Error('more part instances than an item of the plan can name');
+  if (s.parts.length / 16 >= 1 << 23 || loose.length / 2 >= 1 << 25) throw new Error('more part instances than an item of the plan can name'); if (rec.length > SHAPES) throw new Error(`${rec.length} shapes, an item of the plan names at most ${SHAPES}`);
   const at = { tour: 0, model: tour.length, draw: tour.length + MODELS + first.length, loose: tour.length + MODELS + first.length + s.draws };
   const table = new Uint32Array(at.loose + Math.max(loose.length, 2)); table.set(tour); table.set(of, at.model); table.set(first, at.model + MODELS); table.set(drawShape, at.draw); table.set(loose, at.loose);
   const shapes = new ArrayBuffer(Math.max(rec.length, 1) * SIZE.shape), F = new Float32Array(shapes), U = new Uint32Array(shapes), W = SIZE.shape / 4;
@@ -87,12 +87,12 @@ export class GiWork {
     const b = (buffer: Buf): Resource => ({ buffer });
     this.#askBuf = buf(SIZE.ask, BUF.UNIFORM | BUF.COPY_DST, 'gi ask'); this.light = buf(SIZE.light, R, 'gi state'); this.blocks = buf(BLOCKS * SIZE.block, R, 'gi block states'); this.asked = buf(16, R, 'gi asked');
     this.go = buf(51 * 4, R | BUF.INDIRECT, 'gi groups'); this.jobs = eg.buffer(ROOM.jobs * 16, R, 'images', 'gi', 'gi jobs'); this.atWork = eg.buffer(SIZE.atWork, R, 'images', 'gi', 'gi blocks'); this.wipes = buf(BLOCKS * 4, R, 'gi wipes');
-    const table = buf(T.table.byteLength, S, 'gi tables'), shapes = buf(T.shapes.byteLength, S, 'gi shapes'), cuts = buf(ROOM.cuts * 16, S, 'gi cuts'), items = buf(ROOM.items * 12 + ROOM.crowds * 8, S, 'gi items'), sums = buf(BLOCKS * 32, S, 'gi sums');
+    const table = buf(T.table.byteLength, S, 'gi tables'), shapes = buf(T.shapes.byteLength, S, 'gi shapes'), cuts = buf((SHAPES + ROOM.cuts) * 16, S, 'gi cuts'), items = buf(ROOM.items * 12 + ROOM.crowds * 8, S, 'gi items'), sums = buf(BLOCKS * 32, S, 'gi sums');
     eg.work.write(table, 0, T.table); eg.work.write(shapes, 0, T.shapes);
     this.#f[3] = scene.size; this.#f[6] = scene.voxel; this.#f[7] = scene.voxel * scene.ratio;
     this.#u.set([T.tour, T.count, 0, scene.mesh ? 1 : 0, T.at.tour, T.at.model, T.at.draw, T.at.loose], 12);
     const things: Record<string, Resource> = { ask: b(this.#askBuf), light: b(this.light), lightW: b(this.light), table: b(table), slots: b(on.slots), pages: b(on.pages), cbox: b(on.cbox), insts: b(on.insts), pinst: b(on.pinst), mats: b(on.mats), shapes: b(shapes), forms: b(shapes), formsW: b(shapes),
-      cuts: b(cuts), cutsW: b(cuts), items: b(items), itemsW: b(items), sums: b(sums), sumsW: b(sums), blocks: b(this.blocks), blocksW: b(this.blocks), asked: b(this.asked), go: b(this.go), jobsW: b(this.jobs), atWork: b(this.atWork), wipes: b(this.wipes), heightTex: on.heightTex };
+      cuts: b(cuts), cutsW: b(cuts), items: b(items), itemsW: b(items), sums: b(sums), sumsW: b(sums), blocksW: b(this.blocks), asked: b(this.asked), go: b(this.go), jobsW: b(this.jobs), atWork: b(this.atWork), workR: b(this.atWork), wipes: b(this.wipes), heightTex: on.heightTex };
     const kernels = new Map<Name, Kernel>(); for (const [n] of ORDER) if (!kernels.has(n)) kernels.set(n, shader.kernel(n));
     this.ready = made(...kernels.values()).then(() => {
       const binds = new Map([...kernels].map(([n, k]) => [n, k.bind(things, 'gi ' + n)]));
@@ -104,7 +104,7 @@ export class GiWork {
   record(work: Commands, x: number, y: number, z: number, fill: number, trace: number, each?: PassClock): void {
     const f = this.#f, u = this.#u, v = this.version;
     f[0] = x; f[1] = y; f[2] = z; f[4] = fill; f[5] = trace; u[8] = v.pages; u[9] = v.plants; u[10] = v.light; u[11] = v.draws; u[20] = v.grounds; u[14] = this.slots;
-    this.eg.work.write(this.#askBuf, 0, this.#ask);
+    if (this.slots > 1 << 20) throw new Error('more plants than an item of the plan can name'); this.eg.work.write(this.#askBuf, 0, this.#ask);
     let pass = each ? null : work.compute('gi plan');
     for (const s of this.#steps) {
       const p = pass ?? work.compute('gi ' + s.name, [each!, s.name]); p.use(s.kernel);
