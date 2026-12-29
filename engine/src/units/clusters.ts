@@ -122,8 +122,6 @@ export class ClusterRaster {
   readonly deps: number[][] = [];
   readonly kept: ({ readonly rec: Uint32Array; readonly box: Float32Array } | null)[];
   readonly usable: Uint32Array;
-  /** by asset: how often a page of it came or went */
-  readonly pagesVersion: number[];
   readonly models: ModelOf[] = [];
   /** the cluster draws: model, its asset part index, catalog material */
   readonly draws: { mi: number; ap: number; mat: number; alpha: boolean; double: boolean; look: boolean; /** its asset has texture tiles (units/tiles.ts) */ tiles: boolean }[] = [];
@@ -194,7 +192,7 @@ export class ClusterRaster {
     if (!GEO_FORMATS.includes(index.format)) throw new Error(`cluster index format ${index.format}, the engine reads ${GEO_FORMATS.join(" or ")}`);
     this.assets = geoAssets(index);
     let g = 0; for (const a of this.assets) { this.base.push(g); g += a.pages.length; }
-    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.#slotWords = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g); this.pagesVersion = this.assets.map(() => 0);
+    this.G = g; this.slot = new Int32Array(g).fill(-1); this.kept = new Array(g).fill(null); this.usable = new Uint32Array(Math.max(g, 1)); this.#slotWords = new Uint32Array(Math.max(g, 1)); this.wanted = new Float32Array(g);
     this.assets.forEach((a, ai) => a.pages.forEach((p) => this.deps.push(p.deps.map((d) => this.base[ai]! + d))));
     // the clustered models (scene model -> asset) and their draws (one per asset part of the model)
     const packed: Float32Array[] = [], runs: Float32Array[] = []; let nInst = 0;
@@ -312,12 +310,12 @@ export class ClusterRaster {
     for (let c = 0; c < n; c++) { const r = HEAD + c * REC; if ((w[r + 13]! >>> 24) & 1) this.stats.voxelClusters++; }
     this.eg.work.write(range.buffer, range.at, w);
     this.eg.work.write(this.#cbox, range.at / PAGE * BOX, box);
-    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.pagesVersion[ai]!++; this.moves++; this.#tableDirty = true;
+    this.slot[g] = range.at / PAGE; this.kept[g] = { rec: w.slice(HEAD, HEAD + n * REC), box }; this.stats.pages++; this.moves++; this.#tableDirty = true;
     return { g, range };
   }
   dropPage(r: PageRun): void {
     if ((this.slot[r.g] ?? -1) < 0) return;
-    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.pagesVersion[this.#assetOf(r.g)]!++; this.moves++; this.#tableDirty = true;
+    this.slot[r.g] = -1; this.kept[r.g] = null; this.pool.free(r.range); this.stats.pages--; this.moves++; this.#tableDirty = true;
   }
   /** the part values of the draws (lib-plant.shade.ts Part), one after another */
   #tight: ArrayBuffer; #partValues: Buf | null = null;

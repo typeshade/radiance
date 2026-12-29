@@ -1,4 +1,4 @@
-// The light whose plan the GPU makes, on a stand-in for the device: which frames give the GPU work, and what the CPU says of a state that it reads
+// The light on a stand-in for the device: which frames give the GPU work, and what the CPU says of a state that it reads
 // some frames late.
 // Verifies: Design 0113.8
 import { expect, test } from 'bun:test';
@@ -26,13 +26,12 @@ async function light() {
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue: { writeBuffer() {} }, querySet: () => null, nativeEncoder: () => enc };
   const eg = { raster, work: new Work(raster as unknown as RasterOps), buffer } as unknown as EngineGpu<'texprep'>;
   const vec = (names: string[]) => names.map((name, i) => ({ name, offset: i * 64, layout: { kind: 'vector', type: 'f32' } })), entry = (name: string) => ({ name, stage: 'compute', bindings: [] });
-  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: { kind: 'struct', size: 512, fields: vec(['sun', 'sunCol', 'sky', 'shadow', 'map', 'land']) } }, { name: 'giAt', group: 0, binding: 1, layout: { kind: 'struct', size: SIZE.place, fields: [] } }], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty'].map(entry) } as unknown as RasterPack;
+  const pack = { wgsl: '', bindings: [{ name: 'u', group: 0, binding: 0, layout: { kind: 'struct', size: 512, fields: vec(['sun', 'sunCol', 'sky', 'shadow', 'map', 'land']) } }, { name: 'giAt', group: 0, binding: 1 }], entries: ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty'].map(entry) } as unknown as RasterPack;
   const work = { wgsl: '', bindings: [], entries: [...new Set(ORDER.map(([n]) => n))].map(entry) } as unknown as RasterPack;
-  // (the plan on the CPU goes through the plants and the clusters. Nothing here may)
-  const no = (o: object, k: string): void => { Object.defineProperty(o, k, { get() { throw new Error(`the CPU reads ${k}`); } }); }; const C = Object.assign(w.clusters, { moves: 0, made: 0, left: 0, boxes: {}, slotOf: {} }), M = Object.assign(w.mesh, {}); no(M, 'placedRuns'); for (const k of ['kept', 'usable', 'pagesVersion']) no(C, k);
-  Object.assign(M.inst, { pool: { high: 4 } });
+  // (a frame may not go through the clusters on the CPU. Of the plants there is nothing here to go through)
+  const no = (o: object, k: string): void => { Object.defineProperty(o, k, { get() { throw new Error(`the CPU reads ${k}`); } }); }; const C = w.clusters, M = w.mesh; for (const k of ['kept', 'usable', 'slot']) no(C, k); no(M, 'runs'); M.inst.pool.high = 4;
   const any = {} as never, tex = { at: {}, views: {} } as unknown as GiTextures;
-  const g = new GiLight(eg, pack, M as unknown as MeshRaster, C as unknown as ClusterRaster, tex, { scene: sceneOf(w), heights: new Uint16Array(0), height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19, work });
+  const g = new GiLight(eg, pack, M as unknown as MeshRaster, C as unknown as ClusterRaster, tex, { scene: sceneOf(w), height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19, work });
   await g.ready;
   const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
   return { g, C, M, backs, say, /** a frame: whether it gave the GPU work. late: its state does not come */ async frame(o: { x?: number; sun?: number; late?: boolean } = {}): Promise<boolean> {

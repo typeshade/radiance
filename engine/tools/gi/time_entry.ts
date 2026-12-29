@@ -1,16 +1,16 @@
-// The time of the plan of the indirect light on this device: each kernel of src/units/gi-work.ts by the GPU's clock, and today's plan() (gi.ts) on
-// the CPU, on one synthetic scene. The page of tools/gi/build.ts. It takes about a minute at most, in one window. window.result.text is the table.
+// The time of the plan of the indirect light on this device: each kernel of src/units/gi-work.ts by the GPU's clock, on one
+// synthetic scene. The page of tools/gi/build.ts. It takes about half a minute, in one window. window.result.text is the table.
 // The scene, by the query. What stands there is of the size of the largest scene:
 // - plants=680000 (src/scene/plant-loops.test.ts) on size=420 metres (docs/picture.md), in runs=64 tiles.
 // - assets=46, pages=757, models=119 with clusters, slots=512 page slots (PROGRESS.md).
 // No record says how the plants spread over the models. These are assumed: trees=4000 of the plants are large, asm=2 of the large models are made
 // of loose=300 part instances that no aggregate stands for, and the rest are small plants of one page.
-// room=0.5: the work of a frame (gi.ts Pace). s=4: seconds for each of the four parts, on each side. cpu=0: the GPU alone.
+// room=0.5: the work of a frame (gi.ts Pace). s=4: seconds for each of the four parts.
 import { PassClock } from '../../src/gpu/clock.ts';
 import { ROOM } from '../../src/units/gi-work.ts';
-import type { InstanceRun } from '../../src/units/meshes.ts';
-import { device, open, type Did, type Packs } from './gpu.ts';
-import { light, page, random, world, type Cl, type Spec, type World } from './world.ts';
+import type { Did } from './did.ts';
+import { device, open, type Packs } from './gpu.ts';
+import { page, random, world, type Cl, type Run, type Spec, type World } from './world.ts';
 
 const q = new URLSearchParams(location.search), num = (k: string, d: number): number => Number(q.get(k) ?? d);
 const O = { plants: num('plants', 680000), size: num('size', 420), runs: num('runs', 64), assets: num('assets', 46), pages: num('pages', 757), models: num('models', 119), slots: num('slots', 512), trees: num('trees', 4000), asm: num('asm', 2), loose: num('loose', 300), room: num('room', 0.5), s: num('s', 4) };
@@ -35,7 +35,7 @@ function sizeOf(R: () => number): { spec: Spec; large: number[]; small: number[]
   return { spec: { pages, base, models, inst: Float32Array.from(inst), balls, draws: Array.from({ length: O.models * parts }, () => ({ mat: -1 })), mesh: false, size: O.size }, large, small: small.length ? small : large };
 }
 type Plants = (readonly [number, number, number])[];
-interface Stage { readonly w: World; readonly tiles: { run: InstanceRun; readonly plants: Plants }[]; readonly spare: number[] }
+interface Stage { readonly w: World; readonly tiles: { run: Run; readonly plants: Plants }[]; readonly spare: number[] }
 /** the scene as it stands, with as many pages as there are slots: the coarse ones first */
 function stage(spec: Spec, tiles: readonly Plants[]): Stage {
   const w = world(spec), order = spec.pages.map((_, g) => g).sort((a, b) => levelOf(spec, a) - levelOf(spec, b) || a - b); order.forEach((g, i) => { if (i < O.slots) w.page(g, true, i); });
@@ -64,7 +64,7 @@ const stats = (l: readonly number[]): string => { const s = [...l].sort((a, b) =
   // the GPU
   const g = stage(spec, tiles), d = await device(eg, packs, g.w, { slots: O.slots, plants: O.plants, jobs: 0, place: true }); let last: Did | undefined; const most = [0, 0, 0, 0], see = (l: Did[]): void => l.forEach((x) => { last = x; x.asked.forEach((n, k) => { most[k] = Math.max(most[k]!, n); }); });
   for (const end = performance.now() + 2 * O.s * 1000; performance.now() < end && !last?.done;) { while (!d.frame(3.3, 8.2, 5.1, '', 3)); see(await d.read()); }
-  line(`GPU: ${last!.done ? 'all blocks are filled and traced' : `blocks left to fill and trace: ${last!.left}`} before the parts begin. Bytes that today's light does not have: ${d.plan.bytes}`);
+  line(`GPU: ${last!.done ? 'all blocks are filled and traced' : `blocks left to fill and trace: ${last!.left}`} before the parts begin. Bytes of the plan's own buffers: ${d.plan.bytes}`);
   const mean: Record<string, number> = {};
   for (const p of PARTS) {
     const clock = new PassClock(eg, 14, 'gi plan'), record: number[] = [], end = performance.now() + O.s * 1000; let i = 0; const before = most[3]!; most[3] = 0;
@@ -75,14 +75,7 @@ const stats = (l: readonly number[]): string => { const s = [...l].sort((a, b) =
     line(); line(`${p.name}: ${p.what}. ${i} frames, at most ${most[3]} clusters listed`); most[3] = Math.max(most[3]!, before);
     for (const [kind, l] of Object.entries(clock.ms)) if (l.length) line(`  ${wide(kind === 'frame' ? 'GPU, all kernels' : 'GPU, ' + kind)}${stats(l)}`); line(`  ${wide('CPU, to record the kernels')}${stats(record)}`); mean[p.name] = clock.ms['frame']!.reduce((a, b) => a + b, 0) / Math.max(clock.ms['frame']!.length, 1);
   }
-  line(); (['cuts', 'items', 'crowds', 'jobs'] as const).forEach((n, k) => { line(`${n}: at most ${most[k]} asked, ${ROOM[n]} fit${most[k]! > ROOM[n] ? `: TOO MANY, THE REST WAS DROPPED${n === 'jobs' ? ' (a block alone has more. Today\'s light drops them too)' : ''}` : ''}`); });
+  line(); (['cuts', 'items', 'crowds', 'jobs'] as const).forEach((n, k) => { line(`${n}: at most ${most[k]} asked, ${ROOM[n]} fit${most[k]! > ROOM[n] ? `: TOO MANY, THE REST WAS DROPPED${n === 'jobs' ? ' (a block alone has more)' : ''}` : ''}`); });
   errors.push(...gpu.errors); d.close(); await eg.dispose();
-  // today's plan, on a scene of its own
-  if (num('cpu', 1)) {
-    const c = stage(spec, tiles), l = await light(c.w); l.g.clock.seen!(0.5, 1, new Map()); l.g.clock.seen!(0.5, -1, new Map()); const t = performance.now(); l.frame(3.3, 5.1, [0, 1, 0], 8.2); line(); line(`CPU, the first plan(): ${(performance.now() - t).toFixed(0)} ms`);
-    for (const end = performance.now() + 2 * O.s * 1000; performance.now() < end && !l.g.atRest;) l.frame(3.3, 5.1, [0, 1, 0], 8.2);
-    line(`CPU: ${l.g.atRest ? 'all blocks are filled and traced' : `blocks left to fill and trace: ${l.g.stats.left}`} before the parts begin`);
-    for (const p of PARTS) { const ms: number[] = [], end = performance.now() + O.s * 1000; let i = 0; for (; performance.now() < end && i < 600; i++) { const [x, z] = p.go(c, i), a = performance.now(); l.plan(x, z, 8.2); ms.push(performance.now() - a); } if (i % 2) p.go(c, i); line(`  ${wide(`CPU, today's plan(), ${p.name} (${i})`)}${stats(ms)}`); await new Promise((ok) => setTimeout(ok, 0)); }
-  }
   line(); line(`${((performance.now() - t0) / 1000).toFixed(0)} s in all`); return { text: out.join('\n') + (errors.length ? '\nERRORS\n' + errors.join('\n') : ''), errors, mean };
 })();

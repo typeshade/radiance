@@ -63,10 +63,6 @@
     "made": 0,
     "loops": 1
   },
-  "src/store/plants.ts": {
-    "made": 5,
-    "loops": 0
-  },
   "src/store/tiles.ts": {
     "made": 8,
     "loops": 7
@@ -92,8 +88,8 @@
     "loops": 0
   },
   "src/units/gi.ts": {
-    "made": 150,
-    "loops": 62
+    "made": 28,
+    "loops": 7
   },
   "src/units/meshes.ts": {
     "made": 58,

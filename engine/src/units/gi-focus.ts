@@ -1,4 +1,4 @@
-// What the two volumes of the indirect light lie round (docs/gi.md, Where the volumes lie). Both plans take this place for the eye.
+// What the two volumes of the indirect light lie round (docs/gi.md, Where the volumes lie). The plan takes this place for the eye.
 
 /** The coarse volume reaches 31 m below its place at the most and 7.2 m at the least, for it moves in blocks of 16 m. So an eye up to LOW over the
  *  ground has the ground in it, and the volumes go round the eye. FAR: how far ahead they may lie, so that what is right under the eye stays in the

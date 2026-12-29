@@ -1,5 +1,5 @@
 // The plan of the indirect light on the GPU (shaders/giplan.shade.ts, design record 0113, section 8): which blocks a frame fills and traces, and with
-// what. src/units/gi.ts runs it in each frame that may have work. tools/gi/ holds it to the plan on the CPU (gi.ts plan) and times it.
+// what. src/units/gi.ts runs it in each frame that may have work. tools/gi/ holds it to a reference and times it.
 // - The tables are written once, when the scene opens. In a frame the CPU writes `ask`: the eye, the work that the frame may do and five version
 //   numbers. The commands of a frame are always the same, and the GPU says how many groups of each run.
 // - What the draws and the passes of gi.shade.ts read is written by the kernels too (GiPlace), so it is right in the same frame.
@@ -70,7 +70,7 @@ export function tablesOf(s: GiScene): { table: Uint32Array; at: { tour: number; 
 
 /** what the CPU knows of the light: the state after the frame `tick` (-1: none yet) */
 export interface Seen { tick: number; /** the lowest block of each volume */ readonly org: Int32Array; shown: boolean; /** rounds that still follow */ todo: number; /** blocks to fill and to trace */ fill: number; trace: number; unseen: number; rounds: number;
-  /** of that frame: blocks filled, blocks traced, the light's steps, the work (gi.ts COST) */ fills: number; traces: number; steps: number; work: number;
+  /** of that frame: blocks filled, blocks traced, the light's steps, the work (lib-giplan.shade.ts UNIT) */ fills: number; traces: number; steps: number; work: number;
   /** since the start: blocks filled, blocks traced, entries that found no room. The clusters of the last frame that had some */ allFills: number; allTraces: number; over: number; jobs: number }
 /** the places of the read numbers in the state (giplan.shade.ts Light), in words */
 export const AT = { shown: 38, todo: 45, fills: 48, traces: 49, steps: 51, work: 52, rounds: 53, unseen: 54, left: 56, all: 60 } as const;
