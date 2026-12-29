@@ -28,7 +28,7 @@ export class Frame {
   // the temporal filter (post.shade.ts); 0 in a shadow map, and all but texLod in a picture without the filter
   jit: vec4;          // xy: how far this frame's picture is shifted (clip space), z: how far every random number of the coverage is turned in
                       // this frame (rndNow), w: factor on the footprint of a texture read (1: as it is; under 1: sharper, for a picture that is enlarged)
-  was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion)
+  was: vec4;          // x: the wind's time of the frame before, y: 1 when the draws give their motion (windMotion), z: 1 when the near shadow is as soft as the sun makes it (lib-sun.shade.ts), 0: a narrow filter
   prevProj: mat4;     // world -> clip of the frame before, without its shift
   // the indirect light that follows the sun (docs/gi.md)
   gi: vec4;           // x: 1 when it is on, y, z: metres a cell of the fine and the coarse volume, w: how far off a surface it is read (cells)

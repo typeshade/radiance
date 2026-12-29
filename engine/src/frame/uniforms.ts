@@ -9,8 +9,8 @@ export const SUN = norm([0.46, 0.66, 0.36]);
 export const SUN_COLOR: readonly number[] = [2.75, 2.5, 2.05, 0.8];
 export const ZD = 260;
 
-export interface FrameOpts { readonly shadows: number; readonly detail: number; readonly debug: number; readonly wind: number; readonly lodBias: number; readonly fog: number; readonly expo: number; readonly toe: number; readonly adapt: number; readonly bounce: number; readonly split: number; readonly shadowFar: number; readonly shadowMap: number; readonly slod: readonly number[] }
-export const FRAME_DEFAULTS: FrameOpts = { shadows: 1, detail: 1, debug: 0, wind: 1, lodBias: 1, fog: 0.0045, expo: 2.6, toe: 0.09, adapt: 1, bounce: 1, split: 30, shadowFar: 190, shadowMap: 2048, slod: [1, 2] };
+export interface FrameOpts { readonly shadows: number; readonly detail: number; readonly debug: number; readonly wind: number; readonly lodBias: number; readonly fog: number; readonly expo: number; readonly toe: number; readonly adapt: number; readonly bounce: number; readonly split: number; readonly shadowFar: number; readonly shadowMap: number; /** 1: the near shadow is as soft as the sun makes it (shaders/lib-sun.shade.ts) */ readonly soft: number; readonly slod: readonly number[] }
+export const FRAME_DEFAULTS: FrameOpts = { shadows: 1, detail: 1, debug: 0, wind: 1, lodBias: 1, fog: 0.0045, expo: 2.6, toe: 0.09, adapt: 1, bounce: 1, split: 30, shadowFar: 190, shadowMap: 2048, soft: 0, slod: [1, 2] };
 
 /** what the draws need of the temporal filter: units/post.ts Shift */
 export interface Shift { readonly ndc: readonly [number, number]; readonly turn: number; readonly texture: number; readonly motion: boolean; readonly time: number; readonly prev: readonly number[] }
@@ -66,13 +66,13 @@ export function frameValues(cam: Camera, width: number, height: number, time: nu
     shadow0: LM[0]!, shadow1: LM[1]!, eye: [...cam.pos, time], sun: [...SUNd, o.shadows ? 1 : 0], sunCol: [...(scene.sunColor ?? SUN_COLOR)],
     fog: [o.fog, 0.035, scene.heightMin, 0.06 / (2 * ZD)], opts: [o.detail, o.debug, o.wind, lodScale], shadowInfo: [o.split, 2 * CR[0]! / SHN, 2 * CR[1]! / SHN, SHN],
     ground: [scene.size, scene.grid, scene.groundDetail, 0], expo: [exposure, o.bounce, A, 0.03 + (o.toe - 0.03) * A], shade: [...norm([-SUNd[0], -0.35, -SUNd[2]]), o.bounce * SUNd[1]],
-    jit: [0, 0, 0, 1], was: [time, 0, 0, 0], prevProj: still,
+    jit: [0, 0, 0, 1], was: [time, 0, o.soft, 0], prevProj: still,
   };
   const sets = [VP, LM[0]!, LM[1]!].map((m, s): FrameValues => ({
     ...base, viewProj: m,
     camRight: [b.r[0] * th * width / height, b.r[1] * th * width / height, b.r[2] * th * width / height, s ? 1 / (2 * ZD) : 0],
     camUp: [b.u[0] * th, b.u[1] * th, b.u[2] * th, s ? texelOf[s]! : -2 * th / height], camFwd: [...b.f, floorOf[s]!],
-    ...(!s && shift ? { jit: [shift.ndc[0], shift.ndc[1], shift.turn, shift.texture], was: [shift.time, shift.motion ? 1 : 0, 0, 0], prevProj: Float32Array.from(shift.prev) } : {}),
+    ...(!s && shift ? { jit: [shift.ndc[0], shift.ndc[1], shift.turn, shift.texture], was: [shift.time, shift.motion ? 1 : 0, o.soft, 0], prevProj: Float32Array.from(shift.prev) } : {}),
   }));
   return { sets, vp: VP, still, far, cascades: LP, texel: texelOf, floor: floorOf, lodScale };
 }

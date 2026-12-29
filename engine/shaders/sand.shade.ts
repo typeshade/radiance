@@ -9,11 +9,11 @@
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
+import { SunSpot, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { eased5, valueNoise } from "./math/noise.shade.ts";
 import { murmurPair, randomAt } from "./math/random.shade.ts";
-import { Taps } from "./math/spline.shade.ts";
 
 class Sand {
   share: vec4;   // how strong: ripples, crust, gravel, grain
@@ -244,22 +244,32 @@ interface VOut {
   lies: vec4;    // how much of each relief lies here: crust, gravel, ripples; w: how damp
   tone: vec4;    // noise of four sizes, for the colour
 }
-/** the sun's shadow map, as terrain.shade.ts reads it */
+/** the share of the sun, by one shadow map */
+function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
+  let map = frame.shadow0;
+  if (far) {
+    map = frame.shadow1;
+  }
+  const spot = SunSpot.at(map, world, n, select(frame.shadowInfo.y, frame.shadowInfo.z, far), frame.shadowInfo.w, frame.fog.w, select(0, 1, far));
+  if (!spot.inside(frame.fog.w)) {
+    return 1.;
+  }
+  if (soft) {
+    return spot.soft(shadowMap, shadowSmp);
+  }
+  return spot.spline(shadowMap, shadowSmp);
+}
 function sunShadow(world: vec3, n: vec3): f32 {
-  const far = distance(world, frame.eye.xyz) > frame.shadowInfo.x;
-  const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
-  const wp = vec4(world + n * (texel * 1.8), 1.);
-  const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
-  const uv = c.xy * vec2(0.5, -0.5) + 0.5;
-  const layer: i32 = select(0, 1, far);
-  const ref = c.z - frame.fog.w;
-  const t = Taps.bSpline(uv, frame.shadowInfo.w);
-  let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
-  s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
-  s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
-  s = s + t.w.w * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zw, layer, ref);
-  const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
-  return mix(1., select(1., s, inside), frame.sun.w);
+  const soft = frame.was.z > 0.5;
+  const near = nearPart(distance(world, frame.eye.xyz), frame.shadowInfo.x, soft);
+  let s = 0.;
+  if (near > 0.) {
+    s = near * mapShare(world, n, false, soft);
+  }
+  if (near < 1.) {
+    s = s + (1. - near) * mapShare(world, n, true, false);
+  }
+  return mix(1., s, frame.sun.w);
 }
 
 // Where a relief is read round a place. The crust and the gravel lie in patches on a grid of triangles, each patch read from another part of the
