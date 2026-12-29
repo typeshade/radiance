@@ -4,6 +4,9 @@
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
 import { Frame, windOffset } from "./lib-common.shade.ts";
 import { Quarters } from "./math/quarters.shade.ts";
+import { wound } from "./math/disc.shade.ts";
+import { interleaved } from "./math/noise.shade.ts";
+import { SunCone } from "./lib-casters.shade.ts";
 import { Crown, FIRST, TALL, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
@@ -11,13 +14,20 @@ class Look {
   up: vec4;     
   way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5, 7 and 8 those of three versions before (Before), 9 that of a pixel three texels wide, 10 the soft one with no crown map, 11 and 12 the reads of the soft one and of a leaf (parts of 16). y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
 }
+class Rule {
+  way: vec4;      // rays, steps, the turn of the noise, 1: casters are solid down to the ground
+  from: vec4;     // xy: the middle of the picture (m), z: the height of the highest caster (m up the light), w: texels that a ray is moved by at random
+}
 declare const frame: uniform<Frame>;
+declare const rule: uniform<Rule>;
 declare const look: uniform<Look>;
 declare const leaves: storage<array<vec4>>;   // two a voxel: its middle at rest, half its edge. The middle of its brick, the plant's phase
 declare const shadowMap: texture_depth_2d_array;
+declare const depths: texture_2d_array<f32>;    // the same map, its depths as numbers
 declare const shadowSmp: sampler_comparison;
 declare const crownTex: texture_2d_array<f32>;
 declare const crownSmp: sampler;
+declare const casterTex: texture_2d_array<f32>;
 
 /** The versions before. The steps of two are measured in a real scene (docs/sun-shadow.md), so that the page can be held against it: `eight` of ff760d3, and `wide` of ccf0e1b. `twelve` is that of 1b0498d */
 class Before {
@@ -75,6 +85,40 @@ class Before {
   }
 }
 
+/** Rays from a place toward points on the sun's disc, each with its steps through the depths of a near map: the plain rule, with nothing that saves a read */
+class Plain {
+  spots: SunSpots;
+  spread: f32;    // texels that the rim of the sun's disc goes aside, a metre up the light
+  top: f32;       // metres up the light: no caster is higher
+
+  /** the height of the caster in the map m, metres up the light from the place */
+  up(m: u32, off: vec2): f32 {
+    return (this.spots.ref[m] - textureLoad(depths, vec2i(floor(vec2(this.spots.u[m], this.spots.v[m]) + off)), i32(this.spots.layer[m]), 0).x) / this.spots.metre;
+  }
+  /** The share of the rays that no caster hides. solid: a caster hides all that lies under it, down to the ground. Else it is as thick as a step */
+  light(pixel: vec2, rays: u32, steps: u32, turn: f32, solid: bool, blur: f32): f32 {
+    const step = this.top / f32(steps);
+    let seen = 0.;
+    for (let k: u32 = 0; k < rays; k++) {
+      const t = fract(interleaved(pixel, turn) + f32(k) / f32(rays));
+      const m = u32(4. * fract(11. * t));
+      const slope = wound(t, 5.) * this.spread;
+      const c = fract(17. * t);
+      const about = (vec2(fract(29. * t), fract(41. * t)) - 0.5) * blur;
+      let open = 1.;
+      for (let j: u32 = 0; j < steps; j++) {
+        const h = (f32(j) + c) * step;
+        const up = this.up(m, slope * h + about);
+        if (up > max(h - 0.5 * step, 0.) && (solid || up < h + 0.5 * step || (j == steps - 1))) {
+          open = 0.;
+        }
+      }
+      seen = seen + open;
+    }
+    return seen / f32(rays);
+  }
+}
+
 /** the reads of the near maps that SunSpots seen and leaf take at a place: their conditions once more */
 function readsOf(spots: SunSpots, crown: Crown, leaf: bool): f32 {
   const part = crown.part();
@@ -116,7 +160,7 @@ export function vsGround(vi: builtin<"vertex_index">): Seen {
 }
 @fragment
 export function fsGround(f: Seen): vec4 {
-  const p = f.at * (0.5 * look.way.y);
+  const p = f.at * (0.5 * look.way.y) + rule.from.xy;
   const n = normalize(vec3(-look.way.z, 1., 0.));
   const world = vec3(p.x, p.x * look.way.z, p.y);
   const spot = SunSpot.at(frame.shadow0, world, n, frame.shadowInfo.y, frame.shadowInfo.w, frame.fog.w, i32(frame.was.w));
@@ -125,7 +169,13 @@ export function fsGround(f: Seen): vec4 {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     const was: Before = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
     const crown = Crown.at(spot, crownTex, crownSmp);
-    if (look.way.x > 10.5) {
+    if (look.way.x > 13.5) {
+      const light = SunCone.at(spot, interleaved(f.clip.xy, rule.way.z)).light(u32(rule.way.x), casterTex, crownSmp, shadowMap, shadowSmp);
+      s = 2. * f32(light.reads) + light.share;
+    } else if (look.way.x > 12.5) {
+      const plain: Plain = { spots: spots, spread: 0.004625 / frame.shadowInfo.y, top: rule.from.z };
+      s = 2. * rule.way.x * rule.way.y + plain.light(f.clip.xy, u32(rule.way.x), u32(rule.way.y), rule.way.z, rule.way.w > 0.5, rule.from.w);
+    } else if (look.way.x > 10.5) {
       s = readsOf(spots, crown, look.way.x > 11.5) / 16.;
     } else if (look.way.x > 9.5) {
       s = spots.soft({ sun: 1., over: TALL, uv: vec2(0.) }, crownTex, crownSmp, shadowMap, shadowSmp);

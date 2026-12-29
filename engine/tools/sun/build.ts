@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ENGINE, REPORT, TYPESHADE_SRC } from '../env.ts';
 const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
 const out = REPORT + '/sun'; mkdirSync(out, { recursive: true });
-for (const name of ['sunproof', 'crowns']) {
+for (const name of ['sunproof', 'crowns', 'casters']) {
   const file = `${ENGINE}/shaders/${name}.shade.ts`, r = compile(readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } }), bad = r.diagnostics.filter((d) => d.category === 'error');
   if (bad.length) { console.log(bad.map((d) => d.message).join('\n')); process.exit(1); }
   writeFileSync(`${out}/${name}.json`, JSON.stringify(packModule(r.module)));

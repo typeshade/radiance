@@ -1,0 +1,106 @@
+"use typeshade";
+
+// The map of the casters (lib-casters.shade.ts, docs/sun-rays.md), made from the newest near shadow map in each frame, in two steps:
+//   cells    the highest and the lowest caster of 2 x 2 texels of the shadow map
+//   casters  for tiles of 2 x 2 cells: of the cells round it, those whose caster is in the light of the ground there, by groups
+// The reach of a caster is that of the sun's disc at its height. So a low plant counts only close by, and a crown up to 5 texels off.
+import { Beam } from "./lib-beam.shade.ts";
+import { Casters, HALF, LowCasters, NONE } from "./lib-casters.shade.ts";
+import { Frame } from "./lib-common.shade.ts";
+
+class Part {
+  first: vec2;     // the first tile of the map that the picture may ask for
+}
+declare const frame: uniform<Frame>;
+declare const part: uniform<Part>;
+declare const depths: texture_2d_array<f32>;                    // the shadow maps, their depths as numbers
+declare const cellW: texture_storage_2d<"rgba16float", "write">;
+declare const cellTex: texture_2d<f32>;
+declare const heightTex: texture_2d<f32>;
+declare const casterW: texture_storage_2d_array<"rgba16float", "write">;
+
+const FAR = 3;            // cells: from the middle of a tile to the last one that may count
+const EDGE = 1.5;         // texels that a caster reaches further than the sun's disc: the read's own width, and half a tile
+const CLOSE = 3.2;        // texels: the share with no low caster is that of the cells so near
+
+/** the sum of some heights */
+class Heights {
+  sum: f32;
+  n: f32;
+  high: f32;
+
+  static none(): Heights {
+    return { sum: 0., n: 0., high: 0. };
+  }
+  with(h: f32, counts: bool): Heights {
+    return { sum: this.sum + select(0., h, counts), n: this.n + select(0., 1., counts), high: max(this.high, select(0., h, counts)) };
+  }
+  mean(): f32 {
+    return this.sum / max(this.n, 1.);
+  }
+}
+
+@compute([8, 8, 1])
+export function cells(gid: builtin<"global_invocation_id">): void {
+  const here = vec2u(gid.x + 2 * u32(part.first.x), gid.y + 2 * u32(part.first.y));
+  const metre = length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z));
+  let near = 1.;
+  let far = 0.;
+  for (let k: u32 = 0; k < 4; k++) {
+    const z = textureLoad(depths, vec2u(here.x * 2 + (k & 1), here.y * 2 + (k >> 1)), i32(frame.was.w), 0).x;
+    near = min(near, z);
+    far = max(far, z);
+  }
+  textureStore(cellW, here, vec4(select((0.5 - near) / metre, NONE, near >= 1.), select((0.5 - far) / metre, NONE, far >= 1.), 0., 0.));
+}
+
+/** a caster `far` texels off is before the disc of the sun, for some place of the tile */
+function reaches(height: f32, far: f32): bool {
+  return height > 0. && far <= HALF * height / frame.shadowInfo.y + EDGE;
+}
+
+@compute([8, 8, 1])
+export function casters(gid: builtin<"global_invocation_id">): void {
+  const here = vec2u(gid.x + u32(part.first.x), gid.y + u32(part.first.y));
+  const uv = (vec2(f32(here.x), f32(here.y)) + 0.5) / f32(textureDimensions(casterW).x);
+  const beam = Beam.at(frame.shadow0, uv);
+  // (a light that goes along a slope meets it nowhere for sure. Then the ground counts as far down, and nothing is hidden for certain)
+  const g = beam.ground(frame.eye.xz, heightTex, frame.ground.x);
+  const ground = 0.5 / beam.metre - g.x;
+  const mid = vec2i(i32(here.x) * 2, i32(here.y) * 2);
+  let highest = 0.;
+  for (let y: i32 = 1 - FAR; y <= FAR; y++) {
+    for (let x: i32 = 1 - FAR; x <= FAR; x++) {
+      const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
+      const up = textureLoad(cellTex, mid + vec2i(x, y), 0).x - ground;
+      highest = select(highest, max(highest, up), reaches(up, far));
+    }
+  }
+  const split = 0.5 * highest;
+  const reach = HALF * highest / frame.shadowInfo.y + EDGE;
+  let cover = highest;
+  let top = Heights.none();
+  let low = Heights.none();
+  let open = 0.;
+  let seen = 0.;
+  for (let y: i32 = 1 - FAR; y <= FAR; y++) {
+    for (let x: i32 = 1 - FAR; x <= FAR; x++) {
+      const far = 2. * length(vec2(f32(x) - 0.5, f32(y) - 0.5));
+      const cell = textureLoad(cellTex, mid + vec2i(x, y), 0).xy - ground;
+      cover = select(cover, min(cover, cell.y), far <= reach);
+      for (let k: u32 = 0; k < 2; k++) {
+        const up = cell[k];
+        const counts = reaches(up, far);
+        top = top.with(up, counts && up > split);
+        low = low.with(up, counts && up <= split);
+        const free = far <= CLOSE && up <= split;
+        seen = seen + select(0., 1., free);
+        open = open + select(0., 1., free && up <= 0.);
+      }
+    }
+  }
+  const all: Casters = { high: ground + highest, cover: select(NONE, ground + cover, cover > 0. && g.y < 0.5), mean: ground + top.mean(), split: ground + split };
+  const under: LowCasters = { high: ground + low.high, mean: ground + low.mean(), open: select(1., open / max(seen, 1.), seen > 0.) };
+  textureStore(casterW, here, 0, vec4(all.high, all.cover, all.mean, all.split));
+  textureStore(casterW, here, 1, vec4(under.high, under.mean, under.open, 0.));
+}
