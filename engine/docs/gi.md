@@ -75,10 +75,13 @@ At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. T
 
 **What the rule cannot do.** Two causes of its error are in the rule itself:
 
-- Under closed crowns the target is 1.46 times the volumes. So the light falls when the volumes take over after a jump. That is the choice of the target, and not an error of the fit.
+- Under closed crowns the target is 1.46 times the volumes. So the light falls when the volumes take over after a jump. At the power 6 the rule is 0.54 stops over the volumes of the test forest.
+- The factor 1.46 comes from 0.85 and 0.55. After #187 the desktop gave 0.92 and 1.35 at the same two places. The same formula then gives 0.90. So the factor is out of date.
 - For a cover of more than 0.6 the share lies between 0.020 and 0.024. So the rule gives one light to all dense places. The darkest places get as much as the mean one.
 
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
+
+The power 7 brings the rule to 0.24 stops over the volumes under the crowns, and to 0.41 stops under them in the glade. It is not changed yet. First a desktop must say whether the 1.35 at 20 m is the light of the volumes alone.
 
 ## The order of the work
 
