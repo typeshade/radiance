@@ -137,7 +137,7 @@ export interface ProgramBindings {
     readonly trace: { readonly u: StructValue; readonly giAt: StructValue; readonly run: StructValue; readonly blocks: ArrayValue; readonly vol: ArrayValue; readonly full: ArrayValue; readonly raysW: ArrayValue; readonly cellW: ArrayValue; readonly heightTex: TextureValue; };
     readonly relight: { readonly u: StructValue; readonly giAt: StructValue; readonly run: StructValue; readonly vol: ArrayValue; readonly lampW: ArrayValue; readonly full: ArrayValue; readonly giA: TextureValue; readonly giR: TextureValue; readonly giG: TextureValue; readonly giB: TextureValue; readonly giSmp: SamplerValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; };
     readonly gather: { readonly u: StructValue; readonly giAt: StructValue; readonly run: StructValue; readonly lamp: ArrayValue; readonly rays: ArrayValue; readonly cells: ArrayValue; readonly rawW: ArrayValue; };
-    readonly spread: { readonly u: StructValue; readonly run: StructValue; readonly cells: ArrayValue; readonly raw: ArrayValue; readonly texels: ArrayValue; };
+    readonly spread: { readonly u: StructValue; readonly run: StructValue; readonly cells: ArrayValue; readonly raw: ArrayValue; readonly giAW: TextureValue; readonly giRW: TextureValue; readonly giGW: TextureValue; readonly giBW: TextureValue; };
   };
   readonly giplan: {
     readonly follow: { readonly ask: StructValue; readonly lightW: ArrayValue; readonly asked: ArrayValue; readonly go: ArrayValue; };
