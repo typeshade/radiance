@@ -1,7 +1,7 @@
 ---
 id: '0115'
 title: A scene has still water that mirrors the rock and the beams, and shows its bed through the water
-status: draft
+status: accepted
 vision: [D9, D12, D13, D16]
 touches:
   - engine/src/features/pool/
@@ -19,7 +19,7 @@ compiler: []
 
 | Field          | Record                                                                                                                     |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Identity       | Design record `0115`, `status: draft`. The front matter holds the identity and the lifecycle.                              |
+| Identity       | Design record `0115`, `status: accepted`. The front matter holds the identity and the lifecycle.                           |
 | Date           | Written 2026-12-29 by a coding agent, at the owner's request.                                                              |
 | Baseline       | `typeshade/radiance` `main` `1b0498d`.                                                                                     |
 | Compiler pin   | `56c6005b` in `engine/package.json`. This record does not move it.                                                         |
@@ -225,6 +225,8 @@ another place. This record does not name that saving.
 
 ## Decisions for the owner
 
+The owner accepted all five on 2026-12-29.
+
 1. **The mirror comes from the picture**, and not from a second drawing of the scene. It costs less, and it
    does not mirror what is out of the picture.
 2. **The optics come from the ocean demo, and the waves do not.** One module serves the pool, the waterfall
@@ -236,6 +238,7 @@ another place. This record does not name that saving.
 
 ## Record
 
-- **Approval.** Does not yet apply. On 2026-12-29 the owner agreed in the conversation to the direction of
-  decisions 1 and 2, and to a record as a pull request: "네".
+- **Approval.** On 2026-12-29 the owner agreed to the direction of decisions 1 and 2, and to a record as a
+  pull request: "네". On the same day the owner accepted the five decisions, and the merge when CI is
+  green: "네".
 - **Validation.** Does not yet apply.

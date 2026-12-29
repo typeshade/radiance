@@ -90,7 +90,7 @@ request), and these sections:
 | [0112](0112-a-save-of-a-run.md)                       | A run saves its state and starts again from it, on the same version of the game and on a later one                 | accepted    |
 | [0113](0113-the-structure-of-the-renderer.md)         | The renderer in engine/ is a set of features that one small core joins, and CI holds it                            | accepted    |
 | [0114](0114-a-waterfall.md)                           | A scene has a waterfall whose water falls, breaks on the scanned rock, makes mist and wets the rock, on the GPU    | accepted    |
-| [0115](0115-still-water.md)                           | A scene has still water that mirrors the rock and the beams, and shows its bed through the water                   | draft       |
+| [0115](0115-still-water.md)                           | A scene has still water that mirrors the rock and the beams, and shows its bed through the water                   | accepted    |
 
 The first model's records hold the numbers 0001 to 0011. They are on the branch `legacy`, and
 compiler proposals cite them by number. A record of this engine does not use those numbers
