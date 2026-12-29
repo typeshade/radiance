@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 
-const [bit, noise, oct, packed, quat, quarters, random, spline] = ['bits', 'noise', 'octahedral', 'packed', 'quat', 'quarters', 'random', 'spline'].map((n) => shaderFns('math/' + n));
+const [bit, disc, noise, oct, packed, quat, quarters, random, spline] = ['bits', 'disc', 'noise', 'octahedral', 'packed', 'quat', 'quarters', 'random', 'spline'].map((n) => shaderFns('math/' + n));
 // (the compiler gives a generic function for the types it is called with, so this names them)
 const ease = shaderFns('math/noise.trial', `"use typeshade";
 import { eased, eased5 } from "./noise.shade.ts";
@@ -124,6 +124,18 @@ test('octahedral: two fields of a word hold a direction as well as their steps a
   for (let i = 0; i < 1500; i++) {
     const n = unit(3), [x, y] = vec(oct, 'Octahedral_encode', n).map((v) => Math.round(v * 127) + 128), w = x! + y! * 256;
     for (const back of [vec(oct, 'Octahedral_fromBytes', w, 0), vec(oct, 'Octahedral_fromBytes', w * 65536, 16)]) expect(Math.acos(Math.min(dot(n, back), 1)) * 180 / Math.PI).toBeLessThan(worst(254));
+  }
+});
+
+test('disc: the places are a golden angle apart and even over the disc: their middle is its middle, and their mean square is half', () => {
+  for (const n of [16, 24]) {
+    let d = disc!['Disc_begin']!() as unknown, sum = [0, 0], square = 0, last = 0;
+    for (let k = 0; k < n; k++) {
+      const p = vec(disc, 'Disc_at', d, k, n), r = Math.hypot(...p), turn = Math.atan2(p[1]!, p[0]!);
+      expect(r).toBeCloseTo(Math.sqrt((k + 0.5) / n), 6); if (k) expect(((turn - last) / (2 * Math.PI) + 2) % 1).toBeCloseTo((3 - Math.sqrt(5)) / 2, 6);
+      sum = [sum[0]! + p[0]! / n, sum[1]! + p[1]! / n]; square += r * r / n; last = turn; d = disc!['Disc_next']!(d);
+    }
+    expect(square).toBeCloseTo(0.5, 6); expect(Math.hypot(...sum)).toBeLessThan(0.05);
   }
 });
 
@@ -254,7 +266,7 @@ test('spline: four filtered reads at the taps are the cubic B-spline over sixtee
 
 test('each function gives what the shaders had at commit 738348b, before they shared it', () => {
   const was = JSON.parse(readFileSync('src/units/shader-math.values.json', 'utf8')) as Record<string, [unknown[], unknown][]>;
-  const { level3, smooth3 } = ease, all = Object.assign({ level3, smooth3 }, bit, noise, oct, packed, quat, quarters, random, spline) as Lib;
+  const { level3, smooth3 } = ease, all = Object.assign({ level3, smooth3 }, bit, disc, noise, oct, packed, quat, quarters, random, spline) as Lib;
   const flat = (x: unknown): number[] => typeof x === 'number' ? [x] : Object.values(x as object).flatMap(flat);
   for (const [f, rows] of Object.entries(was)) for (const [args, out] of rows) {
     const now = flat(all[f]!(...args)), then = flat(out);
@@ -264,5 +276,5 @@ test('each function gives what the shaders had at commit 738348b, before they sh
   }
   // each function of the folder is in the table, but the ones that a test above holds alone
   const own = Object.keys(all).filter((f) => !(f in was)).sort();
-  expect(own).toEqual(['Quarters_of', 'Quarters_over', 'Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform']);
+  expect(own).toEqual(['Disc_at', 'Disc_begin', 'Disc_next', 'Quarters_of', 'Quarters_over', 'Quat_of', 'bits', 'eased_vec2', 'eased_vec3', 'hasBit', 'interleaved', 'uniform']);
 });

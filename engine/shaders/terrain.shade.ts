@@ -4,7 +4,7 @@
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
 import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
-import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
 import { valueNoise } from "./math/noise.shade.ts";
@@ -43,6 +43,7 @@ declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
 declare const giB: texture_3d<f32>;
 declare const nearTex: texture_2d<f32>;       // what stands close by each point of the last picture (contact.shade.ts)
+declare const crownTex: texture_2d_array<f32>;      // what the crowns let through of the sun (crowns.shade.ts)
 declare const giSmp: sampler;                 // trilinear, repeat
 declare const coverTex: texture_2d<f32>;      // how much of the sky the crowns above a place hide, over the whole map
 declare const heightTex: texture_2d<f32>;     // the scene's height samples, metres (lib-common terrainHeight)
@@ -81,9 +82,9 @@ function mapShare(world: vec3, n: vec3, dx: vec3, dy: vec3, far: bool, soft: boo
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     if (wide > 9.) {
-      return spots.over(a, b, shadowMap, shadowSmp);
+      return spots.over(Crown.at(spot, crownTex, giSmp), a, b, crownTex, giSmp, shadowMap, shadowSmp);
     }
-    return spots.soft(shadowMap, shadowSmp);
+    return spots.soft(Crown.at(spot, crownTex, giSmp), crownTex, giSmp, shadowMap, shadowSmp);
   }
   if (wide > 2.) {
     return spot.over(a, b, shadowMap, shadowSmp);

@@ -4,7 +4,7 @@
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
 import { Frame, windOffset } from "./lib-common.shade.ts";
 import { Quarters } from "./math/quarters.shade.ts";
-import { FIRST, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { Crown, FIRST, TALL, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
   right: vec4;    // the sun's axes over the map
@@ -16,6 +16,8 @@ declare const look: uniform<Look>;
 declare const leaves: storage<array<vec4>>;   // two a voxel: its middle at rest, half its edge. The middle of its brick, the plant's phase
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
+declare const crownTex: texture_2d_array<f32>;
+declare const crownSmp: sampler;
 
 /** The versions before. The steps of two are measured in a real scene (docs/sun-shadow.md), so that the page can be held against it: `eight` of ff760d3, and `wide` of ccf0e1b. `twelve` is that of 1b0498d */
 class Before {
@@ -105,8 +107,11 @@ export function fsGround(f: Seen): vec4 {
   if (look.way.x > 1.5) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     const was: Before = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
-    if (look.way.x > 8.5) {
-      s = spots.over(vec2(3.2, 0.4) / frame.shadowInfo.w, vec2(-0.1, 0.4) / frame.shadowInfo.w, shadowMap, shadowSmp);
+    const crown = Crown.at(spot, crownTex, crownSmp);
+    if (look.way.x > 9.5) {
+      s = spots.soft({ sun: 1., over: TALL, uv: vec2(0.) }, crownTex, crownSmp, shadowMap, shadowSmp);
+    } else if (look.way.x > 8.5) {
+      s = spots.over(crown, vec2(3.2, 0.4) / frame.shadowInfo.w, vec2(-0.1, 0.4) / frame.shadowInfo.w, crownTex, crownSmp, shadowMap, shadowSmp);
     } else if (look.way.x > 7.5) {
       s = was.twelve();
     } else if (look.way.x > 6.5) {
@@ -116,9 +121,9 @@ export function fsGround(f: Seen): vec4 {
     } else if (look.way.x > 3.5) {
       s = spots.read(Quarters.of(FIRST), 0., shadowMap, shadowSmp);
     } else if (look.way.x > 2.5) {
-      s = spots.leaf(shadowMap, shadowSmp);
+      s = spots.leaf(crown, crownTex, crownSmp, shadowMap, shadowSmp);
     } else {
-      s = spots.soft(shadowMap, shadowSmp);
+      s = spots.soft(crown, crownTex, crownSmp, shadowMap, shadowSmp);
     }
   } else if (look.way.x > 0.5) {
     s = spot.spline(shadowMap, shadowSmp);

@@ -5,21 +5,18 @@
 import { Quarters } from "./math/quarters.shade.ts";
 import { Taps } from "./math/spline.shade.ts";
 
-/** The soft filter reads the four near maps (src/frame/near-maps.ts) at places of their own, in texels from the asked one. First one read a map, at FIRST. Where they
- *  agree that all is sun or all is shade, that is the result. Else each map gives three reads more:
- *  1. at FIRST again, for the casters more than TALL metres up the light alone. That gives the share of the shade that comes from high up
- *  2. two between those of LOW, as narrow as a shadow at its contact, and those of HIGH, by that share.
- *  The result is the mean of all but those of step 1. The reads of step 2 come in over SEAM of the light of the first ones, so no line shows where these begin to differ.
- *  FIRST is as far out as it can be with no gap in the middle: past it a thin blade, or a small spot of light, is missed. So it also ends the reach of the filter.
- *  The sun is 0.53 degrees wide. HIGH is as wide as it makes the edge of a caster 14 m up the light, 13 cm or 4 texels, and LOW as for one 9 m up. A real edge at the
- *  ground is narrower, but then the texels show. tools/sun measures it, and docs/sun-shadow.md has the numbers. */
+/** Where the soft filter reads the four near maps (src/frame/near-maps.ts), in texels from the asked place: first at FIRST, one read a map. At the edge of a low caster two more a map, at
+ *  LOW_OUT and LOW_IN. These come in over SEAM of the light of the first ones, so no line shows where they begin. FIRST is as far out as it can be with no gap in the middle: past it a thin
+ *  blade, or a small spot of light, is missed. The filter is as wide as the edge of a caster 9 m up the light. A real edge at a low plant is narrower, but then the texels show.
+ *  The casters more than TALL metres up the light from the ground are the crown map's. tools/sun measures it, and docs/sun-shadow.md has the numbers. */
 export const FIRST = vec2(1.1, 0.45);
 const LOW_OUT = vec2(-0.24, -0.62);
 const LOW_IN = vec2(-0.08, 0.41);
-const HIGH_OUT = vec2(-0.8, -1.7);
-const HIGH_IN = vec2(0.1, 0.8);
-const TALL = 8.;
+export const TALL = 8.;
 const SEAM = 0.12;
+// So little of the sun is none, and all of its light is less by as much: a place in the shade then takes no reads. (Cut off in place of taken off, it shows as a hard rim: beside a
+// deep shade 0.004 of the sun is 11 of 255 levels)
+const DARK = 0.004;
 
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
  *  little by little. Else all at once */
@@ -35,11 +32,12 @@ export class SunSpot {
   texel: f32;    // metres
   metre: f32;    // the depth of a metre along the light
   layer: i32;
+  mid: vec2;     // where the world's origin lies in the map, from its middle (parts of the map)
 
   /** The point world of a surface with the normal n, in the map with the matrix `map`. bias: the depth it is moved toward the sun */
   static at(map: mat4, world: vec3, n: vec3, texel: f32, size: f32, bias: f32, layer: i32): SunSpot {
     const c = map * vec4(world + n * (texel * 1.8), 1.);
-    return { uv: c.xy * vec2(0.5, -0.5) + 0.5, ref: c.z - bias, size: size, texel: texel, metre: length(vec3(map[0].z, map[1].z, map[2].z)), layer: layer };
+    return { uv: c.xy * vec2(0.5, -0.5) + 0.5, ref: c.z - bias, size: size, texel: texel, metre: length(vec3(map[0].z, map[1].z, map[2].z)), layer: layer, mid: map[3].xy * vec2(0.5, -0.5) };
   }
   /** whether the map holds the place: past it the sun is seen */
   inside(bias: f32): bool {
@@ -68,6 +66,48 @@ export class SunSpot {
   }
 }
 
+/** What the crown map has at a place (crowns.shade.ts) */
+export class Crown {
+  sun: f32;      // the share of the sun's disc seen past the casters more than TALL metres up the light from the ground
+  over: f32;     // metres up the light from the ground to the place
+  uv: vec2;
+
+  static at(spot: SunSpot, crownTex: texture_2d_array<f32>, smp: sampler): Crown {
+    const uv = spot.uv - Crown.shift(spot.mid, f32(textureDimensions(crownTex, 0).x));
+    const c = textureSampleLevel(crownTex, smp, uv, 0, 0.);
+    return { sun: max(c.x - DARK, 0.) / (1. - DARK), over: c.y - (spot.ref - 0.5) / spot.metre, uv: uv };
+  }
+  /** How far the texels of the crown map lie from those of a grid over the near map (parts of the map). They stand still in the world, and the near map moves by parts
+   *  of its texels from frame to frame. mid: SunSpot mid, n: texels a side */
+  static shift(mid: vec2, n: f32): vec2 {
+    return fract(mid * n) / n;
+  }
+  /** how far the map serves the place: all of it near the ground, not at all where a caster the map counts may lie below the place */
+  part(): f32 {
+    return 1. - smoothstep(TALL - 3., TALL - 1.5, this.over);
+  }
+  /** The share of the light that the low casters above a place leave, `over` metres up the light from the ground. free: the shares of the crown map with no caster above 0.12, 2, 4 and 6 m.
+   *  Between two of them the share goes straight. solid: the place lies on a thing that is itself a caster of its height (a log). Then the first of these heights that is over the place
+   *  and what it stands on counts, for as many casters as the way from the place up to TALL has */
+  static open(free: vec4, over: f32, solid: bool): f32 {
+    if (!solid) {
+      const past = clamp((vec4(over) - vec4(0.12, 2., 4., 6.)) / vec4(1.88, 2., 2., 2.), vec4(0.), vec4(1.));
+      return mix(mix(mix(mix(free.x, free.y, past.x), free.z, past.y), free.w, past.z), 1., past.w);
+    }
+    const up = smoothstep(vec4(0.2, 1.3, 3.3, 5.3), vec4(0.5, 1.7, 3.7, 5.7), vec4(over));
+    const shade = (1. - free) * vec4(1., (TALL - over) / 6., (TALL - over) / 4., (TALL - over) / 2.);
+    return 1. - clamp(mix(mix(mix(shade.x, shade.y, up.x), shade.z, up.y), shade.w, up.z) * (1. - up.w), 0., 1.);
+  }
+  /** The light with the low casters. first: the share of some reads that no caster hides, clear: the share of them that no crown hides. Where a crown hides them all, the crown map stands in */
+  lit(first: f32, clear: f32, solid: bool, crownTex: texture_2d_array<f32>, smp: sampler): f32 {
+    if (clear > 0.9995) {
+      return this.sun * first;
+    }
+    const none = 0.1 * (1. - clear);
+    return this.sun * min((first + none * Crown.open(textureSampleLevel(crownTex, smp, this.uv, 1, 0.), this.over, solid)) / (clear + none), 1.);
+  }
+}
+
 /** a place in the four near maps */
 export class SunSpots {
   u: vec4;       // texels, by map
@@ -90,39 +130,60 @@ export class SunSpots {
     return 0.25 * (textureSampleCompareLevel(map, smp, vec2(x.x, y.x), i32(this.layer.x), ref.x) + textureSampleCompareLevel(map, smp, vec2(x.y, y.y), i32(this.layer.y), ref.y)
       + textureSampleCompareLevel(map, smp, vec2(x.z, y.z), i32(this.layer.z), ref.z) + textureSampleCompareLevel(map, smp, vec2(x.w, y.w), i32(this.layer.w), ref.w));
   }
-  /** whether the first reads agree that all is sun or all is shade */
-  static agree(first: f32): bool {
-    return first < 0.0005 || first > 0.9995;
+  /** One read of two maps for the places as they are (x), and one of the same two for the casters more than `up` metres up the light alone (y) */
+  pair(up: f32, map: texture_depth_2d_array, smp: sampler_comparison): vec2 {
+    const a = vec2(this.u.x, this.v.x) / this.size;
+    const b = vec2(this.u.y, this.v.y) / this.size;
+    const lift = up * this.metre;
+    return 0.5 * vec2(textureSampleCompareLevel(map, smp, a, i32(this.layer.x), this.ref.x) + textureSampleCompareLevel(map, smp, b, i32(this.layer.y), this.ref.y),
+      textureSampleCompareLevel(map, smp, a, i32(this.layer.x), this.ref.x - lift) + textureSampleCompareLevel(map, smp, b, i32(this.layer.y), this.ref.y - lift));
   }
-  /** the first reads and those after them. share: how much of the result the later ones are */
-  static joined(first: f32, more: f32, share: f32): f32 {
-    return mix(first, more, share * smoothstep(0., SEAM, min(first, 1. - first)));
-  }
-  /** a leaf: it moves itself, and is small on the screen. Four reads */
-  leaf(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    return this.read(Quarters.of(vec2(0.)), 0., map, smp);
-  }
-  /** as wide as the sun makes it: four reads, 16 at an edge */
-  soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    const at = Quarters.of(FIRST);
-    const first = this.read(at, 0., map, smp);
-    if (SunSpots.agree(first)) {
-      return first;
+  /** a leaf: it moves itself, and is small on the screen. Four reads, none where the crowns let no light through */
+  leaf(crown: Crown, crownTex: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const part = crown.part();
+    if (part <= 0.) {
+      return this.read(Quarters.of(vec2(0.)), 0., map, smp);
     }
-    const high = clamp((1. - this.read(at, TALL, map, smp)) / (1. - first), 0., 1.);
-    const out = this.read(Quarters.of(mix(LOW_OUT, HIGH_OUT, high)), 0., map, smp);
-    const inner = this.read(Quarters.of(mix(LOW_IN, HIGH_IN, high)), 0., map, smp);
-    return SunSpots.joined(first, 0.5 * (out + inner), 2. / 3.);
+    if (part >= 1. && crown.sun <= 0.) {
+      return 0.;
+    }
+    const p = this.pair(TALL - crown.over, map, smp);
+    return mix(p.x, crown.lit(p.x, p.y, false, crownTex, lin), part);
   }
-  /** A pixel that spans many texels. a, b: its sides (parts of the map). The reads lie all over it, and about as
-   *  far out as those of `soft` between low and high: four, and four more at an edge */
-  over(a: vec2, b: vec2, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+  /** As wide as the sun makes it. Near the ground the crowns' light comes from their map, and the reads are for the low casters: none in the shade of the crowns, 4 in the sun, 8 where
+   *  something hides it, 16 at the edge of a low caster. High in a crown all casters are low ones: 4 reads, 12 at an edge */
+  soft(crown: Crown, crownTex: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return this.seen(crown, Quarters.of(FIRST), Quarters.of(LOW_OUT), Quarters.of(LOW_IN), crownTex, lin, map, smp);
+  }
+  /** A pixel that spans many texels. a, b: its sides (parts of the map). The reads lie all over it, and about as far out as those of `soft` */
+  over(crown: Crown, a: vec2, b: vec2, crownTex: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const p = a * this.size;
     const q = b * this.size;
-    const first = this.read(Quarters.of(FIRST).over(p, q, false), 0., map, smp);
-    if (SunSpots.agree(first)) {
-      return first;
+    return this.seen(crown, Quarters.of(FIRST).over(p, q, false), Quarters.of(LOW_OUT).over(p, q, true), Quarters.of(LOW_IN).over(p, q, false), crownTex, lin, map, smp);
+  }
+  /** a: the first reads, b and c: those at an edge */
+  seen(crown: Crown, a: Quarters, b: Quarters, c: Quarters, crownTex: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const part = crown.part();
+    if (part >= 1. && crown.sun <= 0.) {
+      return 0.;
     }
-    return SunSpots.joined(first, this.read(Quarters.of(LOW_OUT).over(p, q, true), 0., map, smp), 0.5);
+    const first = this.read(a, 0., map, smp);
+    if (first > 0.9995) {
+      return mix(1., crown.sun, part);
+    }
+    let clear = 1.;
+    let s = first;
+    if (part > 0.) {
+      clear = this.read(a, TALL - crown.over, map, smp);
+      s = mix(first, crown.lit(first, clear, true, crownTex, lin), part);
+      clear = mix(1., clear, part);
+    }
+    // (the edge of a low caster, where crowns hide little of it)
+    const edge = smoothstep(0.5, 1., clear) * smoothstep(0., SEAM, min(first, clear - first));
+    if (edge <= 0.) {
+      return s;
+    }
+    const more = 0.5 * (this.read(b, 0., map, smp) + this.read(c, 0., map, smp));
+    return mix(s, mix(1., crown.sun, part) * min(more / clear, 1.), 2. / 3. * edge);
   }
 }

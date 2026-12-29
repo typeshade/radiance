@@ -3,9 +3,11 @@
 import { StructData, structOf, type RasterPack } from '../../src/gpu/raster.ts';
 import { FRAME_DEFAULTS, SUN, frameValues } from '../../src/frame/uniforms.ts';
 import { NEAR_LAYERS, NearMaps } from '../../src/frame/near-maps.ts';
+import { CROWN } from '../../src/units/crowns.ts';
 import { basis, cross, norm } from '../../src/scene/math.ts';
 
-const pack = await (await fetch('program.json')).json() as RasterPack & { wgsl: string; bindings: { name: string; group: number; binding: number }[] };
+type Pack = RasterPack & { wgsl: string; bindings: { name: string; group: number; binding: number }[] };
+const pack = await (await fetch('sunproof.json')).json() as Pack, crownPack = await (await fetch('crowns.json')).json() as Pack;
 const adapter = (await navigator.gpu.requestAdapter())!, d = await adapter.requestDevice(); const errors: string[] = []; d.addEventListener('uncapturederror', (e) => errors.push((e as GPUUncapturedErrorEvent).error.message));
 const S = Number(new URLSearchParams(location.search).get('map') ?? FRAME_DEFAULTS.shadowMap), N = 240, WIDE = 1.8, FRAMES = 240, module = d.createShaderModule({ code: pack.wgsl });
 const maps = [2, NEAR_LAYERS].map((n) => d.createTexture({ size: [S, S, n], format: 'depth32float', usage: 16 | 4 })), light = d.createTexture({ size: [N, N], format: 'r32float', usage: 16 | 1 });
@@ -14,11 +16,11 @@ const groundPipe = d.createRenderPipeline({ layout: 'auto', vertex: { module, en
 const frameL = structOf(pack, 'frame'), lookL = structOf(pack, 'look'), frameB = d.createBuffer({ size: frameL.size, usage: 64 | 8 }), lookB = d.createBuffer({ size: lookL.size, usage: 64 | 8 });
 const slot = (name: string): number => pack.bindings.find((b) => b.name === name)!.binding, group = (name: string): number => pack.bindings.find((b) => b.name === name)!.group;
 const sampler = d.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' }), row = Math.ceil(N * 4 / 256) * 256;
-const cam = { pos: [0, 1.7, 0] as [number, number, number], yaw: 0, pitch: 0, fov: 1, aspect: 1, height: N, eye: 1.7 }, sun = norm([...SUN]), right = norm(cross([0, 1, 0], sun)), up = cross(sun, right);
+const cam = { pos: [0, 1.7, 0] as [number, number, number], yaw: 0, pitch: -1.5, fov: 1, aspect: 1, height: N, eye: 1.7 }, sun = norm([...SUN]), right = norm(cross([0, 1, 0], sun)), up = cross(sun, right);
 
 /** the voxels of leaves whose shadow falls near the middle: `n` bricks of 4 x 4 voxels, each turned its own way, between the heights lo and hi (along the light). full: the share of the voxels that are there */
-function leaves(n: number, lo: number, hi: number, full = 0.45, side = 0): Float32Array<ArrayBuffer> {
-  let s = 7; const r = (): number => (s = s * 48271 % 2147483647) / 2147483647, out: number[] = [];
+function leaves(n: number, lo: number, hi: number, full = 0.45, side = 0, seed = 7): Float32Array<ArrayBuffer> {
+  let s = seed; const r = (): number => (s = s * 48271 % 2147483647) / 2147483647, out: number[] = [];
   for (let i = 0; i < n; i++) {
     const x = (r() - 0.5) * WIDE * 1.4, z = (r() - 0.5) * WIDE * 1.4, h = lo + r() * (hi - lo), phase = r(), turn = r() * Math.PI, edge = side || 0.023 + r() * 0.023, m = [x + sun[0]! * h, sun[1]! * h, z + sun[2]! * h];
     for (let u = 0; u < 4; u++) for (let v = 0; v < 4; v++) {
@@ -32,6 +34,12 @@ function leaves(n: number, lo: number, hi: number, full = 0.45, side = 0): Float
 function plane(slope: number): Float32Array<ArrayBuffer> { const out: number[] = [], e = 0.031; for (let i = -45; i < 45; i++) for (let j = -45; j < 45; j++) { const x = i * e / Math.hypot(1, slope), p = [x, x * slope - e / 2, j * e]; out.push(...p, e / 2, ...p, 0); } return new Float32Array(out); }
 
 let casters: GPUBuffer, count = 0; const setCasters = (a: Float32Array<ArrayBuffer>): void => { casters = d.createBuffer({ size: a.byteLength, usage: 128 | 8 }); d.queue.writeBuffer(casters, 0, a); count = a.length / 8; };
+// the crown map over a ground of a slope
+const CS = Number(new URLSearchParams(location.search).get('crown') ?? CROWN), crownTex = d.createTexture({ size: [CS, CS, 2], format: 'rgba16float', usage: 8 | 4 }), linear = d.createSampler({ magFilter: 'linear', minFilter: 'linear' }), LAND = 65, landTex = d.createTexture({ size: [LAND, LAND], format: 'r32float', usage: 4 | 2 });
+const crownPipe = d.createComputePipeline({ layout: 'auto', compute: { module: d.createShaderModule({ code: crownPack.wgsl }), entryPoint: 'crowns' } }), crownSlot = (name: string): number => crownPack.bindings.find((b) => b.name === name)!.binding;
+let drop = 0;   // how far (m) the scene's ground lies below the places of the picture: they are then on a trunk
+const setLand = (slope: number): void => { d.queue.writeTexture({ texture: landTex }, Float32Array.from({ length: LAND * LAND }, (_, i) => (i % LAND / (LAND - 1) - 0.5) * 100 * slope - drop), { bytesPerRow: LAND * 4 }, [LAND, LAND]); };
+const partB = d.createBuffer({ size: 16, usage: 64 });
 const TRUE = 6;
 /** the light on the picture's places at a time of the wind, by filter. The soft one has the maps of the last frames */
 const rings = [new NearMaps(false, S), new NearMaps(false, S), new NearMaps(true, S)];
@@ -46,13 +54,17 @@ async function draw(time: number, filters: readonly number[], slope = 0, wind = 
     const L = new StructData(lookL); L.put('right', [...right, 0]); L.put('up', [...up, 0]); L.put('way', [filter, WIDE, slope, wind]); d.queue.writeBuffer(lookB, 0, L.bytes);
     const e = d.createCommandEncoder(), bind = (p: GPURenderPipeline, r: Record<string, GPUBindingResource>): GPUBindGroup => d.createBindGroup({ layout: p.getBindGroupLayout(group('frame')), entries: Object.entries(r).map(([n, resource]) => ({ binding: slot(n), resource })) });
     if (fresh) { const p = e.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: depth.createView({ dimension: '2d', baseArrayLayer: ring.layer, arrayLayerCount: 1 }), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } }); p.setPipeline(leafPipe); p.setBindGroup(group('frame'), bind(leafPipe, { frame: { buffer: frameB }, look: { buffer: lookB }, leaves: { buffer: casters } })); p.draw(6, count); p.end(); }
-    const q = e.beginRenderPass({ colorAttachments: [{ view: light.createView(), loadOp: 'clear', storeOp: 'store' }] }); q.setPipeline(groundPipe); q.setBindGroup(group('frame'), bind(groundPipe, { frame: { buffer: frameB }, look: { buffer: lookB }, shadowMap: depth.createView({ dimension: '2d-array' }), shadowSmp: sampler })); q.draw(3); q.end();
+    if (fresh && filter > 1) {
+      setLand(slope); const all: Record<string, GPUBindingResource> = { frame: { buffer: frameB }, part: { buffer: partB }, shadowMap: depth.createView({ dimension: '2d-array' }), depths: depth.createView({ dimension: '2d-array' }), shadowSmp: sampler, heightTex: landTex.createView(), crownW: crownTex.createView({ dimension: '2d-array' }) };
+      const p = e.beginComputePass(); p.setPipeline(crownPipe); p.setBindGroup(0, d.createBindGroup({ layout: crownPipe.getBindGroupLayout(0), entries: Object.entries(all).map(([n, resource]) => ({ binding: crownSlot(n), resource })) })); p.dispatchWorkgroups(CS / 8, CS / 8); p.end();
+    }
+    const q = e.beginRenderPass({ colorAttachments: [{ view: light.createView(), loadOp: 'clear', storeOp: 'store' }] }); q.setPipeline(groundPipe); q.setBindGroup(group('frame'), bind(groundPipe, { frame: { buffer: frameB }, look: { buffer: lookB }, shadowMap: depth.createView({ dimension: '2d-array' }), shadowSmp: sampler, crownTex: crownTex.createView({ dimension: '2d-array' }), crownSmp: linear })); q.draw(3); q.end();
     const b = d.createBuffer({ size: row * N, usage: 1 | 8 }); e.copyTextureToBuffer({ texture: light }, { buffer: b, bytesPerRow: row }, [N, N]); d.queue.submit([e.finish()]); await b.mapAsync(1);
     const got = new Float32Array(b.getMappedRange()), a = new Float32Array(N * N); for (let y = 0; y < N; y++) a.set(got.subarray(y * row / 4, y * row / 4 + N), y * N); b.destroy(); out.push(a);
   }
   return out;
 }
-const NAMES = ['four reads', 'spline', 'soft', 'leaf', 'soft before', 'far pixel'], FILTERS = [0, 1, 2, 3, 8, 9], q = new URLSearchParams(location.search), frames = Number(q.get('frames') ?? FRAMES);
+const NAMES = ['four reads', 'spline', 'soft', 'leaf', 'soft before', 'far pixel', 'no crown map'], FILTERS = [0, 1, 2, 3, 8, 9, 10], q = new URLSearchParams(location.search), frames = Number(q.get('frames') ?? FRAMES);
 /** The light of a picture, in the levels of a screen: from the shade to the sun. The steps of the narrow filter in a real forest are as large as with 200 (like) */
 const LEVELS = 200, ALL = [...NAMES, 'over time'];
 /** the changes from picture to picture, of light that has `levels` levels from the shade to the sun */
@@ -112,16 +124,22 @@ function outline(a: Float32Array): readonly [number, number] {
   }
   steep.sort((p, q) => q - p); return [along / Math.max(sum, 1e-9), steep.slice(0, steep.length / 100).reduce((p, v) => p + v, 0) / (steep.length / 100) * LEVELS / 100];
 }
+/** the rims the eye finds: the steepest hundredth of the changes of the light, each as a share of the light there with the light from around (a hundredth of the sun), in % a centimetre */
+function rim(a: Float32Array): number {
+  const all: number[] = [], cell = 100 * WIDE / N; for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) { const v = a[y * N + x]!; all.push(Math.hypot(a[y * N + x + 1]! - v, a[(y + 1) * N + x]! - v) / (v + 0.01) / cell * 100); }
+  all.sort((p, q) => q - p); return all.slice(0, all.length / 100).reduce((p, v) => p + v, 0) / Math.floor(all.length / 100);
+}
 const off = (a: Float32Array, b: Float32Array): number => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]!) ** 2, 0) / a.length) * LEVELS;
 async function squares(pics: Record<string, number[]>): Promise<string[]> {
   const lines = ['squares: how far the light is off the exact shadow of round leaves, and of the squares themselves (rms, levels); the share of the outline along the map\'s axes; the steepest hundredth (levels a cm); mean light'], up = 1 / sun[1]!;
-  const sets: [string, Float32Array<ArrayBuffer>][] = [['crown squares, 8 to 20 m', leaves(26, 8 * up, 20 * up, 0.45, 0.0735)], ['crown squares, 8 to 12 m', leaves(20, 8 * up, 12 * up, 0.45, 0.0735)], ['crown squares, 18 to 22 m', leaves(20, 18 * up, 22 * up, 0.45, 0.0735)], ['a dense crown of squares', leaves(130, 8 * up, 20 * up, 0.45, 0.0735)], ['squares 4 to 6 m', leaves(20, 4 * up, 6 * up, 0.45, 0.0735)],
-    ['a crown over low grass', new Float32Array([...leaves(20, 8 * up, 20 * up, 0.45, 0.0735), ...leaves(40, 0.05, 0.3)])], ['low grass', leaves(60, 0.05, 0.3)], ['ground plants, 0.2 to 1 m', leaves(60, 0.2, 1)]];
-  for (const [name, a] of sets) {
-    setCasters(a); const ask = [1, 8, 2, 3]; for (let k = 0; k < 3; k++) await draw(k / 60, [8], 0, 0); const got = await draw(3 / 60, ask, 0, 0), truth = exact(a, true), own = exact(a, false);
-    lines.push(name); [['exact, round', truth], ['exact, squares', own], ['spline', got[0]!], ['soft before', got[1]!], ['soft', got[2]!], ['leaf', got[3]!]].forEach(([n, p]) => { const l = p as Float32Array, [along, steep] = outline(l); lines.push(`  ${(n as string).padEnd(15)} off round ${off(l, truth).toFixed(1).padStart(5)}  off squares ${off(l, own).toFixed(1).padStart(5)}  along the axes ${along.toFixed(3)}  steepest ${steep.toFixed(1).padStart(5)}  mean ${(l.reduce((s, v) => s + v, 0) / l.length).toFixed(3)}`); pics[`squares ${name.replaceAll(',', '')} ${(n as string).replace(',', '')}`] = Array.from(l, (v) => Math.round(v * 255)); });
+  const high = leaves(130, 15, 33, 0.45, 0.0735), both = (a: Float32Array): Float32Array<ArrayBuffer> => new Float32Array([...high, ...a]);
+  const sets: [string, Float32Array<ArrayBuffer>, number?][] = [['branches 1 to 5 m below a dense crown', both(leaves(40, 1, 5, 0.45, 0.0735, 11))], ['the same on a trunk 2 m up', both(leaves(40, 1, 5, 0.45, 0.0735, 11)), 2], ['branches 1 to 5 m on a trunk 2 m up', leaves(40, 1, 5, 0.45, 0.0735, 11), 2], ['ground plants below a dense crown', both(leaves(60, 0.2, 1, 0.45, 0, 11))], ['crown squares, 8 to 20 m', leaves(26, 8 * up, 20 * up, 0.45, 0.0735)], ['crown squares, 8 to 12 m', leaves(20, 8 * up, 12 * up, 0.45, 0.0735)], ['crown squares, 18 to 22 m', leaves(20, 18 * up, 22 * up, 0.45, 0.0735)], ['a dense crown of squares', leaves(130, 8 * up, 20 * up, 0.45, 0.0735)], ['crown 20 m up the light', leaves(20, 19, 21, 0.45, 0.0735)], ['crown 26 m up the light', leaves(20, 25, 27, 0.45, 0.0735)], ['crown 33 m up the light', leaves(20, 32, 34, 0.45, 0.0735)], ['a dense crown, 15 to 33 m up the light', leaves(130, 15, 33, 0.45, 0.0735)], ['a closed crown, 15 to 33 m up the light', leaves(420, 15, 33, 0.45, 0.0735)], ['squares 4 to 6 m', leaves(20, 4 * up, 6 * up, 0.45, 0.0735)],
+    ['a crown over low grass', new Float32Array([...leaves(20, 8 * up, 20 * up, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['a high crown over low grass', new Float32Array([...leaves(60, 15, 33, 0.45, 0.0735), ...leaves(40, 0.05, 0.3, 0.45, 0, 11)])], ['low grass', leaves(60, 0.05, 0.3)], ['ground plants, 0.2 to 1 m', leaves(60, 0.2, 1)]];
+  for (const [name, a, below = 0] of sets) {
+    setCasters(a); drop = below; const ask = [1, 8, 2, 3, 10, 9]; for (let k = 0; k < 3; k++) await draw(k / 60, [8], 0, 0); const got = await draw(3 / 60, ask, 0, 0), truth = exact(a, true), own = exact(a, false);
+    lines.push(name); [['exact, round', truth], ['exact, squares', own], ['spline', got[0]!], ['soft before', got[1]!], ['soft', got[2]!], ['leaf', got[3]!], ['no crown map', got[4]!], ['far pixel', got[5]!]].forEach(([n, p]) => { const l = p as Float32Array, [along, steep] = outline(l); lines.push(`  ${(n as string).padEnd(15)} off round ${off(l, truth).toFixed(1).padStart(5)}  off squares ${off(l, own).toFixed(1).padStart(5)}  along the axes ${along.toFixed(3)}  steepest ${steep.toFixed(1).padStart(5)}  mean ${(l.reduce((s, v) => s + v, 0) / l.length).toFixed(3)}  rim ${rim(l).toFixed(1).padStart(5)}`); pics[`squares ${name.replaceAll(',', '')} ${(n as string).replace(',', '')}`] = Array.from(l, (v) => Math.round(v * 255)); });
   }
-  return lines;
+  drop = 0; return lines;
 }
 async function run() {
   let fault = false;
@@ -137,11 +155,11 @@ async function run() {
     }
     // the four maps hold as much shade as the leaves cast
     for (const s of K.slice(2, NAMES.length)) if (Math.abs(s.light - light) > 0.01 * light) { fault = true; lines.push('the mean light is off by more than 1 %:'); }
-    const [first, soft] = await draw(10 + (frames - 1) / 60, [4, 2], 0, wind) as [Float32Array, Float32Array]; let edge = 0; const rim: number[] = [];
+    const [first, soft] = await draw(10 + (frames - 1) / 60, [4, 10], 0, wind) as [Float32Array, Float32Array]; let edge = 0; const rim: number[] = [];
     first.forEach((v, i) => { if (v < 0.0005 || v > 0.9995) return; edge++; if (Math.min(v, 1 - v) < 0.02) rim.push(Math.abs(soft[i]! - v) * LEVELS); });
     // where the first reads are all but done the filter gives what they do: no hard line
     rim.sort((a, b) => a - b); const jump = rim[Math.floor(rim.length * 0.95)] ?? 0; if (jump > 4) { fault = true; lines.push('a hard line where the first reads agree:'); }
-    lines.push(`${name}: ${(100 * edge / first.length).toFixed(1)} % of the places are an edge, reads a place: ${(4 + 12 * edge / first.length).toFixed(1)}, the line where the first reads agree ${jump.toFixed(1)} levels, mean light ${(light / (N * N * frames)).toFixed(3)}`); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
+    lines.push(`${name}: ${(100 * edge / first.length).toFixed(1)} % of the places are an edge, reads a place with no crown map: ${(4 + 8 * edge / first.length).toFixed(1)}, the line where the first reads agree ${jump.toFixed(1)} levels, mean light ${(light / (N * N * frames)).toFixed(3)}`); ALL.forEach((x, k) => { const s = K[k]!, share = (v: number): string => (100 * v / s.n).toFixed(3).padStart(6); lines.push(`  ${x.padEnd(11)} 8 or more ${share(s.over[0]!)} %  16 ${share(s.over[1]!)} %  32 ${share(s.over[2]!)} %  mean ${(s.sum / s.n).toFixed(3)}  back ${share(s.back)} %  mean light ${(s.light / (N * N * frames)).toFixed(3)}`); pics[`${name.split(',')[0]} ${x}`] = Array.from(s.last!, (v) => Math.round(v * 255)); });
   }
   if (q.has('like')) lines.push(...await like(frames));
   lines.push('a plane of voxels that nothing else shades: the least light on it (1: no acne)');

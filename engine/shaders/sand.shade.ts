@@ -9,7 +9,7 @@
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
-import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { Crown, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { eased5, valueNoise } from "./math/noise.shade.ts";
@@ -44,6 +44,7 @@ declare const giR: texture_3d<f32>;
 declare const giG: texture_3d<f32>;
 declare const giB: texture_3d<f32>;
 declare const nearTex: texture_2d<f32>;
+declare const crownTex: texture_2d_array<f32>;         // what the crowns let through of the sun (crowns.shade.ts)
 declare const giSmp: sampler;
 declare const coverTex: texture_2d<f32>;
 declare const heightTex: texture_2d<f32>;
@@ -256,7 +257,7 @@ function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
     return 1.;
   }
   if (soft) {
-    return SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3).soft(shadowMap, shadowSmp);
+    return SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3).soft(Crown.at(spot, crownTex, giSmp), crownTex, giSmp, shadowMap, shadowSmp);
   }
   return spot.spline(shadowMap, shadowSmp);
 }
