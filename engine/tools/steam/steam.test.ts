@@ -4,7 +4,8 @@
 import { expect, test } from 'bun:test';
 import { shaderFns } from '../shader_cpu.ts';
 import { airOnCpu } from './cpu.ts';
-import { bodyAt, saturation, SETTINGS, settingsOf, windAt, type Settings, type V3 } from './settings.ts';
+import { flowOf, thickness, whirlEnergy, whirls } from './flow.ts';
+import { bodyAt, coldDraught, freeConvection, saturation, SETTINGS, settingsOf, windAt, type Settings, type V3 } from './settings.ts';
 
 const lib = shaderFns('../tools/steam/lib-steam'), num = (f: string, ...a: unknown[]): number => lib[f]!(...a) as number;
 const LATENT = 2.073;
@@ -31,6 +32,17 @@ test('light: the phase of a droplet adds up to 1 over all directions', () => {
   expect(3.912 / num('extinction', 0.3, 10)).toBeCloseTo(87, 0);
 });
 
+const own = SETTINGS, st = { shore: Array.from({ length: 6 }, (_, i) => own.shore.slice(i * 4, i * 4 + 4)), pool: [...own.pool, 0, 0], hole: own.hole.slice(0, 4), tune: [0, 0, own.hole[4], 0], sun: [...own.sun.map((x) => x / Math.hypot(...own.sun)), 1] };
+test('the pool: its shore goes through the points of the outline, inside is less than 0', () => {
+  for (const [x, z] of [[6.1, -9.6], [-2.4, -4.75], [-10.27, -9.6], [-2.4, -14.82], [6.2, -7.3], [4.67, -11.49]]) expect(Math.abs(num('toShore', [x, z], st))).toBeLessThan(0.05);
+  expect(num('toShore', [-2.4, -9.6], st)).toBeLessThan(-4); expect(num('toShore', [8, -9.6], st)).toBeCloseTo(1.9, 1);
+});
+test('the beam: it goes from the hole down to the pool, and most of the pool lies in it', () => {
+  expect(num('outOfBeam', [3, 25, -24], st)).toBeLessThan(-4); expect(num('outOfBeam', [-2, 0, -11.5], st)).toBeLessThan(-4); expect(num('outOfBeam', [6, 0, -9.6], st)).toBeGreaterThan(1);
+  let all = 0, lit = 0; for (let x = -11; x < 7; x += 0.5) for (let z = -16; z < -4; z += 0.5) if (num('toShore', [x, z], st) < 0) { all++; if (num('outOfBeam', [x, 0, z], st) < 0) lit++; }
+  console.log(`the pool is ${(all / 4).toFixed(0)} m2, ${(100 * lit / all).toFixed(0)} % of it in the beam`); expect(lit / all).toBeGreaterThan(0.5);
+});
+
 const small: Settings = { ...SETTINGS, low: [-2, 0, -2], cells: [16, 20, 16], side: 0.25, humidity: 0.8 };
 /** a round body of air, `r` metres large at the height y: by the middle's K and g/m3 above the cave */
 function parcel(s: Settings, warm: number, wet: number, y = 2, r = 0.6) {
@@ -40,14 +52,28 @@ function parcel(s: Settings, warm: number, wet: number, y = 2, r = 0.6) {
   return { a, sum, height, most, step: (n: number): void => { for (let i = 0; i < n; i++) a.step(); } };
 }
 test('a warm parcel rises, about as fast as its lift allows, and keeps its heat and water', () => {
-  const p = parcel(small, 6, 0), h0 = p.height(), t0 = p.sum(0); p.step(30); const h1 = p.height(); p.step(30); const h2 = p.height(), speed = h2 - h1;
+  const p = parcel(small, 6, 0), h0 = p.height(), t0 = p.sum(0); const second = Math.round(1 / small.dt); p.step(second); const h1 = p.height(); p.step(second); const h2 = p.height(), speed = h2 - h1;
   // At the start a round parcel has to push as much air again as half its own aside, and the heat meets, by its own weight, 2^-1.5 of the lift of the middle
   const push = 9.81 * 6 / 287.15 * 2 ** -1.5 / 1.5, meant = push * 1.5; console.log(`rise ${speed.toFixed(3)} m/s, meant ${meant.toFixed(3)}, heat ${(p.sum(0) / t0 - 1).toFixed(4)}`);
   expect(h1).toBeGreaterThan(h0); expect(Math.abs(speed / meant - 1)).toBeLessThan(0.25);
   expect(Math.abs(p.sum(0) / t0 - 1)).toBeLessThan(0.03);
 }, 120000);
-test('water: with no source and none at the border, 40 steps keep the sum to 2 %', () => {
-  const p = parcel(small, 3, 6), w0 = p.sum(1); p.step(40); console.log(`water ${(p.sum(1) / w0 - 1).toFixed(4)}`); expect(Math.abs(p.sum(1) / w0 - 1)).toBeLessThan(0.02);
+test('still air that is warmer above holds a parcel back', () => {
+  const free = parcel(small, 10, 0), held = parcel({ ...small, warmer: 5 }, 10, 0), n = Math.round(3 / small.dt), way = [free, held].map((p) => { const top = (): number => { let h = 0, m = 0; p.a.each((q, i) => { const w = Math.max(p.a.wet.data[i]!, 0); h += w * q[1]; m += w; }); return h / m; }, was = top(); p.step(n); return top() - was; });
+  console.log(`rise ${way.map((x) => x.toFixed(2)).join(' and ')} m`); expect(way[1]!).toBeGreaterThan(0); expect(way[1]!).toBeLessThan(0.95 * way[0]!);
+}, 120000);
+test('the sides are open: a warm parcel near the ground draws air in from the sides, and as much leaves', () => {
+  const p = parcel(small, 6, 0, 1); p.step(Math.round(2 / small.dt)); const f = flowOf({ cells: small.cells, side: small.side, air: p.a.air.data, wet: p.a.wet.data }); const [nx, ny, nz] = small.cells; let come = 0, go = 0;
+  const through = (x: number, y: number, z: number, k: number, inward: number): void => { const v = p.a.air.data[(x + nx * (y + ny * z)) * 4 + k]! * inward; if (v > 0) come += v; else go -= v; };
+  for (let y = 0; y < ny - 1; y++) { for (let z = 1; z < nz - 1; z++) { through(1, y, z, 0, 1); through(nx - 1, y, z, 0, -1); } for (let x = 1; x < nx - 1; x++) { through(x, y, 1, 2, 1); through(x, y, nz - 1, 2, -1); } } for (let z = 1; z < nz - 1; z++) for (let x = 1; x < nx - 1; x++) through(x, ny - 1, z, 1, -1);
+  const face = small.side ** 2; console.log(`in below 1.5 m ${f.inLow.toFixed(3)} m3/s; in ${(come * face).toFixed(3)}, out ${(go * face).toFixed(3)} m3/s`); expect(f.inLow).toBeGreaterThan(0.1); expect(Math.abs(come / go - 1)).toBeLessThan(0.02);
+}, 120000);
+test('friction: the way there and back takes at most a fifth of what the plain look back takes from standing whirls', () => {
+  const of = (sharp: number): number => { const s = { ...SETTINGS, low: [-2.1, 0, -2.1] as V3, cells: [24, 10, 24] as V3, humidity: 0.5, sharp }, a = airOnCpu(s), now = (): number => whirlEnergy({ cells: s.cells, side: s.side, air: a.air.data, wet: a.wet.data }); a.air.data.set(whirls(s, 1.05, 0.4)); a.step(); const e = now(), n = 6; for (let i = 0; i < n; i++) a.step(); return thickness(e, now(), n * s.dt, 1.05); };
+  const plain = of(0), own = of(1); console.log(`viscosity ${plain.toExponential(2)} without the way back, ${own.toExponential(2)} m2/s with it`); expect(plain).toBeGreaterThan(0.005); expect(own).toBeLessThan(plain / 5);
+}, 120000);
+test('water: with no source and none at the border, 1.3 s keep the sum to 2 %', () => {
+  const p = parcel(small, 3, 6), w0 = p.sum(1); p.step(Math.round(1.33 / small.dt)); console.log(`water ${(p.sum(1) / w0 - 1).toFixed(4)}`); expect(Math.abs(p.sum(1) / w0 - 1)).toBeLessThan(0.02);
 }, 120000);
 test('steam: none in warm dry air, some in warm wet air', () => {
   const dry = parcel({ ...small, humidity: 0.4 }, 8, 2), wet = parcel(small, 8, 14); dry.step(10); wet.step(10); expect(dry.most(2)).toBe(0); expect(wet.most(2)).toBeGreaterThan(0.5);
@@ -61,8 +87,13 @@ test('a wind that is the same everywhere goes on as it is', () => {
   a.each((p, i) => { if (p[1] < 0.6) return; expect(Math.abs(a.air.data[i]! - w[0]!)).toBeLessThan(0.03); expect(Math.abs(a.air.data[i + 1]!)).toBeLessThan(0.03); expect(Math.abs(a.air.data[i + 2]! - w[2]!)).toBeLessThan(0.03); });
 }, 120000);
 
+test('the supply and the draught come from laws: free convection over warm water, and cold air that sinks through a hole', () => {
+  // (by hand for 47 C under 14 C: the air at the water is 0.14 lighter, Ra / L^3 is 3.8e9 for heat, so Nu / L = 0.14 * 1566 and the speed is that times 2.25e-5)
+  expect(freeConvection({ cave: 14, humidity: 0.93, water: 47 }).heat).toBeCloseTo(0.0049, 4); expect(freeConvection({ cave: 14, humidity: 0.9, water: 10 }).mean).toBe(0);
+  const d = coldDraught(SETTINGS); expect(d.through).toBeGreaterThan(5); expect(d.falls).toBeGreaterThan(1); expect(d.falls).toBeLessThan(5); expect(coldDraught({ ...SETTINGS, outside: SETTINGS.cave, outsideHumidity: SETTINGS.humidity }).falls).toBe(0);
+});
 test('settings: a query sets a number, a list and a coarser grid over the same box', () => {
-  const s = settingsOf(new URLSearchParams('humidity=0.7&wind=1,0,0&cell=0.5&sharp=1')); expect([s.humidity, s.wind, s.cells, s.side, s.sharp]).toEqual([0.7, [1, 0, 0], [48, 28, 48], 0.5, true]);
+  const s = settingsOf(new URLSearchParams('humidity=0.7&wind=1,0,0&cell=0.35&sharp=1')); expect([s.humidity, s.wind, s.cells, s.side, s.sharp]).toEqual([0.7, [1, 0, 0], [60, 20, 48], 0.35, 1]);
 });
 test('wind and walker: the gust comes and goes, and the walker crosses the pool at their speed', () => {
   const s = { ...SETTINGS, gust: 5, walk: 2 }, calm = { ...SETTINGS }, by = (t: number): number => windAt(s, t)[0] - windAt(calm, t)[0]; expect(by(4.9)).toBe(0); expect(by(5 + s.gustLong)).toBe(0); expect(Math.max(...Array.from({ length: 50 }, (_, i) => by(5 + i * s.gustLong / 50)))).toBeCloseTo(s.gustBy[0], 2);

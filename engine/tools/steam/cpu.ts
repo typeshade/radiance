@@ -37,7 +37,7 @@ export function airOnCpu(s: Settings, more: Readonly<Record<string, Vec>> = {}) 
   const code = compileModuleJs(r.module, { precision: 'f32', gpuStubs: true }), put = code.setBinding as (n: string, v: unknown) => void, sizes = new Map((packModule(r.module) as unknown as { entries: { name: string; workgroupSize: V3 }[] }).entries.map((e) => [e.name, e.workgroupSize]));
   const cells = s.cells, n = cells[0] * cells[1] * cells[2], none = [0, 0, 0, 0], vol = (): Volume => new Volume(cells), noise = new Volume([4, 4, 4], true); noise.data.fill(0.5);
   let air = vol(), wet = vol(); const air1 = vol(), wet1 = vol(), air2 = vol(); let wet2 = vol(); const gap = new Float32Array(n), press = new Float32Array(n);
-  const st: Record<string, Vec> = { box: [...s.low, s.side], cells: [...cells, s.dt], air: [s.cave, saturation(s.cave) * s.humidity, s.water, saturation(s.water)], pool: [1e4, 1e4, 1, 0], wind: none, push: none, bodyA: none, bodyB: none, bodyV: none, tune: [s.relax, s.sharp ? 1 : 0, 0, 0],
+  const st: Record<string, Vec> = { box: [...s.low, s.side], cells: [...cells, s.dt], air: [s.cave, saturation(s.cave) * s.humidity, s.water, saturation(s.water)], pool: [1e4, 1e4, s.warmer, 0], shore: Array.from({ length: 6 }, () => [1, 1, 1, 1]) as unknown as Vec, wind: none, push: none, cold: none, bodyA: none, bodyB: none, bodyV: none, tune: [s.relax, s.sharp, 0, 0],
     sun: [0, 1, 0, 1], hole: [0, 1e4, 0, 1], drop: [s.radius, s.uneven, s.noise, s.carried], eye: none, right: none, up: none, fwd: none, ...more };
   for (const [k, v] of Object.entries({ st, lin: {}, around: {}, noiseR: noise, gap, press })) put(k, v);
   const run = (entry: string, things: Readonly<Record<string, Volume>>): void => {

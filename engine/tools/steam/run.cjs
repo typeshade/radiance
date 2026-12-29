@@ -2,9 +2,11 @@
 // usage (from engine/):
 //   node tools/steam/run.cjs time [query]                              the GPU's time of each pass (a window; about half a minute)
 //   node tools/steam/run.cjs live [query]                              a window, until it is closed
-//   node tools/steam/run.cjs shot [query] <time> <views> <out.png>     a picture of each view (passage,shore,ledge) after so many seconds; %v in the name is the view, %t the time.
+//   node tools/steam/run.cjs shot [query] <time> <views> <out.png>     a picture of each view (passage,spring,ledge) after so many seconds; %v in the name is the view, %t the time.
 //                                                                      <time> may be a list: 12,12.5,13
 //   node tools/steam/run.cjs film [query] <from>:<seconds>:<fps> <view> <out.mp4>   needs ffmpeg on the PATH
+//   node tools/steam/run.cjs flow [query] <from>:<seconds>             how the air moves: the energy by the width of the eddies, how fast the steam rises, how long it stays over a place
+//   node tools/steam/run.cjs whirl [query] <widths>                    how much the scheme takes from standing whirls so wide (m): 0.5,1,2
 //   node tools/steam/run.cjs gaps [query] <times>                      how well the pressure keeps the air together (1/s)
 // query: any number of settings.ts, e.g. "cell=0.5&w=640&h=360&gust=12". PLAYWRIGHT: the folder of playwright (else the installed one). CHROME: the program of the
 // browser (else the Chrome that is installed). SOFT=1: a GPU made of software. PORT: 9126.
@@ -20,7 +22,7 @@ function png(w, h, rgba) {
 }
 
 (async () => {
-  const [what = 'live', ...rest] = process.argv.slice(2), query = rest[0]?.includes('=') || rest[0] === '' ? rest.shift() : '', soft = !!process.env.SOFT, headless = soft || what === 'shot' || what === 'film' || what === 'gaps';
+  const [what = 'live', ...rest] = process.argv.slice(2), query = rest[0]?.includes('=') || rest[0] === '' ? rest.shift() : '', soft = !!process.env.SOFT, headless = soft || !['live', 'time'].includes(what);
   const args = soft ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader', '--disable-gpu-watchdog'] : [];
   if (what === 'time') args.push('--enable-webgpu-developer-features');   // (else Chrome rounds the GPU's clock to 0.1 ms)
   const port = Number(process.env.PORT ?? 9126), srv = await serve(port, [REPORT + '/steam']), b = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), headless, args });
@@ -34,13 +36,15 @@ function png(w, h, rgba) {
       const [w, h] = await p.evaluate(() => window.steam.size);
       if (what === 'shot') {
         const [times, views, out] = rest; mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
-        for (const t of times.split(',')) { await go(Number(t)); for (const v of views.split(',')) { const f = out.replaceAll('%v', v).replaceAll('%t', t); writeFileSync(f, png(w, h, await take(v))); console.log(f); } }
+        for (const t of times.split(',')) { await go(Number(t)); for (const v of views.split(',')) { const f = out.replaceAll('%v', v).replaceAll('%t', t); writeFileSync(f, png(w, h, await take(v))); console.log(f, 'optical depth', JSON.stringify(await p.evaluate((x) => window.steam.depths(x), v))); } }
       } else if (what === 'film') {
         const [span, view, out] = rest, [from, seconds, fps] = span.split(':').map(Number);
         const f = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${w}x${h}`, '-r', String(fps), '-i', '-', '-c:v', 'libx264', '-crf', '17', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] }), ended = new Promise((ok) => f.on('close', ok));
         for (let i = 0; i < Math.round(seconds * fps); i++) { await go(from + i / fps); if (!f.stdin.write(await take(view))) await new Promise((ok) => f.stdin.once('drain', ok)); }
         f.stdin.end(); await ended; console.log(out);
-      } else for (const t of (rest[0] ?? '10').split(',')) { await go(Number(t)); console.log(t, JSON.stringify(await p.evaluate(() => window.steam.gaps()))); }
+      } else if (what === 'flow') { const [from, seconds] = rest[0].split(':').map(Number); console.log(JSON.stringify(await p.evaluate(([a, b]) => window.steam.flow(a, b), [from, seconds]))); }
+      else if (what === 'whirl') for (const x of rest[0].split(',')) console.log(x, JSON.stringify(await p.evaluate((n) => window.steam.whirl(n), Number(x))));
+      else for (const t of (rest[0] ?? '10').split(',')) { await go(Number(t)); console.log(t, JSON.stringify(await p.evaluate(() => window.steam.gaps()))); }
     }
     const errors = await p.evaluate(() => window.result.then((x) => x.errors)).catch(() => []); if (errors.length) console.log('device:', errors.join('\n')); process.exitCode = errors.length ? 1 : 0;
   } finally { await end(); }

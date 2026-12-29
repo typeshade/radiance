@@ -4,6 +4,7 @@ import { PassClock } from '../../src/gpu/clock.ts';
 import { openEngineGpu } from '../../src/gpu/device.ts';
 import { canvasView, openGpu } from '../../src/gpu/ext.ts';
 import { viewOf } from '../../src/gpu/work.ts';
+import { columns, flowOf, stays, thickness, whirlEnergy, whirls, type Flow } from './flow.ts';
 import { settingsOf, VIEWS, type Camera } from './settings.ts';
 import { SteamAir, type Eg, type Packs } from './steam.ts';
 
@@ -31,6 +32,25 @@ async function held({ gpu, eg, air }: Open) {
       const e = eg.raster.encoder('steam shot'); e.copyTextureToBuffer({ texture: target }, { buffer: back, bytesPerRow: row }, size); eg.raster.queue.submit([e.finish()]);
       const out = new Uint8Array(size[0] * size[1] * 4); await eg.work.read(back, (b) => { for (let y = 0; y < size[1]; y++) out.set(new Uint8Array(b, y * row, size[0] * 4), y * size[0] * 4); });
       let text = ''; for (let i = 0; i < out.length; i += 32768) text += String.fromCharCode(...out.subarray(i, i + 32768)); return btoa(text);
+    },
+    /** The optical depth of the steam in the last picture's view. share: of the rays that cross the box, how many meet steam (more than 0.02). Of these the middle one, that
+     *  of 90 % and the largest */
+    async depths(name = view): Promise<{ share: number; median: number; most90: number; most: number }> {
+      const all = [...await air.depths(camera(name))].filter((x) => x >= 0), l = all.filter((x) => x > 0.02).sort((a, b) => a - b), to = (x: number): number => Math.round(x * 1000) / 1000, at = (k: number): number => to(l[Math.min(Math.floor(l.length * k), l.length - 1)] ?? 0);
+      return { share: to(l.length / Math.max(all.length, 1)), median: at(0.5), most90: at(0.9), most: at(1) };
+    },
+    /** how the air moves from the time `from` on, for so many seconds: the means of flowOf, and how long the steam over a place of the pool stays */
+    async flow(from: number, seconds: number): Promise<Record<string, unknown>> {
+      const every = 0.2, n = Math.round(seconds / every), list: Flow[] = [], cols: Float32Array[] = [], [mx, mz] = air.s.pool, { side, low, cells } = air.s;
+      for (let i = 0; i <= n; i++) { await this.go(from + i * every); const s = await air.state(); list.push(flowOf(s)); cols.push(columns(s)); }
+      const mean = (f: (x: Flow) => number): number => Number((list.reduce((a, x) => a + f(x), 0) / list.length).toPrecision(3)), over = (i: number): boolean => Math.hypot((low[0] + (i % cells[0] + 0.5) * side - mx) / 8, (low[2] + (Math.floor(i / cells[0]) + 0.5) * side - mz) / 5) < 1;
+      return { 'over 2 m': mean((x) => x.bands[0]), '1 to 2 m': mean((x) => x.bands[1]), '0.5 to 1 m': mean((x) => x.bands[2]), 'below 0.5 m': mean((x) => x.bands[3]), enstrophy: mean((x) => x.enstrophy), rise: mean((x) => x.rise), fastest: mean((x) => x.fastest), inLow: mean((x) => x.inLow), outTop: mean((x) => x.outTop),
+        stays: Number(stays(cols, every, over).toPrecision(3)), energy: list.filter((_, i) => i % 5 === 0).map((x) => Number(x.bands.reduce((a, b) => a + b).toPrecision(3))) };
+    },
+    /** Standing whirls so wide (m) in still air (set transfer=0, eddies=0, wind=0,0,0): the share of their energy after a second, and the viscosity (m2/s) that would take as much */
+    async whirl(wide: number, speed = 0.4): Promise<{ left: number; thickness: number }> {
+      air.blow(whirls(air.s, wide, speed)); const first = Math.round(0.2 / air.s.dt), more = Math.round(1 / air.s.dt); const go = async (k: number): Promise<number> => { for (let i = 0; i < k; i++) { air.step(); await eg.work.done(); } return whirlEnergy(await air.state()); };
+      const e0 = await go(first), e1 = await go(more); return { left: e1 / e0, thickness: thickness(e0, e1, more * air.s.dt, wide) };
     },
     /** the root of the mean square of the gaps before and after the pressure, and the largest one after (1/s) */
     async gaps(): Promise<{ before: number; after: number; most: number }> {

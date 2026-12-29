@@ -5,34 +5,43 @@ export interface Settings {
   /** the grid: its low corner (m), its cells and the side of one (m) */
   low: V3; cells: V3; side: number; /** a step of the air (s) */ dt: number;
   /** the air of the cave and the water (C), and the share of the vapour that this air could hold */
-  cave: number; humidity: number; water: number;
-  /** x, z and radius (m), and how fast the air takes heat and vapour from the water (m/s) */
-  pool: V3; transfer: number;
+  cave: number; humidity: number; water: number; /** how much warmer the cave's air is with each metre up (K/m) */ warmer: number;
+  /** the air over the roof (C, and its share of the vapour it could hold), and how much of the draught that it makes (coldDraught) there is */
+  outside: number; outsideHumidity: number; draught: number;
+  /** the middle of the pool (x and z, m), how far its shore lies from there at 24 angles of 15 degrees from x toward z (m), and what the air takes
+   *  from the water: 1 is what still air takes by its own lift (freeConvection) */
+  pool: readonly [number, number]; shore: readonly number[]; transfer: number;
   /** the wind (m/s), its slow swings (a share), and the eddies in it (m/s2) */
   wind: V3; swing: number; eddies: number;
   /** a gust: when it begins (s), how long, and what it adds (m/s) */
   gust: number; gustLong: number; gustBy: V3;
   /** someone walks from `walkFrom` to `walkTo` (x, z) from this time on (s; less than 0: nobody), so fast (m/s) */
   walk: number; walkFrom: readonly [number, number]; walkTo: readonly [number, number]; walkSpeed: number;
-  relax: number; rounds: number; sharp: boolean;
-  sun: V3; sunLight: number; hole: readonly [number, number, number, number]; exposure: number;
+  relax: number; rounds: number; /** how much of the smear is taken out of the velocity, 0 to 1. With none the air is some 900 times as thick as air is */ sharp: number;
+  sun: V3; sunLight: number; /** the hole in the roof: its middle and its radii along x and z (m) */ hole: readonly [number, number, number, number, number]; exposure: number;
   /** a droplet's radius (um), how uneven a cell is inside, the side of the noise that shows it (m), how long that is carried (s), a step along a ray (cells) */
   radius: number; uneven: number; noise: number; carried: number; step: number;
 }
-const BOX: V3 = [24, 14, 24], SUN: V3 = [0.56, 1, -0.36], ROOF = 15.5;
+/** the box (m). The pool is 16.5 x 11 m, and the wisps are gone 5 m above it */
+const BOX: V3 = [21, 7, 16.8], MIDDLE = [-2.4, -9.6] as const;
+/** the outline of the pool in the owner's scene of a hot spring (x, z) */
+const OUTLINE = [[6.1, -9.6], [6.2, -7.3], [3.87, -5.98], [2.24, -4.96], [0.33, -4.88], [-0.99, -4.36], [-2.4, -4.75], [-3.68, -4.82], [-5.05, -5], [-6.62, -5.38], [-8.35, -6.17], [-9.2, -7.78], [-10.27, -9.6], [-9.76, -11.57], [-9.12, -13.48], [-8.02, -15.22],
+  [-5.7, -15.32], [-3.94, -15.36], [-2.4, -14.82], [-1.11, -14.42], [0.04, -13.83], [1.52, -13.52], [3.22, -12.84], [4.67, -11.49]] as const;
 export const SETTINGS: Settings = {
-  low: [-12, 0, -12], cells: [96, 56, 96], side: 0.25, dt: 1 / 30,
-  cave: 14, humidity: 0.56, water: 66, pool: [0, 0, 6.6], transfer: 0.0016,
-  wind: [0.3, 0, 0.12], swing: 0.7, eddies: 1, gust: -1, gustLong: 2.2, gustBy: [2.2, 0, 0.9],
-  walk: -1, walkFrom: [-8, 1.5], walkTo: [8, 0.5], walkSpeed: 1.5,
-  relax: 1.6, rounds: 6, sharp: false,
-  sun: SUN, sunLight: 6, hole: [0.4 + SUN[0] * ROOF, ROOF, 0.2 + SUN[2] * ROOF, 3.1], exposure: 1.8,
-  radius: 11, uneven: 0.7, noise: 3, carried: 1.6, step: 1,
+  low: [-12.3, 0, -18.2], cells: [120, 40, 96], side: 0.175, dt: 1 / 15,
+  cave: 14, humidity: 0.78, water: 45, warmer: 0.3, outside: 4, outsideHumidity: 0.8, draught: 1, pool: MIDDLE, shore: OUTLINE.map(([x, z]) => Math.hypot(x - MIDDLE[0], z - MIDDLE[1])), transfer: 1,
+  wind: [0.2, 0, -0.07], swing: 0.7, eddies: 0.3, gust: -1, gustLong: 2.2, gustBy: [1.8, 0, -0.6],
+  walk: -1, walkFrom: [-9.5, -3.6], walkTo: [8, -4.2], walkSpeed: 1.5,
+  relax: 1.6, rounds: 6, sharp: 1,
+  sun: [0.176, 0.881, -0.44], sunLight: 6, hole: [3, 25, -24, 5.2, 6.2], exposure: 2.4,
+  radius: 11, uneven: 0.85, noise: 1.9, carried: 1.6, step: 1,
 };
+/** a camera of the owner's scene: radians, yaw 0 looks along -z and turns toward x */
+const facing = (eye: V3, yaw: number, pitch: number, fov: number): Camera => ({ eye, to: [eye[0] + Math.sin(yaw) * Math.cos(pitch), eye[1] + Math.sin(pitch), eye[2] - Math.cos(yaw) * Math.cos(pitch)], fov: fov * 180 / Math.PI });
 export const VIEWS: Readonly<Record<string, Camera>> = {
-  passage: { eye: [-11.4, 2.3, 4.6], to: [0.5, 3.4, -0.3], fov: 48 },
-  shore: { eye: [-4.9, 0.8, 6.3], to: [1, 4, -1.6], fov: 64 },
-  ledge: { eye: [-7.2, 7.4, 8], to: [0.6, 1.3, -0.5], fov: 46 },
+  passage: facing([0.35, 4.35, 7.4], -0.0238, 0.1435, 1.0701),
+  spring: facing([-7.6, 2.5, -1.2], 0.3835, 0.2924, 1.1486),
+  ledge: facing([12.3, 11.5, -5], -0.9263, -0.4179, 1.0248),
 };
 
 /** the settings of a query. cell=0.5: a coarser grid over the same box */
@@ -45,6 +54,21 @@ export function settingsOf(q: URLSearchParams): Settings {
 
 /** saturation of lib-steam.shade.ts, for the page (steam.test.ts holds the two together) */
 export const saturation = (t: number): number => 216.7 * 6.112 * Math.exp(17.62 * t / (243.12 + t)) / (273.15 + t);
+
+/** How fast still air takes heat and vapour from warm water below it (m/s), by Nu = 0.14 Ra^(1/3) and the same for vapour (Sh): the length falls out. The lift of the air at the
+ *  water counts its heat and its vapour. The two speeds lie 10 % apart, and the grid carries both alike, so this is their mean */
+export function freeConvection(s: Pick<Settings, 'cave' | 'humidity' | 'water'>): { heat: number; vapour: number; mean: number } {
+  const FRICTION = 1.6e-5, HEAT = 2.25e-5, VAPOUR = 2.6e-5, lighter = Math.max((s.water - s.cave) / (273.15 + (s.water + s.cave) / 2) + 0.61 * (saturation(s.water) - s.humidity * saturation(s.cave)) / 1200, 0);
+  const of = (d: number): number => 0.14 * d * Math.cbrt(9.81 * lighter / (FRICTION * d)), heat = of(HEAT), vapour = of(VAPOUR); return { heat, vapour, mean: (heat + vapour) / 2 };
+}
+
+/** The air of outside is colder and heavier than the cave's, so it sinks through the hole and as much warm air leaves beside it. What goes through a level hole of the width D is
+ *  0.055 (g' D^5)^(1/2) (Epstein 1988), g' the weight that is too much. It falls as a plume (Morton, Taylor and Turner 1956, with the numbers of Fischer and others 1979) and then
+ *  runs over the ground as the flow of a jet on a wall: its speed and its cold fall as 1 / distance. At 1 m from the place it falls on, for coldAir of sim.shade.ts */
+export function coldDraught(s: Settings): { through: number; falls: number; cool: number; dry: number; speed: number } {
+  const vapour = s.humidity * saturation(s.cave), over = s.outsideHumidity * saturation(s.outside), apart = s.cave - s.outside, heavy = 9.81 * Math.max(apart / (273.15 + s.cave) + 0.61 * (vapour - over) / 1200, 0), D = 2 * Math.sqrt(s.hole[3] * s.hole[4]), far = s.hole[1];
+  const through = 0.055 * Math.sqrt(heavy * D ** 5), flux = heavy * through, falls = 4.7 * Math.cbrt(flux / far), left = heavy > 0 ? Math.min(9.1 * Math.cbrt(flux * flux) / far ** (5 / 3) / heavy, 1) : 0, wide = 0.1 * far; return { through, falls, cool: apart * left * wide, dry: (vapour - over) * left * wide, speed: falls * wide };
+}
 
 const bump = (x: number): number => (x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * Math.sqrt(x)) ** 2);
 /** the wind outside the box at the time t: slow swings of three lengths, and the gust */

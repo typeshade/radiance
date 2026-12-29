@@ -8,15 +8,18 @@ export class Steam {
   box: vec4;     // xyz: the low corner of the grid (m), w: the side of a cell (m)
   cells: vec4;   // xyz: how many cells, w: the time of a step (s)
   air: vec4;     // x: the air of the cave (C), y: its vapour (g/m3), z: the water (C), w: the vapour at the water (g/m3)
-  pool: vec4;    // x, y: the middle of the pool (x and z, m), z: its radius (m), w: how fast the air takes heat and vapour from the water (m/s)
+  pool: vec4;    // x, y: the middle of the pool (x and z, m), z: how much warmer the still air is with each metre up (K/m), w: how fast the air takes heat and vapour from the water (m/s)
+  shore: array<vec4, 6>;   // how far the shore lies from that middle (m), at 24 angles of 15 degrees from x toward z
   wind: vec4;    // xyz: the wind outside the box (m/s), w: the time (s)
   push: vec4;    // xyz: how fast that wind changes (m/s2), w: how strong the eddies of the draught are (m/s2)
+  cold: vec4;    // the cold air that sinks through the hole and spreads over the ground, at 1 m from the place below the hole: x: how much cooler than the cave (K), y: its vapour above the
+                 // cave's (g/m3, less than 0), z: its speed (m/s); all fall as 1 / distance. w: its depth over its distance
   bodyA: vec4;   // xyz: one end of the body that moves through the steam (m), w: its radius (m), 0: there is none
   bodyB: vec4;   // xyz: the other end
   bodyV: vec4;   // xyz: how fast it goes (m/s)
-  tune: vec4;    // x: over-relaxation of the pressure, y: 1 the velocity is corrected as heat and water are, z: free, w: seconds since the last step
+  tune: vec4;    // x: over-relaxation of the pressure, y: how much of the smear of the velocity is taken out (0: none, 1: all, as it is of heat and water), z: the hole's radius along z (m), w: seconds since the last step
   sun: vec4;     // xyz: toward the sun, w: the light of it
-  hole: vec4;    // xyz: the middle of the hole in the roof (m), w: its radius (m)
+  hole: vec4;    // xyz: the middle of the hole in the roof (m), it lies level, w: its radius along x (m)
   drop: vec4;    // x: the radius of a droplet (um), y: how uneven a cell is inside, z: the side of the noise that shows it (m), w: how long the noise is carried before it starts anew (s)
   eye: vec4;     // xyz, w: the length of a step along a ray (cells)
   right: vec4;   // xyz: to the right edge of the picture at 1 m, w: its width (pixels)
@@ -51,6 +54,10 @@ export function droplets(t: f32, water: f32): f32 {
 export function lift(warm: f32, wet: f32, l: f32, cave: f32): f32 {
   return 9.81 * ((warm + WARMS * l) / (273.15 + cave) + (0.61 * (wet - l) - l) / DENSITY);
 }
+/** the air of the cave at this height (C): what the heat of a cell is counted from */
+export function stillAir(y: f32, st: Steam): f32 {
+  return st.air.x + st.pool.z * (y - st.box.y);
+}
 /** How much light a metre of droplets takes (1/m): 3 Q l / (4 r rho) with Q = 2, the value for droplets much larger than the wavelength. l in g/m3, r in um */
 export function extinction(l: f32, r: f32): f32 {
   return 1.5 * l / r;
@@ -58,25 +65,29 @@ export function extinction(l: f32, r: f32): f32 {
 
 /** how far p lies outside the beam that falls through the hole (m; less than 0: in it) */
 export function outOfBeam(p: vec3, st: Steam): f32 {
-  const d = p - st.hole.xyz;
-  const off = d - st.sun.xyz * dot(d, st.sun.xyz);
-  return length(off) - holeEdge(off, st);
+  const r = vec2(st.hole.w, st.tune.z);
+  const d = (p.xz + st.sun.xz * ((st.hole.y - p.y) / st.sun.y) - st.hole.xz) / r;
+  const a = atan2(d.y, d.x);
+  const edge = 1. + 0.06 * sin(a * 2. + 0.7) + 0.05 * sin(a * 3. + 2.1) + 0.04 * sin(a * 7.) + 0.03 * sin(a * 13. + 1.);
+  return (length(d) - edge) * min(r.x, r.y);
 }
 /** how much of the sun is seen at the distance `out` from the beam: its disk is 0.0093 wide at 1 m, so the edge is about 0.2 m wide */
 export function sunSeen(out: f32): f32 {
   return 1. - smoothstep(-0.12, 0.12, out);
 }
-/** the radius of the hole on the side of `off`: an uneven edge */
-export function holeEdge(off: vec3, st: Steam): f32 {
-  const a = atan2(off.z, off.x);
-  return st.hole.w * (1. + 0.13 * sin(a * 2. + 0.7) + 0.08 * sin(a * 3. + 2.1) + 0.05 * sin(a * 7.) + 0.03 * sin(a * 13. + 1.));
-}
 /** how much of the light that comes to p from all sides is the sky's in the hole: its solid angle over that of all directions */
 export function skyThrough(p: vec3, st: Steam): f32 {
   const d = st.hole.xyz - p;
   const r2 = dot(d, d);
-  const a = 3.1416 * st.hole.w * st.hole.w;
-  return a * abs(dot(d, st.sun.xyz)) / (sqrt(r2) * (r2 + a)) / 12.566;
+  const a = 3.1416 * st.hole.w * st.tune.z;
+  return a * abs(d.y) / (sqrt(r2) * (r2 + a)) / 12.566;
+}
+export const SKY = vec3(0.75, 0.9, 1.15);
+/** The light that comes to p from all sides, its mean: the sky in the hole, the light that the ground under the beam gives back, and what goes round in the cave. The stand-in
+ *  lights its rock by the same three, so steam in the shade is as bright as white rock would be there */
+export function fromAround(p: vec3, st: Steam): vec3 {
+  const foot = p - st.pool.xzy * vec3(1., 0., 1.);
+  return SKY * (6.8 * skyThrough(p, st) + 0.03) + vec3(1., 0.86, 0.66) * (3.5 / (22. + dot(foot, foot)));
 }
 
 /** the share of the light that is turned by the angle of cosine c, for each unit of solid angle (Henyey and Greenstein 1941) */
@@ -89,9 +100,10 @@ export function dropPhase(c: f32, soften: f32): f32 {
   return mix(lobe(c, -0.25 * soften), lobe(c, 0.8 * soften), 0.8);
 }
 /** The sun's light that droplets behind the optical depth `deep` send on, by the light turned once and two rounds of light that was turned more often: each has less of
- *  the light, comes deeper and has forgotten more of its way (Wrenninge 2013). p: the phase of each round */
+ *  the light, comes deeper and has forgotten more of its way (Wrenninge 2013). Light is turned twice only where there is steam enough to meet: in a thin wisp nearly all of it
+ *  is turned once, so its folds keep their contrast. p: the phase of each round */
 export function rounds(deep: f32, p: vec3): f32 {
-  return p.x * exp(-deep) + 0.6 * p.y * exp(-0.5 * deep) + 0.36 * p.z * exp(-0.2 * deep);
+  return p.x * exp(-deep) + (1. - exp(-deep)) * (0.6 * p.y * exp(-0.5 * deep) + 0.36 * p.z * exp(-0.2 * deep));
 }
 
 /** where p (m) lies in the grid's textures */
@@ -103,7 +115,7 @@ export function withinBox(p: vec3, st: Steam): f32 {
   const size = st.box.w * st.cells.xyz;
   const q = p - st.box.xyz;
   const side = min(min(q.x, size.x - q.x), min(q.z, size.z - q.z));
-  return eased(clamp((side - st.box.w) / 2., 0., 1.)) * eased(clamp((size.y - st.box.w - q.y) / 4., 0., 1.));
+  return eased(clamp((side - st.box.w) / 2., 0., 1.)) * eased(clamp((size.y - st.box.w - q.y) / 2.5, 0., 1.));
 }
 /** how far p lies from the body's skin (m) */
 export function toBody(p: vec3, st: Steam): f32 {
@@ -114,6 +126,8 @@ export function toBody(p: vec3, st: Steam): f32 {
 /** the edge of the pool: how far (x, z) lies outside of it (m) */
 export function toShore(p: vec2, st: Steam): f32 {
   const d = p - st.pool.xy;
-  const a = atan2(d.y, d.x);
-  return length(d) - st.pool.z * (1. + 0.12 * sin(a * 2. + 1.) + 0.07 * sin(a * 3. - 0.6) + 0.035 * sin(a * 7. + 2.));
+  const a = fract(atan2(d.y, d.x) / 6.2832 + 1.) * 24.;
+  const i = u32(a) % 24;
+  const j = (i + 1) % 24;
+  return length(d) - mix(st.shore[i / 4][i % 4], st.shore[j / 4][j % 4], fract(a));
 }

@@ -2,7 +2,7 @@
 
 // A cave to see the steam in: dark rock with a hole in its roof, a pool that mirrors it, a few boulders and dust in the beam. A stand-in: it is found once for a camera, by walking
 // a distance, and its time is no part of the steam's.
-import { Steam, dropPhase, holeEdge, outOfBeam, skyThrough, sunSeen, toShore } from "./lib-steam.shade.ts";
+import { SKY, Steam, dropPhase, outOfBeam, skyThrough, sunSeen, toShore } from "./lib-steam.shade.ts";
 
 class Tile {
   from: vec4u;   // x, y: the first pixel of this run
@@ -27,15 +27,13 @@ function toRock(p: vec3): f32 {
   const mid = rough(p.zxy / 5.7);
   const fine = rough(p.yzx / 1.7);
   const bumps = 3.4 * big.x + 1.3 * mid.y + 0.32 * fine.z;
-  const room = 15.8 - length((p - vec3(0., 0.5, 0.)) * vec3(0.9, 1., 1.)) + bumps;
-  const d = p - st.hole.xyz;
-  const off = d - st.sun.xyz * dot(d, st.sun.xyz);
-  const shaft = select(-9., holeEdge(off, st) - length(off) + 0.35 * mid.x, p.y > 8.);
+  const room = 18. * (1. - length((p - vec3(0.5, 0., -9.)) / vec3(18.5, 22., 23.))) + bumps;
+  const shaft = select(-9., 0.35 * mid.x - outOfBeam(p, st), p.y > 10.);
   const s = toShore(p.xz, st);
-  const ground = p.y - mix(-1.4, 0.12, smoothstep(-1.6, 0.35, s)) - 0.16 * max(s, 0.) - 0.9 * big.z - 0.5 * mid.y * smoothstep(-0.8, 1.5, s) - 0.16 * fine.x;
-  let stones = min(rock(p, vec3(6.6, 0.1, 3.9), vec3(1.5, 1.2, 1.2)), rock(p, vec3(-5.6, 0., -4.9), vec3(1.7, 1.5, 1.4)));
-  stones = min(stones, min(rock(p, vec3(-6.9, 0.1, 2.8), vec3(1.1, 0.8, 1.3)), rock(p, vec3(2.4, -0.1, -7.2), vec3(1.3, 1., 1.1))));
-  stones = min(stones, min(rock(p, vec3(-1.6, -0.15, 3.3), vec3(0.8, 0.55, 0.7)), rock(p, vec3(4.6, 0., 6.), vec3(0.7, 0.6, 0.8))));
+  const ground = p.y - mix(-1.4, 0.12, smoothstep(-1.6, 0.35, s)) - 0.16 * max(s, 0.) - 0.9 * big.z - 0.5 * mid.y * smoothstep(-0.8, 1.5, s) - 0.16 * fine.x - 0.5 * max(fine.y, 0.) * (1. - smoothstep(-1.5, 0., s));
+  let stones = min(rock(p, vec3(7.2, 0.1, -6.), vec3(1.5, 1.2, 1.2)), rock(p, vec3(-10.6, 0., -6.1), vec3(1.7, 1.5, 1.4)));
+  stones = min(stones, min(rock(p, vec3(-9.2, 0.1, -15.), vec3(1.3, 1., 1.3)), rock(p, vec3(2.9, -0.1, -13.9), vec3(1.3, 1., 1.1))));
+  stones = min(stones, min(rock(p, vec3(-4.6, -0.2, -7.4), vec3(0.8, 0.55, 0.7)), rock(p, vec3(3.2, -0.3, -8.4), vec3(0.9, 0.6, 0.8))));
   return min(max(room, shaft), min(ground, stones - 0.45 * mid.x - 0.3 * fine.y));
 }
 /** how far along a ray the rock is */
@@ -58,7 +56,6 @@ function normalAt(p: vec3, e: f32): vec3 {
   return normalize(vec3(toRock(p + vec3(e, 0., 0.)) - d, toRock(p + vec3(0., e, 0.)) - d, toRock(p + vec3(0., 0., e)) - d));
 }
 
-const SKY = vec3(0.75, 0.9, 1.15);
 const SUN = vec3(1., 0.93, 0.82);
 class Lit {
   other: vec3;
@@ -83,7 +80,7 @@ function shaded(p: vec3, way: vec3, t: f32): Lit {
   const gleam = SKY * (0.12 + wetness) * max(dot(n, halfway), 0.) ** mix(10., 50., wetness) * 0.028;
   let sun = vec3(0.);
   const seen = sunSeen(outOfBeam(p, st)) * max(dot(n, st.sun.xyz), 0.);
-  if (seen > 0. && p.y < 17.) {
+  if (seen > 0. && p.y < st.hole.y + 2.) {
     sun = SUN * (st.sun.w * seen * smoothstep(0., 1., along(p + n0 * 0.06, st.sun.xyz, 5., 26) / 5.));
   }
   return { other: (colour * (2. * fromSky + 1.6 * fromFloor + 0.09) / 3.1416 + gleam) * shade, sun: colour * sun / 3.1416 };
@@ -92,7 +89,7 @@ function shaded(p: vec3, way: vec3, t: f32): Lit {
 function seenAlong(from: vec3, way: vec3, steps: i32): vec4 {
   const t = along(from, way, 60., steps);
   const p = from + way * t;
-  if (t >= 59. || p.y > 24.) {
+  if (t >= 59. || p.y > st.hole.y + 1.) {
     return vec4(SKY * 1.7 * 2.2, 60.);
   }
   const l = shaded(p, way, t);
@@ -120,9 +117,15 @@ export function cave(gid: builtin<"global_invocation_id">): void {
     back.y = max(back.y, 0.01);
     const c = max(-dot(way, n), 0.);
     const mirror = 0.02 + 0.98 * (1. - c) ** 5.;
-    other = seenAlong(p + vec3(0., 0.02, 0.), normalize(back), 70).rgb * mirror + vec3(0.0015, 0.0045, 0.0048) * (1. - mirror);
-    sun = SUN * vec3(0.0022, 0.0062, 0.0062) * (st.sun.w * sunSeen(outOfBeam(p, st)) * (1. - mirror));
-  } else if (t >= 59. || eye.y + way.y * t > 24.) {
+    other = seenAlong(p + vec3(0., 0.02, 0.), normalize(back), 70).rgb * mirror;
+    // the bed through the water, which takes red first
+    const down = refract(way, n, 0.752);
+    const deep = along(p + down * 0.02, down, 12., 60);
+    const bed = shaded(p + down * deep, down, t + deep);
+    const clear = exp(-vec3(0.42, 0.085, 0.06) * (deep + 1.2)) * (1. - mirror);
+    other = other + (bed.other + vec3(0.001, 0.004, 0.0045)) * clear;
+    sun = bed.sun * clear;
+  } else if (t >= 59. || eye.y + way.y * t > st.hole.y + 1.) {
     other = SKY * 1.7 * 2.2;
     t = 60.;
   } else {
@@ -132,7 +135,7 @@ export function cave(gid: builtin<"global_invocation_id">): void {
   }
   // the dust in the beam
   const c = dot(way, st.sun.xyz);
-  const each = min(t, 40.) / 48.;
+  const each = min(t, 46.) / 48.;
   const turn = fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715))));
   let dust = 0.;
   for (let i = 0; i < 48; i++) {
