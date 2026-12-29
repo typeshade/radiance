@@ -4,6 +4,7 @@
 // comes from the culling kernel (cull.shade.ts); the vertex is 12 bytes (tools/bake_geo.py).
 // The leaves of trees and shrubs are not a mesh: they are 16-byte card records, and vsCard makes the four corners of a card.
 import { Frame, plantDistance, windOffset, applyFog, lightOut, shadeLight, rndNow, shadeThin, shadowEnd, windMotion } from "./lib-common.shade.ts";
+import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giLeaf, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { Inst, Part, VIS_TILE, VisSet, seedOf, visInvW, voxelColour, voxelCover, voxelGain, voxelLeaf, voxelSamples } from "./lib-plant.shade.ts";
@@ -14,7 +15,6 @@ import { Octahedral } from "./math/octahedral.shade.ts";
 import { bytes2, Rgb565, shorts2, shorts3, unorm } from "./math/packed.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
 import { randomAt, randomOf } from "./math/random.shade.ts";
-import { Taps } from "./math/spline.shade.ts";
 
 declare const frame: uniform<Frame>;
 declare const part: uniform<Part>;
@@ -652,29 +652,44 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
   return place(it, local, n, vec4((vec2(su, tv) * 0.5 + 0.5) * reps, mean, rnd), vec4(part.uvo.xy + r0, r1 - r0), vec4(su, sv, wide, 1.));
 }
 
-// Share of the sun that reaches the point: two cascades, four comparison taps each. spline: near the eye they go
+// Share of the sun that reaches the point (lib-sun.shade.ts). leaf: the soft filter takes one read a map. spline: without the soft filter, near the eye the reads go
 // through a cubic B-spline, so a texel does not show as a square.
-function sunShadow(world: vec3, n: vec3, spline: bool): f32 {
-  const away = distance(world, frame.eye.xyz);
-  const far = away > frame.shadowInfo.x;
+function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far: bool, soft: bool): f32 {
   const texel = select(frame.shadowInfo.y, frame.shadowInfo.z, far);
-  const wp = vec4(world + n * (texel * 1.8), 1.);
-  const c = select(frame.shadow0 * wp, frame.shadow1 * wp, far);
-  const uv = c.xy * vec2(0.5, -0.5) + 0.5;
-  const layer: i32 = select(0, 1, far);
-  const ref = c.z - frame.fog.w;
-  // (where a texel is under one and a half pixels wide its square does not show)
-  const o = 0.6 / frame.shadowInfo.w;
-  let t: Taps = { p: vec4(uv - o, uv + o), w: vec4(0.25) };
-  if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {
-    t = Taps.bSpline(uv, frame.shadowInfo.w);
+  let map = frame.shadow0;
+  if (far) {
+    map = frame.shadow1;
   }
-  let s = t.w.x * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xy, layer, ref);
-  s = s + t.w.y * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zy, layer, ref);
-  s = s + t.w.z * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.xw, layer, ref);
-  s = s + t.w.w * textureSampleCompareLevel(shadowMap, shadowSmp, t.p.zw, layer, ref);
-  const inside = uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1. && c.z < 1.;
-  return mix(1., select(1., s, inside), frame.sun.w);
+  const spot = SunSpot.at(map, world, n, texel, frame.shadowInfo.w, frame.fog.w, select(i32(frame.was.w), 1, far));
+  if (!spot.inside(frame.fog.w)) {
+    return 1.;
+  }
+  if (soft) {
+    const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
+    if (leaf) {
+      return spots.leaf(shadowMap, shadowSmp);
+    }
+    return spots.soft(shadowMap, shadowSmp);
+  }
+  // (where a texel is under one and a half pixels wide its square does not show)
+  if (spline && away * abs(frame.camUp.w) * 1.5 < texel) {
+    return spot.spline(shadowMap, shadowSmp);
+  }
+  const o = 0.6 / frame.shadowInfo.w;
+  return spot.taps({ p: vec4(spot.uv - o, spot.uv + o), w: vec4(0.25) }, shadowMap, shadowSmp);
+}
+function sunShadow(world: vec3, n: vec3, spline: bool, leaf: bool): f32 {
+  const away = distance(world, frame.eye.xyz);
+  const soft = frame.was.z > 0.5;
+  const near = nearPart(away, frame.shadowInfo.x, soft);
+  let s = 0.;
+  if (near > 0.) {
+    s = near * mapShare(world, n, away, spline, leaf, false, soft);
+  }
+  if (near < 1.) {
+    s = s + (1. - near) * mapShare(world, n, away, spline, leaf, true, false);
+  }
+  return mix(1., s, frame.sun.w);
 }
 
 // Where a fragment is among the rectangles of its card. A card that stands for many repeats its rectangle, and rows and
@@ -779,7 +794,8 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   const ndl = dot(n, L);
   // the crowns above hide the sky, and beyond the shadow maps they stand in for the shadow
   const cover = textureSampleLevel(coverTex, smpTile, world.xz / frame.ground.x + 0.5, 0.).r * under;
-  const lit = mix(1., sunShadow(world, ng, spline), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
+  // (a surface that stands for leaves, and one that the sun does not reach, take the four reads of a leaf)
+  const lit = mix(1., sunShadow(world, ng, spline, thr.x + thr.y + thr.z > 0. || many > 0. || wrap > 0. || ndl <= 0.), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
   // (its wood passes no light: thr is 0, and the formulas of a leaf are those of any surface)
   const thin = spline || shine > 0.;

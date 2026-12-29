@@ -12,7 +12,7 @@ import { ZD, type FrameOpts } from './uniforms.ts';
 /** how much wider than the picture the casters are chosen for (radians a side), and how far behind the eye (m) */
 export const ANGLE = 0.1, BACK = 1;
 /** a turn (radians) and a way (m) from the camera a map was drawn for that the wider picture holds */
-const TURNED = 0.09, MOVED = 0.5;
+export const TURNED = 0.09, MOVED = 0.5;
 /** the turn of the sun (radians, 0.1 degrees) a map may be behind. The shadow of a crown 30 m up then lies 5 cm off under a
  *  high sun: less than two texels of the near map (3.1 cm), a third of one of the far map. A sun of 0.6 degrees a second
  *  turns that far in 10 frames of 60 a second, so it draws no map before its turn (the far map's is every 4th frame). */
