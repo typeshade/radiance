@@ -5,7 +5,7 @@ reaches 30 m, and a texel of it is 3.1 cm wide.
 
 ## The fault
 
-The map holds a leaf in whole texels. A leaf that sways by 3 mm in a frame does not move in the map for some frames, and then
+The map holds a leaf in whole texels. A leaf that sways by 3 mm in a frame does not move in the map for some frames. Then
 its edge jumps by a texel. A filter of one map shows each jump. A wide filter spreads it over more pixels, and does not remove it.
 
 ## Four maps
@@ -73,7 +73,7 @@ from frame to frame, in levels of 255. The columns are the narrow filter, the ve
 - The first cheap version has only 18 to 31 % fewer steps of 16 or more than the narrow filter. It has more steps of 8 or more, up to twice as many.
 - The floor gets 1.5 % more light with it, and 5.5 % more with `ccf0e1b`.
 - In the main pass it takes 0.13 ms more at 1280x720. At 2560x1440 it takes 0.39 ms more in a glade and 0.33 ms more in a walk.
-- In a turn of 3 and 6 rad/s, 2.50 and 2.24 % of the pixels differ by more than 16 from those of a still camera. With `ccf0e1b` they were 0.34 and 0.66 %.
+- In a turn of 3 and 6 rad/s, 2.50 and 2.24 % of the pixels are more than 16 levels off a still camera's. With `ccf0e1b` they were 0.34 and 0.66 %.
   They match 2 to 3 frames after the stop, and no shadow is missing.
 
 The version of now, with 12 reads at an edge, is not measured there yet.
@@ -121,10 +121,10 @@ code of `lib-sun.shade.ts` and `near-maps.ts`. Sun and shade are 200 levels apar
 | A strong wind, 2 to 20 m | 7.2 | 5.27 / 9.10 % | 3.96 / 2.17 % | 2.55 / 0.09 % | 2.12 / 1.58 | 0.56 / 0.87 % |
 
 "Reads" is the mean for a place on this ground. Leaves and open ground take four.
-The page ends with a fault for acne, for a mean light that is off by more than 1 %, and for a hard line where the first reads agree.
+The page ends with a fault for acne and for a mean light that is off by more than 1 %. A hard line where the first reads agree is a fault too.
 
 So steps of 32 or more are all but gone, and those of 16 or more are about half as many. Those of 8 or more are up to twice as many.
-Leaves still take four reads. On the page they have about a tenth fewer steps of 16 or more than with the four reads that the narrow way gives them.
+Leaves still take four reads. On the page they have 2 to 10 % fewer steps of 16 or more than with the four reads of the narrow filter.
 
 ### What did not help enough
 
