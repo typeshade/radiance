@@ -20,8 +20,6 @@ const CY = vec4(-1., 1., -1., 1.);
 /** Where the four wide reads lie, a quarter turn from map to map (texels): over the disc of the sun, as a caster 15 m up the light sees it */
 const WIDE_X = vec4(2., -2., -0.9, 0.9);
 const WIDE_Y = vec4(0.9, -0.9, 2., -2.);
-/** a surface that the history does not know mostly lies at the rim of a trunk. So its casters lie over it by so many times what those of a leaf do */
-export const GRAZING = 5.;
 
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
  *  little by little. Else all at once */

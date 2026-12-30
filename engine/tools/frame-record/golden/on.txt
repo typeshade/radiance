@@ -2455,7 +2455,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 0417d07504cd
+queue().writeBuffer buffer(contact values), 0, 64B a95709a0d6d9
 device().createBindGroup {label:contact first layout:computePipeline(contact.firstOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#9 {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(contact first)
 device().createBindGroup {label:contact search layout:computePipeline(contact.search).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:3 resource:view(texture(contact and sun) {})} {binding:4 resource:view(texture(contact work) {})}]} -> bindGroup(contact search)
 device().createBindGroup {label:contact soften layout:computePipeline(contact.soften).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:3 resource:view(texture(contact work) {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(contact soften)
@@ -3033,7 +3033,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)#2
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 3d215dcb9a96
+queue().writeBuffer buffer(contact values), 0, 64B 4bef3de2afe7
 device().createBindGroup {label:contact first layout:computePipeline(contact.firstOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#10 {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(contact first)#2
 encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
@@ -4479,7 +4479,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 14d0888e6045
+queue().writeBuffer buffer(contact values), 0, 64B 27342d5819ef
 encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)
@@ -4949,7 +4949,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)#2
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 58f9e86dd342
+queue().writeBuffer buffer(contact values), 0, 64B 6efacb44a1cd
 encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)#2
@@ -5005,14 +5005,14 @@ buffer(timestamps back 1).unmap
 buffer(contact timestamps back 1).unmap 
 buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
--- frame 5: 512 calls d12dd45c3416
--- frame 6: 615 calls ddde0a17b80f
--- frame 7: 512 calls 355e23cfc986
--- frame 8: 498 calls 27ef634b7459
--- frame 9: 512 calls 81434e416c0d
--- frame 10: 591 calls fae2764bc36d
--- frame 11: 512 calls a4905d3971d1
--- frame 12: 502 calls 40eb8502d962
+-- frame 5: 512 calls 9376dd0f9dce
+-- frame 6: 615 calls 3992879d0852
+-- frame 7: 512 calls 816d8c1c7f26
+-- frame 8: 498 calls 43ecc284dfb7
+-- frame 9: 512 calls 3eaca967eb8d
+-- frame 10: 591 calls 52ec7df807e7
+-- frame 11: 512 calls 279cc9cdd319
+-- frame 12: 502 calls b310d30a6b8b
 -- frame 13
 queue().writeBuffer buffer(frame 0), 0, 624B fd9802a6dc94
 queue().writeBuffer buffer(frame 1), 0, 624B 97998317cb59
@@ -5457,7 +5457,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 24262b3f0a91
+queue().writeBuffer buffer(contact values), 0, 64B fbb8b0e45b51
 encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)
@@ -5921,7 +5921,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)#2
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 3db9bb06a0bf
+queue().writeBuffer buffer(contact values), 0, 64B fcaf69a11ac2
 encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)#2
@@ -6262,7 +6262,7 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 64B 036cfe4ac2c1
+queue().writeBuffer buffer(contact values), 0, 64B 073132ffdae2
 encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)

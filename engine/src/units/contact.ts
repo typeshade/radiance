@@ -26,7 +26,7 @@ export class Contact {
   readonly ready: Promise<void>;
   /** strength: 0 none, 1 all of it; reach: metres that are looked at; most: texels at most; keep: the part of the last picture in the sun's history. For the cone: keepRays in the place of keep, reads: for the high casters, near: how far two texels may lie apart that are
    *  mixed for the draws (share of the sun) */
-  readonly tune = { strength: 1, reach: 0.5, most: 48, keep: 0.5, keepRays: 0.75, reads: 8, near: 0.5 };
+  readonly tune = { strength: 1, reach: 0.5, most: 48, keep: 0.5, keepRays: 0.6, reads: 8, near: 0.5 };
   readonly clock: PassClock; readonly #timed: readonly [PassClock, string];
   #pipes: Pipes | null = null; #set: StructData; #buf: Buf; #other: Tex; #views: readonly [View, View];
   #first = new WeakMap<Tex, Binding>(); #rest: readonly [Binding, Binding] | null = null; #size: readonly [number, number] = [0, 0]; #vp: Float32Array | null = null;
