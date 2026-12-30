@@ -3,6 +3,8 @@
 // alone (tools/gi/reference.ts), and each frame is held to the rules of the order and the work (tools/gi/rules.ts).
 // Verifies: Design 0113.8
 import { expect, test } from 'bun:test';
+import { PassClock } from '../gpu/clock.ts';
+import { Fixed } from './gi-curve.ts';
 import { light } from '../../tools/gi/cpu.ts';
 import { randomSpec, some } from '../../tools/gi/random_spec.ts';
 import { blockAt, compare, contents, none } from '../../tools/gi/reference.ts';
@@ -126,11 +128,22 @@ test('where every cell of the scene counts, and more than there are, a view ends
     // the picture turned once: CASTS frames with sets, their looks, the steps of the light. Each frame keeps to its room (rules.ts)
     const did = await view(a), f = finer(did); expect(f.casts).toBe(CASTS); expect(did.at(-1)!.casts).toBe(CASTS); expect(f.looks).toBeLessThanOrEqual(CASTS / SPELL + 1); expect(did.length).toBeLessThan(CASTS * (SPELL + 3) / SPELL + 2 * GLIDE + 10);
     for (let i = 0; i < 40; i++) expect(await l.frame(0, 0, undefined, 8, eye(a))).toBeNull();
+    // and the numbers of the page tell of it
+    const o = l.g.stats.other, spell = did.slice(did.map((d) => d.looks).lastIndexOf(true)).reduce((n, d) => n + d.cells, 0); expect([o.sets, o.frames, o.looks, o.ways, o.end]).toEqual([f.cells, f.casts, f.looks, o.cells * 32, 'frames']); expect(o.wanted - o.left).toBe(spell);
   }
   // a picture that turns in each frame gets them all the time, and no more in a frame
   for (let i = 0; i < 100; i++) await l.frame(0, 0, undefined, 8, eye(10 + i)); expect(l.g.atRest).toBe(false); expect(l.faults).toEqual([]);
   // with nothing left to look for it asks for a look now and then
   l.want.left = 0; await view(3); let some = 0; for (let i = 0; i < 160; i++) if (await l.frame(0, 0, undefined, 8, eye(200 + i))) some++; expect(some).toBeLessThan(80); expect(l.faults).toEqual([]);
+});
+
+test('a measurement gives the number of cells a frame, for as long as it runs', async () => {
+  const w = world(), l = await light(w); all(w); w.land([[0, 2, 2]]); await l.rest(0, 0); expect(l.g.stats.other.end).toBe('empty'); l.want.left = 1e9;
+  for (const n of [16, 80, 1280]) {
+    const p = l.g.probe = new Fixed(n, new PassClock(l.g.eg, 4, 'gi curve')); for (let i = 0; i < 16; i++) await l.frame(0, 0);   // (the list of the last number)
+    const did: Did[] = []; for (let i = 0; i < 200; i++) did.push((await l.frame(0, 0))!); const f = finer(did); expect(f.casts).toBeGreaterThan(100); expect(did.filter((d) => d.cells && d.cells !== n)).toEqual([]); p.stop();
+  }
+  l.g.probe = null; l.want.left = 0; await l.rest(0, 0); expect(l.g.atRest).toBe(true); expect(l.faults).toEqual([]);
 });
 
 test('the light comes to rest after each change: pages that are missing, an eye that moves, a step of the sun, a room with something on every side', async () => {

@@ -174,7 +174,11 @@ The kernel `finer` takes the cells of the list, one set each. The 6 frames take 
 
 **The end.** A view gets 90 frames with sets (`CASTS`) and 15 looks at most, whatever the scene holds. What they do not reach keeps the ways that it has. A look that finds fewer than 64 cells ends the view earlier. With 0.55 ms a frame, that is 50 ms of the GPU in all, and rest after 151 frames at the latest (2.5 s at 60 frames a second). A new view gets a new budget. While the eye moves, a look comes every 16 frames as long as one finds something.
 
-**The pace.** The sets have a pace of their own, by the time of the pass `trace` in the frames that take some. The aim is 0.55 ms. The least is 81 cells. Before the first measured time, and on a GPU that gives none, a frame takes 245 cells. The pass `look` has a time of its own.
+**The pace.** The sets have a pace of their own, by the time of the pass `other`, which holds nothing else. The aim is 0.55 ms. The least is 81 cells. Before the first measured time, and on a GPU that gives none, a frame takes 245 cells. The pass `look` has a time of its own.
+
+**A thread casts one way.** The kernel `finer` has 64 threads a group, for the 32 ways of two cells. At `0494bca` one thread cast the 32 ways of a cell, one after another. On an RTX 2080 a frame with about 80 cells then took 1.31 to 1.38 ms, whatever else it did. Such a frame used some 80 of the 2,944 lanes of that GPU. That is the probable cause, and the measurement below is made to test it. The pace, the least and the end of a view wait for its numbers.
+
+**How to measure it.** Open a page with `hooks=1`. `await __app.giCurve()` waits until the light is at rest, and gives one row for each of 0, 16, 80, 160, 320, 640, 1280 and 2560 cells a frame. It takes other numbers too: `giCurve([80, 640], 60)`, with 60 frames each. In a row `other` holds ms at the median, ms at the highest 5 %, and the number of frames. The row for 0 has the same dispatch with no groups. `look` has the times of its four kernels, each in a pass of its own. `stats.gi.other` tells of the last view: its cells and ways, its sets, its looks, what is left and what ended it.
 
 The test `src/units/gi-ground.test.ts` runs the shader's own code over a made wood, against 1,024 ways a cell. The error is the standard deviation of the ratio, at the places of the ground that a picture shows.
 

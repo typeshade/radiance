@@ -4,6 +4,7 @@
 // read-back of the canvas and a frame bench on `window.__app`.
 import { wordsOf } from '../frame/refused.ts';
 import type { Engine } from '../engine/open.ts';
+import { giCurve } from '../units/gi-curve.ts';
 import { DEBUG_NAMES } from './switches.ts';
 
 /** the host's camera: the host hands it to the engine every frame, so the hooks move it, not the engine's */
@@ -25,6 +26,8 @@ export function hooks(q: URLSearchParams): Hooks {
       app['setPost'] = (p: Parameters<Engine['setPost']>[0]) => { e.setPost(p); };
       app['setDebug'] = (view: number) => { e.setDebug(view); };
       app['setGi'] = (on: boolean, tune?: Parameters<Engine['setGi']>[1]) => { e.setGi(on, tune); };
+      // the time of the other ways of the indirect light against the cells that a frame takes (units/gi-curve.ts), once the light is at rest
+      app['giCurve'] = (cells?: readonly number[], frames?: number) => e.light && giCurve(e.light, cells, frames);
       app['setAir'] = (on: boolean, p?: Parameters<Engine['setAir']>[1]) => e.setAir(on, p);
       app['setSand'] = (on: boolean, p?: Parameters<Engine['setSand']>[1]) => { e.setSand(on, p); };
       app['setSun'] = (dir: readonly [number, number, number], color?: readonly [number, number, number, number]) => { e.setSun(dir, color); };

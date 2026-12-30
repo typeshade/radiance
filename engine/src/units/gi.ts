@@ -32,6 +32,12 @@ const FILL = 12;
 const ACC = 44 /* bytes a voxel of the blocks at work (gi.shade.ts acc) */;
 /** the far shadow map: world -> clip, whether there is one, and its depth bias */
 export interface GiMap { readonly vp: ArrayLike<number>; readonly on: boolean; readonly bias: number }
+/** What a measurement adds to the frames, which go on while it is there. room: the work that a frame gives to other ways */
+export interface GiProbe {
+  readonly room: number;
+  before(work: Commands, plan: GiWork, see: GiSee): void; after(work: Commands, tick: number): void; read(): void;
+  /** the ms of the passes of a frame, the cells that took a set (-1: nobody knows), and whether it was a look */ seen(tick: number, by: ReadonlyMap<string, number>, cells: number, looked: boolean): void;
+}
 export interface GiOptions {
   readonly scene: Scene; readonly height: View;
   /** the grounds' colour images, and their number */
@@ -49,16 +55,21 @@ export interface GiOptions {
 
 const KERNELS = ['mean', 'splat', 'ground', 'resolve', 'trace', 'relight', 'gather', 'spread', 'wipe', 'empty', 'finer'] as const;
 type Pipes = Record<(typeof KERNELS)[number], Kernel>;
-const PASSES = ['plan', 'fill', 'trace', 'look', 'light'] as const;
+const PASSES = ['plan', 'fill', 'trace', 'other', 'look', 'light'] as const;
 /** the units of work of the GPU (lib-giplan.shade.ts UNIT) in one of the pace: a filled block takes a sixth, a traced one an eighth */
 const WORK = 30000;
+/** ways of a set, a list with fewer cells ends the other ways of a view, and so do so many frames with sets (giplan.shade.ts) */
+const WAYS = 32, FEW = 64, CASTS = 90;
 /** the first numbers of GiPlace without the light, and with it before the plan has said where the volumes lie (lib-gi.shade.ts NIGH) */
 const NONE = new Float32Array(4), NIGH = new Float32Array([0.25, 0, 0, 0]);
 
 export class GiLight {
   on = true;
+  /** a measurement (gi-curve.ts), or null */
+  probe: GiProbe | null = null;
   readonly ready: Promise<void>;
-  readonly stats = { fills: 0, traces: 0, rounds: 0, /** blocks to fill and to trace */ left: [0, 0], /** blocks that nothing is known of */ unseen: 0, /** clusters splatted in the last frame that filled, and those that found no room */ jobs: 0, over: 0, bytes: 0 };
+  readonly stats = { fills: 0, traces: 0, rounds: 0, /** blocks to fill and to trace */ left: [0, 0], /** blocks that nothing is known of */ unseen: 0, /** clusters splatted in the last frame that filled, and those that found no room */ jobs: 0, over: 0, bytes: 0,
+    /** the other ways of this view: cells and ways of the last frame with sets, the sets and the frames with sets of the view, its looks, the cells that the last look wanted and those of them that took no set since, and what ended it (null: it goes on) */ other: { cells: 0, ways: 0, sets: 0, frames: 0, looks: 0, wanted: 0, left: 0, end: null as null | 'empty' | 'frames' | 'looks' } };
   readonly clock: PassClock;
   /** a frame fills or traces, never both: each has its own pace */
   readonly #pace = [new Pace(), new Pace()] as const;
@@ -77,7 +88,7 @@ export class GiLight {
   // ---- the plan, and whether it has work
   readonly #work: GiWork; readonly #look: GiLook; readonly #see: GiSee;
   /** the work of the last frames that the GPU told of, by frame & 7 */
-  readonly #did = Array.from({ length: 8 }, () => ({ tick: -1, work: 0, traced: false, filled: false, lit: false, calm: false, looked: false }));
+  readonly #did = Array.from({ length: 8 }, () => ({ tick: -1, work: 0, sets: 0, traced: false, filled: false, lit: false, calm: false, looked: false }));
   constructor(readonly eg: EngineGpu<'texprep'>, pack: RasterPack, readonly mesh: MeshRaster, readonly clusters: ClusterRaster | null, readonly tex: GiTextures, readonly o: GiOptions) {
     const shader = new Shader(eg.raster, pack, 'gi'), buf = (n: number, use: number, label: string) => { this.stats.bytes += n; return eg.buffer(n, use, 'images', 'gi', label); }, S = BUF.STORAGE | BUF.COPY_DST;
     this.#u = shader.values('u'); this.#uBuf = buf(this.#u.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'gi values');
@@ -134,7 +145,9 @@ export class GiLight {
     const f = this.#f; if (!f || !this.#live) return;
     if (this.clusters?.settled === false) return;   // (pages came and their table is not made: a slot may hold another page than it says)
     const work = this.eg.work.of(encoder);
-    if (this.#look.look(work, this.#tick, f)) this.#passes(work, f, map);
+    const probe = this.probe; probe?.before(work, this.#work, this.#see);
+    if (this.#look.look(work, this.#tick, f) || probe) this.#passes(work, f, map);
+    probe?.after(work, this.#tick);
   }
   #put(name: string, x: number, y: number, z: number, w: number): void { const v = this.#four; v[0] = x; v[1] = y; v[2] = z; v[3] = w; this.#u.put(name, v); }
   /** the sun, the sky, the shadow map and what else the CPU alone says */
@@ -145,9 +158,10 @@ export class GiLight {
 
   #passes(work: Commands, f: GiFrame, map: GiMap): void {
     this.#bind(); this.#values(f, map); const W = this.#work, bg = this.#bg!, P = this.#pipes, T = this.#timed, go = W.go, e = f.eye; W.off = this.tune.off;
-    W.record(work, e[0]!, e[1]!, e[2]!, this.#pace[0].room, this.#pace[1].room, this.#calm.room, T.plan);
+    W.record(work, e[0]!, e[1]!, e[2]!, this.#pace[0].room, this.#pace[1].room, this.probe?.room ?? this.#calm.room, T.plan);
     work.compute('gi fill', T.fill).use(P.wipe).runBy(bg['wipe']!, go, GROUPS.wipe * 4).use(P.empty).runBy(bg['empty']!, go, GROUPS.resolve * 4).use(P.splat).runBy(bg['splat']!, go, GROUPS.splat * 4).use(P.ground).runBy(bg['ground']!, go, GROUPS.ground * 4).use(P.resolve).runBy(bg['resolve']!, go, GROUPS.resolve * 4).end();
-    work.compute('gi trace', T.trace).use(P.trace).runBy(bg['trace']!, go, GROUPS.trace * 4).use(P.finer).runBy(bg['finer']!, go, GROUPS.finer * 4).end();
+    work.compute('gi trace', T.trace).use(P.trace).runBy(bg['trace']!, go, GROUPS.trace * 4).end();
+    work.compute('gi other', T.other).use(P.finer).runBy(bg['finer']!, go, GROUPS.finer * 4).end();
     this.#see.record(work, T.look);
     work.compute('gi light', T.light).use(P.relight).runBy(bg['relight0']!, go, GROUPS.relight * 4).runBy(bg['relight1']!, go, GROUPS.relight * 4 + 12)
       .use(P.gather).runBy(bg['gather0']!, go, GROUPS.gather * 4).runBy(bg['gather1']!, go, GROUPS.gather * 4).use(P.spread).runBy(bg['spread0']!, go, GROUPS.spread * 4).runBy(bg['spread1']!, go, GROUPS.spread * 4).end();
@@ -155,15 +169,17 @@ export class GiLight {
     work.time(this.clock, this.#tick);
   }
   /** the frame is submitted: its numbers come some frames later */
-  read(): void { this.#work.read(); this.clock.read(); }
+  read(): void { this.#work.read(); this.clock.read(); this.probe?.read(); }
   /** the GPU told of a frame (units/gi-work.ts Seen) */
   #hear(): void {
-    const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.traced = s.traces > 0 || s.sets > 0; d.lit = s.steps > 0 || s.glides; d.calm = s.sets > 0; d.looked = s.looks;
+    const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.sets = s.sets; d.traced = s.traces > 0; d.lit = s.steps > 0 || s.glides; d.calm = s.sets > 0; d.looked = s.looks;
     t.fills = s.allFills; t.traces = s.allTraces; t.rounds = s.rounds; t.left[0] = s.fill; t.left[1] = s.trace; t.unseen = s.unseen; t.jobs = s.jobs; t.over = s.over;
+    const o = t.other, v = s.view; if (s.sets) { o.cells = s.sets; o.ways = s.sets * WAYS; } o.sets = v.gone; o.frames = v.casts; o.looks = v.looks; o.wanted = v.wanted; o.left = Math.max(v.wanted - v.spell, 0); o.end = v.open || !v.looks ? null : v.listed < FEW ? 'empty' : v.casts >= CASTS ? 'frames' : 'looks';
   }
   /** The time of the frame `tick`. Its passes are always there, so a kind that had no work is taken out. The pace is that of the fills and the ways: the plan has a time of its own */
   #timesOf(ms: number, tick: number, by: Map<string, number>): void {
-    const d = this.#did[tick & 7]!, here = d.tick === tick; if (!here || !d.filled) by.delete('fill'); if (!here || !d.traced) by.delete('trace'); if (!here || !d.looked) by.delete('look'); if (!here || !d.lit) by.delete('light');
-    if (!here) return; if (d.calm) this.#calm.seen(by.get('trace') ?? 0, d.work); else this.#pace[d.traced ? 1 : 0].seen(ms - (by.get('plan') ?? 0), d.work);
+    const d = this.#did[tick & 7]!, here = d.tick === tick; if (!here || !d.filled) by.delete('fill'); this.probe?.seen(tick, by, here ? d.sets : -1, d.looked);
+    if (!here || !d.traced) by.delete('trace'); if (!here || !d.calm) by.delete('other'); if (!here || !d.looked) by.delete('look'); if (!here || !d.lit) by.delete('light');
+    if (!here) return; if (d.calm) { if (!this.probe) this.#calm.seen(by.get('other') ?? 0, d.work); } else this.#pace[d.traced ? 1 : 0].seen(ms - (by.get('plan') ?? 0), d.work);
   }
 }

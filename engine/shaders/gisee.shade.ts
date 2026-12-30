@@ -6,7 +6,7 @@
 // - rank: how much one more set helps the picture, for each cell near those (lib-gifine.shade.ts rankOf).
 // - level: the ranks that fit onto the list. pick: the cells of these ranks.
 import { GiPlace, insideFar, insideOf, nearDepth } from "./lib-gi.shade.ts";
-import { COUNT_AT, LISTED, NEAR_AT, RANKS, RANK_AT, ROOM_AT, SHARE_AT, cellAt, rankOf, rankOfCell, setsOfCell, shareOf } from "./lib-gifine.shade.ts";
+import { COUNT_AT, LISTED, NEAR_AT, RANKS, RANK_AT, ROOM_AT, SHARE_AT, WANTED, cellAt, rankOf, rankOfCell, setsOfCell, shareOf } from "./lib-gifine.shade.ts";
 import { cubePlace } from "./math/bits.shade.ts";
 import { randomOf } from "./math/random.shade.ts";
 import { pointAt } from "./math/view.shade.ts";
@@ -130,6 +130,10 @@ export function level(): void {
   let room = min(atomicLoad(asked[ROOM_AT]), ROOM);
   let r: u32 = RANKS - 1;
   let share: u32 = 0;
+  let wanted: u32 = 0;
+  for (let k: u32 = 1; k < RANKS; k++) {
+    wanted = wanted + atomicLoad(asked[COUNT_AT + k]);
+  }
   for (; r > 0; r--) {
     const n = atomicLoad(asked[COUNT_AT + r]);
     if (n > room) {
@@ -138,6 +142,7 @@ export function level(): void {
     }
     room = room - n;
   }
+  atomicStore(asked[WANTED], wanted);
   atomicStore(asked[RANK_AT], r);
   atomicStore(asked[SHARE_AT], share);
 }

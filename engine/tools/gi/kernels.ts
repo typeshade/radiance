@@ -28,6 +28,12 @@ class Depths extends (CpuTexture as new (w: number, h: number, format: string) =
   constructor(readonly away: (x: number, y: number) => number) { super(1, 1, 'r32float'); }
   load(p: readonly number[]): number[] { return [Math.floor((Math.log2(Math.max(this.away(p[0]!, p[1]!), 0.13)) + 3) / 15 * 65535 + 0.5) * 256 + 255, 0, 0, 1]; }
 }
+/** The kernel `finer` as one thread that does the work of its 64, from one barrier to the next. What they share is memory like any other here */
+function inTurn(text: string): string {
+  const head = '@compute([64, 1, 1])\nexport function finer(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {\n', at = text.indexOf(head), end = text.indexOf('\n}', at); if (at < 0) return text;
+  const steps = text.slice(at + head.length, end).split('  workgroupBarrier();\n').map((s) => `  for (let t: u32 = 64; t > 0; t--) {\n    const lid = t - 1;\n${s}\n  }`);
+  return (text.slice(0, at) + '@compute([1, 1, 1])\nexport function finer(wid: builtin<"workgroup_id">): void {\n' + steps.join('\n') + text.slice(end)).replace(/^let (\w+): workgroup<(.*)>;/gm, 'declare const $1: storage<$2, "read_write">;');
+}
 const TRI = `function tri(t: texture_3d<f32>, uv: vec3): vec4 {
   return textureLoad(t, vec3i(uv), 0);
 }
@@ -40,7 +46,7 @@ const programs = (globalThis as { giPrograms?: Map<string, ReturnType<typeof com
 function programOf(file: string, share: readonly (readonly [string, string])[]): ReturnType<typeof compiled> { let p = programs.get(file); if (!p) programs.set(file, p = compiled(file, share)); return p; }
 function compiled(file: string, share: readonly (readonly [string, string])[]) {
   const read = (p: string): string | undefined => { try { const t = readFileSync(p, 'utf8'); return p.endsWith('lib-gi.shade.ts') ? t.replace(/textureSampleLevel\((\w+), smp, ([^;]*?), 0\.\)/g, 'tri($1, $2)').replace(HEAD, TRI + HEAD) : t; } catch { return undefined; } };
-  let text = readFileSync(file, 'utf8'); for (const [a, b] of share) { if (text.split(a).length !== 2) throw new Error(`gi.shade.ts has no longer one: ${a}`); text = text.replace(a, `select(${a}, ${b}, u.map.w >= 0.)`); }
+  let text = inTurn(readFileSync(file, 'utf8').replaceAll('\r\n', '\n')); for (const [a, b] of share) { if (text.split(a).length !== 2) throw new Error(`gi.shade.ts has no longer one: ${a}`); text = text.replace(a, `select(${a}, ${b}, u.map.w >= 0.)`); }
   const r = compile(text, { fileName: file, readDocument: read }), bad = r.diagnostics.filter((d) => d.category === 'error'); if (bad.length) throw new Error(bad.map((d) => d.message).join('\n'));
   const M = compileModuleJs(r.module); return { set: M.setBinding as (n: string, v: unknown) => void, fns: M.fns as unknown as Record<string, (...a: unknown[]) => unknown> };
 }
@@ -75,7 +81,7 @@ export function lightOf(at: (lv: number, x: number, y: number, z: number) => num
   const work = [...blocks, ...blocks.map((i) => i & ~24 | (i & 24) - 8 & 24)].map((i) => { const o = LOW.map((x) => x / 16), p = [i & 7, i >> 3 & 3, (i & 255) >> 5], w = [7, 3, 7]; return [...o.map((x, k) => (x + (p[k]! - x & w[k]!)) * 16), i]; });
   const place = { gi: [1, 0.5, 2, 0.6], mid0: [0, 4, 0, 0], mid1: [0, 16, 0, 0], lo: SIDE.map((v) => [...LOW, v]), known: Array.from({ length: 4 }, () => new Array<number>(4).fill(0xffffffff)), dark: [0, 0, 0, 0] };
   const u = { sun: [0.47, 0.83, 0.31, 0], sunCol: [2.6, 2.3, 1.9, 0], sky: [0.3, 0.38, 0.5, 0], shadow: new Array(16).fill(0), map: [0, 0, 1, -1], land: [1, 1, 0.92, 0.8] };
-  for (const [n, v] of Object.entries({ vol, volW: vol, full, fullW: full, lamp, lampW: lamp, cells, cellW: cells, rays, raysW: rays, raw, rawW: raw, more, moreW: more, mendW: mend, doneW: done, seen: list, heightTex: new CpuTexture(4, 4, 'r32float'), giA: T[0], giR: T[1], giG: T[2], giB: T[3], giAW: T[0], giRW: T[1], giGW: T[2], giBW: T[3], giAt: place, u,
+  for (const [n, v] of Object.entries({ vol, volW: vol, full, fullW: full, lamp, lampW: lamp, cells, cellW: cells, rays, raysW: rays, raw, rawW: raw, more, moreW: more, mendW: mend, doneW: done, seen: list, heightTex: new CpuTexture(4, 4, 'r32float'), giA: T[0], giR: T[1], giG: T[2], giB: T[3], giAW: T[0], giRW: T[1], giGW: T[2], giBW: T[3], giAt: place, u, cellIs: [0, 0], setIs: [0, 0], fromIs: [[0, 0, 0, 0], [0, 0, 0, 0]], skyIs: four().slice(0, 64), ownIs: four().slice(0, 64),
     blocks: work })) set(n, v);
   // (the shadow map: a way through the voxels toward the sun)
   fns['tri'] = ((t: Texels, uv: number[]) => t.tri(uv)) as never;
@@ -84,16 +90,16 @@ export function lightOf(at: (lv: number, x: number, y: number, z: number) => num
     for (let b = blocks.length; b < work.length; b++) { set('run', { a: [b, 0, 0, 0] }); for (let g = 0; g < 8; g++) for (let l = 56; l < 64; l++) fns[kernel]!([g, 0, 0], l); } };
   const volumes = [0, 1].filter((v) => blocks.some((b) => b >> 8 === v)), own = blocks.flatMap((b) => Array.from({ length: 512 }, (_, k) => b * 512 + k)).filter((i) => (i >> 3 & 7) < layers);
   const gather = (which: readonly number[] = own): void => { for (const v of volumes) { set('run', { a: [v, 0, 0, 0] }); for (const i of which) if (i >> 17 === v) fns['gather']!([i - v * CELLS, 0, 0]); } };
-  const see = programOf(`${ENGINE}/shaders/gisee.shade.ts`, []), asked = new Uint32Array(56), reads = new Uint32Array(N), groups = blocks.flatMap((b) => Array.from({ length: 8 }, (_, g) => b * 8 + g));
+  const see = programOf(`${ENGINE}/shaders/gisee.shade.ts`, []), asked = new Uint32Array(57), reads = new Uint32Array(N), groups = blocks.flatMap((b) => Array.from({ length: 8 }, (_, g) => b * 8 + g));
   for (const [n, v] of Object.entries({ giAt: place, cells, readsW: reads, reads, readsR: reads, doneW: done, asked, seenW: list })) see.set(n, v);
   return { fns, see: see.fns, lamp, cells, done, list, asked, reads, more, mend, raw, place, u,
     trace: () => each('trace'), gather, own,
     /** the light of the voxels, or that of another run over the same voxels */ lamps(of?: Uint32Array): void { if (of) { lamp.set(of); return; } for (let v = 0; v < 2; v++) { set('run', { a: [v, 0, 0, 0] }); for (let x = 0; x < 32; x++) for (let y = 0; y < 16; y++) for (let z = 0; z < 32; z++) { const k = (fns['voxelAt']!(v, [x * 4, y * 4, z * 4]) as number) >> 6; if (full[k * 2]! | full[k * 2 + 1]!) for (let l = 0; l < 64; l++) if (full[k * 2 + (l >> 5)]! >>> (l & 31) & 1) fns['relight']!([x, y, z], l); } } },
     /** A look (gisee.shade.ts) at a picture: the cells on the list, `room` of them at most. at: which part of the room of a sample it takes */ look(p: ReturnType<typeof pictureOf>, room: number, at: readonly [number, number] = [0.5, 0.5]): number {
-      asked.fill(0); asked[5] = room; see.set('eye', { proj: p.proj, near: [...SIZE, ...at] }); see.set('nearTex', new Depths(p.away)); for (let y = 0; y < 90; y++) for (let x = 0; x < 160; x++) see.fns['see']!([x, y, 0]);
+      asked.fill(0); asked[6] = room; see.set('eye', { proj: p.proj, near: [...SIZE, ...at] }); see.set('nearTex', new Depths(p.away)); for (let y = 0; y < 90; y++) for (let x = 0; x < 160; x++) see.fns['see']!([x, y, 0]);
       for (const g of groups) for (let l = 0; l < 64; l++) see.fns['rank']!([g, 0, 0], l); see.fns['level']!(); for (const g of groups) for (let l = 0; l < 64; l++) see.fns['pick']!([g, 0, 0], l); return asked[4]!;
     },
-    /** one more set of other ways for n cells of the list, from the first on */ finer(n: number, from = 0): void { place.dark = [0, 1 << 8, 0, n]; const l = list.slice(0, n); list.copyWithin(0, from, from + n); for (let i = 0; i < n; i++) fns['finer']!([i, 0, 0]); list.set(l); place.dark = [0, 0, 0, 0]; },
+    /** one more set of other ways for n cells of the list, from the first on */ finer(n: number, from = 0): void { place.dark = [0, 1 << 8, 0, n]; const l = list.slice(0, n); list.copyWithin(0, from, from + n); for (let g = 0; g < n / 2; g++) fns['finer']!([g, 0, 0]); list.set(l); place.dark = [0, 0, 0, 0]; },
     /** a step of the light of the cells: the share z of the way to what the sets say */ step(z: number, which: readonly number[] = own): void { place.dark = [0, 0, z, 0]; gather(which); place.dark = [0, 0, 0, 0]; },
     /** The light of the cells `which` by MANY times 32 ways alone, under each of these lights of the voxels: what `raw` holds then. What the sets said is gone after it */ truth(lit: readonly Uint32Array[], which: readonly number[] = own): number[][][] {
       for (const i of which) mend[i] = [0, 0]; const run = new Map(blocks.map((b, k) => [b, { a: [k, 0, 0, 0] }])), volume = [0, 1].map((v) => ({ a: [v, 0, 0, 0] })), old = lamp.slice();

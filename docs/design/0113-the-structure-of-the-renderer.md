@@ -591,7 +591,12 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **The other ways follow the picture, built on 2026-12-30.** A frame of `a2dcd96` with other ways took 0.79 to 0.92 ms
   at the middle, over the limit of 0.6 ms. Now only the cells that the picture reads take other ways, the most read
   first. A view takes 90 such frames at most, whatever the scene holds. On the software GPU the whole engine comes to
-  rest, and the blotches in its picture are half of those on `main`. This version has not run on that card yet.
+  rest, and the blotches in its picture are half of those on `main`.
+- **The version `0494bca` on the RTX 2080, 2026-12-30.** In the forest at 1280 x 720 it rests 2.2 to 2.3 s after `even`.
+  The blotches fell from 5.08 on `main` to 4.36 to 4.38, which is 14 %. The version `fc6ed9c` had 22 %. The pass of the
+  other ways took 1.31 to 1.38 ms at the median, over the limit of 0.6 ms, with about 80 cells a frame. A look took 0.46 ms.
+- **Open: the cost of a frame with few cells.** One thread cast the 32 ways of a cell. Now each way has a thread. The
+  hook `giCurve` measures the time against the number of cells. The pace and the end of a view follow its numbers.
 - **Deviation, open.** Section 10 asks for a smoother filter in the draws. A mean over half a cell was measured
   on the RTX 2080 at `90469ca`. The main pass took 0.59 to 1.25 ms more at 1280 x 720, and 1.51 to 3.14 ms more at
   2560 x 1440. The limits were 0.3 and 0.8 ms. The draws read each texture one time again. The other ways alone

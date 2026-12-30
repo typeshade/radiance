@@ -112,8 +112,8 @@ function standIn(K: Kernels) {
   };
   const pass = { setPipeline(p: typeof use) { use = p; }, setBindGroup(_: number, g: Group) { bound = g; }, dispatchWorkgroups: go, end() {},
     dispatchWorkgroupsIndirect(b: Memory, at: number) { if (use.of !== 'giplan' && !['level', 'trace'].includes(use.entry)) return; const [x, y, z] = new Uint32Array(b.read(at, 12)) as unknown as [number, number, number]; if (use.entry === 'trace') { want.left += x ? y * 64 : 0; return; }
-      if (use.entry === 'level') { if (!x) return; const asked = named('gi asked'), n = Math.min(new Uint32Array(asked.read(20, 4))[0]!, want.left); want.left -= n; asked.write(16, new Uint32Array([n])); return; } if (y !== 1 || z !== 1) throw new Error('groups in one row alone'); go(x); } };
-  const enc = { beginComputePass() { passes++; return pass; }, copyBufferToBuffer(a: Memory, at: number, b: Memory, to: number, n: number) { b.write(to, a.read(at, n)); } };
+      if (use.entry === 'level') { if (!x) return; const asked = named('gi asked'), n = Math.min(new Uint32Array(asked.read(24, 4))[0]!, want.left); asked.write(16, new Uint32Array([n, want.left])); want.left -= n; return; } if (y !== 1 || z !== 1) throw new Error('groups in one row alone'); go(x); } };
+  const enc = { beginComputePass() { passes++; return pass; }, copyBufferToBuffer(a: Memory, at: number, b: Memory, to: number, n: number) { b.write(to, a.read(at, n)); }, clearBuffer() {} };
   const raster = {
     module: (_: string, label: string) => label, computeAsync: async (d: { compute: { module: string; entryPoint: string } }) => ({ of: d.compute.module, entry: d.compute.entryPoint, getBindGroupLayout: () => d.compute.module }), querySet: () => null, nativeEncoder: () => enc,
     group: (d: { layout: string; entries: { binding: number; resource: unknown }[] }): Group => ({ at: (d.entries.find((e) => (e.resource as { offset?: number }).offset)?.resource as { offset: number } | undefined)?.offset ?? 0, things: new Map(d.entries.map((e) => [names[d.layout]!.find((b) => b.binding === e.binding)!.name, (e.resource as { buffer?: Memory }).buffer ?? e.resource])) }),

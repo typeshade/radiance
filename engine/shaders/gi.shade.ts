@@ -642,48 +642,92 @@ function keptAt(at: u32, k: u32): u32 {
   const s = (k & 3) * 8;
   return select((rays[i - min(k & 3, u32(1))] >> (32 - max(s, u32(1)))) | (rays[i] << s), rays[i], s == 0) & 16777215;
 }
-// One more set of other ways for each cell on the list of the last look (gisee.shade.ts). A frame takes each n-th entry, so the frames of a look cost alike
-@compute([64, 1, 1])
-export function finer(gid: builtin<"global_invocation_id">): void {
-  if (gid.x >= u32(giAt.dark.w)) {
+// ---- One more set of other ways for each cell on the list of the last look (gisee.shade.ts). A frame takes each n-th entry, so the frames of a look
+// cost alike. A thread casts one way: a frame has few cells, and a cell in one thread would leave most of the GPU idle for as long as its ways take
+// one after another. A group has two cells
+let cellIs: workgroup<array<u32, 2>>;
+let setIs: workgroup<array<u32, 2>>;
+let fromIs: workgroup<array<vec4, 2>>;     // placeOf. w 0: it casts
+let skyIs: workgroup<array<vec4, 64>>;     // by way: toward the sky it came to, w 1; nothing 0; w -1: unknown
+let ownIs: workgroup<array<vec4, 64>>;     // the same of the way that `trace` kept
+function begins(group: u32, lid: u32): void {
+  if ((lid & 31) != 0) {
+    return;
+  }
+  const g = lid >> 5;
+  const i = group * 2 + g;
+  fromIs[g] = vec4(0., 0., 0., 1.);
+  if (i >= u32(giAt.dark.w)) {
     return;
   }
   const part = u32(giAt.dark.y);
-  const at = seen[gid.x * (part >> 8) + (part & 255)];
+  const at = seen[i * (part >> 8) + (part & 255)];
   const lv = at >> 17;
-  const c = cellOf(lv, at & (CELLS - 1));
-  const from = placeOf(lv, c * 2);
-  const all = setsOf(lv);
   const set = setsOfCell(doneW[at]);
-  if (set >= all || from.w != 0.) {
+  cellIs[g] = at;
+  setIs[g] = set;
+  if (set < setsOf(lv)) {
+    fromIs[g] = placeOf(lv, cellOf(lv, at & (CELLS - 1)) * 2);
+  }
+}
+// what a way says of the sky
+function skyward(h: u32, d: vec3): vec4 {
+  const kind = h & DIM;
+  return select(select(vec4(0.), vec4(d, 1.), kind == SKY), vec4(0., 0., 0., -1.), kind == DIM);
+}
+function casts(lid: u32): void {
+  const g = lid >> 5;
+  const k = lid & 31;
+  const from: vec4 = fromIs[g];
+  if (from.w != 0.) {
     return;
   }
-  const s = setAt(set, all);
+  const at: u32 = cellIs[g];
+  const lv = at >> 17;
+  const c = cellOf(lv, at & (CELLS - 1));
+  const all = setsOf(lv);
+  const set: u32 = setIs[g];
+  const d = evenly((k * all + setAt(set, all)) * 27 + dealtTo(c), 864 * all);
+  skyIs[lid] = skyward(cast(lv, from.xyz * giAt.lo[lv].w, d, (at * 9 + set + 1) * RAYS + k + 77), d);
+  ownIs[lid] = skyward(keptAt(at, k), wayOf(c, k));
+}
+function learns(lid: u32): void {
+  const g = lid >> 5;
+  if ((lid & 31) != 0 || fromIs[g].w != 0.) {
+    return;
+  }
   let sky = vec4(0.);
   let own = vec4(0.);
-  let n = f32(RAYS);
-  let m = f32(RAYS);
+  let n = 0.;
+  let m = 0.;
   for (let k: u32 = 0; k < RAYS; k++) {
-    const d = evenly((k * all + s) * 27 + dealtTo(c), 864 * all);
-    const h = cast(lv, from.xyz * giAt.lo[lv].w, d, (at * 9 + set + 1) * RAYS + k + 77);
-    if ((h & DIM) == DIM) {
-      n = n - 1.;
-    } else if ((h & DIM) == SKY) {
-      sky = sky + vec4(d, 1.);
+    const a: vec4 = skyIs[g * RAYS + k];
+    const b: vec4 = ownIs[g * RAYS + k];
+    if (a.w >= 0.) {
+      sky = sky + a;
+      n = n + 1.;
     }
-    const g = keptAt(at, k);
-    if ((g & DIM) == DIM) {
-      m = m - 1.;
-    } else if ((g & DIM) == SKY) {
-      own = own + vec4(wayOf(c, k), 1.);
+    if (b.w >= 0.) {
+      own = own + b;
+      m = m + 1.;
     }
   }
+  const at: u32 = cellIs[g];
+  const set: u32 = setIs[g];
   if (n > 0. && m > 0.) {
     // (what an earlier place left there counts for nothing)
     const was = select(unpackSky(moreW[at]), vec4(0.), set == 0);
     moreW[at] = packSky(learned(was, set, sky / n, own / m));
   }
   doneW[at] = set + 1;
+}
+@compute([64, 1, 1])
+export function finer(wid: builtin<"workgroup_id">, lid: builtin<"local_invocation_index">): void {
+  begins(wid.x, lid);
+  workgroupBarrier();
+  casts(lid);
+  workgroupBarrier();
+  learns(lid);
 }
 
 // ---- the light. run.a.x: the volume

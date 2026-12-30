@@ -66,9 +66,10 @@ export function shareOf(o: vec3): f32 {
 
 // ---- where the counts of a look lie in `asked` (giplan.shade.ts), after the lists of the plan
 export const LISTED: u32 = 4;     // the cells on the list
-export const ROOM_AT: u32 = 5;    // as many as the next frames can take
-export const RANK_AT: u32 = 6;    // the lowest rank that gets on it
-export const SHARE_AT: u32 = 7;   // the share of the cells of that rank, of 65536
-export const COUNT_AT: u32 = 8;   // how many cells have each rank
-export const NEAR_AT: u32 = 40;   // a bit for each block with a cell that the picture reads in it or next to it
-export const ASKED: u32 = 56;
+export const WANTED: u32 = 5;     // the cells that a next set helps
+export const ROOM_AT: u32 = 6;    // as many as the next frames can take
+export const RANK_AT: u32 = 7;    // the lowest rank that gets on it
+export const SHARE_AT: u32 = 8;   // the share of the cells of that rank, of 65536
+export const COUNT_AT: u32 = 9;   // how many cells have each rank
+export const NEAR_AT: u32 = 41;   // a bit for each block with a cell that the picture reads in it or next to it
+export const ASKED: u32 = 57;

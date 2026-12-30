@@ -61,6 +61,7 @@ class Light {
   all: vec4u;                 // since the start: x blocks filled, y blocks traced, w clusters that found no room among the jobs. z: the jobs of the last frame that had some
   fine: vec4u;                // the other ways (lib-gifine.shade.ts): x the looks of this view, y where the frames stand (finer), z steps until the light has them all, w: bit 0 something is left, bit 1 this frame took such a step, bit 2 this view may look again, bit 3 this frame looked
   seek: vec4u;                // x: the frames that this view gave to other ways, y: how many share the list, z: cells of it that they take, w: the version of the picture
+  gone: vec4u;                // the sets that cells took, x: in this view, y: since its last look
 }
 class Block {
   at: vec4<i32>;   // which block it is, w 1: there is one
@@ -851,6 +852,7 @@ function finer(quiet: bool, calm: bool, busy: bool): Other {
   let looks = u32(lightW.fine.x);
   if (busy || u32(lightW.seek.w) != view) {
     lightW.seek.x = 0;
+    lightW.gone = vec4u(0, 0, 0, 0);
     looks = 0;
     open = true;
   }
@@ -863,6 +865,7 @@ function finer(quiet: bool, calm: bool, busy: bool): Other {
   if (at == 0 && quiet && open) {
     o.look = true;
     looks = looks + 1;
+    lightW.gone.y = 0;
     for (let k = LISTED; k < ASKED; k++) {
       atomicStore(asked[k], 0);
     }
@@ -883,6 +886,8 @@ function finer(quiet: bool, calm: bool, busy: bool): Other {
       o.cells = min((found + (parts - at)) / parts, most);
       giW.dark.y = f32((parts << 8) | (at - 1));
       lightW.seek.x = lightW.seek.x + 1;
+      lightW.gone.x = lightW.gone.x + o.cells;
+      lightW.gone.y = lightW.gone.y + o.cells;
       lightW.fine.z = GLIDE;
       const last = at == parts;
       open = lightW.seek.x < CASTS && !(last && looks == LOOKS);
@@ -988,7 +993,7 @@ function finish(): void {
   send(GO_GATHER, flag(gathers) * 2048, 1, 1);
   send(GO_SPREAD, flag(spreads) * 2048, 1, 1);
   send(GO_WIPE, clears, 1, 1);
-  send(GO_FINER, (other.cells + 63) / 64, 1, 1);
+  send(GO_FINER, (other.cells + 1) / 2, 1, 1);
   const looks = flag(other.look);
   send(GO_SEE, looks * 20, 12, 1);
   send(GO_RANK, looks * 4096, 1, 1);

@@ -213,6 +213,7 @@ export interface Engine {
   /** the near shadow as render.shadowEdge has it (an A/B in one page, with render.shadowSwitch) */
   setShadowEdge(edge: ShadowEdge): void;
   /** the indirect light that follows the sun on or off, in an engine opened with it, and its numbers (units/gi.ts GiLight tune, units/contact.ts Contact tune) */
+  /** the indirect light itself, for the measurements of the test hooks */ readonly light: GiLight | null;
   setGi(on: boolean, tune?: Partial<GiLight['tune'] & Contact['tune']>): void;
   /** the light in the air on or off, in an engine opened with it, and its medium. The rest is for measurements: the shape of its volumes, `numbers` 1 (its light
    *  written as numbers), `steps` above 0 (the reference: so many steps a pixel; ready when the promise ends) */
@@ -896,6 +897,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     setRaster(kind) { if (clusters?.vis) clusters.vis.on = kind !== 'hw'; },
     setPost(p) { touched = frameNo; if (p.test !== undefined) post.test = p.test; Object.assign(post.tune, p.tune ?? {}); },
     setDebug(view) { touched = frameNo; R.debug = opts.debug = view; },
+    light: gi,
     setGi(on, tune) { touched = frameNo; if (gi) { gi.on = on; for (const [k, v] of Object.entries(tune ?? {})) Object.assign(k in gi.tune ? gi.tune : contact!.tune, { [k]: v }); } },
     setSand(on, look) { touched = frameNo; if (!sand) return; if (look) sand.look = { ...sand.look, ...look }; if (on || pTerrain) sand.on = on; else void terrainPipe().then((p) => { pTerrain = p; sand.on = false; }); },
     setAir(on, p) {

@@ -19,10 +19,10 @@ export const GROUPS = { splat: 24, ground: 27, resolve: 30, trace: 33, relight: 
 /** how many entries each list holds (giplan.shade.ts CUTS, ITEMS, CROWDS, JOBS). Before the cuts lie the balls of SHAPES shapes */
 export const SHAPES = 4096, ROOM = { cuts: 262144, items: 262144, crowds: 16384, jobs: 32768 } as const;
 /** bytes: of `ask`, of the state, of a shape, of a block (Ask, Light, Shape, Block), of a frame's blocks at work */
-export const SIZE = { ask: 96, light: 288, place: 160, shape: 96, block: 64, atWork: 36 * 16 } as const;
+export const SIZE = { ask: 96, light: 304, place: 160, shape: 96, block: 64, atWork: 36 * 16 } as const;
 const BLOCKS = 512, MODELS = 1024;
 /** the words of `asked`: how full the lists are, and the counts of a look (lib-gifine.shade.ts) */
-export const ASKS = 56;
+export const ASKS = 57;
 
 /** what is fixed while a scene is open */
 export interface GiScene {
@@ -73,9 +73,10 @@ export function tablesOf(s: GiScene): { table: Uint32Array; at: { tour: number; 
 /** what the CPU knows of the light: the state after the frame `tick` (-1: none yet) */
 export interface Seen { tick: number; /** the lowest block of each volume */ readonly org: Int32Array; shown: boolean; /** rounds that still follow */ todo: number; /** blocks to fill and to trace */ fill: number; trace: number; unseen: number; rounds: number;
   /** of that frame: blocks filled, blocks traced, the light's steps, the work (lib-giplan.shade.ts UNIT) */ fills: number; traces: number; steps: number; work: number; /** cells that took a set of other ways */ sets: number; /** (giplan.shade.ts Light fine.w) such sets, or steps to them, are left */ finer: boolean; /** it took such a step */ glides: boolean; /** it looked for the cells that the picture reads */ looks: boolean;
+  /** the other ways of this view: frames with sets, looks, the sets that cells took in it and since its last look, the cells on the list of that look and those that a set helps, and whether it may look again */ readonly view: { casts: number; looks: number; gone: number; spell: number; listed: number; wanted: number; open: boolean };
   /** since the start: blocks filled, blocks traced, entries that found no room. The clusters of the last frame that had some */ allFills: number; allTraces: number; over: number; jobs: number }
 /** the places of the read numbers in the state (giplan.shade.ts Light), in words */
-export const AT = { shown: 38, todo: 45, fills: 48, traces: 49, steps: 51, work: 52, rounds: 53, unseen: 54, left: 56, sets: 59, all: 60, fine: 64, seek: 68 } as const;
+export const AT = { shown: 38, todo: 45, fills: 48, traces: 49, steps: 51, work: 52, rounds: 53, unseen: 54, left: 56, sets: 59, all: 60, fine: 64, seek: 68, gone: 72 } as const;
 const ASKED = SIZE.light / 4, BACKS = 3, STEPS = 14;
 /** lists of the plan that are fuller than their room lose blocks' contents: cuts, items, plants with loose part instances (the jobs are counted on the GPU) */
 const lost = (asked: number, room: number): number => (asked > room ? asked - room : 0);
@@ -94,7 +95,7 @@ export class GiWork {
   slots = 0; off = 0.6;
   /** `seen` holds a later frame now */
   told: (() => void) | null = null;
-  readonly seen: Seen = { tick: -1, org: new Int32Array(8), shown: false, todo: 0, fill: 0, trace: 0, unseen: 0, rounds: 0, fills: 0, traces: 0, steps: 0, work: 0, sets: 0, finer: false, glides: false, looks: false, allFills: 0, allTraces: 0, over: 0, jobs: 0 };
+  readonly seen: Seen = { tick: -1, org: new Int32Array(8), shown: false, todo: 0, fill: 0, trace: 0, unseen: 0, rounds: 0, fills: 0, traces: 0, steps: 0, work: 0, sets: 0, finer: false, glides: false, looks: false, view: { casts: 0, looks: 0, gone: 0, spell: 0, listed: 0, wanted: 0, open: false }, allFills: 0, allTraces: 0, over: 0, jobs: 0 };
   readonly #ask: ArrayBuffer = new ArrayBuffer(SIZE.ask); readonly #f = new Float32Array(this.#ask); readonly #u = new Uint32Array(this.#ask); readonly #askBuf: Buf;
   readonly #steps: readonly { readonly kernel: Kernel; readonly name: Name; readonly at: number; bind: Binding | null }[]; readonly #own: Record<string, Resource>;
   /** the read-back buffers, the frame that each holds (-1: free), and the one that this frame was copied to */
@@ -114,7 +115,7 @@ export class GiWork {
     this.#u.set([T.tour, T.count, 0, scene.mesh ? 1 : 0, T.at.tour, T.at.model, T.at.draw, T.at.loose], 12);
     this.#own = { ask: b(this.#askBuf), light: b(this.light), lightW: b(this.light), table: b(table), shapes: b(shapes), forms: b(shapes), formsW: b(shapes),
       slots: b(on.slots), cbox: b(on.cbox), pinst: b(on.pinst), mats: b(on.mats), giW: b(on.place), heightTex: on.heightTex, cuts: b(cuts), cutsW: b(cuts), items: b(items), itemsW: b(items), sums: b(sums), sumsW: b(sums), blocksW: b(this.blocks), asked: b(this.asked), go: b(this.go), jobsW: b(this.jobs), atWork: b(this.atWork), workR: b(this.atWork), wipes: b(this.wipes) };
-    this.#backs = Array.from({ length: BACKS }, (_, k) => eg.buffer(SIZE.light + 16, BUF.COPY_DST | BUF.MAP_READ, 'readback', 'gi', 'gi state back ' + k));
+    this.#backs = Array.from({ length: BACKS }, (_, k) => eg.buffer(SIZE.light + 24, BUF.COPY_DST | BUF.MAP_READ, 'readback', 'gi', 'gi state back ' + k));
     this.#here = this.#backs.map((_, k) => (bytes) => { this.#take(this.#tick[k]!, bytes); this.#tick[k] = -1; }); this.#gone = this.#backs.map((_, k) => () => { this.#tick[k] = -1; });
     const kernels = new Map<Name, Kernel>(); for (const [n] of ORDER) if (!kernels.has(n)) kernels.set(n, shader.kernel(n));
     this.#steps = ORDER.map(([name, at]) => ({ name, kernel: kernels.get(name)!, bind: null, at: at === undefined ? -1 : at * 4 })); this.ready = made(...kernels.values()).then(() => {});
@@ -143,7 +144,7 @@ export class GiWork {
   /** the state after the frame `tick`, for `seen`. False: no buffer is free */
   keep(work: Commands, tick: number): boolean {
     const t = this.#tick, k = t[0]! < 0 ? 0 : t[1]! < 0 ? 1 : t[2]! < 0 ? 2 : -1; this.#copied = k; if (k < 0) return false;
-    t[k] = tick; work.copy(this.light, 0, this.#backs[k]!, 0, SIZE.light); work.copy(this.asked, 0, this.#backs[k]!, SIZE.light, 16); return true;
+    t[k] = tick; work.copy(this.light, 0, this.#backs[k]!, 0, SIZE.light); work.copy(this.asked, 0, this.#backs[k]!, SIZE.light, 24); return true;
   }
   /** the frame is submitted */
   read(): void { const k = this.#copied; this.#copied = -1; if (k >= 0) this.eg.work.read(this.#backs[k]!, this.#here[k]!).catch(this.#gone[k]); }
@@ -152,6 +153,7 @@ export class GiWork {
     s.tick = tick; s.org[0] = u[0]!; s.org[1] = u[1]!; s.org[2] = u[2]!; s.org[4] = u[4]!; s.org[5] = u[5]!; s.org[6] = u[6]!; s.shown = u[AT.shown] !== 0; s.todo = u[AT.todo]!; s.fill = u[AT.left]!; s.trace = u[AT.left + 1]!; s.unseen = u[AT.unseen]!; s.rounds = u[AT.rounds]!;
     s.fills = u[AT.fills]!; s.traces = u[AT.traces]!; s.steps = u[AT.steps]!; s.work = u[AT.work]!; s.sets = u[AT.sets]!; s.finer = (u[AT.fine + 3]! & 1) !== 0; s.glides = (u[AT.fine + 3]! & 2) !== 0; s.looks = (u[AT.fine + 3]! & 8) !== 0; s.allFills = u[AT.all]!; s.allTraces = u[AT.all + 1]!; s.jobs = u[AT.all + 2]!;
     s.over = u[AT.all + 3]! + lost(u[ASKED]!, ROOM.cuts) + lost(u[ASKED + 1]!, ROOM.items) + lost(u[ASKED + 2]!, ROOM.crowds);
+    const v = s.view; v.casts = u[AT.seek]!; v.looks = u[AT.fine]!; v.gone = u[AT.gone]!; v.spell = u[AT.gone + 1]!; v.listed = u[ASKED + 4]!; v.wanted = u[ASKED + 5]!; v.open = (u[AT.fine + 3]! & 4) !== 0;
     this.told?.();
   }
 }
