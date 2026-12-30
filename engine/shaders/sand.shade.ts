@@ -9,7 +9,7 @@
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
-import { SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
+import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { eased5, valueNoise } from "./math/noise.shade.ts";
@@ -247,6 +247,12 @@ interface VOut {
 }
 /** the share of the sun, by one shadow map */
 function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
+  if (soft && frame.near.w > 1.5) {
+    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex);
+    if (k.y > 0.5) {
+      return k.x;
+    }
+  }
   let map = frame.shadow0;
   if (far) {
     map = frame.shadow1;
