@@ -3088,14 +3088,14 @@ buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
 buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
-device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#5
+device().createTexture {size:[1024 1024 1] format:bc3-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#5
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:nra usage:6} -> texture(nra)#5
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:ro usage:6} -> texture(ro)#4
 device().createTexture {size:[1024 1024 1] format:rgba8unorm mipLevelCount:11 label:scratch colour usage:22} -> texture(scratch colour)#4
 device().createTexture {size:[1024 1024 1] format:rgba8unorm mipLevelCount:11 label:scratch nra usage:22} -> texture(scratch nra)#4
-device().createBuffer {size:3506944 usage:132 label:blocks} -> buffer(blocks)#4
+device().createBuffer {size:4203264 usage:132 label:blocks} -> buffer(blocks)#4
 device().createBuffer {size:8448 usage:72 label:block params} -> buffer(block params)#4
-queue().writeBuffer buffer(block params)#4, 0, 8448B 4b50795763c5
+queue().writeBuffer buffer(block params)#4, 0, 8448B a489432a7fa0
 device().createTexture {size:[2048 1536 1] format:rgba8unorm mipLevelCount:1 label:packed normal usage:22} -> texture(packed normal)#5
 queue().copyExternalImageToTexture {source:bitmap(e62c157ff836)}, {texture:texture(scratch colour)#4 origin:[0 0 0] premultipliedAlpha:false}, [1024 1024]
 queue().copyExternalImageToTexture {source:bitmap(9cf6e3319a52)}, {texture:texture(packed normal)#5 origin:[0 0 0] premultipliedAlpha:false}, [2048 1536]
@@ -3247,11 +3247,11 @@ renderPass()#25.setBindGroup 0, bindGroup(bindGroupLayout())#81
 renderPass()#25.draw 3, 1
 renderPass()#25.end 
 encoder()#2.beginComputePass {} -> computePass()#4
-computePass()#4.setPipeline computePipeline(bcenc.bc1)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc1).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#4 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#4 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#4}}]} -> bindGroup(encode)#93
+computePass()#4.setPipeline computePipeline(bcenc.bc3)
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#4 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#4 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#4}}]} -> bindGroup(encode)#93
 computePass()#4.setBindGroup 0, bindGroup(encode)#93
 computePass()#4.dispatchWorkgroups 1024
-   ... 11 times, with other numbers: 6d483a9fdcb1
+   ... 11 times, with other numbers: 695e8c91dcb7
 computePass()#4.setPipeline computePipeline(bcenc.bc5)
 device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#4 offset:2816 size:16}} {binding:1 resource:view(texture(scratch nra)#4 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#4}}]} -> bindGroup(encode)#104
 computePass()#4.setBindGroup 0, bindGroup(encode)#104
@@ -3263,12 +3263,12 @@ computePass()#4.setBindGroup 0, bindGroup(encode)#115
 computePass()#4.dispatchWorkgroups 1024
    ... 11 times, with other numbers: 7560b111d5ff
 computePass()#4.end 
-encoder()#2.copyBufferToTexture {buffer:buffer(blocks)#4 offset:0 bytesPerRow:2048 rowsPerImage:256}, {texture:texture(colour)#5 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: 93d77ed4843e
-encoder()#2.copyBufferToTexture {buffer:buffer(blocks)#4 offset:704768 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(nra)#5 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: 86174bec5c1c
-encoder()#2.copyBufferToTexture {buffer:buffer(blocks)#4 offset:2105856 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(ro)#4 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: 6f1e19a78a48
+encoder()#2.copyBufferToTexture {buffer:buffer(blocks)#4 offset:0 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(colour)#5 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
+   ... 11 times, with other numbers: 40f813f7ed59
+encoder()#2.copyBufferToTexture {buffer:buffer(blocks)#4 offset:1401088 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(nra)#5 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
+   ... 11 times, with other numbers: 29992aa37467
+encoder()#2.copyBufferToTexture {buffer:buffer(blocks)#4 offset:2802176 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(ro)#4 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
+   ... 11 times, with other numbers: a869e40a1803
 encoder()#2.finish  -> commands()#2
 queue().submit [commands()#2]
 texture(packed normal)#5.destroy 
@@ -3276,14 +3276,14 @@ texture(scratch colour)#4.destroy
 texture(scratch nra)#4.destroy 
 buffer(blocks)#4.destroy 
 buffer(block params)#4.destroy 
-device().createTexture {size:[1024 1024 1] format:bc3-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#6
+device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#6
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:nra usage:6} -> texture(nra)#6
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:ro usage:6} -> texture(ro)#5
 device().createTexture {size:[1024 1024 1] format:rgba8unorm mipLevelCount:11 label:scratch colour usage:22} -> texture(scratch colour)#5
 device().createTexture {size:[1024 1024 1] format:rgba8unorm mipLevelCount:11 label:scratch nra usage:22} -> texture(scratch nra)#5
-device().createBuffer {size:4203264 usage:132 label:blocks} -> buffer(blocks)#5
+device().createBuffer {size:3506944 usage:132 label:blocks} -> buffer(blocks)#5
 device().createBuffer {size:8448 usage:72 label:block params} -> buffer(block params)#5
-queue().writeBuffer buffer(block params)#5, 0, 8448B a489432a7fa0
+queue().writeBuffer buffer(block params)#5, 0, 8448B 4b50795763c5
 device().createTexture {size:[2048 1536 1] format:rgba8unorm mipLevelCount:1 label:packed normal usage:22} -> texture(packed normal)#6
 queue().copyExternalImageToTexture {source:bitmap(e62c157ff836)#2}, {texture:texture(scratch colour)#5 origin:[0 0 0] premultipliedAlpha:false}, [1024 1024]
 queue().copyExternalImageToTexture {source:bitmap(9cf6e3319a52)#2}, {texture:texture(packed normal)#6 origin:[0 0 0] premultipliedAlpha:false}, [2048 1536]
@@ -3435,11 +3435,11 @@ renderPass()#46.setBindGroup 0, bindGroup(bindGroupLayout())#102
 renderPass()#46.draw 3, 1
 renderPass()#46.end 
 encoder()#3.beginComputePass {} -> computePass()#5
-computePass()#5.setPipeline computePipeline(bcenc.bc3)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#5 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#5 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#5}}]} -> bindGroup(encode)#126
+computePass()#5.setPipeline computePipeline(bcenc.bc1)
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc1).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#5 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#5 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#5}}]} -> bindGroup(encode)#126
 computePass()#5.setBindGroup 0, bindGroup(encode)#126
 computePass()#5.dispatchWorkgroups 1024
-   ... 11 times, with other numbers: 6d1940d740d3
+   ... 11 times, with other numbers: 7aef9489f9b3
 computePass()#5.setPipeline computePipeline(bcenc.bc5)
 device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#5 offset:2816 size:16}} {binding:1 resource:view(texture(scratch nra)#5 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#5}}]} -> bindGroup(encode)#137
 computePass()#5.setBindGroup 0, bindGroup(encode)#137
@@ -3451,12 +3451,12 @@ computePass()#5.setBindGroup 0, bindGroup(encode)#148
 computePass()#5.dispatchWorkgroups 1024
    ... 11 times, with other numbers: 304fc83c058c
 computePass()#5.end 
-encoder()#3.copyBufferToTexture {buffer:buffer(blocks)#5 offset:0 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(colour)#6 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: 67847efdbf08
-encoder()#3.copyBufferToTexture {buffer:buffer(blocks)#5 offset:1401088 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(nra)#6 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: f94097c70d9b
-encoder()#3.copyBufferToTexture {buffer:buffer(blocks)#5 offset:2802176 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(ro)#5 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: bbac26719eaf
+encoder()#3.copyBufferToTexture {buffer:buffer(blocks)#5 offset:0 bytesPerRow:2048 rowsPerImage:256}, {texture:texture(colour)#6 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
+   ... 11 times, with other numbers: 63e171dbcfb4
+encoder()#3.copyBufferToTexture {buffer:buffer(blocks)#5 offset:704768 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(nra)#6 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
+   ... 11 times, with other numbers: 8a3867ea4999
+encoder()#3.copyBufferToTexture {buffer:buffer(blocks)#5 offset:2105856 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(ro)#5 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
+   ... 11 times, with other numbers: 45924534f7e4
 encoder()#3.finish  -> commands()#3
 queue().submit [commands()#3]
 texture(packed normal)#6.destroy 
@@ -3464,6 +3464,18 @@ texture(scratch colour)#5.destroy
 texture(scratch nra)#5.destroy 
 buffer(blocks)#5.destroy 
 buffer(block params)#5.destroy 
+queue().writeBuffer buffer(vertices chunk), 432, 1728B bdf3c969e8f2
+queue().writeBuffer buffer(indices chunk), 144, 576B 626f2c660439
+queue().writeBuffer buffer(args 0), 0, 4B 7fde56fc6203
+queue().writeBuffer buffer(args 0), 8, 8B e94e426642dc
+queue().writeBuffer buffer(args 1), 0, 4B 7fde56fc6203
+queue().writeBuffer buffer(args 1), 8, 8B e94e426642dc
+queue().writeBuffer buffer(args 2), 0, 4B 7fde56fc6203
+queue().writeBuffer buffer(args 2), 8, 8B e94e426642dc
+queue().writeBuffer buffer(pages chunk), 131072, 3956B 5257b024f3a3
+queue().writeBuffer buffer(cluster boxes), 8192, 96B e624f256e6c6
+queue().writeBuffer buffer(pages chunk), 196608, 3956B ce6ad5762bbf
+queue().writeBuffer buffer(cluster boxes), 12288, 96B e624f256e6c6
 device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#7
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:nra usage:6} -> texture(nra)#7
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:ro usage:6} -> texture(ro)#6
@@ -3652,206 +3664,6 @@ texture(scratch colour)#6.destroy
 texture(scratch nra)#6.destroy 
 buffer(blocks)#6.destroy 
 buffer(block params)#6.destroy 
-queue().writeBuffer buffer(vertices chunk), 432, 1728B bdf3c969e8f2
-queue().writeBuffer buffer(indices chunk), 144, 576B 626f2c660439
-queue().writeBuffer buffer(args 0), 0, 4B 7fde56fc6203
-queue().writeBuffer buffer(args 0), 8, 8B e94e426642dc
-queue().writeBuffer buffer(args 1), 0, 4B 7fde56fc6203
-queue().writeBuffer buffer(args 1), 8, 8B e94e426642dc
-queue().writeBuffer buffer(args 2), 0, 4B 7fde56fc6203
-queue().writeBuffer buffer(args 2), 8, 8B e94e426642dc
-queue().writeBuffer buffer(pages chunk), 131072, 3956B 5257b024f3a3
-queue().writeBuffer buffer(cluster boxes), 8192, 96B e624f256e6c6
-queue().writeBuffer buffer(pages chunk), 196608, 3956B ce6ad5762bbf
-queue().writeBuffer buffer(cluster boxes), 12288, 96B e624f256e6c6
-device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#8
-device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:nra usage:6} -> texture(nra)#8
-device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:ro usage:6} -> texture(ro)#7
-device().createTexture {size:[1024 1024 1] format:rgba8unorm mipLevelCount:11 label:scratch colour usage:22} -> texture(scratch colour)#7
-device().createTexture {size:[1024 1024 1] format:rgba8unorm mipLevelCount:11 label:scratch nra usage:22} -> texture(scratch nra)#7
-device().createBuffer {size:3506944 usage:132 label:blocks} -> buffer(blocks)#7
-device().createBuffer {size:8448 usage:72 label:block params} -> buffer(block params)#7
-queue().writeBuffer buffer(block params)#7, 0, 8448B 4b50795763c5
-device().createTexture {size:[2048 1536 1] format:rgba8unorm mipLevelCount:1 label:packed normal usage:22} -> texture(packed normal)#8
-queue().copyExternalImageToTexture {source:bitmap(e62c157ff836)#4}, {texture:texture(scratch colour)#7 origin:[0 0 0] premultipliedAlpha:false}, [1024 1024]
-queue().copyExternalImageToTexture {source:bitmap(9cf6e3319a52)#4}, {texture:texture(packed normal)#8 origin:[0 0 0] premultipliedAlpha:false}, [2048 1536]
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#68
-queue().writeBuffer buffer()#16, 0, 16B 35c99738f81e
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#16}} {binding:1 resource:view(texture(packed normal)#8 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#124
-renderPass()#68.setPipeline renderPipeline(.vs .unpack)
-renderPass()#68.setBindGroup 0, bindGroup(bindGroupLayout())#124
-renderPass()#68.draw 3, 1
-renderPass()#68.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#69
-queue().writeBuffer buffer()#17, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#17}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#125
-renderPass()#69.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#69.setBindGroup 0, bindGroup(bindGroupLayout())#125
-renderPass()#69.draw 3, 1
-renderPass()#69.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#70
-queue().writeBuffer buffer()#18, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#18}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#126
-renderPass()#70.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#70.setBindGroup 0, bindGroup(bindGroupLayout())#126
-renderPass()#70.draw 3, 1
-renderPass()#70.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#71
-queue().writeBuffer buffer()#19, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#19}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#127
-renderPass()#71.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#71.setBindGroup 0, bindGroup(bindGroupLayout())#127
-renderPass()#71.draw 3, 1
-renderPass()#71.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#72
-queue().writeBuffer buffer()#20, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#20}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:1 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#128
-renderPass()#72.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#72.setBindGroup 0, bindGroup(bindGroupLayout())#128
-renderPass()#72.draw 3, 1
-renderPass()#72.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#73
-queue().writeBuffer buffer()#21, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#21}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#129
-renderPass()#73.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#73.setBindGroup 0, bindGroup(bindGroupLayout())#129
-renderPass()#73.draw 3, 1
-renderPass()#73.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#74
-queue().writeBuffer buffer()#22, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#22}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:2 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#130
-renderPass()#74.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#74.setBindGroup 0, bindGroup(bindGroupLayout())#130
-renderPass()#74.draw 3, 1
-renderPass()#74.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#75
-queue().writeBuffer buffer()#23, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#23}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#131
-renderPass()#75.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#75.setBindGroup 0, bindGroup(bindGroupLayout())#131
-renderPass()#75.draw 3, 1
-renderPass()#75.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#76
-queue().writeBuffer buffer()#24, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#24}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:3 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#132
-renderPass()#76.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#76.setBindGroup 0, bindGroup(bindGroupLayout())#132
-renderPass()#76.draw 3, 1
-renderPass()#76.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:5 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#77
-queue().writeBuffer buffer()#25, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#25}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#133
-renderPass()#77.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#77.setBindGroup 0, bindGroup(bindGroupLayout())#133
-renderPass()#77.draw 3, 1
-renderPass()#77.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:5 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#78
-queue().writeBuffer buffer()#26, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#26}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:4 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#134
-renderPass()#78.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#78.setBindGroup 0, bindGroup(bindGroupLayout())#134
-renderPass()#78.draw 3, 1
-renderPass()#78.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:6 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#79
-queue().writeBuffer buffer()#27, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#27}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:5 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#135
-renderPass()#79.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#79.setBindGroup 0, bindGroup(bindGroupLayout())#135
-renderPass()#79.draw 3, 1
-renderPass()#79.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:6 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#80
-queue().writeBuffer buffer()#28, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#28}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:5 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#136
-renderPass()#80.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#80.setBindGroup 0, bindGroup(bindGroupLayout())#136
-renderPass()#80.draw 3, 1
-renderPass()#80.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:7 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#81
-queue().writeBuffer buffer()#29, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#29}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:6 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#137
-renderPass()#81.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#81.setBindGroup 0, bindGroup(bindGroupLayout())#137
-renderPass()#81.draw 3, 1
-renderPass()#81.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:7 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#82
-queue().writeBuffer buffer()#30, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#30}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:6 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#138
-renderPass()#82.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#82.setBindGroup 0, bindGroup(bindGroupLayout())#138
-renderPass()#82.draw 3, 1
-renderPass()#82.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:8 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#83
-queue().writeBuffer buffer(), 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:7 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#139
-renderPass()#83.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#83.setBindGroup 0, bindGroup(bindGroupLayout())#139
-renderPass()#83.draw 3, 1
-renderPass()#83.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:8 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#84
-queue().writeBuffer buffer()#2, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#2}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:7 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#140
-renderPass()#84.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#84.setBindGroup 0, bindGroup(bindGroupLayout())#140
-renderPass()#84.draw 3, 1
-renderPass()#84.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:9 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#85
-queue().writeBuffer buffer()#3, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#3}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:8 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#141
-renderPass()#85.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#85.setBindGroup 0, bindGroup(bindGroupLayout())#141
-renderPass()#85.draw 3, 1
-renderPass()#85.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:9 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#86
-queue().writeBuffer buffer()#4, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#4}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:8 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#142
-renderPass()#86.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#86.setBindGroup 0, bindGroup(bindGroupLayout())#142
-renderPass()#86.draw 3, 1
-renderPass()#86.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:10 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#87
-queue().writeBuffer buffer()#5, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#5}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:9 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#143
-renderPass()#87.setPipeline renderPipeline(.vs .mipColor)
-renderPass()#87.setBindGroup 0, bindGroup(bindGroupLayout())#143
-renderPass()#87.draw 3, 1
-renderPass()#87.end 
-encoder()#5.beginRenderPass {colorAttachments:[{view:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:10 mipLevelCount:1}) loadOp:clear storeOp:store clearValue:[0 0 0 0]}]} -> renderPass()#88
-queue().writeBuffer buffer()#6, 0, 16B 4905974be9c9
-device().createBindGroup {layout:bindGroupLayout() entries:[{binding:0 resource:{buffer:buffer()#6}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:9 mipLevelCount:1})}]} -> bindGroup(bindGroupLayout())#144
-renderPass()#88.setPipeline renderPipeline(.vs .mipNra)
-renderPass()#88.setBindGroup 0, bindGroup(bindGroupLayout())#144
-renderPass()#88.draw 3, 1
-renderPass()#88.end 
-encoder()#5.beginComputePass {} -> computePass()#7
-computePass()#7.setPipeline computePipeline(bcenc.bc1)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc1).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#7 offset:0 size:16}} {binding:1 resource:view(texture(scratch colour)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#7}}]} -> bindGroup(encode)#192
-computePass()#7.setBindGroup 0, bindGroup(encode)#192
-computePass()#7.dispatchWorkgroups 1024
-   ... 11 times, with other numbers: 61097f703132
-computePass()#7.setPipeline computePipeline(bcenc.bc5)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#7 offset:2816 size:16}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#7}}]} -> bindGroup(encode)#203
-computePass()#7.setBindGroup 0, bindGroup(encode)#203
-computePass()#7.dispatchWorkgroups 1024
-   ... 11 times, with other numbers: fad863f80b6c
-computePass()#7.setPipeline computePipeline(bcenc.bc5ba)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5ba).layout0 entries:[{binding:0 resource:{buffer:buffer(block params)#7 offset:5632 size:16}} {binding:1 resource:view(texture(scratch nra)#7 {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(blocks)#7}}]} -> bindGroup(encode)#214
-computePass()#7.setBindGroup 0, bindGroup(encode)#214
-computePass()#7.dispatchWorkgroups 1024
-   ... 11 times, with other numbers: 86638983837a
-computePass()#7.end 
-encoder()#5.copyBufferToTexture {buffer:buffer(blocks)#7 offset:0 bytesPerRow:2048 rowsPerImage:256}, {texture:texture(colour)#8 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: d1213cb3e566
-encoder()#5.copyBufferToTexture {buffer:buffer(blocks)#7 offset:704768 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(nra)#8 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: 1b2a4dae4534
-encoder()#5.copyBufferToTexture {buffer:buffer(blocks)#7 offset:2105856 bytesPerRow:4096 rowsPerImage:256}, {texture:texture(ro)#7 mipLevel:0 origin:[0 0 0]}, [1024 1024 1]
-   ... 11 times, with other numbers: 2ada6000da91
-encoder()#5.finish  -> commands()#5
-queue().submit [commands()#5]
-texture(packed normal)#8.destroy 
-texture(scratch colour)#7.destroy 
-texture(scratch nra)#7.destroy 
-buffer(blocks)#7.destroy 
-buffer(block params)#7.destroy 
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
@@ -4085,12 +3897,12 @@ computePass(sun 0).dispatchWorkgroupsIndirect buffer(vis sun dispatch 1), 0
 computePass(sun 0).end 
 encoder().beginRenderPass {colorAttachments:[] depthStencilAttachment:{view:view(texture()#3 {dimension:2d baseArrayLayer:4 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1}) depthLoadOp:clear depthStoreOp:store depthClearValue:1}} -> renderPass()
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)
-device().createBindGroup {label:shadow 0 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 0)
+device().createBindGroup {label:shadow 0 draw 0 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 0)
 renderPass().setVertexBuffer 0, buffer(vertices chunk)
 renderPass().setIndexBuffer buffer(indices chunk), uint32
 renderPass().setBindGroup 0, bindGroup(shadow 0 draw 0)
 renderPass().drawIndexedIndirect buffer(args 1), 0
-device().createBindGroup {label:shadow 0 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 1)#2
+device().createBindGroup {label:shadow 0 draw 1 layout:renderPipeline(mesh.vs mesh.fsShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 1)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:7 resource:sampler()}]} -> bindGroup(shadow 0 draw 1)#2
 renderPass().setBindGroup 0, bindGroup(shadow 0 draw 1)#2
 renderPass().drawIndexedIndirect buffer(args 1), 20
 renderPass().setPipeline renderPipeline(mesh.vs mesh.fsShadow)#2
@@ -4099,11 +3911,11 @@ renderPass().setPipeline renderPipeline(vis.vsSun vis.fsSun)
 renderPass().setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).layout0)#3
 renderPass().draw 3
 device().createRenderBundleEncoder {label:clusters 1 shadow 0 true false colorFormats:[] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 1 shadow 0 true false)#2
-device().createBindGroup {label:cluster shadow 0 layout:renderPipeline(mesh.vsCluster mesh.fsClusterShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 1)}} {binding:23 resource:{buffer:buffer(found 1)}} {binding:24 resource:{buffer:buffer(draw starts 1)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#5 {})} {binding:7 resource:sampler()}]} -> bindGroup(cluster shadow 0)#3
+device().createBindGroup {label:cluster shadow 0 layout:renderPipeline(mesh.vsCluster mesh.fsClusterShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 1)}} {binding:23 resource:{buffer:buffer(found 1)}} {binding:24 resource:{buffer:buffer(draw starts 1)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#2 {})} {binding:7 resource:sampler()}]} -> bindGroup(cluster shadow 0)#3
 bundleEncoder(clusters 1 shadow 0 true false)#2.setPipeline renderPipeline(mesh.vsCluster mesh.fsClusterShadow)
 bundleEncoder(clusters 1 shadow 0 true false)#2.setBindGroup 0, bindGroup(cluster shadow 0)#3
 bundleEncoder(clusters 1 shadow 0 true false)#2.drawIndirect buffer(draw args 1), 0
-device().createBindGroup {label:cluster shadow 2 layout:renderPipeline(mesh.vsCluster mesh.fsClusterShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 1)}} {binding:23 resource:{buffer:buffer(found 1)}} {binding:24 resource:{buffer:buffer(draw starts 1)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:7 resource:sampler()}]} -> bindGroup(cluster shadow 2)
+device().createBindGroup {label:cluster shadow 2 layout:renderPipeline(mesh.vsCluster mesh.fsClusterShadow).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 1)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 1)}} {binding:23 resource:{buffer:buffer(found 1)}} {binding:24 resource:{buffer:buffer(draw starts 1)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#5 {})} {binding:7 resource:sampler()}]} -> bindGroup(cluster shadow 2)
 bundleEncoder(clusters 1 shadow 0 true false)#2.setPipeline renderPipeline(mesh.vsCluster mesh.fsClusterShadow)
 bundleEncoder(clusters 1 shadow 0 true false)#2.setBindGroup 0, bindGroup(cluster shadow 2)
 bundleEncoder(clusters 1 shadow 0 true false)#2.drawIndirect buffer(draw args 1), 32
@@ -4236,12 +4048,12 @@ renderPass()#2.setPipeline renderPipeline(mesh.vsResolve mesh.fsResolve)
 renderPass()#2.setBindGroup 0, bindGroup(vis resolve)#3
 renderPass()#2.drawIndirect buffer(vis dispatch 0), 48
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)
-device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:5 resource:view(texture(nra)#7 {})} {binding:6 resource:view(texture(ro)#6 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)
+device().createBindGroup {label:draw 0 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(draw 0)
 renderPass()#2.setVertexBuffer 0, buffer(vertices chunk)
 renderPass()#2.setIndexBuffer buffer(indices chunk), uint32
 renderPass()#2.setBindGroup 0, bindGroup(draw 0)
 renderPass()#2.drawIndexedIndirect buffer(args 0), 0
-device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#7 {})} {binding:5 resource:view(texture(nra)#7 {})} {binding:6 resource:view(texture(ro)#6 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)#2
+device().createBindGroup {label:draw 1 layout:renderPipeline(mesh.vs mesh.fs).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(parts) offset:512 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:3 resource:{buffer:buffer(visible 0)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(draw 1)#2
 renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
@@ -4250,7 +4062,7 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 0 true true)#2.setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock depth 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#3
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#7 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock draw 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
@@ -4258,7 +4070,7 @@ bundleEncoder(clusters 0 opaque 0 true true)#2.finish  -> bundle()#8
 renderPass()#2.executeBundles [bundle()#8]
 queue().writeBuffer buffer(sand frame), 0, 624B 8d4f27f34eed
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#16} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#17} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#16} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#7 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#7 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#6 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#17} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
 renderPass()#2.setIndexBuffer buffer(ground index list 32), uint16
@@ -4267,7 +4079,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 device().createRenderBundleEncoder {label:clusters 0 cutout 0 true true colorFormats:[rg11b10ufloat rg16float] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 0 cutout 0 true true)#2
-device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)
+device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#5 {})} {binding:5 resource:view(texture(nra)#5 {})} {binding:6 resource:view(texture(ro)#4 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)
 bundleEncoder(clusters 0 cutout 0 true true)#2.setPipeline renderPipeline(mesh.vsCluster mesh.fsCut)
 bundleEncoder(clusters 0 cutout 0 true true)#2.setBindGroup 0, bindGroup(cluster draw 2)
 bundleEncoder(clusters 0 cutout 0 true true)#2.drawIndirect buffer(draw args 0), 32
@@ -4343,14 +4155,14 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 1 true true)#2.setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 1 true true)#2.setBindGroup 0, bindGroup(rock depth 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.drawIndirect buffer(late draw args), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#4
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#7 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 1 true true)#2.setBindGroup 0, bindGroup(rock draw 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.drawIndirect buffer(late draw args), 0
 bundleEncoder(clusters 0 opaque 1 true true)#2.finish  -> bundle()#10
 renderPass()#3.executeBundles [bundle()#10]
 device().createRenderBundleEncoder {label:clusters 0 cutout 1 true true colorFormats:[rg11b10ufloat rg16float] depthStencilFormat:depth32float sampleCount:1} -> bundleEncoder(clusters 0 cutout 1 true true)#2
-device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#6 {})} {binding:5 resource:view(texture(nra)#6 {})} {binding:6 resource:view(texture(ro)#5 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)#2
+device().createBindGroup {label:cluster draw 2 layout:renderPipeline(mesh.vsCluster mesh.fsCut).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:1024 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:4 resource:view(texture(colour)#5 {})} {binding:5 resource:view(texture(nra)#5 {})} {binding:6 resource:view(texture(ro)#4 {})} {binding:7 resource:sampler()} {binding:8 resource:view(texture() {dimension:2d-array})} {binding:9 resource:view(texture()#2 {dimension:2d-array})} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})}]} -> bindGroup(cluster draw 2)#2
 bundleEncoder(clusters 0 cutout 1 true true)#2.setPipeline renderPipeline(mesh.vsCluster mesh.fsCut)
 bundleEncoder(clusters 0 cutout 1 true true)#2.setBindGroup 0, bindGroup(cluster draw 2)#2
 bundleEncoder(clusters 0 cutout 1 true true)#2.drawIndirect buffer(late draw args), 32
@@ -5007,7 +4819,7 @@ buffer(contact timestamps back 1).unmap
 buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 5: 512 calls 9376dd0f9dce
--- frame 6: 615 calls 3992879d0852
+-- frame 6: 615 calls 647db91c54ce
 -- frame 7: 512 calls 816d8c1c7f26
 -- frame 8: 498 calls 43ecc284dfb7
 -- frame 9: 512 calls 3eaca967eb8d
@@ -5526,15 +5338,15 @@ computePass(tile).setBindGroup 0, bindGroup(halve)#9
 computePass(tile).dispatchWorkgroups 33, 33
    ... 4 times, with other numbers: c23a0c777767
 computePass(tile).setPipeline computePipeline(bcenc.bc3)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:0 size:16}} {binding:1 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#225
-computePass(tile).setBindGroup 0, bindGroup(encode)#225
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:0 size:16}} {binding:1 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#192
+computePass(tile).setBindGroup 0, bindGroup(encode)#192
 computePass(tile).dispatchWorkgroups 273
-   ... 5 times, with other numbers: 526393408677
+   ... 5 times, with other numbers: 6114b39dafb3
 computePass(tile).setPipeline computePipeline(bcenc.bc5)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:1280 size:16}} {binding:1 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#230
-computePass(tile).setBindGroup 0, bindGroup(encode)#230
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:1280 size:16}} {binding:1 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#197
+computePass(tile).setBindGroup 0, bindGroup(encode)#197
 computePass(tile).dispatchWorkgroups 273
-   ... 5 times, with other numbers: 7cd20a9f2041
+   ... 5 times, with other numbers: 6a9f82f33cd2
 computePass(tile).end 
 encoder(tile).copyBufferToTexture {buffer:buffer(tile blocks) offset:0 bytesPerRow:2304 rowsPerImage:132}, {texture:texture(tiles, colour) mipLevel:0 origin:[0 0 2]}, [528 528 1]
    ... 5 times, with other numbers: 86add5333b3b
@@ -5556,15 +5368,15 @@ computePass(tile)#2.setBindGroup 0, bindGroup(halve)#13
 computePass(tile)#2.dispatchWorkgroups 33, 33
    ... 4 times, with other numbers: c8dfd615c38f
 computePass(tile)#2.setPipeline computePipeline(bcenc.bc3)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:0 size:16}} {binding:1 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#235
-computePass(tile)#2.setBindGroup 0, bindGroup(encode)#235
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc3).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:0 size:16}} {binding:1 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#202
+computePass(tile)#2.setBindGroup 0, bindGroup(encode)#202
 computePass(tile)#2.dispatchWorkgroups 273
-   ... 5 times, with other numbers: 670a77d258bd
+   ... 5 times, with other numbers: 0916a6e651d4
 computePass(tile)#2.setPipeline computePipeline(bcenc.bc5)
-device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:1280 size:16}} {binding:1 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#240
-computePass(tile)#2.setBindGroup 0, bindGroup(encode)#240
+device().createBindGroup {label:encode layout:computePipeline(bcenc.bc5).layout0 entries:[{binding:0 resource:{buffer:buffer(tile levels) offset:1280 size:16}} {binding:1 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:2 resource:{buffer:buffer(tile blocks)}}]} -> bindGroup(encode)#207
+computePass(tile)#2.setBindGroup 0, bindGroup(encode)#207
 computePass(tile)#2.dispatchWorkgroups 273
-   ... 5 times, with other numbers: 0e1d62214ce6
+   ... 5 times, with other numbers: 7db2e90e741b
 computePass(tile)#2.end 
 encoder(tile)#2.copyBufferToTexture {buffer:buffer(tile blocks) offset:0 bytesPerRow:2304 rowsPerImage:132}, {texture:texture(tiles, colour) mipLevel:0 origin:[0 0 3]}, [528 528 1]
    ... 5 times, with other numbers: 0384a49b5e66
