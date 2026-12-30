@@ -131,8 +131,11 @@ The squares of a `packed` set are fetched within `near` metres of the camera. So
 `bun tools/keep_plants.ts <scene.json> <out folder> <rules.json>` puts `keep` on the meshes of a class and moves those plants. A mesh without voxels in the cluster store
 should not have `keep`: it has no coarse level.
 
-A scene with `keep` has longer cluster lists (`KEPT_CLUSTERS`, `src/units/clusters.ts`), about 6 MB on the GPU. With lists that are too short the cut takes coarser
+On a desktop a scene with `keep` has longer cluster lists (`KEPT_CLUSTERS`, `src/units/clusters.ts`). With lists that are too short the cut takes coarser
 levels for all models, the trees too.
+
+The cost in the forest, measured on a desktop: the buffers of the culling grow by 12.2 MB (86.1 to 98.3 MB) and the resident instances by 7.5 MB (1.8 to 9.3 MB).
+The file of the far layer grows from 188 to 902 KB.
 
 ## Limits
 

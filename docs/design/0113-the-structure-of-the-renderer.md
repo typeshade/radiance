@@ -454,7 +454,9 @@ the grass, the small plants and the saplings ended at 40 m to 170 m. So they van
 - The plants that stand grow by as much, up to a limit, where the eye looks down on them.
 - A plant shrinks to nothing before its own end. No plant goes in one step.
 - One kernel, `grow` in `place.shade.ts`, sets the size of each plant. All other shaders read that size.
-- A scene with such plants has longer cluster lists, so that the trees keep their detail.
+- On a desktop a scene with such plants has longer cluster lists, so that the trees keep their detail.
+- The cost in the forest on a desktop: 12.2 MB for the culling and 7.5 MB for the resident instances. The far layer
+  file grows from 188 to 902 KB.
 - The field `keep` of a mesh in the scene document turns this on. A scene without it does not change.
 
 The proof is a test on the CPU, `engine/src/units/thinning.test.ts`: the covered ground, the number of plants and
