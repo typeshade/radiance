@@ -21,7 +21,7 @@ import { BUF, type Binding, type Buf, type Format, type Resource, type Smp, type
 import { StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
 import { made as allMade, Shader, type Draw as DrawStep, type DrawWork, type Kernel, type Points } from '../gpu/work.ts';
 import type { Tables, Lod, Cards, Material } from '../store/catalog.ts';
-import { drawnTo, thinsFrom, type Scene } from '../store/types.ts';
+import { drawnTo, type Scene } from '../store/types.ts';
 import { LIMITS } from '../store/contract.ts';
 import type { ModelInfo } from '../scene/models.ts';
 import { MeshoptDecoder } from '../../lib/meshopt_decoder.mjs';
@@ -144,9 +144,9 @@ export class MeshRaster {
   /** the pipelines are made (B3 item 0c: frames before that draw the terrain and the sky only) */
   #live = false;
   #place: Kernel;
-  /** place.shade.ts grow, in a scene where a model has `keep`: the kernel, its uniform, and what the sizes were made for (the eye, the LOD scale, the slots, placedVersion) */
+  /** place.shade.ts grow, in a scene where a model has `keep`: the kernel, its uniform, and what the sizes were made for (the eye, the LOD scale; the slots, placedVersion) */
   #grow: { readonly kernel: Kernel; readonly eye: Buf; readonly set: StructData; bg?: Binding } | null = null;
-  readonly #grown = [NaN, NaN, NaN, NaN, NaN, NaN]; readonly #standing = [0, 0, 0, 0, 0, 0];
+  readonly #grownAt = new Float32Array(4).fill(NaN); readonly #grownOf = new Uint32Array(2);
   /** B3: the LODs of the models drawn from cluster pages (their pieces in a shared file are not put in the pools) */
   readonly #clusteredLods = new Set<Lod>();
   /** B3: bumped when the culling's buffers change (the cluster raster binds them too) */
@@ -194,7 +194,7 @@ export class MeshRaster {
     const look = this.#mesh = new Shader(ops, packs.mesh, 'mesh'), culls = new Shader(ops, packs.cull, 'cull');
     const places = new Shader(ops, packs.place, 'place');
     this.#place = places.kernelNow('place');   // synchronous: the first units' instances are placed before the first frame
-    const thins = scene.modelParams.some((P) => P.keep) ? places.kernel('grow') : null, growing = places.values('growing');
+    const thins = scene.modelParams.some((P) => P.keep) ? places.kernel('grow') : null;
     const points: Points[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
     const S = o.samples, from = (card: boolean) => card ? { vertex: 'vsCard' } : { vertex: 'vs', points };
     const main = (cull: 'none' | 'back', cover: boolean, card: boolean) => look.draw({ ...from(card), fragment: cover && S > 1 ? 'fsCover' : 'fs', targets: o.formats.map((format) => ({ format })), reads: [from(card).vertex, 'fs'], cull, front: 'ccw', depth: 'less', samples: S });
@@ -202,7 +202,7 @@ export class MeshRaster {
     const shadow = (card: boolean) => look.draw({ ...from(card), fragment: 'fsShadow', targets: [], cull: 'none', depth: 'less', bias: [2, 2.5] });
     const D = { opaque: main('back', false, false), double: main('none', false, false), leaf: main('none', true, false), card: main('none', true, true), shadow: shadow(false), shadowLeaf: shadow(false), shadowCard: shadow(true) };
     const cull = culls.kernel('cull'), finish = culls.kernel('finish');
-    if (thins) this.#grow = { kernel: thins, eye: eg.buffer(growing.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'culling', 'meshes', 'growing'), set: growing };
+    if (thins) { const set = places.values('growing'); this.#grow = { kernel: thins, eye: eg.buffer(set.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'culling', 'meshes', 'growing'), set }; }
     this.ready = allMade(...Object.values(D), cull, finish, ...(thins ? [thins] : [])).then(() => {
       this.#p = D; this.#cull = cull; this.#finish = finish;
       this.#bindSets(); this.#stale = true; this.#live = true;
@@ -278,7 +278,7 @@ export class MeshRaster {
     const mv = this.#mv;
     this.man.models.forEach((m, mi) => {
       const P = this.scene.modelParams[mi]!, I = this.info[mi]!, d = I.lodDist;
-      mv.put('sphere', I.sphere, mi); mv.put('lodA', d.slice(0, 4), mi); mv.put('lodB', [d[4]!, drawnTo(P), P.shadow, P.thin], mi); mv.put('keep', P.keep ? [thinsFrom(P), P.keep.most, P.keep.end] : [0, 1, 0], mi);
+      mv.put('sphere', I.sphere, mi); mv.put('lodA', d.slice(0, 4), mi); mv.put('lodB', [d[4]!, drawnTo(P), P.shadow, P.thin], mi); mv.put('keep', I.keep, mi);
       mv.put('info', [this.modelFirst[mi]!, m.nlod, 0, 0], mi);   // no far picture (stage B2)
       mv.put('place', [P.smin, P.smax, P.lean, P.sink], mi); mv.put('cyl', [I.cyl[0], I.cyl[1], I.cyl[2], 0], mi);
       mv.put('boxC', [m.lo[0] + m.size[0] / 2, m.lo[1] + m.size[1] / 2, m.lo[2] + m.size[2] / 2, I.reach], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, this.have[mi]!], mi);
@@ -450,7 +450,7 @@ export class MeshRaster {
     // a cascade that is not drawn this frame keeps its counts and its needs
     const run = [0, 1, 2].filter((s) => !s || f.redraw[s - 1]), nsets = view.shadows ? 3 : 1, ND = this.draws.length;
     for (const s of view.shadows ? run : [0, 1, 2]) { const st = this.#sets[s]!; work.clear(st.counts); work.clear(st.needs); }
-    const G = this.#grow, grows = !!G && N > 0 && this.#moved(f, N); if (grows) { G.set.put('eye', [f.eye[0]!, f.eye[1]!, f.eye[2]!, f.lodScale]); G.set.put('many', [N]); this.eg.work.write(G.eye, 0, G.set.bytes); }
+    const G = this.#grow, grows = !!G && N > 0 && this.#moved(f, N); if (grows) { G.set.put('eye', this.#grownAt); G.set.put('many', this.#grownOf); this.eg.work.write(G.eye, 0, G.set.bytes); }
     const cp = work.first(), finish = (s: number) => cp.bind(this.#sets[s]!.bgF!).use(this.#finish!).over(Math.max(Math.ceil(ND / 64), 1));
     if (grows) cp.bind(G.bg!).use(G.kernel).over(Math.ceil(N / 64));
     for (const s of run) { if (N > 0) cp.bind(this.#sets[s]!.bg!).use(this.#cull!).over(Math.ceil(N / 64)); finish(s); }
@@ -462,9 +462,9 @@ export class MeshRaster {
   #pendingNeed = -1;
   /** whether the plants of the models with `keep` need other sizes than they have: the camera moved, or plants came or went */
   #moved(f: FrameIn, slots: number): boolean {
-    const a = this.#standing, b = this.#grown; a[0] = f.eye[0]!; a[1] = f.eye[1]!; a[2] = f.eye[2]!; a[3] = f.lodScale; a[4] = slots; a[5] = this.placedVersion;
-    let same = true; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) { same = false; b[i] = a[i]!; }
-    return !same;
+    const a = this.#grownAt, b = this.#grownOf, x = Math.fround(f.eye[0]!), y = Math.fround(f.eye[1]!), z = Math.fround(f.eye[2]!), s = Math.fround(f.lodScale);
+    if (a[0] === x && a[1] === y && a[2] === z && a[3] === s && b[0] === slots && b[1] === this.placedVersion) return false;
+    a[0] = x; a[1] = y; a[2] = z; a[3] = s; b[0] = slots; b[1] = this.placedVersion; return true;
   }
 
   /** the shadow casters of cascade c, into a depth pass (RenderPass.raw) */

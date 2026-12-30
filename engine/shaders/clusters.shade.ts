@@ -40,6 +40,7 @@
 //   last one's. What the lists do not hold is not drawn, and nfound[12] counts it. A still view then keeps that factor.
 // - the runs of part instances past the room of `runs` (openRuns): nothing of them is drawn, but their clusters are counted
 //   (tally) in nfound[9], and in the steps of the measure, so that the judge and the count of the loss know them.
+// A plant that has grown with the distance has its own factor beside this one (Inst.grown).
 // The factor is the voxels'. The bound of the triangles and cards is a quarter of it (LAG), and at least one: leaf cards have
 // no coarser level but the voxels, so the voxels' bound is what brings the count down, and near bark keeps its shape.
 // A page is 64 KiB (16384 words) in the page pool's one buffer; its cluster records start at word 4, 16 words each.
@@ -53,6 +54,11 @@ class Inst {
   p: vec4;   // xyz position, w scale
   q: Quat;   // rotation
   m: vec4;   // x model index, y random 0..1, z tint, w the scale it was placed with
+
+  /** How many times its size it has grown (place.shade.ts grow). Its error bound grows by as much: a plant that stands for several takes the detail that each of them would have */
+  grown(): f32 {
+    return max(this.p.w / this.m.w, 1.);
+  }
 }
 class Sel {
   planes: array<vec4, 6>;   // the view's frustum planes, pointing inward
@@ -234,7 +240,7 @@ export function choose(wid: builtin<"workgroup_id">, lid: builtin<"local_invocat
   const ii = visible[batchBase[cm.x] + (w - work[8 + j])];
   const it = insts[ii];
   const mode = u32(sel.mode.x);
-  const rise = factor();
+  const rise = factor() * it.grown();
   const measure = work[4] == 1;
   // (a value, as tq in chooseInst: the compiler makes `block` and what it calls once more for a rotation that stays in its buffer)
   const q = Quat.of(it.q.xyzw);
@@ -666,7 +672,7 @@ export function openRuns(wid: builtin<"workgroup_id">, lid: builtin<"local_invoc
   const pq = Quat.of(it.q.xyzw);
   const s = it.p.w;
   const mode = u32(sel.mode.x);
-  const rise = factor();
+  const rise = factor() * it.grown();
   const room = (runsOut.length - 2) / 2;
   for (let c: u32 = lid; c < ci.y; c = c + 64) {
     const cs = pinst[ci.x + c * 2];
@@ -742,7 +748,7 @@ export function chooseInst(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   const first = u32(run.y);
   const many = u32(run.z);
   const mode = u32(sel.mode.x);
-  const rise = factor();
+  const rise = factor() * it.grown();
   const measure = work[4] == 1;
   let lim: f32 = 1e30;
   if (lid == 0 && !measure) {
