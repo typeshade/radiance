@@ -656,16 +656,16 @@ export function vsCard(vi: builtin<"vertex_index">, ii: builtin<"instance_index"
 }
 
 /** A plant lower than LOW metres that moves in the wind. It is nearly all rims, where the history of the cone does not know the surface from picture to picture, and the light would jump
- *  between two ways to read it. So it does not ask the history. shape: that of its Part */
+ *  between two ways to read it. So it takes the four reads of a leaf. shape: that of its Part */
 const LOW = 3.;
 function lowPlant(shape: vec4): bool {
   return shape.z > 0.5 && shape.x * LOW > 1.;
 }
 // Share of the sun that reaches the point (lib-sun.shade.ts). leaf: the soft filter takes one read a map. spline: without the soft filter, near the eye the reads go
 // through a cubic B-spline, so a texel does not show as a square.
-function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, low: bool, far: bool, soft: bool): f32 {
+function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, far: bool, soft: bool): f32 {
   const cone = frame.near.w > 2.5;
-  if (soft && !leaf && frame.near.w > 1.5 && !(cone && low)) {
+  if (soft && !leaf && frame.near.w > 1.5) {
     const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex, cone);
     if (k.y > 0.5) {
       return k.x;
@@ -697,16 +697,16 @@ function mapShare(world: vec3, n: vec3, away: f32, spline: bool, leaf: bool, low
   const o = 0.6 / frame.shadowInfo.w;
   return spot.taps({ p: vec4(spot.uv - o, spot.uv + o), w: vec4(0.25) }, shadowMap, shadowSmp);
 }
-function sunShadow(world: vec3, n: vec3, spline: bool, leaf: bool, low: bool): f32 {
+function sunShadow(world: vec3, n: vec3, spline: bool, leaf: bool): f32 {
   const away = distance(world, frame.eye.xyz);
   const soft = frame.was.z > 0.5;
   const near = nearPart(away, frame.shadowInfo.x, soft);
   let s = 0.;
   if (near > 0.) {
-    s = near * mapShare(world, n, away, spline, leaf, low, false, soft);
+    s = near * mapShare(world, n, away, spline, leaf, false, soft);
   }
   if (near < 1.) {
-    s = s + (1. - near) * mapShare(world, n, away, spline, leaf, low, true, false);
+    s = s + (1. - near) * mapShare(world, n, away, spline, leaf, true, false);
   }
   return mix(1., s, frame.sun.w);
 }
@@ -818,7 +818,7 @@ function lightOf(albedo: vec3, n: vec3, ng: vec3, world: vec3, occ: f32, rough: 
   // the light by rule beside the volumes knows the height of the plant (underCrowns)
   const hidden = select(cover, crowns * below, giAt.gi.x > 0.);
   // (a surface that stands for leaves, and one that the sun does not reach, take the four reads of a leaf)
-  const lit = mix(1., sunShadow(world, ng, spline, thr.x + thr.y + thr.z > 0. || many > 0. || wrap > 0. || ndl <= 0., low), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
+  const lit = mix(1., sunShadow(world, ng, spline, thr.x + thr.y + thr.z > 0. || many > 0. || wrap > 0. || ndl <= 0. || (low && frame.near.w > 2.5)), geo) * own * (1. - 0.85 * cover * max(shadowEnd(frame.shadow1, world), 1. - geo));
   const dif = mix(max((ndl + wrap) / (1. + wrap), 0.), 0.5, many);
   // (its wood passes no light: thr is 0, and the formulas of a leaf are those of any surface)
   const thin = spline || shine > 0.;
