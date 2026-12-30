@@ -3,6 +3,8 @@
 `shaders/lib-sun.shade.ts` holds the reads of the shadow maps. The ground, the sand and the meshes share it. The near map
 reaches 30 m, and a texel of it is 3.1 cm wide.
 
+A desktop uses `shadow=rays` in a scene with crowns: `docs/sun-rays.md`. It takes the four maps and the history from this page, and has a filter of its own.
+
 ## The fault
 
 The map holds a leaf in whole texels. A leaf that sways by 3 mm in a frame does not move in the map for some frames. Then
@@ -138,7 +140,7 @@ These come from a calculation with 200 levels, for the same scenes. Steps of 8 o
 
 A part of the steps is the wind's own. The exact shadow, with no map, has 0.6 to 0.9 times the narrow filter's steps of 8 or more.
 
-`node tools/sun/flicker.cjs <view>` measures a scene of the shipped build with each of the three: the change of the picture and the GPU time.
+`node tools/sun/flicker.cjs <view>` measures a scene of the shipped build with each way: the change of the picture and the GPU time.
 It draws one frame for each step of the wind.
 With `TURN={}` it makes quick turns, a quick walk and quick orbits, and compares each picture with that of a camera that stands there.
 That was done with the first version in a small scene of crowns, with a turn of 6 rad/s. At most 1.2 % of the pixels differ by 8 levels or more, on the edges of shadows.
@@ -147,11 +149,12 @@ The largest difference is 25 levels. From the third picture after the turn there
 ## The history
 
 `shadow=history` mixes the value of the sun's shadow with that of earlier frames. It never mixes the picture, so the textures stay as they are.
-A desktop uses it by default. A laptop does not, because its time was not measured there.
+A desktop uses it in a scene without crowns. Where a mesh has a crown `shadow=rays` takes its place, with the same history and another filter.
+A laptop has none, because its time was not measured there.
 
 1. After the picture, `shaders/contact.shade.ts` (`sun`) finds the point and the normal of each texel from the depth. It reads the four maps with the soft filter there.
 2. It finds the same point in the history of the last frame. Where that shows the same surface, half of the value comes from it (`keep` in `src/units/contact.ts`).
-   A texel holds the share of the sun, the root of the distance and the main axis of the normal. The kernel has two textures of its own, one to read and one to write, in turn.
+   A texel holds the root of the share of the sun, the root of the distance and the main axis of the normal. The kernel has two textures of its own, one to read and one to write, in turn.
 3. The ground, the sand and the meshes of the next frame read the result (`kept` in `lib-sun.shade.ts`). It takes the place of their reads of the maps.
 4. Where the history does not know the surface, they run the soft filter as before. So no shadow is missing at the side that comes in.
 
@@ -251,5 +254,5 @@ With an orbit of 1 rad/s both have 1.1 %. With one of 3 rad/s they have 2.5 and 
 
 ## The switch
 
-`shadow=narrow` shows the filters of before, `shadow=soft` the soft one and `shadow=history` the history. Without it the tier decides: history on a desktop, soft on a laptop, narrow
-on a phone. With `hooks=1`, `__app.setShadowEdge('narrow')` changes it in one page.
+`shadow=narrow` shows the filters of before, `shadow=soft` the soft one, `shadow=history` the history and `shadow=rays` the cone. Without it the tier decides: rays on a desktop
+(history where the scene has no crown), soft on a laptop, narrow on a phone. With `hooks=1`, `__app.setShadowEdge('narrow')` changes it in one page.
