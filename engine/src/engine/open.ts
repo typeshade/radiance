@@ -350,7 +350,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const A = geoList[ai]!, name = man.models[mi]!.name, rec = A.assembly?.models.find((x) => x.model === name); if (!rec) return;
     assemblies.set(assemblyKey(A.id, name), await getSound(new URL(rec.inst.p, new URL('./', geoAt).href).href, (b) => openInstances(sliceOf(b, rec.inst), rec.inst, A.parts, inflate), `cluster index ${geoAt}, asset ${A.id}: `));
   }));
-  const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(inBlocks ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()), side: LIMITS.imageSide[TIER_NAMES.find((t) => t === tier.name) ?? 'desktop'] }), info = modelInfo(man, scene, { imp: false });
+  const units = sceneUnits(man, scene, storeUrl, sceneUrl, { ...(inBlocks ? { texel: 1.5, scratch: (S: number, alpha: boolean) => loadScratch(S, alpha ? 'bc3-rgba-unorm' : 'bc1-rgba-unorm') } : { scratch: (S: number) => loadScratch(S, 'rgba8unorm') }), clustered: new Set(clustered.keys()), tiled: new Set([...clustered.keys()].filter((mi) => tex?.assets[man.models[mi]!.asset])), side: LIMITS.imageSide[TIER_NAMES.find((t) => t === tier.name) ?? 'desktop'] }), info = modelInfo(man, scene, { imp: false });
   // the cluster pages of the clustered models' assets: one unit each, registered parents first (a page's parent is the
   // first page it depends on; the root page of an asset is a first unit)
   const geoBase = geoAt ? new URL('./', geoAt).href : '', pageUnits = new Map<string, number>(), pageRecs = new Map<string, readonly [GeoPageRec, GeoAsset]>();

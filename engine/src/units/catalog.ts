@@ -31,8 +31,8 @@ const url = (base: string, p: string) => new URL(p, base).href;
 export const tileBytes = (size: number): number => Math.round(size * size * 4 * 4 / 3) + 128 * 128 * 4;
 const texBytesAt = (bpt: number) => (S: number, layers = 1) => Math.round(S * S * bpt * layers * 4 / 3);
 
-/** texel: GPU bytes a texel of an image takes (4: rgba8 as the live page; 1: a compressed variant, BC7/ASTC 4x4 at 8 bits a texel); side: the largest image the tier takes */
-export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number; clustered?: ReadonlySet<number>; side?: number } = {}): SceneUnits {
+/** texel: GPU bytes a texel of an image takes (4: rgba8 as the live page; 1: a compressed variant, BC7/ASTC 4x4 at 8 bits a texel); side: the largest image the tier takes; tiled: the models whose opaque parts show texture tiles (units/tiles.ts) */
+export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl: string, o: { texel?: number; scratch?: (size: number, alpha: boolean) => number; clustered?: ReadonlySet<number>; tiled?: ReadonlySet<number>; side?: number } = {}): SceneUnits {
   const texBytes = texBytesAt(o.texel ?? 4);
   // B3: a model drawn from cluster pages (units/clusters.ts) has no LOD file units; its images are as before
   const specs: UnitSpec[] = [], used = (mi: number) => (scene.perModel[mi] ?? 0) > 0 && !o.clustered?.has(mi);
@@ -77,11 +77,13 @@ export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl
   // parents first: the coarser LOD files are registered before the finer ones
   const lodFiles = man.files.map((_, f) => f).filter((f) => !firstFiles.has(f) && uses[f]!.length).sort((a, b) => level(b) - level(a) || a - b);
   for (const f of lodFiles) { const id = 'lod:' + man.files[f]!.p, parent = parentOf(f); lod.set(id, { f, uses: uses[f]! }); specs.push({ id, kind: 'mesh', files: [sf(f)], gpuBytes: pieceBytes(f), ...(parent ? { parent } : {}) }); }
-  // images: each step and the full images of each pair, a group with the first image (div FIRST)
+  // images: each step and the full images of each pair, a group with the first image (div FIRST). Where all that shows a pair takes
+  // its picture from texture tiles, nothing reads more of it than the first image, so there is no unit for more
+  const read = pairs.filter((t) => man.materials[t.mat]!.alpha || [...t.models].some((mi) => !o.tiled?.has(mi)));
   const images = new Map<string, { pair: TexPair; div: number; size: number }>();
   const divsOf = (m: Material) => [...m.steps.map((t) => t.div), 1];
   const stepOf = (m: Material, div: number) => (div === 1 ? { c: m.c, n: m.n } : m.steps.find((t) => t.div === div)!);
-  for (const t of pairs) {
+  for (const t of read) {
     const m = man.materials[t.mat]!;
     for (const div of divsOf(m)) {
       const st = stepOf(m, div), id = `img:${t.key}:${div}`, size = Math.min(m.size / div, o.side ?? Infinity); images.set(id, { pair: t, div, size });
@@ -98,10 +100,12 @@ export function sceneUnits(man: Tables, scene: Scene, storeUrl: string, sceneUrl
     const id = 'ground:' + div; ground.set(id, { div });
     specs.push({ id, kind: 'terrain', files: gm.flatMap((m) => { const st = stepOf(m, div); return [sf(st.c), sf(st.n)]; }), gpuBytes: 2 * texBytes(gm[0]!.size / div, 4), ...(o.scratch ? { transient: o.scratch(gm[0]!.size / div, gm.some((m) => !!m.alpha)) } : {}), group: 'ground', div });
   }
-  // detail records, one unit per file
+  // detail records, one unit per file: those of the grounds and of the pairs above
   const detail = new Map<string, { f: number; users: number[] }>(), byFile = new Map<number, number[]>();
   man.detail.files.forEach((f, l) => { byFile.set(f, [...(byFile.get(f) ?? []), l]); });
+  const users = new Set([...man.ground.map((g) => g.mat), ...read.map((t) => t.mat)].map((i) => man.materials[i]!.d)), idle = new Set(pairs.map((t) => man.materials[t.mat]!.d).filter((d) => !users.has(d)));
   for (const [f, layers] of byFile) {
+    if (idle.has(f)) continue;
     const id = 'det:' + man.files[f]!.p; detail.set(id, { f, users: man.materials.map((_, i) => i).filter((i) => man.materials[i]!.d === f) });
     specs.push({ id, kind: 'images', files: [sf(f)], gpuBytes: layers.length * 128 * 128 * 7 });
   }
