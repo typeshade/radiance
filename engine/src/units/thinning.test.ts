@@ -19,7 +19,7 @@ test('the plants that stand cover the ground as all of them would, until they gr
   }
 });
 test('their number on a piece of the picture stays the same', () => {
-  const many = (d: number): number => orders.filter((o) => of('stands', o, d) > 0).length * d * d;
+  const many = (d: number): number => orders.filter((o) => of('stands', o, d, 1) > 0).length * d * d;
   expect(many(200) / many(60)).toBeCloseTo(1, 1); expect(many(400) / many(60)).toBeCloseTo(1, 1);
 });
 test('no plant changes in one step: 1 % more distance changes no size by more than 8 % of the most', () => {
@@ -28,10 +28,13 @@ test('no plant changes in one step: 1 % more distance changes no size by more th
   }
 });
 test('a plant is gone from the distance that `gone` says, and stands just before it. The last one goes at the end', () => {
-  for (const o of [0.01, 0.1, 0.5, 0.99]) { const g = of('gone', o); expect(of('stands', o, g * 1.0001)).toBe(0); expect(of('stands', o, g * 0.999)).toBeGreaterThan(0); }
-  expect(of('gone', 0)).toBe(T.end); expect(of('stands', 0, 599)).toBeGreaterThan(0); expect(of('stands', 0, 600)).toBe(0);
+  for (const o of [0.01, 0.1, 0.5, 0.99]) { const g = of('gone', o); expect(of('stands', o, g * 1.0001, 1)).toBe(0); expect(of('stands', o, g * 1.0001, 0)).toBe(0); expect(of('stands', o, g * 0.999, 1)).toBeGreaterThan(0); }
+  expect(of('gone', 0)).toBe(T.end); expect(of('stands', 0, 599, 1)).toBeGreaterThan(0); expect(of('stands', 0, 600, 1)).toBe(0);
 });
-test('a flat view needs no growth', () => { expect(of('growth', 200, 0.02)).toBe(1); expect(of('growth', 200, 0.5)).toBe(T.most); });
+test('a flat view has fewer plants, and they do not grow', () => {
+  expect(of('growth', 200, 0)).toBe(1); expect(of('growth', 200, 1)).toBe(T.most); expect(of('share', 56, 0)).toBeCloseTo(1 / 16, 9); expect(of('share', 56, 1)).toBeCloseTo(1 / 4, 9);
+  for (const o of [0, 0.01, 0.1, 0.5]) for (const d of [30, 60, 200]) for (let up = 0; up < 0.6; up += 0.01) expect(of('stands', o, d, up + 0.01)).toBeGreaterThanOrEqual(of('stands', o, d, up) - 1e-9);
+});
 test('the order keeps to the plant\'s random number, and tells the plants of one number apart', () => {
   const order = (a: number, b: number): number => lib['orderOf']!(a, b) as number, l = Array.from({ length: 500 }, (_, i) => order(i * 7919, (5 << 25) >>> 0));
   expect(Math.min(...l)).toBeGreaterThanOrEqual(5 / 128); expect(Math.max(...l)).toBeLessThan(6 / 128); expect(new Set(l).size).toBe(500);

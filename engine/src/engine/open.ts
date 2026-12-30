@@ -28,7 +28,7 @@ import { MeshRaster, POOL_SIZES, type MeshRun, type InstanceRun } from '../units
 import { Weather } from '../units/weather.ts';
 import { TileSet, tileId, tileList, tileSlotBytes, tileSlots, type TileRef, type TileRun } from '../units/tiles.ts';
 import { readTileIndex } from '../store/tiles.ts';
-import { assemblyKey, ClusterRaster, geoAssets, pageId, type AssemblyData, type GeoAsset, type GeoIndex, type PageRun } from '../units/clusters.ts';
+import { assemblyKey, ClusterRaster, geoAssets, KEPT_CLUSTERS, pageId, type AssemblyData, type GeoAsset, type GeoIndex, type PageRun } from '../units/clusters.ts';
 
 /** megabytes of packed files (several cluster pages each) kept in the CPU's memory by tier (resources/packs.ts) */
 /** a texture tile that does not come: three fetches of at most 8 s, then a rest of 2 minutes (a file that is not there: for good). After 2 s the others go on without it (a tile has 35 KB) */
@@ -507,7 +507,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   // B3: the cluster raster (page pool of fixed 64 KiB slots, the cut on the GPU, the clusters drawn by vsCluster)
   // stage vis: the compute raster where the device has the 64-bit atomics (its module does not compile without them)
   const visOn = gpu.caps.atomicVec2u && o.geometry?.raster !== 'hw';
-  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged }) : null;
+  const clusters = geo && clustered.size ? new ClusterRaster(eg, { clusters: raw.clusters, mesh: raw.mesh, ...(visOn ? { vis: raw.vis } : {}), ...(o.geometry?.occlusion !== false ? { hzb: raw.hzb } : {}) }, geo, man, mesh, clustered, { formats, samples: S, sun: SHN, room: tier.name !== 'phone', trim: tier.name !== 'phone' && o.geometry?.trim !== false, slots: pageSlots, ...(scene.modelParams.some((P) => P.keep) ? { capacity: KEPT_CLUSTERS } : {}), canGrow: (bytes) => eg.ledger.total + bytes <= ceilingMB * 1e6, mode: o.geometry?.mode === 'mesh' || o.geometry?.mode === 'voxel' ? o.geometry.mode : 'auto', assemblies, tiles, aged }) : null;
   if (clusters && o.geometry?.occlusion !== undefined) clusters.occlusion = o.geometry.occlusion;
   mesh.ready.catch(() => undefined); stamp('raster');
   // the image sets of the meshes' materials: a pair of textures per set of materials with the same images, a ladder of steps

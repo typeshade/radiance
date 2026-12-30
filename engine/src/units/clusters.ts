@@ -114,6 +114,10 @@ export interface PageRun { readonly g: number; readonly range: PageRange }
  *  first part instance in the part-instance buffer and their count */
 interface ModelOf { readonly mi: number; readonly asset: number; readonly parts: readonly number[]; readonly drawBase: number; readonly asm: { readonly part: number; readonly first: number; readonly count: number } | null }
 
+/** the clusters that the lists hold in a scene whose small plants stay with the distance (`keep`), a quarter more than in another: the plants past their old end come on
+ *  top of a view that fills 98 % of the lists, and without the room every tree would get coarser */
+export const KEPT_CLUSTERS = 5 * 2 ** 16;
+
 export class ClusterRaster {
   readonly assets: GeoAsset[];
   /** global page index of page 0 of each asset */

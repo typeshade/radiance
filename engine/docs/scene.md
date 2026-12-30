@@ -118,9 +118,10 @@ of thousands of them. So from the air the ground was bare. A mesh with `keep` in
 `{ "start": 40, "most": 2.5, "end": 600 }`.
 
 - Up to `start` metres every plant stands in its own size. Without `start` it is `far` times `thin`, so the picture near the camera is that of a mesh without `keep`.
-- Past `start` the share of the plants that stand is (`start` / d)^2. So the number of them on a piece of the picture stays about the same.
+- Past `start` the share of the plants that stand is (`start` / d)^2 for a camera that looks down on them. So the number of them on a piece of the
+  picture stays about the same.
 - The plants that stand grow, up to `most` times their size, so that they cover the ground as all of them would. A camera near the ground sees them from the
-  side, where they cover the ground by their height. There they do not grow.
+  side, where they cover the ground by their height. There the share is (`start` / d)^4 and they do not grow.
 - A plant goes by shrinking over the last fifth of its own way. The last ones go at `end`.
 - `shadow` and `thin` hold for the shadows as before. The indirect light takes each plant in the size that it was placed with.
 
@@ -129,6 +130,9 @@ The kernel `grow` (`shaders/place.shade.ts`) sets the sizes when the camera move
 The squares of a `packed` set are fetched within `near` metres of the camera. So the plants that stand farther off than that belong in the far layer.
 `bun tools/keep_plants.ts <scene.json> <out folder> <rules.json>` puts `keep` on the meshes of a class and moves those plants. A mesh without voxels in the cluster store
 should not have `keep`: it has no coarse level.
+
+A scene with `keep` has longer cluster lists (`KEPT_CLUSTERS`, `src/units/clusters.ts`), about 6 MB on the GPU. With lists that are too short the cut takes coarser
+levels for all models, the trees too.
 
 ## Limits
 

@@ -170,6 +170,14 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     return;
   }
   const q = Quat.of(it.q.xyzw);   // (one read of the buffer for all that turns with the plant)
+  // the distance first: most small plants are past it in the views of the shadow maps
+  const d = plantDistance(it.p, q, md.cyl, view.eye.xyz) * view.eye.w;
+  const dn = max(d - view.lead.x, 0.);   // as near as the camera may come before a file is here
+  const shadowView = view.opts.x > 0.5;
+  const far = select(md.lodB.y, min(md.lodB.y, md.lodB.z * view.opts.x), shadowView);
+  if (dn > far) {
+    return;
+  }
   const c = it.p.xyz + q.rotate(md.sphere.xyz * it.p.w);
   const r = md.sphere.w * it.p.w;
   // The sphere first, then the box. A tall tree fills little of its sphere: under the trees the spheres of the trees
@@ -194,13 +202,6 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     if (dot(pl.xyz, bc) + pl.w < -(dot(abs(qi.rotate(pl.xyz)), md.boxH.xyz) + md.boxC.w) * it.p.w) {
       draw = false;
     }
-  }
-  const d = plantDistance(it.p, q, md.cyl, view.eye.xyz) * view.eye.w;
-  const dn = max(d - view.lead.x, 0.);   // as near as the camera may come before a file is here
-  const shadowView = view.opts.x > 0.5;
-  const far = select(md.lodB.y, min(md.lodB.y, md.lodB.z * view.opts.x), shadowView);
-  if (dn > far) {
-    return;
   }
   // thin the small plants out gradually before the draw distance, so they do not end in a line
   // (in the picture the plants of a model with `keep` have done so already: their size says it)

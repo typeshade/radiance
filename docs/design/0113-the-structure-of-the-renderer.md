@@ -449,10 +449,12 @@ the grass, the small plants and the saplings ended at 40 m to 170 m. So they van
 `algorithm/thinning.shade.ts` holds the class `Thinning`, after Cook et al. 2007. The rules:
 
 - Up to a start distance each plant stands in its own size.
-- Past it the share of the plants that stand falls with the square of the distance.
+- Past it the share of the plants that stand falls with the square of the distance,
+  where the eye looks down on them. For an eye near the ground it falls with the fourth power.
 - The plants that stand grow by as much, up to a limit, where the eye looks down on them.
 - A plant shrinks to nothing before its own end. No plant goes in one step.
 - One kernel, `grow` in `place.shade.ts`, sets the size of each plant. All other shaders read that size.
+- A scene with such plants has longer cluster lists, so that the trees keep their detail.
 - The field `keep` of a mesh in the scene document turns this on. A scene without it does not change.
 
 The proof is a test on the CPU, `engine/src/units/thinning.test.ts`: the covered ground, the number of plants and
