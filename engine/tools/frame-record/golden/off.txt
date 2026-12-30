@@ -436,9 +436,10 @@ encoder(place).finish  -> commands()#3
 queue().submit [commands()#3]
 buffer(placing).destroy 
 queue().writeTexture {texture:texture()#4}, 65536B 81c380678d04, {bytesPerRow:256}, [256 256 1]
-device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#8
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#8
+device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#9
 device().createShaderModule {label:contact} -> module(contact)
-device().createBuffer {size:48 usage:72 label:contact values} -> buffer(contact values)
+device().createBuffer {size:64 usage:72 label:contact values} -> buffer(contact values)
 device().createTexture {size:[960 540] format:r32float usage:12 label:contact work} -> texture(contact work)
 device().createQuerySet {type:timestamp count:4} -> querySet()#2
 device().createBuffer {size:32 usage:516 label:contact timestamps} -> buffer(contact timestamps)
@@ -447,9 +448,9 @@ device().createBuffer {size:32 usage:9 label:contact timestamps back 1} -> buffe
 device().create {layout:auto compute:{module:module(contact) entryPoint:firstOne}} -> computePipeline(contact.firstOne)
 device().create {layout:auto compute:{module:module(contact) entryPoint:search}} -> computePipeline(contact.search)
 device().create {layout:auto compute:{module:module(contact) entryPoint:soften}} -> computePipeline(contact.soften)
-device().create {layout:auto compute:{module:module(contact) entryPoint:sunOne}} -> computePipeline(contact.sunOne)
 device().createTexture {size:[1280 720] format:r32float usage:12 label:sun history 0} -> texture(sun history 0)
 device().createTexture {size:[1280 720] format:r32float usage:12 label:sun history 1} -> texture(sun history 1)
+device().create {layout:auto compute:{module:module(contact) entryPoint:sunOne}} -> computePipeline(contact.sunOne)
 -- frame 1
 device().createTexture {size:[640 360] format:rgb10a2unorm usage:20 label:picture 0} -> texture(picture 0)
 device().createTexture {size:[160 90] format:rg11b10ufloat usage:20 label:bloom 0} -> texture(bloom 0)

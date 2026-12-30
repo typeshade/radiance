@@ -17,6 +17,10 @@ const SEAM = 0.1;
 const CX = vec4(-1., 1., 1., -1.);
 const CY = vec4(-1., 1., -1., 1.);
 
+/** Where the four wide reads lie, a quarter turn from map to map (texels): over the disc of the sun, as a caster 15 m up the light sees it */
+const WIDE_X = vec4(2., -2., -0.9, 0.9);
+const WIDE_Y = vec4(0.9, -0.9, 2., -2.);
+
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
  *  little by little. Else all at once */
 export function nearPart(away: f32, split: f32, soft: bool): f32 {
@@ -30,23 +34,76 @@ export const KEPT_ROW = 540;
  *  from the eye more. At twice that nothing counts */
 const OFF = 0.002;
 const OFF_FAR = 0.0006;
-/** the least part of the four texels that must be of the surface */
+/** The least part of the four texels that must be of the surface. Where they are fewer the draws ask the map themselves. The cone is the better answer, so with it one texel is enough
+ *  (ENOUGH_CONE), and each counts so much more (EACH) that this one has a weight at any place between the four */
 const ENOUGH = 0.5;
+const ENOUGH_CONE = 0.04;
+const EACH = 0.05;
 /** the distance that the code of a texel ends at (m): the near map ends before it */
 const LAST = 32.;
+function rootOf(s: f32): f32 {
+  return floor(sqrt(clamp(s, 0., 1.)) * 255. + 0.5);
+}
 /** A texel of the history as a whole number under 2^24 with a sign: the root of the distance z from the eye (14 bits), the axis of the world that the normal n
- *  lies next to (its side is the sign), and the share s of the sun in 255 steps. 0 is a texel that knows nothing */
+ *  lies next to (its side is the sign), and the root of the share s of the sun in 255 steps. 0 is a texel that knows nothing.
+ *  Without the root a share of 1/255 would never get to 0, as a part of it rounds to itself. Beside a deep shade it shows as a line */
 export function keptCode(s: f32, z: f32, n: vec3): f32 {
   const a = abs(n);
   const axis = select(select(2., 1., a.y >= a.z), 0., a.x >= a.y && a.x >= a.z);
   const way = select(select(n.z, n.y, axis == 1.), n.x, axis == 0.);
   const far = clamp(floor(sqrt(z / LAST) * 16383. + 0.5), 1., 16383.);
-  return (far * 1024. + axis * 256. + floor(clamp(s, 0., 1.) * 255. + 0.5)) * select(-1., 1., way > 0.);
+  return (far * 1024. + axis * 256. + rootOf(s)) * select(-1., 1., way > 0.);
+}
+/** what such a code holds: the distance (m), the axis, and the share */
+export function keptFar(code: f32): f32 {
+  const root = floor(abs(code) / 1024.) / 16383.;
+  return max(root * root * LAST, 0.0001);
+}
+export function keptAxis(code: f32): f32 {
+  return floor(abs(code) / 256.) - floor(abs(code) / 1024.) * 4.;
+}
+export function keptShare(code: f32): f32 {
+  const root = (abs(code) - floor(abs(code) / 256.) * 256.) / 255.;
+  return root * root;
+}
+/** the same code with another share */
+export function keptWith(code: f32, s: f32): f32 {
+  return (floor(abs(code) / 256.) * 256. + rootOf(s)) * sign(code);
+}
+/** The plane of a surface in the picture that the history was made from */
+class KeptPlane {
+  n: vec3;       // its normal
+  at: vec2;      // where the place lies in the history (texels)
+  step: vec2;    // how the plane goes from texel to texel, and how it is at the place, for each metre of depth
+  own: f32;
+  z: f32;        // how far off the place is (m)
+
+  /** Of the four texels at the corners lo and hi those of the surface: the mean share of the sun, and how much they count of `part`. first: the row that the history begins at */
+  of(lo: vec2, hi: vec2, part: vec4, first: f32, tex: texture_2d<f32>): vec2 {
+    const row = lo.y + first;
+    const next = hi.y + first;
+    const t = vec4(textureLoad(tex, vec2i(vec2(lo.x, row)), 0).x, textureLoad(tex, vec2i(vec2(hi.x, row)), 0).x, textureLoad(tex, vec2i(vec2(lo.x, next)), 0).x, textureLoad(tex, vec2i(vec2(hi.x, next)), 0).x);
+    const code = abs(t);
+    const whole = floor(code / 256.);
+    const far = floor(code / 1024.);
+    const axis = whole - far * 4.;
+    // (the texels lie near the place, so the plane there is that at the place and so many steps more)
+    const dx = vec4(lo.x, hi.x, lo.x, hi.x) - this.at.x;
+    const dy = vec4(lo.y, lo.y, hi.y, hi.y) - this.at.y;
+    const off = far * far * (LAST / (16383. * 16383.)) * (this.own + dx * this.step.x + dy * this.step.y) - this.z * this.own;
+    const near = select(select(vec4(this.n.z), vec4(this.n.y), axis == vec4(1.)), vec4(this.n.x), axis == vec4(0.)) * sign(t);
+    // (the main axis of a normal has 0.58 of it at least. A texel that holds nothing has near = 0)
+    const w = select(vec4(0.), part * clamp(2. - abs(off) * (1. / (OFF + OFF_FAR * this.z)), vec4(0.), vec4(1.)), near > vec4(0.45));
+    const all = dot(w, vec4(1.));
+    const root = code - whole * 256.;
+    return vec2(dot(w, root * root) / (65025. * max(all, 0.0001)), all);
+  }
 }
 /** The share of the sun at p in that history, as x, and as y whether it knows the surface of p. n: the normal there, of length 1. first: the row of tex that it begins at.
+ *  cone: the history is that of the cone.
  *  proj: world -> clip of the picture that it was made from. The test is that of the temporal filters of light (SVGF, ReBLUR): how far each old point lies off the plane of the surface.
  *  A difference of depth would take a low plant for the ground behind it. Where two surfaces meet the points lie on both planes, so the normals count too */
-export function kept(p: vec3, n: vec3, first: f32, proj: mat4, tex: texture_2d<f32>): vec2 {
+export function kept(p: vec3, n: vec3, first: f32, proj: mat4, tex: texture_2d<f32>, cone: bool): vec2 {
   const c = proj * vec4(p, 1.);
   const flat = c.xy / c.w;
   const at = flat * (KEPT * vec2(0.5, -0.5)) + (KEPT * 0.5 - 0.5);
@@ -55,32 +112,21 @@ export function kept(p: vec3, n: vec3, first: f32, proj: mat4, tex: texture_2d<f
   }
   const i = floor(at);
   const f = at - i;
-  const lo = max(i, vec2(0.));
-  const hi = min(i + 1., KEPT - 1.);
-  const row = lo.y + first;
-  const next = hi.y + first;
-  const t = vec4(textureLoad(tex, vec2i(vec2(lo.x, row)), 0).x, textureLoad(tex, vec2i(vec2(hi.x, row)), 0).x, textureLoad(tex, vec2i(vec2(lo.x, next)), 0).x, textureLoad(tex, vec2i(vec2(hi.x, next)), 0).x);
   // the plane along the way from the eye through a place of that picture, for each metre of depth: `mid` in its middle and `lean` more to its edges. The rows
   // of proj are the axes of the camera
   const m = proj * vec4(n, 0.);
   const side = vec3(proj[0].x, proj[1].x, proj[2].x);
   const up = vec3(proj[0].y, proj[1].y, proj[2].y);
   const lean = m.xy / vec2(dot(side, side), dot(up, up));
-  const step = lean * (vec2(2., -2.) / KEPT);
-  const own = m.w + dot(flat, lean);
-  const code = abs(t);
-  const whole = floor(code / 256.);
-  const far = floor(code / 1024.);
-  const axis = whole - far * 4.;
-  // (a texel lies less than one from `at`, so the plane there is that at p and so many steps more)
-  const dx = vec4(lo.x, hi.x, lo.x, hi.x) - at.x;
-  const dy = vec4(lo.y, lo.y, hi.y, hi.y) - at.y;
-  const off = far * far * (LAST / (16383. * 16383.)) * (own + dx * step.x + dy * step.y) - c.w * own;
-  const near = select(select(vec4(n.z), vec4(n.y), axis == vec4(1.)), vec4(n.x), axis == vec4(0.)) * sign(t);
-  // (the main axis of a normal has 0.58 of it at least. A texel that holds nothing has near = 0)
-  const w = select(vec4(0.), vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y) * clamp(2. - abs(off) * (1. / (OFF + OFF_FAR * c.w)), vec4(0.), vec4(1.)), near > vec4(0.45));
-  const all = dot(w, vec4(1.));
-  return vec2(dot(w, code - whole * 256.) / (255. * max(all, 0.0001)), select(0., 1., all > ENOUGH));
+  const plane: KeptPlane = { n: n, at: at, step: lean * (vec2(2., -2.) / KEPT), own: m.w + dot(flat, lean), z: c.w };
+  const part = vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y) + select(0., EACH, cone);
+  const four = plane.of(max(i, vec2(0.)), min(i + 1., KEPT - 1.), part, first, tex);
+  if (cone && four.y <= ENOUGH_CONE) {
+    // (beside a blade the four show the blade. The next ones on the way out of it still have the ground)
+    const next = plane.of(max(i - 1., vec2(0.)), min(i + 2., KEPT - 1.), vec4(0.25), first, tex);
+    return vec2(next.x, select(0., 1., next.y > ENOUGH_CONE));
+  }
+  return vec2(four.x, select(0., 1., four.y > select(ENOUGH, ENOUGH_CONE, cone)));
 }
 
 /** a place in a shadow map */
@@ -123,6 +169,40 @@ export class SunSpot {
   }
 }
 
+/** the steepest surface that the reads go along: metres up the light a metre across it */
+const STEEP = 6.;
+/** SunSpot at moves the spot 1.8 texels off the surface. A quarter of that is left for the grain of the map */
+const MOVED = 1.35;
+/** A surface as the shadow map sees it. What lies below it hides nothing of the sun: a trunk does not shade itself */
+export class SunPlane {
+  tilt: vec2;    // how much nearer to the sun it gets along the map's u and v (depth a texel)
+  over: f32;     // how much nearer to the sun than the surface the spot lies already, at least (depth)
+
+  /** map, n: the matrix of the map, and the normal of the surface */
+  static at(spot: SunSpot, map: mat4, n: vec3): SunPlane {
+    return { tilt: SunPlane.along(map, n) / spot.size, over: SunPlane.above(map, n, spot.texel) };
+  }
+  /** How much nearer to the sun a surface with the normal n gets along the map's u and v. The map is as wide as it is high */
+  static along(map: mat4, n: vec3): vec2 {
+    const u = vec3(map[0].x, map[1].x, map[2].x);
+    const deep = vec3(map[0].z, map[1].z, map[2].z);
+    // (what the clip space has of a metre up the light, over what it has of one across, squared)
+    const rate = dot(deep, deep) / dot(u, u);
+    const m = vec2(dot(n, u), -dot(n, vec3(map[0].y, map[1].y, map[2].y)));
+    const to = dot(n, deep);
+    return m * (select(-2., 2., to >= 0.) * rate / max(abs(to), length(m) * sqrt(rate) / STEEP));
+  }
+  /** How far up the light the spot lies over the surface with the normal n that it was moved off (SunSpot at) (depth) */
+  static above(map: mat4, n: vec3, texel: f32): f32 {
+    const deep = vec3(map[0].z, map[1].z, map[2].z);
+    return MOVED * texel * dot(deep, deep) / max(abs(dot(n, deep)), 0.1 * length(deep));
+  }
+  /** how far over the spot a caster has to lie at four reads x, y texels off: over the surface there, and `least` at least (depth) */
+  raise(x: vec4, y: vec4, least: f32): vec4 {
+    return max(vec4(least), x * this.tilt.x + y * this.tilt.y - this.over);
+  }
+}
+
 /** a place in the four near maps */
 export class SunSpots {
   u: vec4;       // texels, by map
@@ -136,6 +216,10 @@ export class SunSpots {
     return { u: spot.uv.x * spot.size + vec4(n0.x, n1.x, n2.x, n3.x), v: spot.uv.y * spot.size + vec4(n0.y, n1.y, n2.y, n3.y), ref: spot.ref + vec4(n0.z, n1.z, n2.z, n3.z),
       layer: vec4(n0.w, n1.w, n2.w, n3.w), size: spot.size };
   }
+  /** the same places as seen from further up the light: only the casters more than `up` over them count (depth, by map) */
+  raised(up: vec4): SunSpots {
+    return { u: this.u, v: this.v, ref: this.ref - up, layer: this.layer, size: this.size };
+  }
   /** One read a map, the mean of the four. dx, dy: how far from the place, by map (texels) */
   read(dx: vec4, dy: vec4, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const x = (this.u + dx) / this.size;
@@ -146,6 +230,12 @@ export class SunSpots {
   /** a leaf: it moves itself, and is small on the screen. Four reads */
   leaf(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     return this.read(vec4(0.), vec4(0.), map, smp);
+  }
+  /** The eight reads of a surface that the history of the cone does not know: two rings, along the surface */
+  wide(plane: SunPlane, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    const x = CX * FIRST;
+    const y = CY * FIRST;
+    return 0.5 * (this.raised(plane.raise(WIDE_X, WIDE_Y, 0.)).read(WIDE_X, WIDE_Y, map, smp) + this.raised(plane.raise(x, y, 0.)).read(x, y, map, smp));
   }
   soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const first = this.read(CX * FIRST, CY * FIRST, map, smp);

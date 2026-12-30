@@ -1,7 +1,8 @@
 // The near shadow maps of the last four frames: which map a frame draws, and which maps the shaders read.
 // Verifies: Design 0113.12
 import { expect, test } from 'bun:test';
-import { NearMaps, OLD, SAME_SUN, STEPS, fourMaps } from './near-maps.ts';
+import { TIERS } from './graph.ts';
+import { NearMaps, OLD, SAME_SUN, STEPS, edgeOf, fourMaps } from './near-maps.ts';
 import { MOVED, SUNNED, TURNED } from './cascades.ts';
 import { FRAME_DEFAULTS, frameValues, SUN } from './uniforms.ts';
 import { basis } from '../scene/math.ts';
@@ -33,10 +34,16 @@ test('a map that was out of the picture once stays out until it is drawn again',
 test('in a quick turn a map is read only while the wider picture it was drawn for holds the picture of now', () => {
   for (const speed of [1, 3, 6]) { const m = new NearMaps(true, SIZE); for (let n = 1; n <= 40; n++) { const yaw = (k: number): number => speed * Math.min(Math.max(k - 10, 0), 20) / 60; frame(m, n, { yaw: yaw(n) }); for (const k of read(m)) expect(Math.abs(yaw(n) - yaw(k))).toBeLessThanOrEqual(TURNED + 1e-9); } expect(m.read).toBe(4); }
 });
+test('a desktop takes the cone where a mesh has a crown, and the history where none has. An edge that is asked for wins', () => {
+  const mesh = (cover?: number) => ({ params: cover === undefined ? {} : { cover } }), rocks = [mesh(0), mesh()], trees = [mesh(0), mesh(0.5)];
+  const by = (meshes: typeof rocks): string[] => TIERS.map((t) => edgeOf(t, meshes)); expect(TIERS.map((t) => t.name)).toEqual(['desktop', 'laptop', 'phone']);
+  expect(by(trees)).toEqual(['rays', 'soft', 'narrow']); expect(by(rocks)).toEqual(['history', 'soft', 'narrow']); expect(by([])).toEqual(['history', 'soft', 'narrow']);
+  expect(edgeOf(TIERS[0]!, rocks, 'rays')).toBe('rays'); expect(edgeOf(TIERS[0]!, trees, 'narrow')).toBe('narrow');
+});
 test('the texture has the layers for four maps only where the soft edge may be drawn', () => {
   const desktop = { name: 'desktop' }, phone = { name: 'phone' };
-  expect([fourMaps(desktop, 'history'), fourMaps(desktop, 'soft'), fourMaps(desktop, 'narrow'), fourMaps(desktop, 'narrow', true)]).toEqual([true, true, false, true]);
-  expect([fourMaps(phone, 'history'), fourMaps(phone, 'soft'), fourMaps(phone, 'narrow', true)]).toEqual([false, false, false]);
+  expect([fourMaps(desktop, 'rays'), fourMaps(desktop, 'history'), fourMaps(desktop, 'soft'), fourMaps(desktop, 'narrow'), fourMaps(desktop, 'narrow', true)]).toEqual([true, true, true, false, true]);
+  expect([fourMaps(phone, 'rays'), fourMaps(phone, 'history'), fourMaps(phone, 'soft'), fourMaps(phone, 'narrow', true)]).toEqual([false, false, false, false]);
 });
 test('one map, in the first layer, for the narrow filter and for a texture of two layers', () => {
   const a = new NearMaps(true, SIZE), b = new NearMaps(false, SIZE), at = cam(), v = basis(0, 0);

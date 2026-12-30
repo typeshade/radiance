@@ -158,6 +158,15 @@ export interface ProgramBindings {
     readonly firstOne: { readonly near: StructValue; readonly depthOne: TextureValue; readonly dst: TextureValue; };
     readonly search: { readonly near: StructValue; readonly src: TextureValue; readonly dst: TextureValue; };
     readonly soften: { readonly near: StructValue; readonly src: TextureValue; readonly dst: TextureValue; };
+    readonly sun: { readonly near: StructValue; readonly depthMs: TextureValue; readonly src: TextureValue; readonly dst: TextureValue; readonly again: TextureValue; readonly frame: StructValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; };
+    readonly sunOne: { readonly near: StructValue; readonly depthOne: TextureValue; readonly src: TextureValue; readonly dst: TextureValue; readonly again: TextureValue; readonly frame: StructValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; };
+    readonly rays: { readonly near: StructValue; readonly depthMs: TextureValue; readonly src: TextureValue; readonly again: TextureValue; readonly frame: StructValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly casterTex: TextureValue; readonly lin: SamplerValue; };
+    readonly raysOne: { readonly near: StructValue; readonly depthOne: TextureValue; readonly src: TextureValue; readonly again: TextureValue; readonly frame: StructValue; readonly shadowMap: TextureValue; readonly shadowSmp: SamplerValue; readonly casterTex: TextureValue; readonly lin: SamplerValue; };
+    readonly calm: { readonly near: StructValue; readonly src: TextureValue; readonly dst: TextureValue; };
+  };
+  readonly casters: {
+    readonly cells: { readonly frame: StructValue; readonly part: StructValue; readonly depths: TextureValue; readonly cellW: TextureValue; };
+    readonly casters: { readonly frame: StructValue; readonly part: StructValue; readonly depths: TextureValue; readonly cellTex: TextureValue; readonly heightTex: TextureValue; readonly casterW: TextureValue; };
   };
   readonly tiles: {
     readonly join: { readonly colorIn: TextureValue; readonly normalIn: TextureValue; readonly smp: SamplerValue; readonly outA: TextureValue; readonly outB: TextureValue; };
@@ -171,10 +180,10 @@ export interface ProgramBindings {
     readonly march: { readonly frame: StructValue; readonly air: StructValue; readonly deepR: TextureValue; readonly shadowMap: TextureValue; readonly litW: TextureValue; };
     readonly gather: { readonly air: StructValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly litR: TextureValue; readonly sunW: TextureValue; };
     readonly vs: {  };
-    readonly one: { readonly frame: StructValue; readonly air: StructValue; readonly depthOne: TextureValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly sunR: TextureValue; };
+    readonly one: { readonly frame: StructValue; readonly air: StructValue; readonly depthOne: TextureValue; readonly giAt: StructValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly sunR: TextureValue; };
     readonly oneWalked: { readonly frame: StructValue; readonly air: StructValue; readonly depthOne: TextureValue; readonly shadowMap: TextureValue; readonly coverTex: TextureValue; readonly heightTex: TextureValue; readonly giAt: StructValue; readonly giA: TextureValue; readonly giR: TextureValue; readonly giSmp: SamplerValue; readonly lin: SamplerValue; };
-    readonly first: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly sunR: TextureValue; };
-    readonly rest: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly sunR: TextureValue; };
+    readonly first: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly giAt: StructValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly sunR: TextureValue; };
+    readonly rest: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly giAt: StructValue; readonly lin: SamplerValue; readonly wideR: TextureValue; readonly sunR: TextureValue; };
     readonly firstWalked: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly shadowMap: TextureValue; readonly coverTex: TextureValue; readonly heightTex: TextureValue; readonly giAt: StructValue; readonly giA: TextureValue; readonly giR: TextureValue; readonly giSmp: SamplerValue; readonly lin: SamplerValue; };
     readonly restWalked: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly shadowMap: TextureValue; readonly coverTex: TextureValue; readonly heightTex: TextureValue; readonly giAt: StructValue; readonly giA: TextureValue; readonly giR: TextureValue; readonly giSmp: SamplerValue; readonly lin: SamplerValue; };
     readonly moteMs: { readonly frame: StructValue; readonly air: StructValue; readonly depthMs: TextureValue; readonly shadowMap: TextureValue; };

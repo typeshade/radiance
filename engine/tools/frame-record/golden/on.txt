@@ -1009,25 +1009,38 @@ device().createQuerySet {type:timestamp count:12} -> querySet()#2
 device().createBuffer {size:96 usage:516 label:gi timestamps} -> buffer(gi timestamps)
 device().createBuffer {size:96 usage:9 label:gi timestamps back 0} -> buffer(gi timestamps back 0)
 device().createBuffer {size:96 usage:9 label:gi timestamps back 1} -> buffer(gi timestamps back 1)
-device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#12
+device().createShaderModule {label:casters} -> module(casters)
+device().createTexture {size:[512 512 3] format:rgba16float usage:12 label:caster map} -> texture(caster map)
+device().createBuffer {size:624 usage:72 label:casters frame} -> buffer(casters frame)
+device().createBuffer {size:16 usage:72 label:casters part} -> buffer(casters part)
+device().createQuerySet {type:timestamp count:2} -> querySet()#3
+device().createBuffer {size:16 usage:516 label:casters timestamps} -> buffer(casters timestamps)
+device().createBuffer {size:16 usage:9 label:casters timestamps back 0} -> buffer(casters timestamps back 0)
+device().createBuffer {size:16 usage:9 label:casters timestamps back 1} -> buffer(casters timestamps back 1)
+device().createTexture {size:[1024 1024] format:rgba16float usage:12 label:caster cells} -> texture(caster cells)
+device().create {layout:auto compute:{module:module(casters) entryPoint:cells}} -> computePipeline(casters.cells)
+device().create {layout:auto compute:{module:module(casters) entryPoint:casters}} -> computePipeline(casters.casters)
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#12
+device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#13
 device().createShaderModule {label:contact} -> module(contact)
-device().createBuffer {size:48 usage:72 label:contact values} -> buffer(contact values)
+device().createBuffer {size:64 usage:72 label:contact values} -> buffer(contact values)
 device().createTexture {size:[960 540] format:r32float usage:12 label:contact work} -> texture(contact work)
-device().createQuerySet {type:timestamp count:4} -> querySet()#3
+device().createQuerySet {type:timestamp count:4} -> querySet()#4
 device().createBuffer {size:32 usage:516 label:contact timestamps} -> buffer(contact timestamps)
 device().createBuffer {size:32 usage:9 label:contact timestamps back 0} -> buffer(contact timestamps back 0)
 device().createBuffer {size:32 usage:9 label:contact timestamps back 1} -> buffer(contact timestamps back 1)
 device().create {layout:auto compute:{module:module(contact) entryPoint:firstOne}} -> computePipeline(contact.firstOne)
 device().create {layout:auto compute:{module:module(contact) entryPoint:search}} -> computePipeline(contact.search)
 device().create {layout:auto compute:{module:module(contact) entryPoint:soften}} -> computePipeline(contact.soften)
-device().create {layout:auto compute:{module:module(contact) entryPoint:sunOne}} -> computePipeline(contact.sunOne)
 device().createTexture {size:[1280 720] format:r32float usage:12 label:sun history 0} -> texture(sun history 0)
 device().createTexture {size:[1280 720] format:r32float usage:12 label:sun history 1} -> texture(sun history 1)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#13
+device().create {layout:auto compute:{module:module(contact) entryPoint:raysOne}} -> computePipeline(contact.raysOne)
+device().create {layout:auto compute:{module:module(contact) entryPoint:calm}} -> computePipeline(contact.calm)
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#14
 device().createShaderModule {label:air} -> module(air)
 device().createBuffer {size:624 usage:72 label:air frame} -> buffer(air frame)
 device().createBuffer {size:272 usage:72 label:air values} -> buffer(air values)
-device().createQuerySet {type:timestamp count:10} -> querySet()#4
+device().createQuerySet {type:timestamp count:10} -> querySet()#5
 device().createBuffer {size:80 usage:516 label:air timestamps} -> buffer(air timestamps)
 device().createBuffer {size:80 usage:9 label:air timestamps back 0} -> buffer(air timestamps back 0)
 device().createBuffer {size:80 usage:9 label:air timestamps back 1} -> buffer(air timestamps back 1)
@@ -1041,10 +1054,14 @@ device().createShaderModule {label:weather} -> module(weather)
 device().createBuffer {size:704 usage:72 label:weather values} -> buffer(weather values)
 device().createTexture {size:[64 64 64] dimension:3d format:rgba8unorm mipLevelCount:5 usage:6 label:weather noise} -> texture(weather noise)
 device().createTexture {size:[1 1] format:rgba8unorm usage:6 label:no painting} -> texture(no painting)
-device().createSampler {addressModeU:repeat addressModeV:repeat addressModeW:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#14
+device().createSampler {addressModeU:repeat addressModeV:repeat addressModeW:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#15
 queue().writeBuffer buffer(weather values), 0, 704B b673812f0685
 device().create {label:weather noise layout:auto compute:{module:module(weather) entryPoint:noise}} -> computePipeline(weather noise)
 device().create {label:weather soften layout:auto compute:{module:module(weather) entryPoint:soften}} -> computePipeline(weather soften)
+device().createBindGroup {label:caster cells layout:computePipeline(casters.cells).layout0 entries:[{binding:0 resource:{buffer:buffer(casters frame)}} {binding:1 resource:{buffer:buffer(casters part)}} {binding:2 resource:view(texture()#3 {dimension:2d-array})} {binding:3 resource:view(texture(caster cells) {})}]} -> bindGroup(caster cells)
+device().createBindGroup {label:casters layout:computePipeline(casters.casters).layout0 entries:[{binding:0 resource:{buffer:buffer(casters frame)}} {binding:1 resource:{buffer:buffer(casters part)}} {binding:2 resource:view(texture()#3 {dimension:2d-array})} {binding:4 resource:view(texture(caster cells) {})} {binding:5 resource:view(texture()#6 {})} {binding:6 resource:view(texture(caster map) {dimension:2d-array})}]} -> bindGroup(casters)
+device().createBindGroup {label:sun calm 0 layout:computePipeline(contact.calm).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:3 resource:view(texture(sun history 0) {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(sun calm 0)
+device().createBindGroup {label:sun calm 1 layout:computePipeline(contact.calm).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:3 resource:view(texture(sun history 1) {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(sun calm 1)
 device().createBuffer {size:1396736 usage:132 label:weather noise words} -> buffer(weather noise words)
 device().createBuffer {size:1280 usage:72 label:weather noise levels} -> buffer(weather noise levels)
 queue().writeBuffer buffer(weather noise levels), 0, 1280B 5cdb943091a4
@@ -1065,8 +1082,8 @@ encoder(weather).finish  -> commands()#8
 queue().submit [commands()#8]
 buffer(weather noise words).destroy 
 buffer(weather noise levels).destroy 
-device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#15
-device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#16
+device().createSampler {addressModeU:repeat addressModeV:repeat magFilter:linear minFilter:linear mipmapFilter:linear} -> sampler()#16
+device().createSampler {compare:less-equal magFilter:linear minFilter:linear} -> sampler()#17
 device().createBuffer {size:624 usage:72 label:sand frame} -> buffer(sand frame)
 device().createBuffer {size:96 usage:72 label:sand values} -> buffer(sand values)
 device().createBuffer {size:12288 usage:24 label:ground index list 32} -> buffer(ground index list 32)
@@ -2190,7 +2207,7 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 0 true true).setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 0 true true).setBindGroup 0, bindGroup(rock depth 0)
 bundleEncoder(clusters 0 opaque 0 true true).drawIndirect buffer(draw args 0), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#14} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)
 bundleEncoder(clusters 0 opaque 0 true true).setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 0 true true).setBindGroup 0, bindGroup(rock draw 0)
 bundleEncoder(clusters 0 opaque 0 true true).drawIndirect buffer(draw args 0), 0
@@ -2198,7 +2215,7 @@ bundleEncoder(clusters 0 opaque 0 true true).finish  -> bundle()#3
 renderPass()#3.executeBundles [bundle()#3]
 queue().writeBuffer buffer(sand frame), 0, 624B 1b9e1283ba90
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#15} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:view(texture(nra) {dimension:2d-array})} {binding:8 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#16} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#16} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:view(texture(nra) {dimension:2d-array})} {binding:8 resource:view(texture(ro stand-in) {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#17} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)
 renderPass()#3.setIndexBuffer buffer(ground index list 32), uint16
@@ -2282,7 +2299,7 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 1 true true).setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 1 true true).setBindGroup 0, bindGroup(rock depth 0)#2
 bundleEncoder(clusters 0 opaque 1 true true).drawIndirect buffer(late draw args), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#14} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#2
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour) {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#2
 bundleEncoder(clusters 0 opaque 1 true true).setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 1 true true).setBindGroup 0, bindGroup(rock draw 0)#2
 bundleEncoder(clusters 0 opaque 1 true true).drawIndirect buffer(late draw args), 0
@@ -2302,33 +2319,33 @@ device().createTexture {size:[320 180 1] format:rg32uint usage:12 label:air lit}
 device().createTexture {size:[320 180 21] format:rgba16float usage:12 label:air sun} -> texture(air sun)
 queue().writeBuffer buffer(air frame), 0, 624B 1b9e1283ba90
 queue().writeBuffer buffer(air values), 0, 272B 899b5bc202b1
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 device().createBindGroup {label:air deepenOne layout:computePipeline(air deepenOne).layout0 entries:[{binding:3 resource:view(texture()#9 {})} {binding:4 resource:view(texture(air deep) {dimension:2d})}]} -> bindGroup(air deepenOne)
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
-device().createBindGroup {label:air fill layout:computePipeline(air fill).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:7 resource:view(texture()#4 {})} {binding:8 resource:view(texture()#6 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:10 resource:view(texture(gi cells 0) {})} {binding:11 resource:view(texture(gi cells 1) {})} {binding:12 resource:sampler()#5} {binding:13 resource:sampler()#13} {binding:14 resource:view(texture(air wide) {dimension:2d-array})}]} -> bindGroup(air fill)
+device().createBindGroup {label:air fill layout:computePipeline(air fill).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:7 resource:view(texture()#4 {})} {binding:8 resource:view(texture()#6 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:10 resource:view(texture(gi cells 0) {})} {binding:11 resource:view(texture(gi cells 1) {})} {binding:12 resource:sampler()#5} {binding:13 resource:sampler()#14} {binding:14 resource:view(texture(air wide) {dimension:2d-array})}]} -> bindGroup(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 device().createBindGroup {label:air march layout:computePipeline(air march).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:5 resource:view(texture(air deep) {dimension:2d})} {binding:6 resource:view(texture()#3 {dimension:2d-array})} {binding:16 resource:view(texture(air lit) {dimension:2d})}]} -> bindGroup(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
-device().createBindGroup {label:air gather layout:computePipeline(air gather).layout0 entries:[{binding:1 resource:{buffer:buffer(air values)}} {binding:13 resource:sampler()#13} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:17 resource:view(texture(air lit) {dimension:2d})} {binding:18 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air gather)
+device().createBindGroup {label:air gather layout:computePipeline(air gather).layout0 entries:[{binding:1 resource:{buffer:buffer(air values)}} {binding:13 resource:sampler()#14} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:17 resource:view(texture(air lit) {dimension:2d})} {binding:18 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
-device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#9 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#13} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)
+device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#9 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#14} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)
 renderPass(air picture).draw 3
 renderPass(air picture).setPipeline renderPipeline(air motes)
@@ -2336,7 +2353,7 @@ device().createBindGroup {label:air moteOne layout:renderPipeline(air motes).lay
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 0), 0, 80
 encoder().beginComputePass {label:depth pyramid} -> computePass(depth pyramid)#2
 computePass(depth pyramid)#2.setPipeline computePipeline(hzb.firstOne)
@@ -2439,11 +2456,11 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
+queue().writeBuffer buffer(contact values), 0, 64B a95709a0d6d9
 device().createBindGroup {label:contact first layout:computePipeline(contact.firstOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#9 {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(contact first)
 device().createBindGroup {label:contact search layout:computePipeline(contact.search).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:3 resource:view(texture(contact and sun) {})} {binding:4 resource:view(texture(contact work) {})}]} -> bindGroup(contact search)
 device().createBindGroup {label:contact soften layout:computePipeline(contact.soften).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:3 resource:view(texture(contact work) {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(contact soften)
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)
 computePass(contact).dispatchWorkgroups 80, 45
@@ -2454,14 +2471,29 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-device().createBindGroup {label:sun history 0 layout:computePipeline(contact.sunOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#9 {})} {binding:3 resource:view(texture(sun history 1) {})} {binding:4 resource:view(texture(contact and sun) {})} {binding:5 resource:view(texture(sun history 0) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#12}]} -> bindGroup(sun history 0)
-device().createBindGroup {label:sun history 1 layout:computePipeline(contact.sunOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#9 {})} {binding:3 resource:view(texture(sun history 0) {})} {binding:4 resource:view(texture(contact and sun) {})} {binding:5 resource:view(texture(sun history 1) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#12}]} -> bindGroup(sun history 1)
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 1)
+queue().writeBuffer buffer(casters frame), 0, 624B 03c5f1a81e6b
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
+device().createBindGroup {label:sun rays 0 layout:computePipeline(contact.raysOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#9 {})} {binding:3 resource:view(texture(sun history 1) {})} {binding:5 resource:view(texture(sun history 0) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#13} {binding:9 resource:view(texture(caster map) {dimension:2d-array})} {binding:10 resource:sampler()#12}]} -> bindGroup(sun rays 0)
+device().createBindGroup {label:sun rays 1 layout:computePipeline(contact.raysOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#9 {})} {binding:3 resource:view(texture(sun history 0) {})} {binding:5 resource:view(texture(sun history 1) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#13} {binding:9 resource:view(texture(caster map) {dimension:2d-array})} {binding:10 resource:sampler()#12}]} -> bindGroup(sun rays 1)
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 1)
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 1)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 0), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B b583d1bc9c25
 device().createBindGroup {label:ask for tiles layout:computePipeline(tiles.ask).layout0 entries:[{binding:8 resource:{buffer:buffer(tile view)}} {binding:9 resource:{buffer:buffer(instances)#2}} {binding:10 resource:{buffer:buffer(vis parts)}} {binding:11 resource:{buffer:buffer(pages chunk)}} {binding:12 resource:{buffer:buffer(part instances)}} {binding:13 resource:{buffer:buffer(found 0)}} {binding:14 resource:{buffer:buffer(triangle masks)}} {binding:15 resource:{buffer:buffer(cut work 0)}} {binding:16 resource:{buffer:buffer(tile wishes)}}]} -> bindGroup(ask for tiles)
@@ -2488,6 +2520,7 @@ buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
@@ -2496,11 +2529,12 @@ buffer(wanted back 0).unmap
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 
 buffer(contact timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 2
-queue().writeBuffer buffer(frame 0), 0, 624B 3066ebd074ab
-queue().writeBuffer buffer(frame 1), 0, 624B 7f4dc360d944
-queue().writeBuffer buffer(frame 2), 0, 624B e71e90549d7f
+queue().writeBuffer buffer(frame 0), 0, 624B ef3a3811cc16
+queue().writeBuffer buffer(frame 1), 0, 624B 93d16ea94b3c
+queue().writeBuffer buffer(frame 2), 0, 624B 413812b2572f
 queue().writeBuffer buffer(view 0), 0, 400B f1fa0a4121f7
 queue().writeBuffer buffer(view 1), 0, 400B 2e2438758f56
 queue().writeBuffer buffer(view 2), 0, 400B 2e6ac6869d5e
@@ -2802,7 +2836,7 @@ renderPass()#3.setBindGroup 0, bindGroup(draw 1)
 renderPass()#3.drawIndexedIndirect buffer(args 0), 20
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#3.executeBundles [bundle()#3]
-queue().writeBuffer buffer(sand frame), 0, 624B 3066ebd074ab
+queue().writeBuffer buffer(sand frame), 0, 624B ef3a3811cc16
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)
@@ -2812,7 +2846,7 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#3.executeBundles [bundle()#4]
-queue().writeBuffer buffer()#31, 0, 624B 3066ebd074ab
+queue().writeBuffer buffer()#31, 0, 624B ef3a3811cc16
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#3.draw 3, 1
@@ -2876,32 +2910,32 @@ renderPass()#4.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#4.executeBundles [bundle()#5]
 renderPass()#4.executeBundles [bundle()#6]
 renderPass()#4.end 
-queue().writeBuffer buffer(air frame), 0, 624B 3066ebd074ab
+queue().writeBuffer buffer(air frame), 0, 624B ef3a3811cc16
 queue().writeBuffer buffer(air values), 0, 272B ad6bc3fd7df9
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 device().createBindGroup {label:air deepenOne layout:computePipeline(air deepenOne).layout0 entries:[{binding:3 resource:view(texture()#10 {})} {binding:4 resource:view(texture(air deep) {dimension:2d})}]} -> bindGroup(air deepenOne)#2
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)#2
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
-device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#10 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#13} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)#2
+device().createBindGroup {label:air one layout:renderPipeline(air one).layout0 entries:[{binding:0 resource:{buffer:buffer(air frame)}} {binding:1 resource:{buffer:buffer(air values)}} {binding:3 resource:view(texture()#10 {})} {binding:9 resource:{buffer:buffer(gi place)}} {binding:13 resource:sampler()#14} {binding:15 resource:view(texture(air wide) {dimension:2d-array})} {binding:19 resource:view(texture(air sun) {dimension:2d-array})}]} -> bindGroup(air one)#2
 renderPass(air picture).setBindGroup 0, bindGroup(air one)#2
 renderPass(air picture).draw 3
 renderPass(air picture).setPipeline renderPipeline(air motes)
@@ -2909,7 +2943,7 @@ device().createBindGroup {label:air moteOne layout:renderPipeline(air motes).lay
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)#2
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 1), 0, 80
 encoder().beginComputePass {label:depth pyramid} -> computePass(depth pyramid)#2
 computePass(depth pyramid)#2.setPipeline computePipeline(hzb.firstOne)
@@ -3000,9 +3034,9 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)#2
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
+queue().writeBuffer buffer(contact values), 0, 64B 4bef3de2afe7
 device().createBindGroup {label:contact first layout:computePipeline(contact.firstOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#10 {})} {binding:4 resource:view(texture(contact and sun) {})}]} -> bindGroup(contact first)#2
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)#2
 computePass(contact).dispatchWorkgroups 80, 45
@@ -3013,14 +3047,29 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-device().createBindGroup {label:sun history 0 layout:computePipeline(contact.sunOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#10 {})} {binding:3 resource:view(texture(sun history 1) {})} {binding:4 resource:view(texture(contact and sun) {})} {binding:5 resource:view(texture(sun history 0) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#12}]} -> bindGroup(sun history 0)#2
-device().createBindGroup {label:sun history 1 layout:computePipeline(contact.sunOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#10 {})} {binding:3 resource:view(texture(sun history 0) {})} {binding:4 resource:view(texture(contact and sun) {})} {binding:5 resource:view(texture(sun history 1) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#12}]} -> bindGroup(sun history 1)#2
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 0)#2
+queue().writeBuffer buffer(casters frame), 0, 624B 9fb3f466933a
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 1), 0, 16
+device().createBindGroup {label:sun rays 0 layout:computePipeline(contact.raysOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#10 {})} {binding:3 resource:view(texture(sun history 1) {})} {binding:5 resource:view(texture(sun history 0) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#13} {binding:9 resource:view(texture(caster map) {dimension:2d-array})} {binding:10 resource:sampler()#12}]} -> bindGroup(sun rays 0)#2
+device().createBindGroup {label:sun rays 1 layout:computePipeline(contact.raysOne).layout0 entries:[{binding:0 resource:{buffer:buffer(contact values)}} {binding:2 resource:view(texture()#10 {})} {binding:3 resource:view(texture(sun history 0) {})} {binding:5 resource:view(texture(sun history 1) {})} {binding:6 resource:{buffer:buffer(frame 0)}} {binding:7 resource:view(texture()#3 {dimension:2d-array})} {binding:8 resource:sampler()#13} {binding:9 resource:view(texture(caster map) {dimension:2d-array})} {binding:10 resource:sampler()#12}]} -> bindGroup(sun rays 1)#2
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 0)#2
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 0)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 1), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B 1000e9b5517b
 encoder().beginComputePass {label:ask for tiles} -> computePass(ask for tiles)
@@ -3037,6 +3086,7 @@ queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
+buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#5
 device().createTexture {size:[1024 1024 1] format:bc5-rg-unorm mipLevelCount:11 label:nra usage:6} -> texture(nra)#5
@@ -3805,6 +3855,7 @@ buffer(block params)#7.destroy
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
+buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 3
 queue().writeBuffer buffer(library parts), 0, 24B adff6ea7bc14
@@ -3812,9 +3863,9 @@ queue().writeBuffer buffer(cluster table), 0, 208B 59a277ef7eeb
 queue().writeBuffer buffer(clustered models), 0, 32B cd8a0cc3d1ee
 queue().writeBuffer buffer(usable pages), 0, 16B e12bd0e3e222
 queue().writeBuffer buffer(models), 0, 384B bffabd03f630
-queue().writeBuffer buffer(frame 0), 0, 624B 2c58f30078a1
-queue().writeBuffer buffer(frame 1), 0, 624B cc45ae0a5ebc
-queue().writeBuffer buffer(frame 2), 0, 624B 786d69820e68
+queue().writeBuffer buffer(frame 0), 0, 624B 8d4f27f34eed
+queue().writeBuffer buffer(frame 1), 0, 624B 4c338d2f7f15
+queue().writeBuffer buffer(frame 2), 0, 624B eb0898493618
 queue().writeBuffer buffer(view 0), 0, 400B ebf6d1d3c9b4
 queue().writeBuffer buffer(view 1), 0, 400B 2040200289d4
 queue().writeBuffer buffer(view 2), 0, 400B a65a389a08fa
@@ -4199,15 +4250,15 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 0 true true)#2.setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock depth 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#14} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#3
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(draw starts 0)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 0 true true)#2.setBindGroup 0, bindGroup(rock draw 0)#3
 bundleEncoder(clusters 0 opaque 0 true true)#2.drawIndirect buffer(draw args 0), 0
 bundleEncoder(clusters 0 opaque 0 true true)#2.finish  -> bundle()#8
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B 2c58f30078a1
+queue().writeBuffer buffer(sand frame), 0, 624B 8d4f27f34eed
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
-device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#15} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#16} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
+device().createBindGroup {label:sand layout:renderPipeline(sand).layout0 entries:[{binding:0 resource:{buffer:buffer(sand frame)}} {binding:1 resource:{buffer:buffer(sand values)}} {binding:5 resource:view(texture(sand reliefs) {dimension:2d-array})} {binding:10 resource:sampler()#16} {binding:21 resource:view(texture()#6 {})} {binding:22 resource:{buffer:buffer(ground tiles)}} {binding:6 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:view(texture(nra)#8 {dimension:2d-array})} {binding:8 resource:view(texture(ro)#7 {dimension:2d-array})} {binding:9 resource:sampler()} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#17} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:20 resource:view(texture()#4 {})}]} -> bindGroup(sand)#2
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
 renderPass()#2.setIndexBuffer buffer(ground index list 32), uint16
@@ -4226,7 +4277,7 @@ bundleEncoder(clusters 0 cutout 0 true true)#2.setBindGroup 0, bindGroup(voxel d
 bundleEncoder(clusters 0 cutout 0 true true)#2.drawIndirect buffer(draw args 0), 80
 bundleEncoder(clusters 0 cutout 0 true true)#2.finish  -> bundle()#9
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B 2c58f30078a1
+queue().writeBuffer buffer()#31, 0, 624B 8d4f27f34eed
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -4292,7 +4343,7 @@ device().createBindGroup {label:rock depth 0 layout:renderPipeline(mesh.vsRock m
 bundleEncoder(clusters 0 opaque 1 true true)#2.setPipeline renderPipeline(mesh.vsRock mesh.fsRockDepth)
 bundleEncoder(clusters 0 opaque 1 true true)#2.setBindGroup 0, bindGroup(rock depth 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.drawIndirect buffer(late draw args), 0
-device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#14} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#4
+device().createBindGroup {label:rock draw 0 layout:renderPipeline(mesh.vsRockAged mesh.fsRockAged).layout0 entries:[{binding:0 resource:{buffer:buffer(frame 0)}} {binding:1 resource:{buffer:buffer(cluster parts) offset:0 size:416}} {binding:2 resource:{buffer:buffer(instances)#2}} {binding:22 resource:{buffer:buffer(cluster list 0)}} {binding:23 resource:{buffer:buffer(found 0)}} {binding:24 resource:{buffer:buffer(late draw starts)}} {binding:25 resource:{buffer:buffer(pages chunk)}} {binding:26 resource:{buffer:buffer(triangle masks)}} {binding:27 resource:{buffer:buffer(part instances)}} {binding:31 resource:{buffer:buffer(weather values)}} {binding:32 resource:view(texture(weather noise) {dimension:3d})} {binding:33 resource:sampler()#15} {binding:34 resource:view(texture()#6 {})} {binding:35 resource:view(texture(colour)#8 {dimension:2d-array})} {binding:7 resource:sampler()} {binding:10 resource:sampler()#6} {binding:11 resource:view(texture()#3 {dimension:2d-array})} {binding:12 resource:sampler()#7} {binding:13 resource:{buffer:buffer(gi place)}} {binding:14 resource:view(texture(gi cells 0) {})} {binding:15 resource:view(texture(gi cells 1) {})} {binding:16 resource:view(texture(gi cells 2) {})} {binding:17 resource:view(texture(gi cells 3) {})} {binding:18 resource:view(texture(contact and sun) {})} {binding:19 resource:sampler()#5} {binding:21 resource:view(texture()#4 {})} {binding:28 resource:view(texture(tiles, colour) {dimension:2d-array})} {binding:29 resource:view(texture(tiles, normal) {dimension:2d-array})} {binding:30 resource:{buffer:buffer(tile table)}} {binding:36 resource:view(texture(painting) {})}]} -> bindGroup(rock draw 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.setPipeline renderPipeline(mesh.vsRockAged mesh.fsRockAged)
 bundleEncoder(clusters 0 opaque 1 true true)#2.setBindGroup 0, bindGroup(rock draw 0)#4
 bundleEncoder(clusters 0 opaque 1 true true)#2.drawIndirect buffer(late draw args), 0
@@ -4310,29 +4361,29 @@ bundleEncoder(clusters 0 cutout 1 true true)#2.drawIndirect buffer(late draw arg
 bundleEncoder(clusters 0 cutout 1 true true)#2.finish  -> bundle()#11
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B 2c58f30078a1
+queue().writeBuffer buffer(air frame), 0, 624B 8d4f27f34eed
 queue().writeBuffer buffer(air values), 0, 272B 05b3ab10861e
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)
 renderPass(air picture).draw 3
@@ -4340,7 +4391,7 @@ renderPass(air picture).setPipeline renderPipeline(air motes)
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 0), 0, 80
 encoder().beginComputePass {label:depth pyramid} -> computePass(depth pyramid)#2
 computePass(depth pyramid)#2.setPipeline computePipeline(hzb.firstOne)
@@ -4429,8 +4480,8 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+queue().writeBuffer buffer(contact values), 0, 64B 27342d5819ef
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)
 computePass(contact).dispatchWorkgroups 80, 45
@@ -4441,12 +4492,27 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 1)
+queue().writeBuffer buffer(casters frame), 0, 624B e3b1b2e6e936
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 1)
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 1)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 0), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B 5f53932cf203
 encoder().beginComputePass {label:ask for tiles} -> computePass(ask for tiles)
@@ -4466,6 +4532,7 @@ buffer(wanted back 1).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 1).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
@@ -4473,11 +4540,12 @@ buffer(wanted back 1).unmap
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 1).unmap 
 buffer(contact timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 4
-queue().writeBuffer buffer(frame 0), 0, 624B 5ed7a04efa7d
-queue().writeBuffer buffer(frame 1), 0, 624B dca067bc55c5
-queue().writeBuffer buffer(frame 2), 0, 624B 45348800fda7
+queue().writeBuffer buffer(frame 0), 0, 624B b20dba22768a
+queue().writeBuffer buffer(frame 1), 0, 624B 7dd24b94908b
+queue().writeBuffer buffer(frame 2), 0, 624B b2d53a7619a0
 queue().writeBuffer buffer(view 0), 0, 400B f0a9535c3408
 queue().writeBuffer buffer(view 1), 0, 400B 79870345fe5f
 queue().writeBuffer buffer(view 2), 0, 400B 74734afdbef3
@@ -4691,7 +4759,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B 5ed7a04efa7d
+queue().writeBuffer buffer(sand frame), 0, 624B b20dba22768a
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -4701,7 +4769,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B 5ed7a04efa7d
+queue().writeBuffer buffer()#31, 0, 624B b20dba22768a
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -4764,29 +4832,29 @@ renderPass()#3.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#3.executeBundles [bundle()#10]
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B 5ed7a04efa7d
+queue().writeBuffer buffer(air frame), 0, 624B b20dba22768a
 queue().writeBuffer buffer(air values), 0, 272B 4574d41a923a
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)#2
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)#2
 renderPass(air picture).draw 3
@@ -4794,7 +4862,7 @@ renderPass(air picture).setPipeline renderPipeline(air motes)
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)#2
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 1), 0, 80
 encoder().beginComputePass {label:depth pyramid} -> computePass(depth pyramid)#2
 computePass(depth pyramid)#2.setPipeline computePipeline(hzb.firstOne)
@@ -4882,8 +4950,8 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)#2
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+queue().writeBuffer buffer(contact values), 0, 64B 6efacb44a1cd
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)#2
 computePass(contact).dispatchWorkgroups 80, 45
@@ -4894,12 +4962,27 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 0)#2
+queue().writeBuffer buffer(casters frame), 0, 624B d3e37d8a142b
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 1), 0, 16
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 0)#2
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 0)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 1), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B afe2131f1440
 encoder().beginComputePass {label:ask for tiles} -> computePass(ask for tiles)
@@ -4916,23 +4999,25 @@ queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
+buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
+buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
--- frame 5: 495 calls bd364c14dc15
--- frame 6: 598 calls c579a3f1976c
--- frame 7: 495 calls a2adc4642d88
--- frame 8: 481 calls 94cfa432e345
--- frame 9: 495 calls b778ebc57b97
--- frame 10: 574 calls 310dcf9433b4
--- frame 11: 495 calls 8d9dfd49c599
--- frame 12: 485 calls b402c6ba5a82
+-- frame 5: 512 calls 9376dd0f9dce
+-- frame 6: 615 calls 3992879d0852
+-- frame 7: 512 calls 816d8c1c7f26
+-- frame 8: 498 calls 43ecc284dfb7
+-- frame 9: 512 calls 3eaca967eb8d
+-- frame 10: 591 calls 52ec7df807e7
+-- frame 11: 512 calls 279cc9cdd319
+-- frame 12: 502 calls b310d30a6b8b
 -- frame 13
-queue().writeBuffer buffer(frame 0), 0, 624B 8e13feb044fc
-queue().writeBuffer buffer(frame 1), 0, 624B 40ec7e72fd15
-queue().writeBuffer buffer(frame 2), 0, 624B a979808a2a63
+queue().writeBuffer buffer(frame 0), 0, 624B fd9802a6dc94
+queue().writeBuffer buffer(frame 1), 0, 624B 97998317cb59
+queue().writeBuffer buffer(frame 2), 0, 624B 98a227de7aa9
 queue().writeBuffer buffer(view 0), 0, 400B c3114c0b6016
 queue().writeBuffer buffer(view 1), 0, 400B ba08f2fd51dc
 queue().writeBuffer buffer(view 2), 0, 400B 7f1c092c45c3
@@ -5181,7 +5266,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B 8e13feb044fc
+queue().writeBuffer buffer(sand frame), 0, 624B fd9802a6dc94
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -5191,7 +5276,7 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B 8e13feb044fc
+queue().writeBuffer buffer()#31, 0, 624B fd9802a6dc94
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
@@ -5255,29 +5340,29 @@ renderPass()#3.drawIndirect buffer(vis dispatch 1), 48
 renderPass()#3.executeBundles [bundle()#10]
 renderPass()#3.executeBundles [bundle()#11]
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B 8e13feb044fc
+queue().writeBuffer buffer(air frame), 0, 624B fd9802a6dc94
 queue().writeBuffer buffer(air values), 0, 272B 0de5490db6e6
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)
 renderPass(air picture).draw 3
@@ -5285,7 +5370,7 @@ renderPass(air picture).setPipeline renderPipeline(air motes)
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 0), 0, 80
 encoder().beginComputePass {label:depth pyramid} -> computePass(depth pyramid)#2
 computePass(depth pyramid)#2.setPipeline computePipeline(hzb.firstOne)
@@ -5373,8 +5458,8 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+queue().writeBuffer buffer(contact values), 0, 64B fbb8b0e45b51
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)
 computePass(contact).dispatchWorkgroups 80, 45
@@ -5385,12 +5470,27 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 1)
+queue().writeBuffer buffer(casters frame), 0, 624B 07ea739d0f6f
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 1)
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 1)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 0), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B bd6f28d21498
 encoder().beginComputePass {label:ask for tiles} -> computePass(ask for tiles)
@@ -5410,13 +5510,14 @@ buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 queue().copyExternalImageToTexture {source:bitmap(51e120b52f0e)}, {texture:texture(tile colour) premultipliedAlpha:false}, [528 528]
 queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
 encoder(tile).beginComputePass {label:tile} -> computePass(tile)
 computePass(tile).setPipeline computePipeline(tiles.join)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#17
-device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#17} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#3
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#18
+device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#18} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#3
 computePass(tile).setBindGroup 0, bindGroup(join)#3
 computePass(tile).dispatchWorkgroups 66, 66
 computePass(tile).setPipeline computePipeline(tiles.halve)
@@ -5445,8 +5546,8 @@ queue().copyExternalImageToTexture {source:bitmap(46244961792e)}, {texture:textu
 queue().copyExternalImageToTexture {source:bitmap(02560e68a4cb)#2}, {texture:texture(tile normal) premultipliedAlpha:false}, [528 528]
 encoder(tile)#2.beginComputePass {label:tile} -> computePass(tile)#2
 computePass(tile)#2.setPipeline computePipeline(tiles.join)
-device().createSampler {magFilter:linear minFilter:linear} -> sampler()#18
-device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#18} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#4
+device().createSampler {magFilter:linear minFilter:linear} -> sampler()#19
+device().createBindGroup {label:join layout:computePipeline(tiles.join).layout0 entries:[{binding:1 resource:view(texture(tile colour) {})} {binding:2 resource:view(texture(tile normal) {})} {binding:3 resource:sampler()#19} {binding:4 resource:view(texture(tile A) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})} {binding:5 resource:view(texture(tile B) {dimension:2d baseArrayLayer:0 arrayLayerCount:1 baseMipLevel:0 mipLevelCount:1})}]} -> bindGroup(join)#4
 computePass(tile)#2.setBindGroup 0, bindGroup(join)#4
 computePass(tile)#2.dispatchWorkgroups 66, 66
 computePass(tile)#2.setPipeline computePipeline(tiles.halve)
@@ -5477,11 +5578,12 @@ buffer(wanted back 0).unmap
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 
 buffer(contact timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 14
-queue().writeBuffer buffer(frame 0), 0, 624B 93c2f8949907
-queue().writeBuffer buffer(frame 1), 0, 624B b6082bffee02
-queue().writeBuffer buffer(frame 2), 0, 624B 50092e6b918b
+queue().writeBuffer buffer(frame 0), 0, 624B 251578dbfb60
+queue().writeBuffer buffer(frame 1), 0, 624B b5dfea4b70e4
+queue().writeBuffer buffer(frame 2), 0, 624B 90a4f02835f5
 queue().writeBuffer buffer(view 0), 0, 400B f869d8eb9575
 queue().writeBuffer buffer(view 1), 0, 400B ba52637a1ba6
 queue().writeBuffer buffer(view 2), 0, 400B 17b3d27c6bab
@@ -5697,7 +5799,7 @@ renderPass()#3.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#3.drawIndexedIndirect buffer(args 0), 20
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#3.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B 93c2f8949907
+queue().writeBuffer buffer(sand frame), 0, 624B 251578dbfb60
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#3.setPipeline renderPipeline(sand)
 renderPass()#3.setBindGroup 0, bindGroup(sand)#2
@@ -5707,34 +5809,34 @@ renderPass()#3.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#3.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#3.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#3.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B 93c2f8949907
+queue().writeBuffer buffer()#31, 0, 624B 251578dbfb60
 renderPass()#3.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#3.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#3.draw 3, 1
 renderPass()#3.end 
-queue().writeBuffer buffer(air frame), 0, 624B 93c2f8949907
+queue().writeBuffer buffer(air frame), 0, 624B 251578dbfb60
 queue().writeBuffer buffer(air values), 0, 272B b09ed2ada495
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)#2
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)#2
 renderPass(air picture).draw 3
@@ -5742,7 +5844,7 @@ renderPass(air picture).setPipeline renderPipeline(air motes)
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)#2
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 1), 0, 80
 queue().writeBuffer buffer(post set), 0, 256B 99b7ef903e79
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
@@ -5820,8 +5922,8 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)#2
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+queue().writeBuffer buffer(contact values), 0, 64B fcaf69a11ac2
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)#2
 computePass(contact).dispatchWorkgroups 80, 45
@@ -5832,12 +5934,27 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 0)#2
+queue().writeBuffer buffer(casters frame), 0, 624B 68d61cc2a706
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 1), 0, 16
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 0)#2
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 0)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 1), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B c818e54b9520
 encoder().beginComputePass {label:ask for tiles} -> computePass(ask for tiles)
@@ -5854,15 +5971,17 @@ queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
+buffer(casters timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
+buffer(casters timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 15
-queue().writeBuffer buffer(frame 0), 0, 624B eaeb2b0ff8a6
-queue().writeBuffer buffer(frame 1), 0, 624B 84f2ef054c85
-queue().writeBuffer buffer(frame 2), 0, 624B 5aa5c1a23ce9
+queue().writeBuffer buffer(frame 0), 0, 624B e19f35650eff
+queue().writeBuffer buffer(frame 1), 0, 624B 3ed57db54625
+queue().writeBuffer buffer(frame 2), 0, 624B cd81931248c0
 queue().writeBuffer buffer(view 0), 0, 400B afd3193cba7d
 queue().writeBuffer buffer(view 1), 0, 400B 77f344dc49e6
 queue().writeBuffer buffer(view 2), 0, 400B b2b4247d0cac
@@ -6021,7 +6140,7 @@ renderPass()#2.setBindGroup 0, bindGroup(draw 1)#2
 renderPass()#2.drawIndexedIndirect buffer(args 0), 20
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#2
 renderPass()#2.executeBundles [bundle()#8]
-queue().writeBuffer buffer(sand frame), 0, 624B eaeb2b0ff8a6
+queue().writeBuffer buffer(sand frame), 0, 624B e19f35650eff
 queue().writeBuffer buffer(sand values), 0, 96B 75f675f7fb18
 renderPass()#2.setPipeline renderPipeline(sand)
 renderPass()#2.setBindGroup 0, bindGroup(sand)#2
@@ -6031,34 +6150,34 @@ renderPass()#2.drawIndexed 6144, 25, 0, 0, 0
 renderPass()#2.setPipeline renderPipeline(mesh.vs mesh.fs)#3
 renderPass()#2.setPipeline renderPipeline(mesh.vsCard mesh.fs)
 renderPass()#2.executeBundles [bundle()#9]
-queue().writeBuffer buffer()#31, 0, 624B eaeb2b0ff8a6
+queue().writeBuffer buffer()#31, 0, 624B e19f35650eff
 renderPass()#2.setPipeline renderPipeline(#2.vs #2.fsMoved)
 renderPass()#2.setBindGroup 0, bindGroup(bindGroupLayout()#2)
 renderPass()#2.draw 3, 1
 renderPass()#2.end 
-queue().writeBuffer buffer(air frame), 0, 624B eaeb2b0ff8a6
+queue().writeBuffer buffer(air frame), 0, 624B e19f35650eff
 queue().writeBuffer buffer(air values), 0, 272B 5ebaab154bd1
-encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
+encoder().beginComputePass {label:air deepen timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(air deepen)
 computePass(air deepen).setPipeline computePipeline(air deepenOne)
 computePass(air deepen).setBindGroup 0, bindGroup(air deepenOne)
 computePass(air deepen).dispatchWorkgroups 5, 3
 computePass(air deepen).end 
-encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
+encoder().beginComputePass {label:air fill timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(air fill)
 computePass(air fill).setPipeline computePipeline(air fill)
 computePass(air fill).setBindGroup 0, bindGroup(air fill)
 computePass(air fill).dispatchWorkgroups 10, 6
 computePass(air fill).end 
-encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
+encoder().beginComputePass {label:air march timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(air march)
 computePass(air march).setPipeline computePipeline(air march)
 computePass(air march).setBindGroup 0, bindGroup(air march)
 computePass(air march).dispatchWorkgroups 40, 23
 computePass(air march).end 
-encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
+encoder().beginComputePass {label:air gather timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(air gather)
 computePass(air gather).setPipeline computePipeline(air gather)
 computePass(air gather).setBindGroup 0, bindGroup(air gather)
 computePass(air gather).dispatchWorkgroups 40, 23
 computePass(air gather).end 
-encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
+encoder().beginRenderPass {label:air picture colorAttachments:[{view:view(texture()#7 {}) loadOp:load storeOp:store}] timestampWrites:{querySet:querySet()#5 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> renderPass(air picture)
 renderPass(air picture).setPipeline renderPipeline(air one)
 renderPass(air picture).setBindGroup 0, bindGroup(air one)
 renderPass(air picture).draw 3
@@ -6066,7 +6185,7 @@ renderPass(air picture).setPipeline renderPipeline(air motes)
 renderPass(air picture).setBindGroup 0, bindGroup(air moteOne)
 renderPass(air picture).draw 6, 6000
 renderPass(air picture).end 
-encoder().resolveQuerySet querySet()#4, 0, 10, buffer(air timestamps), 0
+encoder().resolveQuerySet querySet()#5, 0, 10, buffer(air timestamps), 0
 encoder().copyBufferToBuffer buffer(air timestamps), 0, buffer(air timestamps back 0), 0, 80
 queue().writeBuffer buffer(post set), 0, 256B 9e66c3138669
 encoder().beginComputePass {label:exposure} -> computePass(exposure)
@@ -6144,8 +6263,8 @@ renderPass(resolve).setPipeline renderPipeline(post fs)
 renderPass(resolve).setBindGroup 0, bindGroup(post show)
 renderPass(resolve).draw 3
 renderPass(resolve).end 
-queue().writeBuffer buffer(contact values), 0, 48B e16e476594d4
-encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
+queue().writeBuffer buffer(contact values), 0, 64B 073132ffdae2
+encoder().beginComputePass {label:contact timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(contact)
 computePass(contact).setPipeline computePipeline(contact.firstOne)
 computePass(contact).setBindGroup 0, bindGroup(contact first)
 computePass(contact).dispatchWorkgroups 80, 45
@@ -6156,12 +6275,27 @@ computePass(contact).setPipeline computePipeline(contact.soften)
 computePass(contact).setBindGroup 0, bindGroup(contact soften)
 computePass(contact).dispatchWorkgroups 80, 45
 computePass(contact).end 
-encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
-computePass(sun).setPipeline computePipeline(contact.sunOne)
-computePass(sun).setBindGroup 0, bindGroup(sun history 1)
+queue().writeBuffer buffer(casters frame), 0, 624B bb6db96563a0
+queue().writeBuffer buffer(casters part), 0, 16B 1e0b58caf050
+encoder().beginComputePass {label:casters timestampWrites:{querySet:querySet()#3 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(casters)
+computePass(casters).setPipeline computePipeline(casters.cells)
+computePass(casters).setBindGroup 0, bindGroup(caster cells)
+computePass(casters).dispatchWorkgroups 67, 111
+computePass(casters).setPipeline computePipeline(casters.casters)
+computePass(casters).setBindGroup 0, bindGroup(casters)
+computePass(casters).dispatchWorkgroups 33, 55
+computePass(casters).end 
+encoder().resolveQuerySet querySet()#3, 0, 2, buffer(casters timestamps), 0
+encoder().copyBufferToBuffer buffer(casters timestamps), 0, buffer(casters timestamps back 0), 0, 16
+encoder().beginComputePass {label:sun timestampWrites:{querySet:querySet()#4 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(sun)
+computePass(sun).setPipeline computePipeline(contact.raysOne)
+computePass(sun).setBindGroup 0, bindGroup(sun rays 1)
+computePass(sun).dispatchWorkgroups 160, 90
+computePass(sun).setPipeline computePipeline(contact.calm)
+computePass(sun).setBindGroup 0, bindGroup(sun calm 1)
 computePass(sun).dispatchWorkgroups 160, 90
 computePass(sun).end 
-encoder().resolveQuerySet querySet()#3, 0, 4, buffer(contact timestamps), 0
+encoder().resolveQuerySet querySet()#4, 0, 4, buffer(contact timestamps), 0
 encoder().copyBufferToBuffer buffer(contact timestamps), 0, buffer(contact timestamps back 0), 0, 32
 queue().writeBuffer buffer(tile view), 0, 96B 850ab57e7549
 encoder().beginComputePass {label:ask for tiles} -> computePass(ask for tiles)
@@ -6179,9 +6313,11 @@ buffer(needs back 0).mapAsync 1
 buffer(timestamps back 0).mapAsync 1
 buffer(wanted back 1).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
+buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 buffer(wanted back 1).unmap 
 buffer(contact timestamps back 0).unmap 
+buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 

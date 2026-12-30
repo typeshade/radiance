@@ -30,8 +30,12 @@ class Drawn {
 }
 const copy = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 16; i++) to[i] = from[i]!; }, copy3 = (to: number[], from: ArrayLike<number>): void => { for (let i = 0; i < 3; i++) to[i] = from[i]!; };
 
-/** how the near shadow is read: one narrow filter, four maps, or four maps and the mean with the pictures before (units/contact.ts) */
-export type ShadowEdge = 'soft' | 'narrow' | 'history';
+/** how the near shadow is read: one narrow filter, four maps, four maps and the mean with the pictures before (units/contact.ts), or that with every caster as wide as the sun makes it (docs/sun-rays.md) */
+export type ShadowEdge = 'soft' | 'narrow' | 'history' | 'rays';
+/** The way to read the near shadow of a scene: the one asked for, or the tier's. The cone ('rays') is for the wide edges of crowns. So a scene without a crown (`cover` of its meshes, docs/scene.md) takes
+ *  the soft history in its place: under a roof the cone takes 5 % of a frame and shows nothing more */
+export const edgeOf = (tier: { readonly edge: ShadowEdge }, meshes: readonly { readonly params: { readonly cover?: number } }[], asked?: ShadowEdge): ShadowEdge =>
+  asked ?? (tier.edge === 'rays' && !meshes.some((m) => (m.params.cover ?? 0) > 0) ? 'history' : tier.edge);
 /** whether the shadow texture has the layers for four near maps: for each edge but the narrow one, and where the edge may change later. A phone has one map */
 export const fourMaps = (tier: { readonly name: string }, edge: ShadowEdge, change = false): boolean => tier.name !== 'phone' && (change || edge !== 'narrow');
 

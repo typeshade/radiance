@@ -2,6 +2,7 @@
 // the shipped build is what a measurement runs (tools/run_view.cjs) and a visitor never fetches this file.
 // It fixes the picture's size and the clock, keeps the canvas readable, and puts the engine's numbers, a
 // read-back of the canvas and a frame bench on `window.__app`.
+import type { ShadowEdge } from '../frame/near-maps.ts';
 import { wordsOf } from '../frame/refused.ts';
 import type { Engine } from '../engine/open.ts';
 import { DEBUG_NAMES } from './switches.ts';
@@ -30,7 +31,7 @@ export function hooks(q: URLSearchParams): Hooks {
       app['setSun'] = (dir: readonly [number, number, number], color?: readonly [number, number, number, number]) => { e.setSun(dir, color); };
       app['setTrim'] = (on: boolean) => { e.setTrim(on); };
       app['setShadowTurns'] = (on: boolean) => { e.setShadowTurns(on); };
-      app['setShadowEdge'] = (edge: 'soft' | 'narrow' | 'history') => { e.setShadowEdge(edge); };
+      app['setShadowEdge'] = (edge: ShadowEdge) => { e.setShadowEdge(edge); };
       app['setOcclusion'] = (on: boolean | 'auto') => { e.setOcclusion(on); };
       app['setFov'] = (fov: number) => { cam.fov = fov; };
       app['setView'] = (name: string) => { if (!e.views[name]) return false; setView(name); app['view'] = name; return true; };

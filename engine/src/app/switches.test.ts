@@ -12,9 +12,9 @@ describe('the switch vtau', () => {
   });
 });
 describe('the switch shadow', () => {
-  test('absent: the tier says it, soft on a desktop and a laptop and narrow on a phone', () => {
+  test('absent: the tier says it, the cone on a desktop, soft on a laptop and narrow on a phone', () => {
     expect(readSwitches('').shadow).toBe('');
-    expect((['desktop', 'laptop', 'phone'] as const).map((tier) => tierOf({ override: tier }).edge)).toEqual(['history', 'soft', 'narrow']);
+    expect((['desktop', 'laptop', 'phone'] as const).map((tier) => tierOf({ override: tier }).edge)).toEqual(['rays', 'soft', 'narrow']);
   });
   test('given: soft or narrow', () => { expect(readSwitches('?shadow=narrow').shadow).toBe('narrow'); expect(readSwitches('?shadow=soft').shadow).toBe('soft'); });
 });
