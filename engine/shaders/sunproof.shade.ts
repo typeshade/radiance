@@ -3,18 +3,21 @@
 // The proof of the soft shadow (tools/sun/build.ts): leaves of voxels over a flat ground, in the wind of the engine, through the engine's own
 // code: windOffset, SunSpot. A voxel is a square of its mean outline toward the sun, as putSun of vis.shade.ts and vsVoxelSun of mesh.shade.ts draw it.
 import { Frame, windOffset } from "./lib-common.shade.ts";
+import { SunAsk, sunLight } from "./lib-casters.shade.ts";
 import { FIRST, SunSpot, SunSpots, nearPart } from "./lib-sun.shade.ts";
 
 class Look {
-  right: vec4;    // the sun's axes over the map
+  right: vec4;    // the sun's axes over the map. w: the turn of the cone's reads, and in `up` how far out they lie (SunAsk)
   up: vec4;     
-  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5 and 7 those of two versions before (LikeForest). y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
+  way: vec4;      // x: the filter: 0 four reads, 1 the spline, 2 the soft one, 3 a leaf's, 4 the first four reads of the soft one, 5 and 7 those of two versions before (LikeForest), 8 the cone, 9 how many reads it takes. y: metres across the picture, z: the slope of the surface (0 the ground), w: the wind (0 or 1)
 }
 declare const frame: uniform<Frame>;
 declare const look: uniform<Look>;
 declare const leaves: storage<array<vec4>>;   // two a voxel: its middle at rest, half its edge. The middle of its brick, the plant's phase
 declare const shadowMap: texture_depth_2d_array;
 declare const shadowSmp: sampler_comparison;
+declare const casterTex: texture_2d_array<f32>;
+declare const lin: sampler;
 
 /** Two versions whose steps are measured in a real forest (docs/sun-shadow.md), so that the page can be held against it: that of ff760d3, and the wide one of ccf0e1b */
 class LikeForest {
@@ -93,7 +96,11 @@ export function fsGround(f: Seen): vec4 {
   if (look.way.x > 1.5) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     const was: LikeForest = { spots: spots, deep: 1. / length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z)) };
-    if (look.way.x > 6.5) {
+    if (look.way.x > 7.5) {
+      const ask: SunAsk = { reads: 8, parts: true, turn: look.right.w, out: look.up.w, a: vec2(0.), b: vec2(0.) };
+      const told = sunLight(spot, spots, frame.shadow0, n, ask, casterTex, lin, shadowMap, shadowSmp);
+      return vec4(select(told.sun(), told.reads, look.way.x > 8.5), 0., 0., 1.);
+    } else if (look.way.x > 6.5) {
       s = was.wide();
     } else if (look.way.x > 4.5) {
       s = was.eight();

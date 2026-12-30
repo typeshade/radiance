@@ -9,7 +9,7 @@
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
 import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
-import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
+import { KEPT_ROW, SunPlane, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
 import { eased5, valueNoise } from "./math/noise.shade.ts";
@@ -248,7 +248,7 @@ interface VOut {
 /** the share of the sun, by one shadow map */
 function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
   if (soft && frame.near.w > 1.5) {
-    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex);
+    const k = kept(world, n, KEPT_ROW, frame.nearProj, nearTex, frame.near.w > 2.5);
     if (k.y > 0.5) {
       return k.x;
     }
@@ -264,7 +264,7 @@ function mapShare(world: vec3, n: vec3, far: bool, soft: bool): f32 {
   if (soft) {
     const spots = SunSpots.at(spot, frame.near0, frame.near1, frame.near2, frame.near3);
     if (frame.near.w > 2.5) {
-      return spots.wide(frame.fog.w, shadowMap, shadowSmp);
+      return spots.wide(SunPlane.at(spot, map, n), shadowMap, shadowSmp);
     }
     return spots.soft(shadowMap, shadowSmp);
   }

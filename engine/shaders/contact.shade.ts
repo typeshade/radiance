@@ -202,7 +202,7 @@ class Seen {
   code(s: f32): vec4 {
     let mean = s;
     if (frame.near.w > 1.5) {
-      const was = kept(this.p, this.n, 0., frame.nearProj, src);
+      const was = kept(this.p, this.n, 0., frame.nearProj, src, false);
       mean = mix(s, was.x, was.y * near.look.z);
     }
     return vec4(keptCode(mean, dot(this.p - frame.eye.xyz, frame.camFwd.xyz), this.n), 0., 0., 1.);

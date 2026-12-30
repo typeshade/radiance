@@ -24,8 +24,8 @@ export function pictureIn(out: Part, vp: Vec, eye: Vec, right: Vec, up: Vec, fwd
   for (let k = 0; k < 2; k++) {
     // the eye, and the four corners of the picture so far off
     const at = along(vp, k, eye) + vp[12 + k]! * (k ? -0.5 : 0.5) + 0.5, ahead = at + along(vp, k, fwd) * far, side = (Math.abs(along(vp, k, right)) + Math.abs(along(vp, k, up))) * far;
-    // (a texel more on each side: a place is read between four)
-    const lo = Math.min(Math.max(Math.min(at, ahead - side) * n - 1, 0), n), hi = Math.min(Math.max(Math.max(at, ahead + side) * n + 1, 0), n), from = Math.floor(lo / GROUP) * GROUP;
+    // (a texel more on each side: a place is read between four. And one more at the end: the tiles begin up to a tile before the map)
+    const lo = Math.min(Math.max(Math.min(at, ahead - side) * n - 1, 0), n), hi = Math.min(Math.max(Math.max(at, ahead + side) * n + 2, 0), n), from = Math.floor(lo / GROUP) * GROUP;
     out.first[k] = from; out.groups[k] = Math.ceil((hi - from) / GROUP);
   }
 }

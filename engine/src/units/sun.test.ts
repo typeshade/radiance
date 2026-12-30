@@ -24,7 +24,7 @@ function history(eye: readonly [number, number, number], pitch: number, seen: (d
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const a = ((x + 0.5) / W * 2 - 1) * t * W / H, b = (1 - (y + 0.5) / H * 2) * t, [s, z, n] = seen([0, 1, 2].map((k) => B.f[k]! + B.r[k]! * a + B.u[k]! * b)); tex.texels[(NEAR[1] + y) * W + x] = z > 0 ? code(s, z, n) : 0;
   }
-  const was = clipOf(B.r, B.u, B.f, eye, 1, W / H); return (p: readonly number[], n: readonly number[]): number[] => sun['kept']!(p, n, NEAR[1], was, tex) as number[];
+  const was = clipOf(B.r, B.u, B.f, eye, 1, W / H); return (p: readonly number[], n: readonly number[]): number[] => sun['kept']!(p, n, NEAR[1], was, tex, false) as number[];
 }
 
 test('the history knows the shadow of a surface where it was, and nothing of another surface or of what was not in the picture', () => {

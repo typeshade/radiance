@@ -5,7 +5,7 @@
 //   casters  for tiles of 2 x 2 cells: of the cells round it, those whose caster is in the light of the ground there, by groups
 // The reach of a caster is that of the sun's disc at its height. So a low plant counts only close by, and a crown up to 5 texels off.
 import { Beam } from "./lib-beam.shade.ts";
-import { HALF, NONE } from "./lib-casters.shade.ts";
+import { Casters, HALF, NONE, TILE } from "./lib-casters.shade.ts";
 import { Frame } from "./lib-common.shade.ts";
 
 class Part {
@@ -50,22 +50,30 @@ class Heights {
 function mapOf(m: u32): vec4 {
   return select(select(frame.near0, frame.near1, m == 1), select(frame.near2, frame.near3, m == 3), m > 1);
 }
-/** the depth in that map at a texel of the newest one. 1 or more: no caster */
+/** The depth in that map at a texel of the tiles, which has the place `texel` in the newest one. 1 or more: no caster. The maps begin half a texel beside each other, so that place may lie on
+ *  the line between two texels: it takes the same one in every frame */
 function depthAt(texel: vec2, to: vec4): f32 {
-  const z = textureLoad(depths, vec2i(floor(texel + 0.5 + to.xy)), i32(to.w), 0).x;
+  const at = clamp(floor(texel + 0.75 + to.xy), vec2(0.), vec2(f32(textureDimensions(depths).x) - 1.));
+  const z = textureLoad(depths, vec2i(at), i32(to.w), 0).x;
   return select(z - to.z, 1., z >= 1.);
+}
+
+/** as Casters has it */
+function shiftNow(): vec2 {
+  return Casters.shift(frame.shadow0, f32(textureDimensions(depths).x));
 }
 
 @compute([8, 8, 1])
 export function cells(gid: builtin<"global_invocation_id">): void {
   const here = vec2u(gid.x + u32(part.cell.x), gid.y + u32(part.cell.y));
   const metre = length(vec3(frame.shadow0[0].z, frame.shadow0[1].z, frame.shadow0[2].z));
+  const from = vec2(f32(here.x), f32(here.y)) * 2. - shiftNow();
   let near = 1.;
   let far = 0.;
   for (let m: u32 = 0; m < 4; m++) {
     const to = mapOf(m);
     for (let k: u32 = 0; k < 4; k++) {
-      const z = depthAt(vec2(f32(here.x * 2 + (k & 1)), f32(here.y * 2 + (k >> 1))), to);
+      const z = depthAt(from + vec2(f32(k & 1), f32(k >> 1)), to);
       near = min(near, z);
       far = max(far, z);
     }
@@ -81,8 +89,8 @@ function reaches(height: f32, far: f32, texel: f32): bool {
 @compute([8, 8, 1])
 export function casters(gid: builtin<"global_invocation_id">): void {
   const here = vec2u(gid.x + u32(part.first.x), gid.y + u32(part.first.y));
-  const uv = (vec2(f32(here.x), f32(here.y)) + 0.5) / f32(textureDimensions(casterW).x);
-  const beam = Beam.at(frame.shadow0, uv);
+  const from = vec2(f32(here.x), f32(here.y)) * TILE - shiftNow();
+  const beam = Beam.at(frame.shadow0, (from + 0.5 * TILE) / f32(textureDimensions(depths).x));
   // (a light that goes along a slope meets it nowhere for sure. Then the ground counts as far down, and nothing is hidden for certain)
   const g = beam.ground(frame.eye.xz, heightTex, frame.ground.x);
   const ground = 0.5 / beam.metre - g.x;
@@ -125,7 +133,7 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   for (let m: u32 = 0; m < 4; m++) {
     const to = mapOf(m);
     for (let k: u32 = 0; k < 16; k++) {
-      const z = depthAt(vec2(f32(here.x * 4 + (k & 3)), f32(here.y * 4 + (k >> 2))), to);
+      const z = depthAt(from + vec2(f32(k & 3), f32(k >> 2)), to);
       const up = (0.5 - z) / beam.metre;
       open = open + select(0., 1. / 64., z >= 1. || up <= split0);
       free = free + select(0., 1. / 64., z >= 1. || up <= ground + PLANT);

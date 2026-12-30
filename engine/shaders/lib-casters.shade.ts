@@ -5,18 +5,20 @@
 // few reads lie over the disc, spread over the four near maps. They lie the same way in every pixel and in every frame. So no pixel differs from the next one by its reads alone, and nothing
 // changes from frame to frame where nothing moves. The temporal filter has nothing to gather: it holds its history to the pixels round a place, and would show reads that differ.
 // A height here is metres up the light, from the plane of the eye.
-import { SunSpot, SunSpots } from "./lib-sun.shade.ts";
+import { SunPlane, SunSpot, SunSpots } from "./lib-sun.shade.ts";
 import { Disc } from "./math/disc.shade.ts";
 import { Quarters } from "./math/quarters.shade.ts";
 
 /** the tangent of half the sun's width */
 export const HALF = 0.004625;
+/** the texels a side of a tile of the map */
+export const TILE = 4.;
 /** the height of a caster that is not there */
 export const NONE = -1000.;
 // The least width of an edge, in texels: the grid of the map shows below it
 const LEAST = 1.;
 // The edge of the high casters is this part of what their mean height makes it: the lower ones of them make more of the edges of a gap (measured against exact pictures, docs/sun-rays.md)
-const NARROW = 0.85;
+const NARROW = 0.8;
 // Where high casters hide a part of the reads, the rest tell less of the low ones. What the tiles tell counts so much for each hidden part
 const GUESS = 0.15;
 const NOTHING = 0.0015;
@@ -39,6 +41,12 @@ export class Casters {
     const b = textureSampleLevel(map, smp, uv, 1, 0.);
     const all = 1. / max(b.x, 0.02);
     return { hidden: a.x, cover: a.y, mean: a.z * all, split: a.w * all, near: b.x, top: b.y, some: b.z, lowTop: b.w / max(b.z, 0.02) };
+  }
+  /** How far the tiles begin before the texel 0 of the near map (texels). The map goes with the eye, the tiles stand still in the world. So a place keeps its tiles while the picture moves.
+   *  map: the matrix of the near map. It moves by whole and half texels. size: its texels a side */
+  static shift(map: mat4, size: f32): vec2 {
+    const origin = vec2(map[3].x, -map[3].y) * (0.5 * size);
+    return fract(round(origin * 2.) * (-0.5 / TILE)) * TILE;
   }
   /** How much of the light is left by the tiles round the place that have all of it hidden. A step to them would show as a square */
   left(place: f32): f32 {
@@ -77,11 +85,6 @@ export class SunAsk {
   b: vec2;
 }
 
-// The steepest surface that the reads go along: metres up the light a metre across it
-const STEEP = 6.;
-// SunSpot at moves the spot 1.8 texels off the surface. A quarter of that is left for the grain of the map
-const MOVED = 1.35;
-
 /** the depth of a metre along the light, in the map with this matrix */
 function metreOf(map: mat4): f32 {
   return length(vec3(map[0].z, map[1].z, map[2].z));
@@ -92,8 +95,7 @@ export class SunCone {
   spots: SunSpots;
   uv: vec2;      // the place in the map of the casters
   texel: f32;    // of the shadow map (metres)
-  tilt: vec2;    // how much nearer to the sun the surface gets along the map's u and v (depth a texel). What lies below it there hides nothing of the sun: a trunk does not shade itself
-  over: f32;     // how much nearer to the sun than the surface the spot lies already, at least (depth)
+  plane: SunPlane;   // the surface
   metre: f32;    // the depth of a metre along the light
   place: f32;    // the height of the place
   turn: f32;     // as in SunAsk
@@ -101,25 +103,10 @@ export class SunCone {
   a: vec2;       // the sides of the pixel (texels)
   b: vec2;
 
-  /** map, n: the matrix of the map, and the normal of the surface */
-  static at(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk): SunCone {
+  /** uv: the place in the map of the casters, map, n: the matrix of the near map, and the normal of the surface */
+  static at(spot: SunSpot, uv: vec2, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk): SunCone {
     const metre = metreOf(map);
-    return { spots: spots, uv: spot.uv, texel: spot.texel, tilt: SunCone.along(map, n) / spot.size, over: SunCone.above(map, n, spot.texel), metre: metre, place: (0.5 - spot.ref) / metre, turn: 0.25 * ask.turn, out: ask.out, a: ask.a * spot.size, b: ask.b * spot.size };
-  }
-  /** How much nearer to the sun a surface with the normal n gets along the map's u and v. The map is as wide as it is high */
-  static along(map: mat4, n: vec3): vec2 {
-    const u = vec3(map[0].x, map[1].x, map[2].x);
-    const deep = vec3(map[0].z, map[1].z, map[2].z);
-    // (what the clip space has of a metre up the light, over what it has of one across, squared)
-    const rate = dot(deep, deep) / dot(u, u);
-    const m = vec2(dot(n, u), -dot(n, vec3(map[0].y, map[1].y, map[2].y)));
-    const to = dot(n, deep);
-    return m * (select(-2., 2., to >= 0.) * rate / max(abs(to), length(m) * sqrt(rate) / STEEP));
-  }
-  /** How far up the light the spot lies over the surface with the normal n that it was moved off (SunSpot at) (depth) */
-  static above(map: mat4, n: vec3, texel: f32): f32 {
-    const deep = vec3(map[0].z, map[1].z, map[2].z);
-    return MOVED * texel * dot(deep, deep) / max(abs(dot(n, deep)), 0.1 * length(deep));
+    return { spots: spots, uv: uv, texel: spot.texel, plane: SunPlane.at(spot, map, n), metre: metre, place: (0.5 - spot.ref) / metre, turn: 0.25 * ask.turn, out: ask.out, a: ask.a * spot.size, b: ask.b * spot.size };
   }
   /** how wide the edge of a caster at the height `mean` is: from its middle to its rim (texels) */
   radius(mean: f32): f32 {
@@ -133,7 +120,7 @@ export class SunCone {
   }
   /** four reads, one of each map: the share with no caster more than `up` (depth) over the spot, and none over the surface */
   read(at: Quarters, up: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
-    return this.spots.raised(max(vec4(up), at.x * this.tilt.x + at.y * this.tilt.y - this.over)).read(at.x, at.y, map, smp);
+    return this.spots.raised(this.plane.raise(at.x, at.y, up)).read(at.x, at.y, map, smp);
   }
   /** the light of the place, by the casters round it */
   light(n: u32, parts: bool, c: Casters, casters: texture_2d_array<f32>, lin: sampler, map: texture_depth_2d_array, smp: sampler_comparison): Told {
@@ -142,7 +129,7 @@ export class SunCone {
     // (the next tiles may have in the low group what this one has in the high one. So where there is no low group the reads ask for the casters far below the split too)
     const low = select(0., smoothstep(0., 0.5, c.some) * smoothstep(0., 0.2, c.lowTop - this.place), parts);
     const split = max(c.split - this.place, 0.) * this.metre;
-    const above = select(0., split * mix(0.5, 1., low), parts);
+    const above = select(0., split * low, parts);
     const r = this.radius(far);
     const fours = n / 4;
     let share = this.read(this.ring(0, fours, 0., r), above, map, smp);
@@ -177,7 +164,8 @@ export class SunCone {
  *  ask.reads where all casters are of one group, else sixteen more. All reads of a place start at once, with no loop and no step that waits for another: on the graphics card
  *  that is half of what the question costs */
 export function sunLight(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask: SunAsk, casters: texture_2d_array<f32>, lin: sampler, shadows: texture_depth_2d_array, smp: sampler_comparison): Told {
-  const c = Casters.at(casters, lin, spot.uv);
+  const uv = spot.uv + Casters.shift(map, spot.size) / spot.size;
+  const c = Casters.at(casters, lin, uv);
   const place = (0.5 - spot.ref) / metreOf(map);
   if (c.top <= place) {
     return Told.of(1., 0.);
@@ -185,7 +173,7 @@ export function sunLight(spot: SunSpot, spots: SunSpots, map: mat4, n: vec3, ask
   if (c.cover > place) {
     return Told.of(0., 0.);
   }
-  const told = SunCone.at(spot, spots, map, n, ask).light(ask.reads, ask.parts, c, casters, lin, shadows, smp);
+  const told = SunCone.at(spot, uv, spots, map, n, ask).light(ask.reads, ask.parts, c, casters, lin, shadows, smp);
   // (the light goes to that of the tiles with no caster over a part of a tile too)
   return { high: mix(1., told.high, smoothstep(0., 0.4, c.near)) * c.left(place), free: told.free, clear: told.clear, reads: told.reads };
 }
