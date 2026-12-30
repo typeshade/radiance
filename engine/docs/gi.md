@@ -72,7 +72,7 @@ The power is a fit on the software GPU: 3,852 places on the ground of a dense fo
 - Under closed crowns the target is 1.46 times the volumes. On the desktop the volumes had 0.85 and 0.55 times the light of the path tracer, from 24 m and from 20 m.
 - In the glade the target is the volumes divided by 1.21, from the same comparison.
 
-At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
+At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops. The fit took the mean depth of the crowns within some metres of each place.
 
 **The height of a plant.** The cover map holds the crowns above the ground. A place in a crown has only a part of them above it. So the cover fades out with the height above the foot of the plant (`underCrowns`).
 
@@ -90,6 +90,24 @@ The two shares are a fit on the software GPU, in two made forests. In the first 
 | real heights | 20 m | 2.21 | 1.07 |
 
 Beyond the volumes the light by rule is all there is. There the lower parts of tall trees are darker than before.
+
+**The crowns round a gap.** The fit took the depth of the crowns as a mean over some metres round each place. The draws read the cover at the place alone, so the ground in a small gap had almost the open sky. Now the ground takes the mean depth of five places: its own and four at 4 m from it (`coverAround`). The leaves still read one place.
+
+| the 3,852 places of the fit | one place | five places |
+|---|---|---|
+| root mean square of the errors under the crowns, in stops | 1.22 | 0.50 |
+| the same in the glade | 1.24 | 0.66 |
+
+In the made forests above, the light by rule on the bare ground over that of the settled volumes changes so:
+
+| forest | eye | one place | five places |
+|---|---|---|---|
+| 17 m | 24 m | 4.18 | 1.84 |
+| 17 m | 20 m | 4.46 | 1.81 |
+| real heights | 24 m | 2.81 | 1.76 |
+| real heights | 20 m | 2.51 | 1.83 |
+
+What is left has two known parts. The target of the fit lies 1.46 times above the volumes. The volumes also take the shade of what stands close by (0.64 on this ground), and the rule does not know it.
 
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 

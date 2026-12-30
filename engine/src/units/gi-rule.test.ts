@@ -26,3 +26,9 @@ test('is under the crowns by the height of the plant itself, and no low plant lo
   expect(under(14, 30)).toBeGreaterThan(0.6);   // (before: 0, so the lower half of a tall tree had the open sky)
   for (const tall of [0.3, 2, 8]) for (const y of [0, 0.3, 2, 8]) if (y <= tall) expect(under(y, tall)).toBe(under(y, 1));
 });
+test('takes the mean depth of the crowns round a gap for the ground, and an even cover as it is', () => {
+  const mean = L['meanCover'] as (here: number, round: number[]) => number;
+  for (const c of [0, 0.3, 0.9]) expect(mean(c, [c, c, c, c])).toBeCloseTo(c, 6);
+  expect(mean(0, [0.9, 0.9, 0.9, 0.9])).toBeCloseTo(1 - 0.1 ** 0.8, 6); expect(mean(0, [0.9, 0, 0, 0])).toBeCloseTo(1 - 0.1 ** 0.2, 6);
+  expect(mean(1, [1, 1, 1, 1])).toBeLessThan(1);
+});
