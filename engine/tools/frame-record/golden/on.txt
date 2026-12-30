@@ -968,13 +968,13 @@ device().createBuffer {size:2097152 usage:136 label:gi other ways} -> buffer(gi 
 device().createBuffer {size:2097152 usage:136 label:gi mends} -> buffer(gi mends)
 device().createShaderModule {label:giplan} -> module(giplan)
 device().createBuffer {size:96 usage:72 label:gi ask} -> buffer(gi ask)
-device().createBuffer {size:272 usage:140 label:gi state} -> buffer(gi state)
+device().createBuffer {size:288 usage:140 label:gi state} -> buffer(gi state)
 device().createBuffer {size:32768 usage:140 label:gi block states} -> buffer(gi block states)
-device().createBuffer {size:16 usage:140 label:gi asked} -> buffer(gi asked)
-device().createBuffer {size:216 usage:396 label:gi groups} -> buffer(gi groups)
+device().createBuffer {size:224 usage:140 label:gi asked} -> buffer(gi asked)
+device().createBuffer {size:252 usage:396 label:gi groups} -> buffer(gi groups)
 device().createBuffer {size:524288 usage:140 label:gi jobs} -> buffer(gi jobs)
 device().createBuffer {size:576 usage:140 label:gi blocks} -> buffer(gi blocks)
-device().createBuffer {size:4096 usage:140 label:gi wipes} -> buffer(gi wipes)
+device().createBuffer {size:2048 usage:140 label:gi wipes} -> buffer(gi wipes)
 device().createBuffer {size:4204 usage:136 label:gi tables} -> buffer(gi tables)
 device().createBuffer {size:288 usage:136 label:gi shapes} -> buffer(gi shapes)
 device().createBuffer {size:4259840 usage:136 label:gi cuts} -> buffer(gi cuts)
@@ -982,9 +982,9 @@ device().createBuffer {size:3276800 usage:136 label:gi items} -> buffer(gi items
 device().createBuffer {size:16384 usage:136 label:gi sums} -> buffer(gi sums)
 queue().writeBuffer buffer(gi tables), 0, 4204B 8bbb36fee573
 queue().writeBuffer buffer(gi shapes), 0, 288B 8e3565ac3b52
-device().createBuffer {size:288 usage:9 label:gi state back 0} -> buffer(gi state back 0)
-device().createBuffer {size:288 usage:9 label:gi state back 1} -> buffer(gi state back 1)
-device().createBuffer {size:288 usage:9 label:gi state back 2} -> buffer(gi state back 2)
+device().createBuffer {size:304 usage:9 label:gi state back 0} -> buffer(gi state back 0)
+device().createBuffer {size:304 usage:9 label:gi state back 1} -> buffer(gi state back 1)
+device().createBuffer {size:304 usage:9 label:gi state back 2} -> buffer(gi state back 2)
 device().create {layout:auto compute:{module:module(giplan) entryPoint:follow}} -> computePipeline(giplan.follow)
 device().create {layout:auto compute:{module:module(giplan) entryPoint:cutCount}} -> computePipeline(giplan.cutCount)
 device().create {layout:auto compute:{module:module(giplan) entryPoint:cutStart}} -> computePipeline(giplan.cutStart)
@@ -1008,6 +1008,15 @@ device().create {layout:auto compute:{module:module(gi) entryPoint:spread}} -> c
 device().create {layout:auto compute:{module:module(gi) entryPoint:wipe}} -> computePipeline(gi.wipe)
 device().create {layout:auto compute:{module:module(gi) entryPoint:empty}} -> computePipeline(gi.empty)
 device().create {layout:auto compute:{module:module(gi) entryPoint:finer}} -> computePipeline(gi.finer)
+device().createShaderModule {label:gisee} -> module(gisee)
+device().createBuffer {size:80 usage:72 label:gi eye} -> buffer(gi eye)
+device().createBuffer {size:1048576 usage:136 label:gi sets} -> buffer(gi sets)
+device().createBuffer {size:294912 usage:136 label:gi seen} -> buffer(gi seen)
+device().createBuffer {size:1048576 usage:136 label:gi reads} -> buffer(gi reads)
+device().create {layout:auto compute:{module:module(gisee) entryPoint:see}} -> computePipeline(gisee.see)
+device().create {layout:auto compute:{module:module(gisee) entryPoint:rank}} -> computePipeline(gisee.rank)
+device().create {layout:auto compute:{module:module(gisee) entryPoint:level}} -> computePipeline(gisee.level)
+device().create {layout:auto compute:{module:module(gisee) entryPoint:pick}} -> computePipeline(gisee.pick)
 device().createQuerySet {type:timestamp count:12} -> querySet()#2
 device().createBuffer {size:96 usage:516 label:gi timestamps} -> buffer(gi timestamps)
 device().createBuffer {size:96 usage:9 label:gi timestamps back 0} -> buffer(gi timestamps back 0)
@@ -1048,6 +1057,10 @@ device().createSampler {addressModeU:repeat addressModeV:repeat addressModeW:rep
 queue().writeBuffer buffer(weather values), 0, 704B b673812f0685
 device().create {label:weather noise layout:auto compute:{module:module(weather) entryPoint:noise}} -> computePipeline(weather noise)
 device().create {label:weather soften layout:auto compute:{module:module(weather) entryPoint:soften}} -> computePipeline(weather soften)
+device().createBindGroup {label:gi see layout:computePipeline(gisee.see).layout0 entries:[{binding:0 resource:{buffer:buffer(gi eye)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:view(texture(contact and sun) {})} {binding:3 resource:{buffer:buffer(gi cells)}} {binding:4 resource:{buffer:buffer(gi reads)}} {binding:8 resource:{buffer:buffer(gi asked)}}]} -> bindGroup(gi see)
+device().createBindGroup {label:gi rank layout:computePipeline(gisee.rank).layout0 entries:[{binding:3 resource:{buffer:buffer(gi cells)}} {binding:5 resource:{buffer:buffer(gi reads)}} {binding:7 resource:{buffer:buffer(gi sets)}} {binding:8 resource:{buffer:buffer(gi asked)}}]} -> bindGroup(gi rank)
+device().createBindGroup {label:gi level layout:computePipeline(gisee.level).layout0 entries:[{binding:8 resource:{buffer:buffer(gi asked)}}]} -> bindGroup(gi level)
+device().createBindGroup {label:gi pick layout:computePipeline(gisee.pick).layout0 entries:[{binding:6 resource:{buffer:buffer(gi reads)}} {binding:7 resource:{buffer:buffer(gi sets)}} {binding:8 resource:{buffer:buffer(gi asked)}} {binding:9 resource:{buffer:buffer(gi seen)}}]} -> bindGroup(gi pick)
 device().createBuffer {size:1396736 usage:132 label:weather noise words} -> buffer(weather noise words)
 device().createBuffer {size:1280 usage:72 label:weather noise levels} -> buffer(weather noise levels)
 queue().writeBuffer buffer(weather noise levels), 0, 1280B 5cdb943091a4
@@ -2022,25 +2035,25 @@ queue().writeBuffer buffer(gi materials), 16, 16B 54a51f748590
 encoder().beginComputePass {label:gi means} -> computePass(gi means)
 computePass(gi means).setPipeline computePipeline(gi.mean)
 queue().writeBuffer buffer(gi mean runs), 512, 16B 9646dd8322ba
-device().createBindGroup {label:gi mean layout:computePipeline(gi.mean).layout0 entries:[{binding:2 resource:{buffer:buffer(gi mean runs) offset:512 size:16}} {binding:10 resource:{buffer:buffer(gi materials)}} {binding:39 resource:view(texture(colour)#3 {})} {binding:40 resource:view(texture(colour) {dimension:2d-array})} {binding:41 resource:sampler()#11}]} -> bindGroup(gi mean)
+device().createBindGroup {label:gi mean layout:computePipeline(gi.mean).layout0 entries:[{binding:2 resource:{buffer:buffer(gi mean runs) offset:512 size:16}} {binding:10 resource:{buffer:buffer(gi materials)}} {binding:40 resource:view(texture(colour)#3 {})} {binding:41 resource:view(texture(colour) {dimension:2d-array})} {binding:42 resource:sampler()#11}]} -> bindGroup(gi mean)
 computePass(gi means).setBindGroup 0, bindGroup(gi mean)
 computePass(gi means).dispatchWorkgroups 1
 queue().writeBuffer buffer(gi mean runs), 768, 16B fe2f000593e4
-device().createBindGroup {label:gi mean layout:computePipeline(gi.mean).layout0 entries:[{binding:2 resource:{buffer:buffer(gi mean runs) offset:768 size:16}} {binding:10 resource:{buffer:buffer(gi materials)}} {binding:39 resource:view(texture(colour)#2 {})} {binding:40 resource:view(texture(colour) {dimension:2d-array})} {binding:41 resource:sampler()#11}]} -> bindGroup(gi mean)#2
+device().createBindGroup {label:gi mean layout:computePipeline(gi.mean).layout0 entries:[{binding:2 resource:{buffer:buffer(gi mean runs) offset:768 size:16}} {binding:10 resource:{buffer:buffer(gi materials)}} {binding:40 resource:view(texture(colour)#2 {})} {binding:41 resource:view(texture(colour) {dimension:2d-array})} {binding:42 resource:sampler()#11}]} -> bindGroup(gi mean)#2
 computePass(gi means).setBindGroup 0, bindGroup(gi mean)#2
 computePass(gi means).dispatchWorkgroups 1
 computePass(gi means).end 
 device().createBindGroup {label:gi splat layout:computePipeline(gi.splat).layout0 entries:[{binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:{buffer:buffer(vis parts)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(gi jobs)}} {binding:7 resource:{buffer:buffer(part instances)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:11 resource:{buffer:buffer(gi materials)}}]} -> bindGroup(gi splat)
-device().createBindGroup {label:gi ground layout:computePipeline(gi.ground).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:4 resource:{buffer:buffer(vis parts)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:11 resource:{buffer:buffer(gi materials)}} {binding:42 resource:view(texture()#6 {})}]} -> bindGroup(gi ground)
-device().createBindGroup {label:gi resolve layout:computePipeline(gi.resolve).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:12 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:16 resource:{buffer:buffer(gi bricks)}} {binding:42 resource:view(texture()#6 {})}]} -> bindGroup(gi resolve)
-device().createBindGroup {label:gi trace layout:computePipeline(gi.trace).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:512 size:16}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:18 resource:{buffer:buffer(gi ways)}} {binding:20 resource:{buffer:buffer(gi cells)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}} {binding:42 resource:view(texture()#6 {})}]} -> bindGroup(gi trace)
-device().createBindGroup {label:gi finer layout:computePipeline(gi.finer).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:512 size:16}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:19 resource:{buffer:buffer(gi ways)}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:27 resource:{buffer:buffer(gi wipes) offset:2048}} {binding:42 resource:view(texture()#6 {})}]} -> bindGroup(gi finer)
-device().createBindGroup {label:gi relight layout:computePipeline(gi.relight).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:34 resource:view(texture(gi cells 0) {})} {binding:35 resource:view(texture(gi cells 1) {})} {binding:36 resource:view(texture(gi cells 2) {})} {binding:37 resource:view(texture(gi cells 3) {})} {binding:38 resource:sampler()#5} {binding:43 resource:view(texture()#3 {dimension:2d-array})} {binding:44 resource:sampler()#10}]} -> bindGroup(gi relight)
-device().createBindGroup {label:gi relight layout:computePipeline(gi.relight).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:256 size:16}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:34 resource:view(texture(gi cells 0) {})} {binding:35 resource:view(texture(gi cells 1) {})} {binding:36 resource:view(texture(gi cells 2) {})} {binding:37 resource:view(texture(gi cells 3) {})} {binding:38 resource:sampler()#5} {binding:43 resource:view(texture()#3 {dimension:2d-array})} {binding:44 resource:sampler()#10}]} -> bindGroup(gi relight)#2
+device().createBindGroup {label:gi ground layout:computePipeline(gi.ground).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:4 resource:{buffer:buffer(vis parts)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:11 resource:{buffer:buffer(gi materials)}} {binding:43 resource:view(texture()#6 {})}]} -> bindGroup(gi ground)
+device().createBindGroup {label:gi resolve layout:computePipeline(gi.resolve).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:12 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:16 resource:{buffer:buffer(gi bricks)}} {binding:43 resource:view(texture()#6 {})}]} -> bindGroup(gi resolve)
+device().createBindGroup {label:gi trace layout:computePipeline(gi.trace).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:512 size:16}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:18 resource:{buffer:buffer(gi ways)}} {binding:20 resource:{buffer:buffer(gi cells)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}} {binding:27 resource:{buffer:buffer(gi sets)}} {binding:43 resource:view(texture()#6 {})}]} -> bindGroup(gi trace)
+device().createBindGroup {label:gi finer layout:computePipeline(gi.finer).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:19 resource:{buffer:buffer(gi ways)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:27 resource:{buffer:buffer(gi sets)}} {binding:28 resource:{buffer:buffer(gi seen)}} {binding:43 resource:view(texture()#6 {})}]} -> bindGroup(gi finer)
+device().createBindGroup {label:gi relight layout:computePipeline(gi.relight).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:35 resource:view(texture(gi cells 0) {})} {binding:36 resource:view(texture(gi cells 1) {})} {binding:37 resource:view(texture(gi cells 2) {})} {binding:38 resource:view(texture(gi cells 3) {})} {binding:39 resource:sampler()#5} {binding:44 resource:view(texture()#3 {dimension:2d-array})} {binding:45 resource:sampler()#10}]} -> bindGroup(gi relight)
+device().createBindGroup {label:gi relight layout:computePipeline(gi.relight).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:256 size:16}} {binding:13 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:17 resource:{buffer:buffer(gi bricks)}} {binding:35 resource:view(texture(gi cells 0) {})} {binding:36 resource:view(texture(gi cells 1) {})} {binding:37 resource:view(texture(gi cells 2) {})} {binding:38 resource:view(texture(gi cells 3) {})} {binding:39 resource:sampler()#5} {binding:44 resource:view(texture()#3 {dimension:2d-array})} {binding:45 resource:sampler()#10}]} -> bindGroup(gi relight)#2
 device().createBindGroup {label:gi gather layout:computePipeline(gi.gather).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:15 resource:{buffer:buffer(gi voxel light)}} {binding:19 resource:{buffer:buffer(gi ways)}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:22 resource:{buffer:buffer(gi cell light)}} {binding:25 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}}]} -> bindGroup(gi gather)
 device().createBindGroup {label:gi gather layout:computePipeline(gi.gather).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:256 size:16}} {binding:15 resource:{buffer:buffer(gi voxel light)}} {binding:19 resource:{buffer:buffer(gi ways)}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:22 resource:{buffer:buffer(gi cell light)}} {binding:25 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}}]} -> bindGroup(gi gather)#2
-device().createBindGroup {label:gi spread layout:computePipeline(gi.spread).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:23 resource:{buffer:buffer(gi cell light)}} {binding:28 resource:view(texture(gi cells 0) {})} {binding:29 resource:view(texture(gi cells 1) {})} {binding:30 resource:view(texture(gi cells 2) {})} {binding:31 resource:view(texture(gi cells 3) {})}]} -> bindGroup(gi spread)
-device().createBindGroup {label:gi spread layout:computePipeline(gi.spread).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:2 resource:{buffer:buffer(gi runs) offset:256 size:16}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:23 resource:{buffer:buffer(gi cell light)}} {binding:28 resource:view(texture(gi cells 0) {})} {binding:29 resource:view(texture(gi cells 1) {})} {binding:30 resource:view(texture(gi cells 2) {})} {binding:31 resource:view(texture(gi cells 3) {})}]} -> bindGroup(gi spread)#2
+device().createBindGroup {label:gi spread layout:computePipeline(gi.spread).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:23 resource:{buffer:buffer(gi cell light)}} {binding:29 resource:view(texture(gi cells 0) {})} {binding:30 resource:view(texture(gi cells 1) {})} {binding:31 resource:view(texture(gi cells 2) {})} {binding:32 resource:view(texture(gi cells 3) {})}]} -> bindGroup(gi spread)
+device().createBindGroup {label:gi spread layout:computePipeline(gi.spread).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:2 resource:{buffer:buffer(gi runs) offset:256 size:16}} {binding:21 resource:{buffer:buffer(gi cells)}} {binding:23 resource:{buffer:buffer(gi cell light)}} {binding:29 resource:view(texture(gi cells 0) {})} {binding:30 resource:view(texture(gi cells 1) {})} {binding:31 resource:view(texture(gi cells 2) {})} {binding:32 resource:view(texture(gi cells 3) {})}]} -> bindGroup(gi spread)#2
 device().createBindGroup {label:gi follow layout:computePipeline(giplan.follow).layout0 entries:[{binding:0 resource:{buffer:buffer(gi ask)}} {binding:2 resource:{buffer:buffer(gi state)}} {binding:20 resource:{buffer:buffer(gi asked)}} {binding:21 resource:{buffer:buffer(gi groups)}}]} -> bindGroup(gi follow)
 device().createBindGroup {label:gi cutCount layout:computePipeline(giplan.cutCount).layout0 entries:[{binding:0 resource:{buffer:buffer(gi ask)}} {binding:3 resource:{buffer:buffer(gi tables)}} {binding:4 resource:{buffer:buffer(usable pages)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(cluster boxes)}} {binding:10 resource:{buffer:buffer(gi shapes)}}]} -> bindGroup(gi cutCount)
 device().createBindGroup {label:gi cutStart layout:computePipeline(giplan.cutStart).layout0 entries:[{binding:0 resource:{buffer:buffer(gi ask)}} {binding:12 resource:{buffer:buffer(gi shapes)}} {binding:14 resource:{buffer:buffer(gi cuts)}} {binding:20 resource:{buffer:buffer(gi asked)}}]} -> bindGroup(gi cutStart)
@@ -2055,10 +2068,10 @@ device().createBindGroup {label:gi mark layout:computePipeline(giplan.mark).layo
 device().createBindGroup {label:gi choose layout:computePipeline(giplan.choose).layout0 entries:[{binding:0 resource:{buffer:buffer(gi ask)}} {binding:2 resource:{buffer:buffer(gi state)}} {binding:17 resource:{buffer:buffer(gi sums)}} {binding:19 resource:{buffer:buffer(gi block states)}} {binding:20 resource:{buffer:buffer(gi asked)}} {binding:21 resource:{buffer:buffer(gi groups)}} {binding:23 resource:{buffer:buffer(gi blocks)}} {binding:25 resource:{buffer:buffer(gi wipes)}} {binding:26 resource:{buffer:buffer(gi place)}}]} -> bindGroup(gi choose)
 device().createBindGroup {label:gi list layout:computePipeline(giplan.list).layout0 entries:[{binding:0 resource:{buffer:buffer(gi ask)}} {binding:6 resource:{buffer:buffer(cluster boxes)}} {binding:7 resource:{buffer:buffer(instances)#2}} {binding:8 resource:{buffer:buffer(part instances)}} {binding:13 resource:{buffer:buffer(gi cuts)}} {binding:15 resource:{buffer:buffer(gi items)}} {binding:20 resource:{buffer:buffer(gi asked)}} {binding:22 resource:{buffer:buffer(gi jobs)}} {binding:24 resource:{buffer:buffer(gi blocks)}}]} -> bindGroup(gi list)
 device().createBindGroup {label:gi next layout:computePipeline(giplan.next).layout0 entries:[{binding:2 resource:{buffer:buffer(gi state)}} {binding:20 resource:{buffer:buffer(gi asked)}} {binding:21 resource:{buffer:buffer(gi groups)}}]} -> bindGroup(gi next)#3
-device().createBindGroup {label:gi wipe layout:computePipeline(gi.wipe).layout0 entries:[{binding:12 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:16 resource:{buffer:buffer(gi bricks)}} {binding:20 resource:{buffer:buffer(gi cells)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}} {binding:32 resource:{buffer:buffer(gi wipes)}}]} -> bindGroup(gi wipe)
-device().createBindGroup {label:gi empty layout:computePipeline(gi.empty).layout0 entries:[{binding:33 resource:{buffer:buffer(gi splats)}}]} -> bindGroup(gi empty)
+device().createBindGroup {label:gi wipe layout:computePipeline(gi.wipe).layout0 entries:[{binding:12 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:16 resource:{buffer:buffer(gi bricks)}} {binding:20 resource:{buffer:buffer(gi cells)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}} {binding:33 resource:{buffer:buffer(gi wipes)}}]} -> bindGroup(gi wipe)
+device().createBindGroup {label:gi empty layout:computePipeline(gi.empty).layout0 entries:[{binding:34 resource:{buffer:buffer(gi splats)}}]} -> bindGroup(gi empty)
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
-queue().writeBuffer buffer(gi ask), 0, 96B e663ef4f021e
+queue().writeBuffer buffer(gi ask), 0, 96B 9e18bd8b7e6f
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
 computePass(gi plan).setPipeline computePipeline(giplan.follow)
 computePass(gi plan).setBindGroup 0, bindGroup(gi follow)
@@ -2128,7 +2141,22 @@ computePass(gi trace).setPipeline computePipeline(gi.finer)
 computePass(gi trace).setBindGroup 0, bindGroup(gi finer)
 computePass(gi trace).dispatchWorkgroupsIndirect buffer(gi groups), 204
 computePass(gi trace).end 
-encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi light)
+queue().writeBuffer buffer(gi eye), 0, 80B 384b98d29b3a
+encoder().beginComputePass {label:gi look timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi look)
+computePass(gi look).setPipeline computePipeline(gisee.see)
+computePass(gi look).setBindGroup 0, bindGroup(gi see)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 216
+computePass(gi look).setPipeline computePipeline(gisee.rank)
+computePass(gi look).setBindGroup 0, bindGroup(gi rank)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).setPipeline computePipeline(gisee.level)
+computePass(gi look).setBindGroup 0, bindGroup(gi level)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 240
+computePass(gi look).setPipeline computePipeline(gisee.pick)
+computePass(gi look).setBindGroup 0, bindGroup(gi pick)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).end 
+encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> computePass(gi light)
 computePass(gi light).setPipeline computePipeline(gi.relight)
 computePass(gi light).setBindGroup 0, bindGroup(gi relight)
 computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 144
@@ -2145,10 +2173,10 @@ computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
 computePass(gi light).setBindGroup 0, bindGroup(gi spread)#2
 computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
 computePass(gi light).end 
-encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 272
-encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 272, 16
-encoder().resolveQuerySet querySet()#2, 0, 8, buffer(gi timestamps), 0
-encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 0), 0, 64
+encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 288
+encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 288, 16
+encoder().resolveQuerySet querySet()#2, 0, 10, buffer(gi timestamps), 0
+encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 0), 0, 80
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B a295912d2a6b
 device().createBindGroup {label: layout:computePipeline(vis.args).layout0 entries:[{binding:1 resource:{buffer:buffer(vis set 0)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:10 resource:{buffer:buffer(draw starts 0)}} {binding:11 resource:{buffer:buffer(vis dispatch 0)}} {binding:18 resource:{buffer:buffer(vis pyramid 0)}}]} -> bindGroup(computePipeline(vis.args).layout0)#3
@@ -2778,6 +2806,113 @@ renderPass()#2.setBindGroup 0, bindGroup(renderPipeline(vis.vsSun vis.fsSun).lay
 renderPass()#2.draw 3
 renderPass()#2.executeBundles [bundle()#2]
 renderPass()#2.end 
+queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
+queue().writeBuffer buffer(gi ask), 0, 96B f2fb53ddaaef
+encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
+computePass(gi plan).setPipeline computePipeline(giplan.follow)
+computePass(gi plan).setBindGroup 0, bindGroup(gi follow)
+computePass(gi plan).dispatchWorkgroups 1
+computePass(gi plan).setPipeline computePipeline(giplan.cutCount)
+computePass(gi plan).setBindGroup 0, bindGroup(gi cutCount)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 0
+computePass(gi plan).setPipeline computePipeline(giplan.cutStart)
+computePass(gi plan).setBindGroup 0, bindGroup(gi cutStart)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 12
+computePass(gi plan).setPipeline computePipeline(giplan.cutFill)
+computePass(gi plan).setBindGroup 0, bindGroup(gi cutFill)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 0
+computePass(gi plan).setPipeline computePipeline(giplan.enclose)
+computePass(gi plan).setBindGroup 0, bindGroup(gi enclose)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 24
+computePass(gi plan).setPipeline computePipeline(giplan.stand)
+computePass(gi plan).setBindGroup 0, bindGroup(gi stand)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 36
+computePass(gi plan).setPipeline computePipeline(giplan.reach)
+computePass(gi plan).setBindGroup 0, bindGroup(gi reach)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 48
+computePass(gi plan).setPipeline computePipeline(giplan.next)
+computePass(gi plan).setBindGroup 0, bindGroup(gi next)
+computePass(gi plan).dispatchWorkgroups 1
+computePass(gi plan).setPipeline computePipeline(giplan.reachParts)
+computePass(gi plan).setBindGroup 0, bindGroup(gi reachParts)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 60
+computePass(gi plan).setPipeline computePipeline(giplan.next)
+computePass(gi plan).setBindGroup 0, bindGroup(gi next)#2
+computePass(gi plan).dispatchWorkgroups 1
+computePass(gi plan).setPipeline computePipeline(giplan.mark)
+computePass(gi plan).setBindGroup 0, bindGroup(gi mark)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 72
+computePass(gi plan).setPipeline computePipeline(giplan.choose)
+computePass(gi plan).setBindGroup 0, bindGroup(gi choose)
+computePass(gi plan).dispatchWorkgroups 1
+computePass(gi plan).setPipeline computePipeline(giplan.list)
+computePass(gi plan).setBindGroup 0, bindGroup(gi list)
+computePass(gi plan).dispatchWorkgroupsIndirect buffer(gi groups), 84
+computePass(gi plan).setPipeline computePipeline(giplan.next)
+computePass(gi plan).setBindGroup 0, bindGroup(gi next)#3
+computePass(gi plan).dispatchWorkgroups 1
+computePass(gi plan).end 
+encoder().beginComputePass {label:gi fill timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:2 endOfPassWriteIndex:3}} -> computePass(gi fill)
+computePass(gi fill).setPipeline computePipeline(gi.wipe)
+computePass(gi fill).setBindGroup 0, bindGroup(gi wipe)
+computePass(gi fill).dispatchWorkgroupsIndirect buffer(gi groups), 192
+computePass(gi fill).setPipeline computePipeline(gi.empty)
+computePass(gi fill).setBindGroup 0, bindGroup(gi empty)
+computePass(gi fill).dispatchWorkgroupsIndirect buffer(gi groups), 120
+computePass(gi fill).setPipeline computePipeline(gi.splat)
+computePass(gi fill).setBindGroup 0, bindGroup(gi splat)
+computePass(gi fill).dispatchWorkgroupsIndirect buffer(gi groups), 96
+computePass(gi fill).setPipeline computePipeline(gi.ground)
+computePass(gi fill).setBindGroup 0, bindGroup(gi ground)
+computePass(gi fill).dispatchWorkgroupsIndirect buffer(gi groups), 108
+computePass(gi fill).setPipeline computePipeline(gi.resolve)
+computePass(gi fill).setBindGroup 0, bindGroup(gi resolve)
+computePass(gi fill).dispatchWorkgroupsIndirect buffer(gi groups), 120
+computePass(gi fill).end 
+encoder().beginComputePass {label:gi trace timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:4 endOfPassWriteIndex:5}} -> computePass(gi trace)
+computePass(gi trace).setPipeline computePipeline(gi.trace)
+computePass(gi trace).setBindGroup 0, bindGroup(gi trace)
+computePass(gi trace).dispatchWorkgroupsIndirect buffer(gi groups), 132
+computePass(gi trace).setPipeline computePipeline(gi.finer)
+computePass(gi trace).setBindGroup 0, bindGroup(gi finer)
+computePass(gi trace).dispatchWorkgroupsIndirect buffer(gi groups), 204
+computePass(gi trace).end 
+queue().writeBuffer buffer(gi eye), 0, 80B 472f5a03ecbc
+encoder().beginComputePass {label:gi look timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi look)
+computePass(gi look).setPipeline computePipeline(gisee.see)
+computePass(gi look).setBindGroup 0, bindGroup(gi see)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 216
+computePass(gi look).setPipeline computePipeline(gisee.rank)
+computePass(gi look).setBindGroup 0, bindGroup(gi rank)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).setPipeline computePipeline(gisee.level)
+computePass(gi look).setBindGroup 0, bindGroup(gi level)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 240
+computePass(gi look).setPipeline computePipeline(gisee.pick)
+computePass(gi look).setBindGroup 0, bindGroup(gi pick)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).end 
+encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> computePass(gi light)
+computePass(gi light).setPipeline computePipeline(gi.relight)
+computePass(gi light).setBindGroup 0, bindGroup(gi relight)
+computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 144
+computePass(gi light).setBindGroup 0, bindGroup(gi relight)#2
+computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 156
+computePass(gi light).setPipeline computePipeline(gi.gather)
+computePass(gi light).setBindGroup 0, bindGroup(gi gather)
+computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 168
+computePass(gi light).setBindGroup 0, bindGroup(gi gather)#2
+computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 168
+computePass(gi light).setPipeline computePipeline(gi.spread)
+computePass(gi light).setBindGroup 0, bindGroup(gi spread)
+computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
+computePass(gi light).setBindGroup 0, bindGroup(gi spread)#2
+computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
+computePass(gi light).end 
+encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 288
+encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 288, 16
+encoder().resolveQuerySet querySet()#2, 0, 10, buffer(gi timestamps), 0
+encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 1), 0, 80
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B 00aa38a727a5
 encoder().clearBuffer buffer(visibility buffer)
@@ -3042,6 +3177,8 @@ encoder().finish  -> commands()
 queue().submit [commands()]
 buffer(needs back 1).mapAsync 1
 buffer(timestamps back 1).mapAsync 1
+buffer(gi state back 0).mapAsync 1
+buffer(gi timestamps back 1).mapAsync 1
 buffer(contact timestamps back 1).mapAsync 1
 buffer(air timestamps back 1).mapAsync 1
 device().createTexture {size:[1024 1024 1] format:bc1-rgba-unorm mipLevelCount:11 label:colour usage:6} -> texture(colour)#5
@@ -3810,6 +3947,8 @@ buffer(blocks)#7.destroy
 buffer(block params)#7.destroy 
 buffer(needs back 1).unmap 
 buffer(timestamps back 1).unmap 
+buffer(gi state back 0).unmap 
+buffer(gi timestamps back 1).unmap 
 buffer(contact timestamps back 1).unmap 
 buffer(air timestamps back 1).unmap 
 -- frame 3
@@ -4070,7 +4209,7 @@ bundleEncoder(clusters 1 shadow 0 true false)#2.finish  -> bundle()#7
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
-queue().writeBuffer buffer(gi ask), 0, 96B 6b050eb87aa0
+queue().writeBuffer buffer(gi ask), 0, 96B 666aba94c7cf
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
 computePass(gi plan).setPipeline computePipeline(giplan.follow)
 computePass(gi plan).setBindGroup 0, bindGroup(gi follow)
@@ -4140,7 +4279,22 @@ computePass(gi trace).setPipeline computePipeline(gi.finer)
 computePass(gi trace).setBindGroup 0, bindGroup(gi finer)
 computePass(gi trace).dispatchWorkgroupsIndirect buffer(gi groups), 204
 computePass(gi trace).end 
-encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi light)
+queue().writeBuffer buffer(gi eye), 0, 80B fab1ddfe78c9
+encoder().beginComputePass {label:gi look timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi look)
+computePass(gi look).setPipeline computePipeline(gisee.see)
+computePass(gi look).setBindGroup 0, bindGroup(gi see)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 216
+computePass(gi look).setPipeline computePipeline(gisee.rank)
+computePass(gi look).setBindGroup 0, bindGroup(gi rank)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).setPipeline computePipeline(gisee.level)
+computePass(gi look).setBindGroup 0, bindGroup(gi level)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 240
+computePass(gi look).setPipeline computePipeline(gisee.pick)
+computePass(gi look).setBindGroup 0, bindGroup(gi pick)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).end 
+encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> computePass(gi light)
 computePass(gi light).setPipeline computePipeline(gi.relight)
 computePass(gi light).setBindGroup 0, bindGroup(gi relight)
 computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 144
@@ -4157,10 +4311,10 @@ computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
 computePass(gi light).setBindGroup 0, bindGroup(gi spread)#2
 computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
 computePass(gi light).end 
-encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 272
-encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 272, 16
-encoder().resolveQuerySet querySet()#2, 0, 8, buffer(gi timestamps), 0
-encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 1), 0, 64
+encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 288
+encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 288, 16
+encoder().resolveQuerySet querySet()#2, 0, 10, buffer(gi timestamps), 0
+encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 0), 0, 80
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B 9e81d5d1e526
 device().createBindGroup {label: layout:computePipeline(vis.args).layout0 entries:[{binding:1 resource:{buffer:buffer(vis set 0)}} {binding:7 resource:{buffer:buffer(cluster list 0)}} {binding:9 resource:{buffer:buffer(cut work 0)}} {binding:10 resource:{buffer:buffer(draw starts 0)}} {binding:11 resource:{buffer:buffer(vis dispatch 0)}} {binding:18 resource:{buffer:buffer(vis pyramid 0)}}]} -> bindGroup(computePipeline(vis.args).layout0)#6
@@ -4473,14 +4627,14 @@ buffer(needs back 0).mapAsync 1
 buffer(timestamps back 0).mapAsync 1
 buffer(wanted back 1).mapAsync 1
 buffer(gi state back 0).mapAsync 1
-buffer(gi timestamps back 1).mapAsync 1
+buffer(gi timestamps back 0).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 buffer(wanted back 1).unmap 
 buffer(gi state back 0).unmap 
-buffer(gi timestamps back 1).unmap 
+buffer(gi timestamps back 0).unmap 
 buffer(contact timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 4
@@ -5071,7 +5225,7 @@ renderPass().draw 3
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
-queue().writeBuffer buffer(gi ask), 0, 96B 5ccacd599cfc
+queue().writeBuffer buffer(gi ask), 0, 96B b2642c794103
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
 computePass(gi plan).setPipeline computePipeline(giplan.follow)
 computePass(gi plan).setBindGroup 0, bindGroup(gi follow)
@@ -5141,7 +5295,22 @@ computePass(gi trace).setPipeline computePipeline(gi.finer)
 computePass(gi trace).setBindGroup 0, bindGroup(gi finer)
 computePass(gi trace).dispatchWorkgroupsIndirect buffer(gi groups), 204
 computePass(gi trace).end 
-encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi light)
+queue().writeBuffer buffer(gi eye), 0, 80B c4e688602e0f
+encoder().beginComputePass {label:gi look timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:6 endOfPassWriteIndex:7}} -> computePass(gi look)
+computePass(gi look).setPipeline computePipeline(gisee.see)
+computePass(gi look).setBindGroup 0, bindGroup(gi see)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 216
+computePass(gi look).setPipeline computePipeline(gisee.rank)
+computePass(gi look).setBindGroup 0, bindGroup(gi rank)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).setPipeline computePipeline(gisee.level)
+computePass(gi look).setBindGroup 0, bindGroup(gi level)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 240
+computePass(gi look).setPipeline computePipeline(gisee.pick)
+computePass(gi look).setBindGroup 0, bindGroup(gi pick)
+computePass(gi look).dispatchWorkgroupsIndirect buffer(gi groups), 228
+computePass(gi look).end 
+encoder().beginComputePass {label:gi light timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:8 endOfPassWriteIndex:9}} -> computePass(gi light)
 computePass(gi light).setPipeline computePipeline(gi.relight)
 computePass(gi light).setBindGroup 0, bindGroup(gi relight)
 computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 144
@@ -5158,10 +5327,10 @@ computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
 computePass(gi light).setBindGroup 0, bindGroup(gi spread)#2
 computePass(gi light).dispatchWorkgroupsIndirect buffer(gi groups), 180
 computePass(gi light).end 
-encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 272
-encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 272, 16
-encoder().resolveQuerySet querySet()#2, 0, 8, buffer(gi timestamps), 0
-encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 0), 0, 64
+encoder().copyBufferToBuffer buffer(gi state), 0, buffer(gi state back 0), 0, 288
+encoder().copyBufferToBuffer buffer(gi asked), 0, buffer(gi state back 0), 288, 16
+encoder().resolveQuerySet querySet()#2, 0, 10, buffer(gi timestamps), 0
+encoder().copyBufferToBuffer buffer(gi timestamps), 0, buffer(gi timestamps back 1), 0, 80
 queue().writeBuffer buffer(vis set 0), 0, 32B b49c57d7a38b
 queue().writeBuffer buffer(vis pyramid 0), 0, 80B 0615d7b79ea5
 encoder().clearBuffer buffer(visibility buffer)
@@ -5420,7 +5589,7 @@ buffer(needs back 0).mapAsync 1
 buffer(timestamps back 0).mapAsync 1
 buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
-buffer(gi timestamps back 0).mapAsync 1
+buffer(gi timestamps back 1).mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 queue().copyExternalImageToTexture {source:bitmap(51e120b52f0e)}, {texture:texture(tile colour) premultipliedAlpha:false}, [528 528]
@@ -5487,7 +5656,7 @@ buffer(needs back 0).unmap
 buffer(timestamps back 0).unmap 
 buffer(wanted back 0).unmap 
 buffer(gi state back 0).unmap 
-buffer(gi timestamps back 0).unmap 
+buffer(gi timestamps back 1).unmap 
 buffer(contact timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 
 -- frame 14

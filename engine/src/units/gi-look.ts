@@ -11,13 +11,17 @@ import type { MeshRaster } from './meshes.ts';
 const NB = [8, 4, 8] as const, SIDE = 16;
 /** pages that came wait so many frames for each other at most */
 const CUTS = 12;
-export interface GiFrame { /** what the volumes lie round (gi-focus.ts) */ readonly eye: ArrayLike<number>; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[] }
+/** While the eye moves, the light looks so many frames apart for the cells that the picture reads */
+const VIEWS = 16;
+export interface GiFrame { /** what the volumes lie round (gi-focus.ts) */ readonly eye: ArrayLike<number>; /** a unit vector to the sun */ readonly sun: readonly number[]; readonly sunCol: readonly number[]; readonly sky: readonly number[]; /** world -> clip of the picture, without the shifts of its frames */ readonly view?: ArrayLike<number> }
 /** off: how far off a surface the light is read (cells). back: the share of the last round's light that the voxels take (1; 0: one bounce, a test). tight: how much less a cell takes of the cells round it */
 export interface GiTune { off: number; back: number; tight: number }
 
 export class GiLook {
   /** the numbers of the last look, and the last frame in which something was another one than before */
   readonly #was = new Float64Array(24).fill(NaN); #changed = 0; /** the last frame that the GPU was given */ #sent = -2; #cutAt = -CUTS; #cutOf = -1; #leftOf = -1; #told = true;
+  /** the picture of the last frame, the frame of its last change, and the last frame in which the plan was told to look at it */
+  readonly #view = new Float32Array(16); #turned = 0; #viewed = 0;
   /** voxel: metres a voxel of the fine volume. ratio: how many times larger the coarse one's are */
   constructor(readonly plan: GiWork, readonly means: GiMeans, readonly mesh: MeshRaster, readonly clusters: ClusterRaster | null, readonly tune: GiTune, readonly voxel: number, readonly ratio: number) {}
 
@@ -41,6 +45,8 @@ export class GiLook {
     if (this.#isNew(13, f.sunCol[3] ?? 0)) light = true; if (this.#isNew(14, t.back)) light = true; if (this.#isNew(15, t.tight)) light = true; if (this.#isNew(16, t.off)) light = true;
     if (light) { v.light++; some = true; }
     if (!this.#told) { this.#told = true; some = true; }
+    // (a look reads the picture before it: so it comes in the first frame after the last change, and now and then in between)
+    const last = this.#turned; if (this.#turns(f.view)) this.#turned = now; if (this.#turned >= this.#viewed && (this.#turned < now || (last === now - 1 && now - this.#viewed >= VIEWS))) { this.#viewed = now; v.view++; some = true; }
     // (an eye that stands where a frame has asked the GPU already moves no volume)
     let moved = false; for (let k = 0; k < 3; k++) if (this.#was[17 + k] !== f.eye[k]!) moved = true;
     if (moved && this.#leaves(f)) some = true;
@@ -48,6 +54,8 @@ export class GiLook {
     for (let k = 0; k < 3; k++) this.#was[17 + k] = f.eye[k]!;
     return true;
   }
+  /** whether the picture is another one than in the last frame */
+  #turns(view: ArrayLike<number> | undefined): boolean { if (!view) return false; const w = this.#view; let some = false; for (let i = 0; i < 16; i++) if (w[i] !== view[i]!) { w[i] = view[i]!; some = true; } return some; }
   /** whether a volume follows the eye to other blocks */
   #leaves(f: GiFrame): boolean {
     const o = this.plan.seen.org; for (let v = 0; v < 2; v++) for (let a = 0; a < 3; a++) { const n = NB[a]!, e = f.eye[a]! / (this.voxel * (v ? this.ratio : 1) * SIDE) + (a === 1 ? 0.2 * n : 0), at = o[4 * v + a]!; if (follow(at, e, n) !== at) return true; }
@@ -58,5 +66,5 @@ export class GiLook {
   /** and nothing was left to do at all */
   get #done(): boolean { return this.even && !this.plan.seen.finer; }
   /** The GPU has told of the last frame that it was given, that frame left nothing to do, and no page waits for the plan */
-  get calm(): boolean { return this.#done && this.plan.seen.shown && this.plan.seen.tick === this.#sent && (!this.clusters || this.clusters.made === this.#cutOf && this.clusters.settled !== false); }
+  get calm(): boolean { return this.#done && this.#turned < this.#viewed && this.plan.seen.shown && this.plan.seen.tick === this.#sent && (!this.clusters || this.clusters.made === this.#cutOf && this.clusters.settled !== false); }
 }

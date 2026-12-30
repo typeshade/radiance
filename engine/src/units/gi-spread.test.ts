@@ -1,14 +1,11 @@
 // What the kernel `spread` (shaders/gi.shade.ts) puts into the four textures of the light: the shader's own code, run on the CPU. The draws and
 // `relight` read these texels at the places that lib-gi.shade.ts placeIn says.
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { ENGINE, TYPESHADE_SRC } from '../../tools/env.ts';
+import { TYPESHADE_SRC } from '../../tools/env.ts';
+import { moduleOf } from '../../tools/gi/kernels.ts';
 
-const { compile } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
-const { compileModuleJs } = await import(TYPESHADE_SRC + '/index.ts') as typeof import('typeshade');
 const { CpuTexture } = await import(TYPESHADE_SRC + '/core/cpu-texture.ts' as string) as { CpuTexture: new (w: number, h: number, format: string) => object };
-const file = `${ENGINE}/shaders/gi.shade.ts`, r = compile(readFileSync(file, 'utf8'), { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } });
-const M = compileModuleJs(r.module);
+const M = moduleOf();
 const fn = (name: string) => M.fns[name] as (...a: unknown[]) => number;
 
 /** a texture that keeps what was stored in it, by texel */
@@ -27,8 +24,8 @@ function spread(lv: number, x: number, y: number, z: number, light: number): Kep
   const at = fn('cellAt')(lv, [x, y, z]); cells[at] = (1 << 31 | 1 << 13) >>> 0;
   const word = (v: readonly number[], w: number): number => [v[0]!, v[1]!, v[2]!, w].reduce((a, x, i) => (a | (Math.round(x * 127) & 255) << 8 * i) >>> 0, 0);
   raw[at] = [light, word(WAYS[0], 1), word(WAYS[1], 0), word(WAYS[2], LEAF)];
-  M.setBinding('u', { land: [0, 0, 0, 0.8] } as never); M.setBinding('run', { a: [lv, 0, 0, 0] } as never); M.setBinding('cells', cells as never); M.setBinding('raw', raw as never);
-  ['giAW', 'giRW', 'giGW', 'giBW'].forEach((n, i) => M.setBinding(n, textures[i] as never));
+  M.set('u', { land: [0, 0, 0, 0.8] } as never); M.set('run', { a: [lv, 0, 0, 0] } as never); M.set('cells', cells as never); M.set('raw', raw as never);
+  ['giAW', 'giRW', 'giGW', 'giBW'].forEach((n, i) => M.set(n, textures[i] as never));
   fn('spread')([x + 64 * y + 2048 * z, 0, 0]);
   return textures;
 }

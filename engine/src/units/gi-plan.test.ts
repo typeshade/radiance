@@ -7,7 +7,7 @@ import { light } from '../../tools/gi/cpu.ts';
 import { randomSpec, some } from '../../tools/gi/random_spec.ts';
 import { blockAt, compare, contents, none } from '../../tools/gi/reference.ts';
 import type { Did } from '../../tools/gi/did.ts';
-import { GLIDE } from '../../tools/gi/rules.ts';
+import { CASTS, GLIDE, SPELL } from '../../tools/gi/rules.ts';
 import { PAGES, random, world, type Run, type World } from '../../tools/gi/world.ts';
 
 type Light = Awaited<ReturnType<typeof light>>;
@@ -102,22 +102,44 @@ test('under a sun that moves in every frame the light takes one step a frame onc
   expect(await turn(400)).toBe(100); w.land([[0, 4, 4]]); await turn(400); expect(await turn(400)).toBe(100); expect(l.faults).toEqual([]);
 });
 
-/** the other ways in these frames: the sets, the blocks that were counted, and the steps of the light to them */
-const finer = (did: readonly Did[]): { sets: number; counts: number; steps: number } => ({ sets: did.reduce((n, d) => n + d.sets.length, 0), counts: did.reduce((n, d) => n + d.counts.length, 0), steps: did.filter((d) => d.glides).length });
-test('once the light shows, each block with cells that a surface reads takes its sets of other ways, the near ones first, then nothing runs. Another sun asks for none', async () => {
+/** the other ways in these frames: the cells that took a set, the frames in which some did, the looks for them, and the steps of the light to them */
+const finer = (did: readonly Did[]): { cells: number; casts: number; looks: number; steps: number } => ({ cells: did.reduce((n, d) => n + d.cells, 0), casts: did.filter((d) => d.cells).length, looks: did.filter((d) => d.looks).length, steps: did.filter((d) => d.glides).length });
+test('once the light shows, each cell that the picture reads takes its sets of other ways, then nothing runs. Another sun asks for none', async () => {
   const w = world(), l = await light(w); all(w); w.land([[0, 2, 2], [1, -8, 6]]); let sun: [number, number, number] = [0, 1, 0];
   const quiet = async (): Promise<void> => { expect(l.g.atRest).toBe(true); for (let i = 0; i < 40; i++) expect(await l.frame(0, 0, sun)).toBeNull(); expect(l.faults).toEqual([]); };
-  // (rules.ts holds each frame to the order, and each block to its sets)
-  const first = await l.rest(0, 0), f = finer(first); await quiet(); expect(f.sets).toBeGreaterThan(200); expect(f.steps).toBeGreaterThanOrEqual(GLIDE); expect(f.counts).toBeLessThan(512);
+  // (rules.ts holds each frame to the order and the work)
+  const f = finer(await l.rest(0, 0)); await quiet(); expect(f.cells).toBeGreaterThan(1000); expect(f.steps).toBeGreaterThanOrEqual(GLIDE); expect(l.want.left).toBe(0);
   // another sun: 8 rounds, and the sets that are there hold
-  sun = [0.6, 0.8, 0]; let was = l.g.stats.rounds; expect(finer(await l.rest(0, 0, 8, sun))).toEqual({ sets: 0, counts: 0, steps: 0 }); expect(l.g.stats.rounds).toBe(was + 8); await quiet();
+  sun = [0.6, 0.8, 0]; let was = l.g.stats.rounds; const none = finer(await l.rest(0, 0, 8, sun)); expect(none.cells + none.steps).toBe(0); expect(l.g.stats.rounds).toBe(was + 8); await quiet();
   // a plant that comes: only the blocks next to its blocks begin again
-  was = l.g.stats.rounds; w.land([[0, -3, 5]]); const one = finer(await l.rest(0, 0, 8, sun)); await quiet(); expect(one.sets).toBeGreaterThan(0); expect(one.sets).toBeLessThan(f.sets / 2); expect(l.g.stats.rounds).toBeGreaterThanOrEqual(was + 8);
+  was = l.g.stats.rounds; w.land([[0, -3, 5]]); const one = finer(await l.rest(0, 0, 8, sun)); await quiet(); expect(one.cells).toBeGreaterThan(0); expect(l.g.stats.rounds).toBeGreaterThanOrEqual(was + 8);
   // under a sun that moves all the time they come too
-  w.land([[0, 4, 3]]); const did: Did[] = []; for (let i = 0; i < 300; i++) { const d = await l.frame(0, 0, [Math.sin(i / 1000), Math.cos(i / 1000), 0]); l.fast(); if (d) did.push(d); } expect(finer(did).sets).toBeGreaterThan(0); expect(did.at(-1)!.wait).toBe(0); expect(l.faults).toEqual([]);
+  w.land([[0, 4, 3]]); const did: Did[] = []; for (let i = 0; i < 300; i++) { const d = await l.frame(0, 0, [Math.sin(i / 1000), Math.cos(i / 1000), 0]); l.fast(); if (d) did.push(d); } expect(finer(did).cells).toBeGreaterThan(0); expect(l.want.left).toBe(0); expect(l.faults).toEqual([]);
   // `even` tells when the light was as good as 32 ways make it: before the sets
   const n = world(), m = await light(n); all(n); n.land([[0, 2, 2]]); let even = 0, k = 0; while (!m.g.atRest || k < 3) { await m.frame(0, 0); k++; if (m.g.even && !even && k > 3) even = k; } expect(even).toBeGreaterThan(7); expect(even).toBeLessThan(k - 8);
 });
+
+test('where every cell of the scene counts, and more than there are, a view ends after so much work, and nothing runs then', async () => {
+  const w = world(), l = await light(w); all(w); w.land([[0, 2, 2], [1, -8, 6]]); const eye = (a: number): number[] => Array.from({ length: 16 }, (_, i) => i + a);
+  l.want.left = 1e9; const view = async (a: number): Promise<Did[]> => { const did: Did[] = []; for (let i = 0; !l.g.atRest || i < 20; i++) { if (i > 5000) throw new Error('it finds no rest'); const d = await l.frame(0, 0, undefined, 8, eye(a)); l.fast(); if (d) did.push(d); } return did; };
+  await view(0); for (const a of [1, 2]) {
+    // the picture turned once: CASTS frames with sets, their looks, the steps of the light. Each frame keeps to its room (rules.ts)
+    const did = await view(a), f = finer(did); expect(f.casts).toBe(CASTS); expect(did.at(-1)!.casts).toBe(CASTS); expect(f.looks).toBeLessThanOrEqual(CASTS / SPELL + 1); expect(did.length).toBeLessThan(CASTS * (SPELL + 3) / SPELL + 2 * GLIDE + 10);
+    for (let i = 0; i < 40; i++) expect(await l.frame(0, 0, undefined, 8, eye(a))).toBeNull();
+  }
+  // a picture that turns in each frame gets them all the time, and no more in a frame
+  for (let i = 0; i < 100; i++) await l.frame(0, 0, undefined, 8, eye(10 + i)); expect(l.g.atRest).toBe(false); expect(l.faults).toEqual([]);
+  // with nothing left to look for it asks for a look now and then
+  l.want.left = 0; await view(3); let some = 0; for (let i = 0; i < 160; i++) if (await l.frame(0, 0, undefined, 8, eye(200 + i))) some++; expect(some).toBeLessThan(80); expect(l.faults).toEqual([]);
+});
+
+test('the light comes to rest after each change: pages that are missing, an eye that moves, a step of the sun, a room with something on every side', async () => {
+  const w = world(), l = await light(w), R = random(5), quiet = async (x: number, z: number, y: number, sun: [number, number, number]): Promise<void> => { const did = await l.rest(x, z, y, sun); expect(did.length).toBeGreaterThan(8); expect(l.want.left).toBe(0); for (let i = 0; i < 20; i++) expect(await l.frame(x, z, sun, y)).toBeNull(); expect(l.faults).toEqual([]); };
+  // no page of the second model, then a part of them, then all
+  w.page(0, true); w.page(1, true); w.land([[0, 2, 2], [1, -8, 6], [1, 9, -3]]); await quiet(0, 0, 8, [0, 1, 0]); expect(l.g.stats.unseen).toBeGreaterThan(0); w.page(2, true); await quiet(0, 0, 8, [0, 1, 0]); all(w); await quiet(0, 0, 8, [0, 1, 0]);
+  await quiet(9, -5, 8, [0, 1, 0]); await quiet(9, -5, 8, [0.6, 0.8, 0]);
+  w.land(Array.from({ length: 300 }, () => [Math.floor(R() * 2), 200 / 3 + R() * 30, (R() - 0.5) * 30] as const)); await quiet(81, 0, 3, [0.6, 0.8, 0]);
+}, 30000);
 
 test('an image that comes while the light is at rest wakes it', async () => {
   const w = world(), l = await light(w); all(w); w.clusters.draws[1]!.mat = 5; w.mesh.tex.set(0, { color: {} }); w.land([[1, 2, 2]]); await l.rest(0, 0);

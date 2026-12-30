@@ -1,20 +1,16 @@
-// In place of the kernel `finer` of shaders/gi.shade.ts where no voxels are (gpu.ts): it says of each block that is to be counted how many of its cells
-// a surface reads. The numbers are made up (rules.ts cellsOf). It is a text, for the type check does not know the names of a shader.
+// In place of the kernels of shaders/gisee.shade.ts where no picture is (gpu.ts): a look finds cells until so many took a set in all. It is a text, for
+// the type check does not know the names of a shader.
 export const COUNT = `"use typeshade";
-import { TO_COUNT } from "../../shaders/lib-gifine.shade.ts";
-import { bits } from "../../shaders/math/bits.shade.ts";
+import { LISTED, ROOM_AT } from "../../shaders/lib-gifine.shade.ts";
 
-declare const blocks: storage<array<vec4<i32>>>;
-declare const setsW: storage<array<atomic<u32>>, "read_write">;
+declare const asked: storage<array<atomic<u32>>, "read_write">;
+declare const took: storage<array<u32>, "read_write">;
+const WANT: u32 = 20000;
 
 @compute([1, 1, 1])
-export function count(wid: builtin<"workgroup_id">): void {
-  const w = u32(blocks[12 + wid.y].w);
-  const i = w & 511;
-  if (wid.x == 0 && bits(w, 10, 4) == TO_COUNT && i % 5 != 0) {
-    atomicOr(setsW[i], u32(1) << (i % 8));
-    atomicOr(setsW[i], u32(1) << ((i + 1) % 8));
-    atomicAdd(setsW[i], (1 + i % 128) * 256);
-  }
+export function count(): void {
+  const n = min(atomicLoad(asked[ROOM_AT]), WANT - min(took[0], WANT));
+  atomicStore(asked[LISTED], n);
+  took[0] = took[0] + n;
 }
 `;

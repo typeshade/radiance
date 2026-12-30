@@ -1,10 +1,11 @@
 "use typeshade";
 
-// What more ways than the kept 32 say of a cell of the indirect light (docs/gi.md, More ways at rest). The 32 ways of a cell are always the same, so
+// What more ways than the kept 32 say of a cell of the indirect light (docs/gi.md, Other ways at rest). The 32 ways of a cell are always the same, so
 // their error stays at its place in the world. Most of it is in how much of the sky the cell sees, and that is a matter of the place alone: it holds
 // under every sun. So a cell looks along some sets of other ways one time, and what they say of the sky beyond the 32 is kept.
 // A sky is the sum of the ways that came to it (xyz) and their number (w), as a mean over all ways.
 // It declares no binding, so a test runs each function on the CPU.
+import { cubeIndex } from "./math/bits.shade.ts";
 
 /** sets of 32 other ways that a cell looks along, by its volume. The ways of a coarse cell differ more */
 export function setsOf(lv: u32): u32 {
@@ -31,24 +32,43 @@ export function skyOf(own: vec4, more: vec4): vec4 {
   return vec4(way * min(1., share / max(length(way), 0.0000001)), share);
 }
 
-// ---- what the plan knows of a block (giplan.shade.ts), in one word: a bit for each layer of cells with a cell of use << 0, how many such cells << 8,
-// the sets that they have << 20, and whether they were counted << 31. The kernel `finer` counts them
-export const COUNTED: u32 = 2147483648;
-export const ONE_SET: u32 = 1048576;
-export const ONE_CELL: u32 = 256;
-/** in place of the number of a set: the cells are counted */
-export const TO_COUNT: u32 = 15;
-export function cellsIn(w: u32): u32 {
-  return (w >> 8) & 1023;
+// ---- which cells look along other ways (gisee.shade.ts): those that the picture reads
+/** the cell c of volume lv (any whole numbers: it wraps). Block by block, 8 x 8 x 8 cells each */
+export function cellAt(lv: u32, c: vec3<i32>): u32 {
+  const w = vec3u(u32(c.x & 63), u32(c.y & 31), u32(c.z & 63));
+  return (lv * 256 + (w.x >> 3) + (w.y >> 3) * 8 + (w.z >> 3) * 32) * 512 + cubeIndex(w & vec3u(7), 3);
 }
-export function setsIn(w: u32): u32 {
-  return (w >> 20) & 15;
+/** the word of a cell: the sets that it has << 0, its rank in this look << 8 */
+export function setsOfCell(w: u32): u32 {
+  return w & 255;
 }
-/** what a block of that volume waits for: 2 its count, 1 a set, 0 nothing */
-export function waitsFor(w: u32, lv: u32): u32 {
-  return select(select(u32(0), u32(1), cellsIn(w) > 0 && setsIn(w) < setsOf(lv)), u32(2), (w & COUNTED) == 0);
+export function rankOfCell(w: u32): u32 {
+  return w >> 8;
 }
-/** the block i on the list of a frame: its set, and the layers */
-export function setEntry(i: u32, w: u32): i32 {
-  return i32(i | (select(setsIn(w), TO_COUNT, (w & COUNTED) == 0) << 10) | ((w & 255) << 16));
+export const RANKS: u32 = 32;
+/** the share of a sample of the picture that a first set is worth at least */
+const LEAST: f32 = 0.125;
+/** How much a next set of a cell helps the picture: 0 nothing, then the higher the more, two ranks for twice as much. reads: the samples of the
+ *  picture that the light of the cell goes to. sets: those it has. The square of its error falls by 1 / ((k + 1) (k + 2)) with the set after k of them,
+ *  and a coarse cell has twice the square of a fine one */
+export function rankOf(reads: f32, sets: u32, lv: u32): u32 {
+  const k = f32(sets);
+  const worth = reads * f32(1 + lv) * 2. / ((k + 1.) * (k + 2.));
+  if (sets >= setsOf(lv) || worth < LEAST) {
+    return 0;
+  }
+  return u32(clamp(1. + floor(2. * log2(worth / LEAST)), 1., f32(RANKS - 1)));
 }
+/** the share of a cell's light that goes to a cell which lies o off (gi.shade.ts spread): about 1 in all over the 27 */
+export function shareOf(o: vec3): f32 {
+  return exp(-0.8 * dot(o, o)) / 6.85;
+}
+
+// ---- where the counts of a look lie in `asked` (giplan.shade.ts), after the lists of the plan
+export const LISTED: u32 = 4;     // the cells on the list
+export const ROOM_AT: u32 = 5;    // as many as the next frames can take
+export const RANK_AT: u32 = 6;    // the lowest rank that gets on it
+export const SHARE_AT: u32 = 7;   // the share of the cells of that rank, of 65536
+export const COUNT_AT: u32 = 8;   // how many cells have each rank
+export const NEAR_AT: u32 = 40;   // a bit for each block with a cell that the picture reads in it or next to it
+export const ASKED: u32 = 56;

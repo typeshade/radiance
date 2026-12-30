@@ -454,7 +454,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   const aged = !!geo && clustered.size > 0 && !!rocks && nTiles > 0 && !!doc.weather && o.render?.weather !== 0, art = aged ? doc.weather!.painting?.file : undefined, artP = art ? get(new URL(art.p, sceneUrl).href) : null; artP?.catch(() => undefined);
   // the JSON boundary: programs.json is the manifest tools/gen_program_types.ts typed (src/gpu/program-types.ts)
   const packs = packsAll as { readonly [K in keyof ProgramBindings]: Pack<ProgramBindings[K]> };
-  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
+  const raw = packsAll as unknown as Record<'mesh' | 'cull' | 'place' | 'bcenc' | 'etcenc' | 'clusters' | 'vis' | 'hzb' | 'post' | 'gi' | 'giplan' | 'gisee' | 'contact' | 'tiles' | 'air' | 'sand' | 'weather', RasterPack>;
   const eg = await openEngineGpu(gpu, { sky: packs.sky, terrain: packs.terrain, texprep: packs.texprep }); stamp('programs'); log?.end('gpu');
   if (log) log.memory = () => ({ total: eg.ledger.total, peak: eg.ledger.peak, ceiling: ceilingMB * 1e6, parts: Object.entries(eg.ledger.byCategory()).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]) });
   const prep = prepPipelines(eg, { pack: blocks === 'etc2' ? raw.etcenc : raw.bcenc, kind: blocks, measure: !!o.textures?.check }); stamp('device');
@@ -647,7 +647,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   let weatherIn = false, artIn = false;
   // ---- the indirect light
   const SKY = [0.42, 0.56, 0.78], groundView = () => ({ view: arrayView(groundPairs.get(FIRST)!.color.texture), n: gm.length });
-  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN, work: raw.giplan }) : null;
+  const gi = giOn ? new GiLight(eg, raw.gi, mesh, clusters, giTex, { scene, height: viewOf(texOf(HT)), ground: groundView, shadow: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow'), smp: eg.nativeSampler('tile'), voxel: o.render?.giVoxel || 0.25, ratio: o.render?.giRatio || 4, texel: 2 * farHalf(FRAME_DEFAULTS, scene.size).half / SHN, work: raw.giplan, see: raw.gisee }) : null;
   const contact = giOn || keeps ? new Contact(eg, raw.contact, S, giTex.near, ...(keeps ? [{ frame: { buffer: mesh.cullOut.frame[0]! }, shadowMap: arrayView(shadowTex.texture), shadowSmp: eg.nativeSampler('shadow') }] : [])) : null;
   // ---- the light in the air: over the drawn scene, before the picture chain
   const airOn = (o.render?.air ?? -1) === 1 || ((o.render?.air ?? -1) < 0 && !!doc.sky.air), medium = mediumOf(doc.sky, scene.height.min);
@@ -787,8 +787,8 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     const fv = frameValues(camera, W, Hh, time, A, opts, { size: scene.size, heightMin: scene.height.min, grid: GRID, groundDetail: S === 1 ? 1 : 0, sun: sun.dir, sunColor: sun.color }, shift);
     const turn = turns.step(camera, [fv.sets[0]!['shadow0'] as Float32Array, fv.sets[0]!['shadow1'] as Float32Array], fv.sets[0]!['sun']!.slice(0, 3) as number[]), redraw = R.shadows ? turn.redraw : [false, false], wide = CascadeTurns.reach(opts, fv.far).map((r, k) => (k && gi?.on ? EVERYWHERE : CascadeTurns.wide(camera, r)));
     [fv.sets[0]!['shadow0'], fv.sets[0]!['shadow1']] = turn.maps as [Float32Array, Float32Array]; nearMaps.drawn(turn.maps[0]!, camera, way.f, way.u, fv.sets[0]!['sun']!, time);
-    clusters?.settle(); if (gi) { gi.frame({ eye: cam.looked, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!) }); }
     const near = contact?.values ?? { nearProj: new Array<number>(16).fill(0), near: [0, 0, 0, 0] };
+    clusters?.settle(); if (gi) { gi.frame({ eye: cam.looked, sun: Array.from(fv.sets[0]!['sun']!).slice(0, 3), sunCol: [...sun.color], sky: SKY.map((x) => x * sun.color[3]!), view: fv.still }, near); }
     const fog = [air?.lit ? 0 : doc.sky.fog, 0.035, scene.height.min, 0.06 / (2 * ZD)];   // (the air's own passes put it on)
     const s0 = fv.sets[0]!, values = { ...s0, ...near, viewProj: Array.from(s0['viewProj']!), prevProj: Array.from(s0['prevProj']!), shadow0: Array.from(s0['shadow0']!), shadow1: Array.from(s0['shadow1']!), fog, ...nearMaps.values };
     const sets = fv.sets.map((s) => ({ ...s, ...near, fog, ...nearMaps.values }));

@@ -4,18 +4,16 @@ import type { Did } from './did.ts';
 import { blockAt, placeOf, SPAN, VOXEL } from './reference.ts';
 
 /** lib-giplan.shade.ts: the units of work, and what a filled block, a cluster and a traced block take */
-const UNIT = 30000, COST = { fill: 5000, cluster: 6, trace: 3750, count: 150 }, NEAR = 1e-3;
-/** the sets of other ways by the volume of a block (lib-gifine.shade.ts setsOf), the steps after the last one, and how many blocks a frame counts (giplan.shade.ts) */
-export const SETS = [4, 8] as const, GLIDE = 8, COUNTS = 12;
-/** Where no voxels are: how many cells of block i a surface reads, and in which layers (count.ts) */
-export const cellsOf = (i: number): { cells: number; layers: number } => (i % 5 ? { cells: 1 + i % 128, layers: 1 << i % 8 | 1 << (i + 1) % 8 } : { cells: 0, layers: 0 });
+const UNIT = 30000, COST = { fill: 5000, cluster: 6, trace: 3750 }, NEAR = 1e-3;
+/** the sets of other ways by the volume of a cell (lib-gifine.shade.ts setsOf), the steps after the last one, the frames of a look that take sets, and those that a view gets in all, its looks, and how few cells end them (giplan.shade.ts) */
+export const SETS = [4, 8] as const, GLIDE = 8, SPELL = 6, CASTS = 90, LOOKS = 15, FEW = 64;
 /** Looks at one frame after another, and says what is wrong. all: every page of the scene is here, so each block that was filled is known */
 export function watch(): (d: Did, eye: readonly number[], room: readonly [fill: number, trace: number, other: number], all: boolean) => string[] {
   let was: Did | null = null, waited = 0, now = 0;
   /** the blocks whose ways were traced: where each lay, and the last frame. changed: by volume, the last frame that filled an unknown block */
   const traced = new Map<number, { at: string; when: number }>(), changed = [0, 0];
-  /** by block: whether it was counted for the other ways, how many sets it took, and when it began. The steps of the light since the last set */
-  const took = new Map<number, { sets: number; when: number }>(); let glided = 0;
+  /** the steps of the light since the last set of other ways, the frames since the last look that took some, and since one of them */
+  let glided = 0, spell = 0, casts = 0;
   return (d, eye, room, all) => {
     const bad: string[] = [], say = (ok: boolean, s: string): void => { if (!ok) bad.push(s); }, before = was; was = d; now++;
     const known = (f: Did, i: number): boolean => ((f.known[i >> 5]! >>> (i & 31)) & 1) === 1, at = (f: Did, i: number): string => blockAt(f.org[i >> 8]!, i & 255).join();
@@ -24,8 +22,8 @@ export function watch(): (d: Did, eye: readonly number[], room: readonly [fill: 
     say(!fills.length || !d.traces.length, 'it fills and traces');
     for (const l of [fills, d.traces, d.clears]) say(new Set(l).size === l.length, `a block is twice on the list ${l}`);
     // the work of a frame
-    const others = d.counts.length * COST.count + d.sets.reduce((n, s) => { const c = cellsOf(s.block); return n + Math.floor(COST.trace * (128 + c.cells) / 1024); }, 0);
-    say(d.sets.length < 2 || others <= (room[2] + 0.001) * UNIT + 1, `its work ${others} for other ways is more than the room ${room}`);
+    const others = Math.floor(d.cells * COST.trace / 512);
+    say(d.cells < 2 || others <= (room[2] + 0.001) * UNIT + 1, `its work ${others} for other ways is more than the room ${room}`);
     say(over || d.work === fills.length * COST.fill + jobs * COST.cluster + d.traces.length * COST.trace + others, `its work is not ${d.work}`);
     say(fills.length + d.traces.length < 2 || d.work <= (room[d.traces.length ? 1 : 0]! + 0.001) * UNIT + 1, `its work ${d.work} is more than the room ${room}`);
     // the order: the unknown blocks of the coarse volume, those of the fine one, then what is filled again. The near before the far. (A block that was
@@ -51,15 +49,12 @@ export function watch(): (d: Did, eye: readonly number[], room: readonly [fill: 
     say(d.first + d.steps <= 4, 'it takes more steps than a round has'); if (before) say(d.first === (before.first + before.steps) % 4, `the light goes on at step ${d.first}`);
     say(d.rounds - (before?.rounds ?? 0) === (d.steps && d.first + d.steps === 4 ? 1 : 0), 'its rounds are not those of its steps');
     waited = d.shown && d.todo && !d.steps ? waited + 1 : 0; say(waited <= 2, `the light waits ${waited} frames`);
-    // the other ways: only in frames that fill and trace nothing. A block is counted, then takes one set after another. It starts again only after its
-    // ways were traced again. At rest every block has them all, and the light has taken them
-    const its = [...d.counts, ...d.sets.map((s) => s.block)]; say(!its.length || (d.shown && !fills.length && !d.traces.length && d.steps < 2), 'it looks along other ways while blocks wait');
-    say(new Set(its).size === its.length && its.length <= 24 && d.counts.length <= COUNTS, `it gives sets to ${its}`);
-    for (const b of d.counts) { const t = took.get(b); say(!t || t.when <= (traced.get(b)?.when ?? now), `it counts ${b} again`); took.set(b, { sets: 0, when: now }); }
-    for (const s of d.sets) { const t = took.get(s.block); say(t?.sets === s.set && s.set < SETS[s.block >> 8]! && s.layers === cellsOf(s.block).layers, `block ${s.block} takes set ${s.set} after ${t?.sets}`); if (t) t.sets++; }
-    for (const l of [d.counts, d.sets.map((s) => s.block)]) say(!l.some((b, i) => i && far(l[i - 1]!) + (l[i - 1]! >> 8) * 2 > far(b) + (b >> 8) * 2 + NEAR), `it gives sets to ${l}, not the near ones first`);
-    if (its.length) glided = 0; if (d.glides && !d.wait) glided++;
-    if (d.done && !d.finer) { say(!took.size || glided === GLIDE || !before?.finer, `it rests after ${glided} steps`); for (const b of traced.keys()) say(took.get(b)?.sets === (cellsOf(b).cells ? SETS[b >> 8] : 0), `block ${b} rests with ${took.get(b)?.sets ?? 'no'} sets`); }
+    // The other ways: only in frames that fill and trace nothing. A look, at most SPELL frames with sets, a step of the light. A view gets CASTS such
+    // frames at most, whatever the scene holds, and at rest the light has taken all of them
+    const busy = fills.length > 0 || d.traces.length > 0 || d.clears.length > 0; say(!(d.cells || d.looks) || (d.shown && !busy && d.steps < 2), 'it looks along other ways while blocks wait');
+    if (d.looks) spell = 0; if (d.cells) { spell++; casts++; glided = 0; } if (d.casts === 0) casts = 0; if (d.casts === 1 && d.cells) casts = 1;
+    say(!d.looks || !d.cells, 'it looks and takes sets'); say(spell <= SPELL, `${spell} frames take the cells of one look`); say(d.casts === casts && casts <= CASTS && d.turns <= LOOKS, `this view gave ${casts} frames to other ways, and the plan says ${d.casts}`);
+    if (d.glides && d.casts > 0) glided++; if (d.done && !d.finer && before?.finer && before.casts === d.casts && casts) say(glided >= GLIDE, `it rests after ${glided} steps`);
     return bad;
   };
 }

@@ -12,7 +12,7 @@
 // - list: the clusters of the chosen blocks, as jobs. next: how many groups the lists that were just written need.
 import { terrainHeight } from "./lib-common.shade.ts";
 import { GiPlace, NIGH } from "./lib-gi.shade.ts";
-import { COUNTED, ONE_SET, cellsIn, setEntry, setsIn, setsOf, waitsFor } from "./lib-gifine.shade.ts";
+import { ASKED, COUNT_AT, LISTED, ROOM_AT } from "./lib-gifine.shade.ts";
 import { BLOCKS, Box, CLUSTER_COST, FILL_COST, SIDE, Stand, Sum, TRACE_COST, ballMeets, ballOf, blockAt, boxMeets, boxOf, clusterKey, follow as followed, highBlock, inCut, isAnew, isInside, keptAny, keyOf, lackOf, limitOf, lowBlock, partOf, placeOf } from "./lib-giplan.shade.ts";
 import { bits, hasBit } from "./math/bits.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
@@ -23,7 +23,7 @@ class Ask {
   ver: vec4u;    // the versions, from 1 on: x the pages, y the plants, z the light (the sun, the sky, the shadows), w the colours of the draws
   num: vec4u;    // x: entries of the tour, y: shapes, z: slots of plants, w: 1 when no voxel is drawn
   at: vec4u;     // where in `table` the tour, the models, the draws and the loose part instances start
-  look: vec4u;   // x: the version of the grounds' colours, y: how far off a surface the light is read (cells, the bits of an f32), z: the work of this frame for other ways (the bits of an f32)
+  look: vec4u;   // x: the version of the grounds' colours, y: how far off a surface the light is read (cells, the bits of an f32), z: the work of this frame for other ways (the bits of an f32), w: the version of the picture
 }
 class Inst {
   p: vec4;
@@ -57,9 +57,10 @@ class Light {
   clears: u32;
   left: vec2u;
   items: u32;                 // the entries of `items`
-  sets: u32;                  // this frame: the blocks that took a set of other ways, or were counted for it
+  sets: u32;                  // this frame: the cells that took a set of other ways
   all: vec4u;                 // since the start: x blocks filled, y blocks traced, w clusters that found no room among the jobs. z: the jobs of the last frame that had some
-  fine: vec4u;                // the other ways (lib-gifine.shade.ts): x the blocks that wait for some, y where the frames at rest stand (takeSets), z steps until the light has them all, w: bit 0 something is left, bit 1 this frame took such a step
+  fine: vec4u;                // the other ways (lib-gifine.shade.ts): x the looks of this view, y where the frames stand (finer), z steps until the light has them all, w: bit 0 something is left, bit 1 this frame took such a step, bit 2 this view may look again, bit 3 this frame looked
+  seek: vec4u;                // x: the frames that this view gave to other ways, y: how many share the list, z: cells of it that they take, w: the version of the picture
 }
 class Block {
   at: vec4<i32>;   // which block it is, w 1: there is one
@@ -122,7 +123,7 @@ declare const go: storage<array<u32>, "read_write">;              // the groups 
 declare const jobsW: storage<array<vec4u>, "read_write">;         // gi.shade.ts jobs
 declare const atWork: storage<array<vec4<i32>>, "read_write">;    // gi.shade.ts blocks. A place for a filled block that is not used has w -1
 declare const workR: storage<array<vec4<i32>>>;
-declare const wipes: storage<array<u32>, "read_write">;           // the blocks to clear: volume << 8 | place. From ALL on, per block: what it has of the other ways (lib-gifine.shade.ts)
+declare const wipes: storage<array<u32>, "read_write">;           // the blocks to clear: volume << 8 | place
 declare const giW: storage<GiPlace, "read_write">;                // what the kernels of gi.shade.ts and the draws read of the volumes, in this frame
 declare const heightTex: texture_2d<f32>;
 
@@ -137,9 +138,10 @@ const CHUNK: u32 = 32;
 const PARTS: u32 = 64;    // loose part instances of a group of reachParts
 const STEPS: u32 = 4;
 const ROUNDS: u32 = 8;
-const COUNTS: u32 = 12;   // blocks a frame whose cells are counted for the other ways, and what one takes
-const COUNT_COST: u32 = 150;
-const SPELL: u32 = 4;     // so many frames at rest take other ways, then one gathers the light of the cells and one spreads it
+const SPELL: u32 = 6;     // so many frames at rest take the cells of a look, then one gathers the light of the cells and one spreads it
+const CASTS: u32 = 90;    // and so many a view gets in all, in as many looks. What they do not reach keeps the ways that it has
+const LOOKS: u32 = 15;
+const FEW: u32 = 64;      // a look that finds fewer cells ends it: each look reads other pixels, so some cells at the limit are always new
 const EASE: f32 = 0.15;   // while sets come, a step of the light goes so far to what they say. After the last one it arrives in GLIDE steps
 const GLIDE: u32 = 8;
 const ALL: u32 = 512;     // blocks of both volumes
@@ -161,6 +163,9 @@ const GO_GATHER: u32 = 42;
 const GO_SPREAD: u32 = 45;
 const GO_WIPE: u32 = 48;
 const GO_FINER: u32 = 51;
+const GO_SEE: u32 = 54;
+const GO_RANK: u32 = 57;
+const GO_LEVEL: u32 = 60;
 
 // the marks of a block
 const WANT: u32 = 3;         // this frame alone: 2 what stands in it is filled, 1 its colours
@@ -175,6 +180,7 @@ const LEFT: u32 = 512;       // the block that was at its place held something
 const FILLED: u32 = 1024;
 const SETTLED: u32 = 2048;   // this frame alone: it was filled, or found empty
 const FRESH: u32 = 512;      // on the list of the traced ones (gi.shade.ts): no way was traced at this place before
+const ANEW: u32 = 1024;      // on it too: something came or went next to it
 const LASTING: u32 = 1260;   // RAYS, HAS, OPEN, LAND, FILLED
 
 function isSet(marks: u32, bit: u32): bool {
@@ -547,7 +553,7 @@ let blank: workgroup<array<u32, 512>>;     // what stands in it and has no page 
 let order: workgroup<array<u32, 512>>;
 let weight: workgroup<array<u32, 512>>;
 let near: workgroup<array<u32, 512>>;      // 1: something is in a block next to it, or in itself
-let tally: workgroup<array<atomic<u32>, 11>>;
+let tally: workgroup<array<atomic<u32>, 10>>;
 let seenBits: workgroup<array<atomic<u32>, 16>>;
 let turn: workgroup<Turn>;
 // what the threads of `choose` tell each other of the frame. One thread writes it
@@ -556,8 +562,7 @@ class Turn {
   later: vec2u;     // per volume: the ways of its open blocks are traced once more
   fill: u32;        // blocks filled, and their clusters
   jobs: u32;
-  trace: u32;       // blocks traced, or (takeSets) that take other ways
-  whole: u32;       // blocks that have all their other ways from this frame on
+  trace: u32;       // blocks traced
   work: u32;
   done: u32;        // blocks that were to fill and are settled, and that were to trace
   through: u32;
@@ -567,7 +572,6 @@ class Turn {
   rest: u32;        // the frame belongs to the light alone
   room: u32;
   sorts: u32;       // `order` is of use
-  picks: u32;       // `order` is that of the blocks that wait for other ways
 }
 
 const T_FILL: u32 = 0;
@@ -579,7 +583,6 @@ const T_UNSEEN: u32 = 6;
 const T_TRACES: u32 = 7;
 const T_FIRST_LATE: u32 = 8;
 const T_CLEAR: u32 = 9;
-const T_SETS: u32 = 10;
 const THREADS: u32 = 128;
 
 // a way of the coarse volume that was never traced: the picture waits for it
@@ -595,14 +598,8 @@ function fillWeight(i: u32, f: u32): u32 {
 function traceWeight(i: u32, f: u32): u32 {
   return select((f & RAYS) >> RAYS_SHIFT, u32(3), isFirst(i, f));
 }
-function setWeight(i: u32, f: u32): u32 {
-  return select(u32(0), waitsFor(wipes[ALL + i], i / BLOCKS), isSet(f, OPEN));
-}
 function weightOf(i: u32, traces: bool): u32 {
   const f = u32(flags[i]);
-  if (traces && u32(turn.picks) != 0) {
-    return setWeight(i, f);
-  }
   return select(fillWeight(i, f), traceWeight(i, f), traces);
 }
 // whether block a comes before block b: the heavier, then the nearer
@@ -785,9 +782,7 @@ function lookRound(i: u32): void {
 }
 function mayTrace(): void {
   const traces = atomicLoad(tally[T_TRACES]) != 0;
-  const picks = !traces && atomicLoad(tally[T_FILL]) == 0 && (lightW.fine.w & 1) != 0;
-  turn.picks = flag(picks);
-  turn.sorts = flag(picks || (traces && turn.rest == 0 && turn.fill == 0 && atomicLoad(tally[T_BLIND]) == 0));
+  turn.sorts = flag(traces && turn.rest == 0 && turn.fill == 0 && atomicLoad(tally[T_BLIND]) == 0);
 }
 function takeTraces(): void {
   const unseen = atomicLoad(tally[T_UNSEEN]);
@@ -810,12 +805,10 @@ function takeTraces(): void {
       flags[i] = (f & ~(RAYS | OPEN)) | select(u32(0), CLEAR, isSet(f, OPEN));
       continue;
     }
-    // (something came or went next to it, or its place is new. After a change farther off its other ways count on: its own say what changed)
-    if ((f & RAYS) == (u32(2) << RAYS_SHIFT) || !isSet(f, OPEN)) {
-      wipes[ALL + i] = 0;
-    }
+    // (after a change farther off its other ways count on: its own say what changed)
+    const anew = select(u32(0), ANEW, (f & RAYS) == (u32(2) << RAYS_SHIFT));
     flags[i] = (f & ~RAYS) | OPEN;
-    atWork[FILLS + turn.trace] = vec4i(blockAt(cornerOf(i), i % BLOCKS) * 16, i32(i | select(FRESH, u32(0), isSet(f, OPEN))));
+    atWork[FILLS + turn.trace] = vec4i(blockAt(cornerOf(i), i % BLOCKS) * 16, i32(i | anew | select(FRESH, u32(0), isSet(f, OPEN))));
     turn.trace = turn.trace + 1;
     turn.work = turn.work + TRACE_COST;
   }
@@ -831,9 +824,6 @@ function keep(i: u32): void {
   if (isFirst(i, f)) {
     atomicStore(tally[T_FIRST_LATE], 1);
   }
-  if (setWeight(i, f) != 0) {
-    atomicAdd(tally[T_SETS], 1);
-  }
   if (isSet(f, SEEN)) {
     atomicOr(seenBits[i / 32], u32(1) << (i % 32));
   }
@@ -844,37 +834,74 @@ function keep(i: u32): void {
   }
   blocksW[i].marks = f & LASTING;
 }
-// The blocks that look along other ways in this frame, onto the list of the traced ones: none is traced in such a frame. The near ones first, each
-// until it has all its sets. Those that are not counted yet come before them in `order`
-function takeSets(): void {
-  const room = limitOf(bitcast<f32>(ask.look.z));
-  let counts: u32 = 0;
-  for (let k: u32 = 0; k < ALL && turn.trace < TRACES; k++) {
-    const i = u32(order[k]);
-    const w = u32(wipes[ALL + i]);
-    const what = u32(weight[i]);
-    if (what == 0) {
-      break;
-    }
-    if (what == 2 && counts == COUNTS) {
-      continue;
-    }
-    // (a layer with such a cell takes half of the time of a full one, and the cells the rest)
-    const cost: u32 = select(TRACE_COST * (countOneBits(w & 255) * 64 + cellsIn(w)) / 1024, COUNT_COST, what == 2);
-    if (turn.trace > counts && turn.work + cost > room) {
-      break;
-    }
-    atWork[FILLS + turn.trace] = vec4i(blockAt(cornerOf(i), i % BLOCKS) * 16, setEntry(i, w));
-    turn.trace = turn.trace + 1;
-    turn.work = u32(turn.work + cost);
-    if (what == 2) {
-      wipes[ALL + i] = COUNTED;
-      counts = counts + 1;
-    } else {
-      wipes[ALL + i] = w + ONE_SET;
-      turn.whole = u32(turn.whole + flag(setsIn(w) + 1 == setsOf(i / BLOCKS)));
-    }
+// What a frame does for the other ways of the cells that the picture reads
+class Other {
+  look: bool;      // a look for such cells (gisee.shade.ts): the next frames take them
+  cells: u32;      // so many take a set
+  gather: bool;
+  spread: bool;
+}
+/** `lightW.fine.y` says where the frames stand: 0 a look, 1 to SPELL sets for the cells that it found, then the light of the cells and its spread. A look
+ *  that finds none ends it, and so do LOOKS looks and CASTS frames with sets: then the light goes the last steps, and the view is done */
+function finer(quiet: bool, calm: bool, busy: bool): Other {
+  const o: Other = { look: false, cells: 0, gather: false, spread: false };
+  let at = u32(lightW.fine.y);
+  let open = isSet(lightW.fine.w, 4);
+  const view = u32(ask.look.w);
+  let looks = u32(lightW.fine.x);
+  if (busy || u32(lightW.seek.w) != view) {
+    lightW.seek.x = 0;
+    looks = 0;
+    open = true;
   }
+  // (cells that begin again are on no list, and under a sun that moves the rounds of the light bring the steps)
+  if (busy || (!calm && at > SPELL)) {
+    at = 0;
+  }
+  const room = limitOf(bitcast<f32>(ask.look.z));
+  const most: u32 = max(room * 512 / TRACE_COST, 1);
+  if (at == 0 && quiet && open) {
+    o.look = true;
+    looks = looks + 1;
+    for (let k = LISTED; k < ASKED; k++) {
+      atomicStore(asked[k], 0);
+    }
+    atomicStore(asked[ROOM_AT], most * SPELL);
+    at = 1;
+  } else if (at > 0 && at <= SPELL && quiet) {
+    if (at == 1) {
+      const found = u32(min(atomicLoad(asked[LISTED]), most * SPELL));
+      lightW.seek.y = max((found + (most - 1)) / most, 1);
+      lightW.seek.z = found;
+    }
+    const parts: u32 = max(lightW.seek.y, 1);
+    const found = u32(lightW.seek.z);
+    if (found < FEW) {
+      open = false;
+      at = 0;
+    } else {
+      o.cells = min((found + (parts - at)) / parts, most);
+      giW.dark.y = f32((parts << 8) | (at - 1));
+      lightW.seek.x = lightW.seek.x + 1;
+      lightW.fine.z = GLIDE;
+      const last = at == parts;
+      open = lightW.seek.x < CASTS && !(last && looks == LOOKS);
+      at = select(at + 1, SPELL + 1, last || !open);
+    }
+  } else if (calm && at > SPELL) {
+    o.gather = at == SPELL + 1;
+    o.spread = !o.gather;
+    at = select(u32(0), at + 1, o.gather);
+  }
+  if (calm && at == 0 && !open && lightW.fine.z > 0 && !o.spread) {
+    o.gather = true;
+    at = SPELL + 2;
+  }
+  lightW.seek.w = view;
+  lightW.fine.x = looks;
+  lightW.fine.y = at;
+  lightW.fine.w = select(u32(0), u32(4), open);
+  return o;
 }
 // the round of the light, and what the CPU and the next kernels read
 function finish(): void {
@@ -908,31 +935,19 @@ function finish(): void {
   }
   // The other ways wait for no light: they come in each frame that fills and traces nothing, once the light shows
   const waits = atomicLoad(tally[T_FILL]) > turn.done || atomicLoad(tally[T_TRACES]) > turn.through;
-  const quiet = !busy && !waits && shown && turn.early == 0;
-  const calm = quiet && steps == 0 && todo == 0;
-  let left: u32 = u32(atomicLoad(tally[T_SETS]));
-  let at = select(u32(0), u32(lightW.fine.y), calm);
-  let glide = u32(lightW.fine.z);
-  if (at == 0 && left == 0 && glide > 0) {
-    at = SPELL;
-  }
-  if (quiet && u32(turn.picks) != 0 && steps < 2 && at < SPELL && left > 0) {
-    takeSets();
-    left = u32(left - turn.whole);
-    glide = GLIDE;
-  }
-  const sets = select(u32(turn.trace), u32(0), traced);
-  const gathers = (step <= 2 && end > 2) || (calm && at == SPELL);
+  const quiet = !busy && !waits && shown && turn.early == 0 && steps < 2;
+  giW.dark = vec4(0.);
+  const other = finer(quiet, quiet && steps == 0 && todo == 0, busy);
+  const open = isSet(lightW.fine.w, 4);
+  const gathers = (step <= 2 && end > 2) || other.gather;
+  const spreads = end > 3 || other.spread;
+  const glide = u32(lightW.fine.z);
   const goes = gathers && glide > 0;
-  const part = select(1. / f32(max(glide, 1)), EASE, left > 0);
-  if (goes && left == 0) {
-    glide = glide - 1;
+  if (goes) {
+    giW.dark.z = select(1. / f32(glide), EASE, open);
+    lightW.fine.z = select(glide - 1, glide, open);
   }
-  const spreads = end > 3 || (calm && at == SPELL + 1);
-  if (calm && (left > 0 || glide > 0 || at > 0)) {
-    at = (at + 1) % (SPELL + 2);
-  }
-  lightW.fine = vec4u(left, at, glide, flag(left > 0 || glide > 0 || at > 0) | (flag(goes) << 1));
+  lightW.fine.w = flag(open || lightW.fine.z > 0 || lightW.fine.y > 0) + flag(goes) * 2 + flag(open) * 4 + flag(other.look) * 8;
   lightW.ver.z = ask.ver.z;
   lightW.shown = flag(shown);
   lightW.blind = flag(blind);
@@ -941,16 +956,16 @@ function finish(): void {
   lightW.todo = todo;
   lightW.haste = haste;
   lightW.fills = turn.fill;
-  lightW.traces = turn.trace - sets;
+  lightW.traces = turn.trace;
   lightW.first = step;
   lightW.steps = steps;
-  lightW.work = turn.work;
-  lightW.sets = sets;
+  lightW.work = work + other.cells * TRACE_COST / 512;
+  lightW.sets = other.cells;
   lightW.unseen = atomicLoad(tally[T_UNSEEN]);
   lightW.clears = clears;
   lightW.left = vec2u(atomicLoad(tally[T_FILL]) - turn.done, atomicLoad(tally[T_TRACES]) - turn.through);
   lightW.all.x = lightW.all.x + turn.fill;
-  lightW.all.y = lightW.all.y + turn.trace - sets;
+  lightW.all.y = lightW.all.y + turn.trace;
   for (let k: u32 = 0; k < 4; k++) {
     const known = vec4u(atomicLoad(seenBits[k * 4]), atomicLoad(seenBits[k * 4 + 1]), atomicLoad(seenBits[k * 4 + 2]), atomicLoad(seenBits[k * 4 + 3]));
     lightW.known[k] = known;
@@ -962,17 +977,22 @@ function finish(): void {
   for (let v: u32 = 0; v < 2; v++) {
     giW.lo[v] = vec4(vec3(lightW.org[v].xyz) * SIDE, ask.room[v + 2]);
   }
-  giW.dark = vec4(f32(flag(lightW.unseen > 0)), 0., select(0., part, goes), 0.);
+  giW.dark.x = f32(flag(lightW.unseen > 0));
+  giW.dark.w = f32(other.cells);
   send(GO_LIST, flag(turn.jobs > 0) * ((min(atomicLoad(asked[1]), ITEMS) + 63) / 64), 1, 1);
   send(GO_GROUND, flag(turn.fill > 0) * 2, 2, turn.fill);
   send(GO_RESOLVE, flag(turn.fill > 0) * 64, turn.fill, 1);
-  send(GO_TRACE, flag(traced) * 8, turn.trace - sets, 1);
+  send(GO_TRACE, flag(traced) * 8, turn.trace, 1);
   send(GO_RELIGHT, flag(step == 0 && end > 0) * 32, 16, 32);
   send(GO_RELIGHT + 3, flag(step <= 1 && end > 1) * 32, 16, 32);
   send(GO_GATHER, flag(gathers) * 2048, 1, 1);
   send(GO_SPREAD, flag(spreads) * 2048, 1, 1);
   send(GO_WIPE, clears, 1, 1);
-  send(GO_FINER, flag(sets > 0) * 8, sets, 1);
+  send(GO_FINER, (other.cells + 63) / 64, 1, 1);
+  const looks = flag(other.look);
+  send(GO_SEE, looks * 20, 12, 1);
+  send(GO_RANK, looks * 4096, 1, 1);
+  send(GO_LEVEL, looks, 1, 1);
 }
 @compute([128, 1, 1])
 export function choose(lid: builtin<"local_invocation_index">): void {

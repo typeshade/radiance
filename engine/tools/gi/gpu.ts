@@ -34,7 +34,7 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
   await Promise.all([plan.ready, place.ready, count.ready]); plan.bind(pages, insts);
   const placed = place.bind({ placing: { buffer: placing }, packed: { buffer: packed }, models: { buffer: models }, insts: { buffer: insts }, heightTex });
 
-  const counted = count.bind({ blocks: { buffer: plan.atWork }, setsW: plan.sets });
+  const counted = count.bind({ asked: { buffer: plan.asked }, took: { buffer: buf(16) } });
   const coloured = new Uint8Array(s.draws.length); let grounds = false, sun = '';
   /** the pages and plants that came and went since the last frame, onto the GPU */
   const sync = (): void => { const come = bring(); if (come.pages) plan.version.pages++; if (come.plants) plan.version.plants++; plan.slots = w.mesh.inst.pool.high; };
@@ -56,7 +56,7 @@ export async function device(eg: Eg, packs: Packs, w: World, o: { slots: number;
       sync(); const now = `${light} ${C.moves} ${w.mesh.version} ${w.mesh.placedVersion} ${w.mesh.tex.size}`; if (now !== sun) { sun = now; plan.version.light++; }
       plan.timed(each ?? null); const k = queue.length; queue.push(pageIn.slice());
       eg.work.now('gi plan', (c) => {
-        each?.begin(); plan.record(c, x, y, z, room, room, room / 4); const p = c.compute(); p.use(count).runBy(counted, plan.go, GROUPS.finer * 4); p.end();
+        each?.begin(); plan.record(c, x, y, z, room, room, room / 4); const p = c.compute(); p.use(count).runBy(counted, plan.go, GROUPS.level * 4); p.end();
         for (const [b, at, size] of [[plan.light, PART.light, SIZE.light], [plan.asked, PART.asked, 16], [plan.atWork, PART.atWork, SIZE.atWork], [plan.wipes, PART.wipes, 2048], [plan.jobs, PART.jobs, o.jobs * 16]] as const) if (size) c.copy(b, 0, back, k * ROW + at, size);
         if (each) c.time(each);
       });

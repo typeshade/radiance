@@ -3,7 +3,7 @@
 // Verifies: Design 0113.8
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { ENGINE, TYPESHADE_SRC } from '../../tools/env.ts';
+import { kernels, SHADER } from '../../tools/gi/cpu.ts';
 import { placeOf, pointOf, stood, turn, type V3 } from '../../tools/gi/reference.ts';
 import { shaderFns } from '../../tools/shader_cpu.ts';
 import { follow } from './gi-focus.ts';
@@ -93,13 +93,10 @@ test('the tables name each page of each model, the shape of each draw, and the p
   expect(() => tablesOf({ ...scene, models: [{ ...scene.models[1]!, parts: [1] }] })).toThrow('its own and a library part');
 });
 
-const { compile, packModule } = await import(TYPESHADE_SRC + '/compiler.ts') as typeof import('typeshade/compiler');
-const file = ENGINE + '/shaders/giplan.shade.ts', text = readFileSync(file, 'utf8');
+const text = readFileSync(SHADER, 'utf8');
 interface Layout { readonly size?: number; readonly stride?: number; readonly fields?: { readonly name: string; readonly offset: number }[] }
-const made = compile(text, { fileName: file, readDocument: (p) => { try { return readFileSync(p, 'utf8'); } catch { return undefined; } } });
 test('the kernels compile, none binds more than eight storage buffers, and the unit knows their sizes', () => {
-  expect(made.diagnostics.filter((d) => d.category === 'error').map((d) => d.message)).toEqual([]);
-  const pack = packModule(made.module) as unknown as { bindings: { name: string; layout?: Layout }[]; entries: { name: string; bindings: { name: string }[] }[] }, layout = (n: string): Layout => pack.bindings.find((b) => b.name === n)!.layout!;
+  const pack = kernels().pack as unknown as { bindings: { name: string; layout?: Layout }[]; entries: { name: string; bindings: { name: string }[] }[] }, layout = (n: string): Layout => pack.bindings.find((b) => b.name === n)!.layout!;
   const most = Object.fromEntries(pack.entries.map((e) => [e.name, e.bindings.filter((b) => b.name !== 'ask' && b.name !== 'heightTex').length]));
   expect(most).toEqual({ follow: 3, cutCount: 5, cutStart: 3, cutFill: 6, enclose: 3, stand: 3, reach: 7, reachParts: 8, mark: 8, choose: 8, list: 8, next: 3 });
   expect([layout('ask').size, layout('light').size, layout('shapes').stride, layout('forms').stride, layout('blocksW').stride, layout('giW').size]).toEqual([SIZE.ask, SIZE.light, SIZE.shape, SIZE.shape, SIZE.block, SIZE.place]);
