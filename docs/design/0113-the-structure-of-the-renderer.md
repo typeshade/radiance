@@ -576,15 +576,22 @@ its test is the start of the reference. Also, the work on the owner's desktop
   tests keep a smaller one, with no state from frame to frame. It says what each block holds. The order of
   the blocks and the work of a frame are rules of their own (`engine/tools/gi/rules.ts`). The same tests run the
   kernels on the CPU, and the page `proof` runs them on a device.
-- **Step 5, the grid of section 10, built on 2026-12-29.** At rest a cell that a surface reads looks along 128
+- **Step 5, the grid of section 10, built on 2026-12-29.** At rest a cell that the picture reads looks along up to 128
   other ways (cells of 0.5 m) or 256 (2 m). What they say of the sky is kept. On the shader's own code the error of
-  the light on the ground falls. It goes from 9.1 % to 5.0 % for cells of 0.5 m, and from 12.6 % to 5.5 % for cells of
-  2 m. Under a low sun, with no new ways, it is 5.1 % and 6.7 %.
+  the light on the ground falls. It goes from 8.3 % to 4.4 % for cells of 0.5 m, and from 9.2 % to 4.9 % for cells of
+  2 m. Under a low sun, with no new ways, it is 4.7 % and 6.8 %.
 - **The cost of the version before, `fc6ed9c`.** All cells took 256 ways again after each step of the sun, the bounced
   light too. The error was 2.8 % and 3.1 %. On an RTX 2080 the pass took 1.25 ms at the middle and 2.4 ms at the
   highest 5 %, over 415 frames. The page was at rest after 15 to 19 s. The blotches in the dense wood fell from 4.95
-  to 3.84. The version of now does a fifth of that work after the page opens, and none after a step of the sun. It
-  has not run on that card yet.
+  to 3.84. No later version takes new ways after a step of the sun.
+- **A defect of `a2dcd96`, found on the RTX 2080 and closed on 2026-12-30.** That version gave other ways to each block
+  near a wall. In the real forest the light found no rest in 26 s, and the blotches in the dense wood were 4.91 against
+  4.95 on `main`. A barrier was missing between the threads of the kernel `choose`, so most blocks never took other
+  ways. The tests ran that kernel with one thread. Now they run the work of each thread, and that version fails them.
+- **The other ways follow the picture, built on 2026-12-30.** A frame of `a2dcd96` with other ways took 0.79 to 0.92 ms
+  at the middle, over the limit of 0.6 ms. Now only the cells that the picture reads take other ways, the most read
+  first. A view takes 90 such frames at most, whatever the scene holds. On the software GPU the whole engine comes to
+  rest, and the blotches in its picture are half of those on `main`. This version has not run on that card yet.
 - **Deviation, open.** Section 10 asks for a smoother filter in the draws. A mean over half a cell was measured
   on the RTX 2080 at `90469ca`. The main pass took 0.59 to 1.25 ms more at 1280 x 720, and 1.51 to 3.14 ms more at
   2560 x 1440. The limits were 0.3 and 0.8 ms. The draws read each texture one time again. The other ways alone

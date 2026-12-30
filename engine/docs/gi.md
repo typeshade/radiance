@@ -12,6 +12,7 @@ In `src/units/`, each of these files has one part:
 - `gi-means.ts`: the mean colours of the materials and the grounds.
 - `gi-pace.ts`: the work that a frame may do.
 - `gi-work.ts`: the kernels of the plan (see The plan on the GPU).
+- `gi-see.ts`: the cells that the picture reads (see Other ways at rest).
 
 ## Switches
 
@@ -108,43 +109,61 @@ A cell keeps what its 32 ways meet, and the 32 ways are always the same. So the 
 
 Nearly all of the error is in how much of the sky a cell sees. That depends on the place alone and holds under every sun. So a cell looks along some sets of 32 other ways one time (kernel `finer`), and what they say of the sky is kept.
 
-- **Which cells.** Only a cell that a plain surface reads: a wall with one normal lies in it, next to it, or two cells off along an axis. The air, the leaves, the twigs and thin plates keep 32 ways. `finer` counts these cells for each block first. A layer of a block without such a cell takes no time.
-- **How many sets.** 4 for a cell of 0.5 m and 8 for a cell of 2 m.
-- **When.** In each frame that fills and traces nothing, once the light shows. The near blocks come first, and a block takes one set in a frame.
+- **Which cells.** Only the cells that the picture reads, and those next to them. The kernels of `shaders/gisee.shade.ts` find them (a look, below). So the work follows the picture and not the scene.
+- **How many sets.** At most 4 for a cell of 0.5 m and 8 for a cell of 2 m. A cell that few pixels read takes fewer.
+- **When.** In the frames that fill and trace nothing, once the light shows.
 - **How the light takes them.** The buffer `more` holds what the sets of a cell say beyond its 32 ways. The buffer `mend` holds how much of that the light has taken. Each has 8 bytes a cell (`shaders/lib-gifine.shade.ts`).
-- **The steps.** At rest four frames take sets, then one gathers the light of the cells and one spreads it. Each such step goes 0.15 of the way that is left (`EASE`). After the last set 8 steps go the rest. So the picture gets better from the first second on, with no jump.
+- **The steps.** At most 6 frames take sets (`SPELL`), then one gathers the light of the cells and one spreads it. Each such step goes 0.15 of the way that is left (`EASE`). After the last set 8 steps go the rest. So the picture gets better from the first second on, with no jump.
 - **Another sun** asks for no set. The rounds of the light are all that it takes.
 - **Another block.** When something comes or goes, only the blocks next to it begin again. After a change farther off, a cell traces its 32 ways again and its sets count on.
-- **The pace.** The sets have a pace of their own, by the time of the pass `trace` in the frames that take some. The aim is 0.55 ms, and one block is the least. Before the first measured time, and on a GPU that gives none, a frame takes two full blocks.
 - `atRest` waits for the sets. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
 
-The test `src/units/gi-ground.test.ts` runs the shader's own code over a made dense wood, against 1,024 ways a cell. The error is the standard deviation of the ratio.
+**A look.** One frame finds the cells for the next 6:
+
+1. `see` takes 160 x 90 places of the last picture, from the depth that `shaders/contact.shade.ts` keeps. For each it adds the weights of the 8 cells that a draw reads there. Each look takes other pixels.
+2. `rank` says for each cell near those how much one more set helps. That is the pixels that its light goes to, divided by `(k + 1)(k + 2)` after `k` sets. A cell of 2 m counts twice.
+3. `level` finds the ranks that fit into the next 6 frames, and `pick` lists their cells. A near cell covers many pixels, so it comes first.
+
+The kernel `finer` takes the cells of the list, one set each. The 6 frames take each sixth entry of the list, so they cost alike.
+
+**The end.** A view gets 90 frames with sets (`CASTS`) and 15 looks at most, whatever the scene holds. What they do not reach keeps the ways that it has. A look that finds fewer than 64 cells ends the view earlier. With 0.55 ms a frame, that is 50 ms of the GPU in all, and rest after 151 frames at the latest (2.5 s at 60 frames a second). A new view gets a new budget. While the eye moves, a look comes every 16 frames as long as one finds something.
+
+**The pace.** The sets have a pace of their own, by the time of the pass `trace` in the frames that take some. The aim is 0.55 ms. The least is 81 cells. Before the first measured time, and on a GPU that gives none, a frame takes 245 cells. The pass `look` has a time of its own.
+
+The test `src/units/gi-ground.test.ts` runs the shader's own code over a made wood, against 1,024 ways a cell. The error is the standard deviation of the ratio, at the places of the ground that a picture shows.
 
 | cells | 32 ways | at rest | at rest, after a step to a low sun |
 |---|---|---|---|
-| 0.5 m | 9.1 % | 5.0 % | 5.1 % |
-| 2 m | 12.6 % | 5.5 % | 6.7 % |
+| 0.5 m | 8.3 % | 4.4 % | 4.7 % |
+| 2 m | 9.2 % | 4.9 % | 6.8 % |
+
+It takes 5,337 sets of a cell. All sets of all cells there would be 8,192, and give the same error.
 
 What is left comes from the bounced light, which keeps its 32 ways. With 8 sets for all cells, and the bounced light in them, the error was 2.8 % and 3.1 %. That took 10 blocks a frame over 415 frames on an RTX 2080, after each step of the sun. The frames had 1.25 ms at the middle and 2.4 ms at the highest 5 %.
 
-**The work now**, reckoned for a made wood with trunks. In a cave every block has walls, and there it can be up to 3,072 full blocks, against 4,096 before. A full block is one set for its 512 cells, and takes about 0.125 ms on the RTX 2080:
+**In the picture of the engine.** The whole engine ran on the software GPU until rest, in a made wood with grey ground and with the light of the sky alone. The number is the standard deviation of the light on the ground, between a blur of 3 and one of 12 pixels, at 320 x 180.
 
-| | before | now |
+| view | `main` | at rest |
 |---|---|---|
-| full blocks after the page opens | 2,560 to 3,584 | about 520 |
-| full blocks after a step of the sun | the same | 0 |
-| frames with 0.55 ms for sets, and all until rest | 415 | 129, and 212 |
+| along the ground | 5.1 % | 2.4 % |
+| down on the ground | 2.6 % | 1.3 % |
 
-The error in the same reckoning, from the frame on in which the light shows. The eye stands over the ground that is looked at:
+**Why `a2dcd96` found no rest.** That version gave sets to every block near a wall. In the real forest on the RTX 2080 the light found no rest in 26 s, and the blotches were nearly those of `main`. One thread of the kernel `choose` wrote that this frame takes sets, and the other 127 read it with no barrier between. So most blocks never took a set, and the light waited for them for ever. The tests had one thread in place of 128, so they could not see it. Now they run the work of each thread, with thread 0 last between two barriers. In that order the version `a2dcd96` fails 14 of its 15 tests of the plan, and one more barrier makes them pass.
 
-| cells | at first | 0.5 s | 1 s | 2 s | at rest (3.5 s) |
-|---|---|---|---|---|---|
-| 0.5 m | 9.1 % | 5.8 % | 5.1 % | 5.0 % | 5.0 % |
-| 2 m | 12.6 % | 12.6 % | 9.4 % | 5.2 % | 5.5 % |
+**Why the picture says which cells.** In that version a frame could not take less than a block, and its work followed the scene. A frame with sets had 0.79 to 0.92 ms at the middle there. The least block is probably the cause, but nobody has measured it. Now a frame takes cells, and a view has an end.
 
-The largest change that one place on the ground took in a step was 4.6 %.
+For a time only cells near a wall with one normal took sets. A voxel of the ground with opaque plants in it has no such normal, so the ground under them could be left out. Now every cell that the picture reads counts, also those in the leaves. In the wood below this takes 19,336 sets in place of 12,435, and 110 frames in place of 79.
 
-**The read of the draws.** A draw reads each of the four textures one time, with the linear filter. Its slope breaks at the middle of each cell, and the size of the break follows the error of the cells. With the sets the bends at the cells fall from 0.149 to 0.070 for cells of 0.5 m, and from 0.188 to 0.103 for cells of 2 m. So no smoother filter is needed.
+The same on the CPU in a wood made as dense as the real one: 9,200 trees on 420 x 420 m, leaves and thin branches from a fifth of their height up, and bushes. The sets are reckoned at 350 cells a frame. That is 0.55 ms if 512 cells take 0.8 ms.
+
+| eye at 1.7 m | sets of a cell | frames with sets | frames until rest | error on the ground in the picture |
+|---|---|---|---|---|
+| 32 ways alone | 0 | 0 | 0 | 18.5 % |
+| after 45 frames | | | | 13.5 % |
+| at rest | 19,336 | 57 | 110 | 10.9 % |
+| every set of every cell that the ground reads | 17,292 | | | 10.8 % |
+
+**The read of the draws.** A draw reads each of the four textures one time, with the linear filter. Its slope breaks at the middle of each cell, and the size of the break follows the error of the cells. With the sets the bends at the cells fall from 0.149 to 0.070 for cells of 0.5 m, and from 0.188 to 0.102 for cells of 2 m. So no smoother filter is needed.
 
 Three things were tried and left:
 
@@ -152,7 +171,7 @@ Three things were tried and left:
 - A smaller share of the cells round a cell in `spread` (1.4 in place of 0.8). It gave more error (3.6 % and 3.9 %, against 2.8 % and 3.1 % at that time) and larger bends.
 - The way of the open part from the depth of the picture (see The shade of what stands close by).
 
-**On the desktop.** An RTX 2080 ran the real forest at `fc6ed9c`, with the 8 sets for all cells. The blotches in the dense wood had the strength 3.84, against 4.95 on `main`. The path tracer's floor was 2.36 to 3.00. The version of now has not run there yet. Against the path tracer the light was 1.25 at 20 m, 0.91 at 24 m and 1.16 in the glade.
+**On the desktop.** An RTX 2080 ran the real forest at `fc6ed9c`, with the 8 sets for all cells. The blotches in the dense wood had the strength 3.84, against 4.95 on `main`. The forest floor alone had 2.36, against 3.00 on `main`. At `a2dcd96` the dense wood had 4.91 and the floor 2.76 (see Why `a2dcd96` found no rest). The version of now has not run there yet. Against the path tracer the light was 1.25 at 20 m, 0.91 at 24 m and 1.16 in the glade.
 
 ## The textures of the cells
 
@@ -209,7 +228,7 @@ plan. It looks whether something changed (`src/units/gi-look.ts`), and records t
 
 - `shaders/giplan.shade.ts` holds the kernels, and `shaders/lib-giplan.shade.ts` their arithmetic. `src/units/gi-work.ts` records them.
 - They read what the GPU holds already: the page slots, the cluster boxes, the instances and the part instances. The CPU sends the eye, the
-  work that the frame may do and five version numbers.
+  work that the frame may do and six version numbers.
 - The number of groups of each later pass comes from the kernels. The kernel `wipe` of `shaders/gi.shade.ts` clears the blocks that left.
 - **Where the volumes lie.** `GiPlace` (`shaders/lib-gi.shade.ts`) holds the middles, the lowest voxels, the known blocks and whether the light
   shows. The kernels write it before the passes and the draws of the same frame read it. Nothing that is drawn waits for the CPU.
