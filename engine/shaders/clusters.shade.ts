@@ -52,7 +52,7 @@ import { Quat } from "./math/quat.shade.ts";
 class Inst {
   p: vec4;   // xyz position, w scale
   q: Quat;   // rotation
-  m: vec4;   // x model index, y random 0..1, z tint, w unused
+  m: vec4;   // x model index, y random 0..1, z tint, w the scale it was placed with
 }
 class Sel {
   planes: array<vec4, 6>;   // the view's frustum planes, pointing inward

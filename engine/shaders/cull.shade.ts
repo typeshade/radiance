@@ -7,13 +7,14 @@
 // The kernel also says what the page should fetch (needs, below): of each model the finest LOD it would draw, and how near
 // its nearest plant is, over the plants of a view that is a little larger than the picture (view.need: the picture
 // widened by how far the camera may turn and move before a file comes; the same as the picture for a camera at rest).
+import { Thinning } from "./algorithm/thinning.shade.ts";
 import { plantDistance } from "./lib-common.shade.ts";
 import { Quat } from "./math/quat.shade.ts";
 
 class Inst {
-  p: vec4;   // xyz position, w scale
+  p: vec4;   // xyz position, w scale (0: it is not drawn)
   q: Quat;   // rotation
-  m: vec4;   // x model index, y random 0..1, z tint, w unused
+  m: vec4;   // x model index, y random 0..1, z tint, w the scale it was placed with
 }
 class Model {
   sphere: vec4;   // xyz centre in model space, w radius
@@ -24,6 +25,7 @@ class Model {
   cyl: vec4;      // the upright cylinder round the model, for the LOD: x radius, y lowest point, z highest point
   boxC: vec4;     // the model's box: xyz its middle, w: how far a leaf card or the wind takes a vertex out of it
   boxH: vec4;     // xyz: half the size of the box, w: the finest LOD the page has loaded (the number of LODs: none yet)
+  keep: Thinning;           // start over 0: the plants of the model thin out and grow with the distance (place.shade.ts grow), and the draw distance is where the last one goes
 }
 class View {
   planes: array<vec4, 6>;   // frustum planes, pointing inward
@@ -157,7 +159,7 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     return;
   }
   const it = insts[i];
-  // a plant the placement kernel has not stood on the ground yet (its part of the scene is not loaded) has no size
+  // a plant the placement kernel has not stood on the ground yet (its part of the scene is not loaded) has no size, nor has one that is thinned out
   if (it.p.w <= 0.) {
     return;
   }
@@ -201,7 +203,8 @@ export function cull(gid: builtin<"global_invocation_id">): void {
     return;
   }
   // thin the small plants out gradually before the draw distance, so they do not end in a line
-  const t0 = far * md.lodB.w;
+  // (in the picture the plants of a model with `keep` have done so already: their size says it)
+  const t0 = far * select(md.lodB.w, 1., !shadowView && md.keep.start > 0.);
   if (dn > t0 && it.m.y > 1. - (dn - t0) / max(far - t0, 1e-3)) {
     return;
   }

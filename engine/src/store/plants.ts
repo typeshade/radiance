@@ -27,6 +27,21 @@ export function decodePlants(bytes: Uint8Array, from = 0, span = MAP_SPAN, name 
   return { words: w, runs };
 }
 
+/** The inverse of decodePlants: the plants of a map or of a square (from, span), two words each, to the bytes of a file. They are sorted by model, then along the curve. */
+export function encodePlants(words: Uint32Array, from = 0, span = MAP_SPAN): Uint8Array {
+  const spread = (v: number): number => { let m = 0; for (let i = 0; i < 14; i++) m += ((v >> i) & 1) * 4 ** i; return m; }, n = words.length / 2;
+  const all = Array.from({ length: n }, (_, i) => { const a = words[2 * i]!, b = words[2 * i + 1]!; return { m: b & 1023, at: spread(a & 16383) + 2 * spread((a >>> 14) & 16383), a, b }; }).sort((x, y) => x.m - y.m || x.at - y.at);
+  const runs: [number, number][] = []; for (const p of all) { const r = runs.at(-1); if (r?.[0] === p.m) r[1]++; else runs.push([p.m, 1]); }
+  const out = new Uint8Array(2 + 6 * runs.length + 8 * n), dv = new DataView(out.buffer), b = out.subarray(2 + 6 * runs.length); dv.setUint16(0, runs.length, true);
+  runs.forEach(([m, c], r) => { dv.setUint16(2 + 6 * r, m, true); dv.setUint32(4 + 6 * r, c, true); });
+  all.forEach((p, i) => {
+    if (p.at < from || p.at >= from + span) throw new Error(`plant ${i} of mesh ${p.m} lies off the square`);
+    const step = p.at - (i && all[i - 1]!.m === p.m ? all[i - 1]!.at : from);
+    [step, step >>> 8, step >>> 16, step >>> 24, p.b >>> 10, (p.b >>> 18) & 127, p.b >>> 25, p.a >>> 28].forEach((v, k) => { b[k * n + i] = v & 255; });
+  });
+  return out;
+}
+
 export interface PlantFile {
   readonly file: PlantFileRec;
   readonly first: number;
