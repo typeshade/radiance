@@ -60,6 +60,7 @@ Outside the volumes, and in a block that waits for its ways, the draws take the 
 
 - With `gi=0` it has the numbers that were chosen for a picture without volumes. Under crowns these are far brighter than the volumes.
 - With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
+- The numbers for `gi=1` hold from the first frame on. The engine writes them into `GiPlace` when the light is switched on. Before, the frames before the first plan had the numbers of `gi=0`.
 
 **The number 6.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
 
