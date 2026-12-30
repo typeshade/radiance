@@ -82,14 +82,6 @@ const STEEP = 6.;
 // SunSpot at moves the spot 1.8 texels off the surface. A quarter of that is left for the grain of the map
 const MOVED = 1.35;
 
-// From so many texels between the middle of the disc and its rim on the tiles stand in for the reads of the shadow map, and from so many on they do alone
-const FEW = 2.6;
-const MANY = 3.6;
-// What a read between four tiles adds to the square of that radius
-const TENT = 10.7;
-// The reads of the tiles lie at least so many texels from the middle: the four of them hide the squares
-const ROUND = 2.2;
-
 /** the depth of a metre along the light, in the map with this matrix */
 function metreOf(map: mat4): f32 {
   return length(vec3(map[0].z, map[1].z, map[2].z));
@@ -163,12 +155,6 @@ export class SunCone {
     if (!parts) {
       return Told.of(share, f32(n));
     }
-    // A wide disc has more texels than there are reads, and each hole between two leaves would show as many small spots. There the tiles tell how much of them is open
-    const wide = smoothstep(FEW, MANY, r) * smoothstep(0., 1., c.split - this.place);
-    const off = Disc.turned(this.turn).way * (max(sqrt(0.5 * max(r * r - TENT, 0.)), ROUND) / this.spots.size);
-    const by = vec2(-off.y, off.x);
-    const open = 0.25 * (openAt(casters, lin, this.uv + off) + openAt(casters, lin, this.uv - off) + openAt(casters, lin, this.uv + by) + openAt(casters, lin, this.uv - by));
-    share = mix(share, open.x, wide);
     if (low <= 0.) {
       return Told.of(share, f32(n));
     }
@@ -180,6 +166,7 @@ export class SunCone {
     const seen = 0.5 * (this.read(near, 0., map, smp) + this.read(next, 0., map, smp));
     const past = 0.5 * (this.read(near, split, map, smp) + this.read(next, split, map, smp));
     const guess = GUESS * (1. - past);
+    const open = openAt(casters, lin, this.uv);
     const rest = mix(open.y / max(open.x, 0.01), 1., smoothstep(0.3, 1.5, this.place - open.z));
     const free = seen + guess * min(rest, 1.);
     const clear = past + guess;

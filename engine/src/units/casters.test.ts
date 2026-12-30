@@ -36,7 +36,7 @@ test('SunCone ring: the fours of a question lie evenly over the disc, each four 
 });
 
 test('SunCone ring with turns: over the frames the reads of a texel lie evenly over the whole disc', () => {
-  let square = 0, x = 0, y = 0, n = 0, inner = 0; for (let f = 0; f < 200; f++) { const [turn, out] = turnOf(f); for (let k = 0; k < 2; k++) { const q = lib['SunCone_ring']!(cone(0, turn / 4, out), k, 2, [0, 0.125][k]!, 1) as { x: ArrayLike<number>; y: ArrayLike<number> }; for (let i = 0; i < 4; i++) { const r = Math.hypot(q.x[i]!, q.y[i]!); square += r * r; x += Math.abs(q.x[i]!); y += Math.abs(q.y[i]!); if (r < 0.5) inner++; n++; expect(r).toBeLessThanOrEqual(1); } } }
+  const now = [0, 0, 0, 0]; let square = 0, x = 0, y = 0, n = 0, inner = 0; for (let f = 0; f < 200; f++) { turnOf(f, now); const [turn, , , out] = now as [number, number, number, number]; for (let k = 0; k < 2; k++) { const q = lib['SunCone_ring']!(cone(0, turn / 4, out), k, 2, [0, 0.125][k]!, 1) as { x: ArrayLike<number>; y: ArrayLike<number> }; for (let i = 0; i < 4; i++) { const r = Math.hypot(q.x[i]!, q.y[i]!); square += r * r; x += Math.abs(q.x[i]!); y += Math.abs(q.y[i]!); if (r < 0.5) inner++; n++; expect(r).toBeLessThanOrEqual(1); } } }
   expect(square / n).toBeCloseTo(0.5, 1); expect(inner / n).toBeCloseTo(0.25, 1); expect(x / y).toBeCloseTo(1, 1);
 });
 

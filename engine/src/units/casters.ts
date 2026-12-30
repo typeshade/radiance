@@ -39,8 +39,8 @@ const FIELDS = ['shadow0', 'eye', 'shadowInfo', 'ground', 'near0', 'near1', 'nea
 export class CasterMap {
   readonly ready: Promise<void>;
   readonly clock: PassClock;
-  #steps: readonly { readonly kernel: Kernel; readonly bound: Binding; readonly part: Part }[] = []; #frame: StructData; #part: StructData; #frameBuf: Buf; #partBuf: Buf; #timed: [PassClock, string];
-  readonly #at: Part = { first: [0, 0], groups: [0, 0] }; readonly #cells: Part = { first: [0, 0], groups: [0, 0] };
+  #cells: { readonly kernel: Kernel; readonly bound: Binding } | null = null; #casters: { readonly kernel: Kernel; readonly bound: Binding } | null = null; #frame: StructData; #part: StructData; #frameBuf: Buf; #partBuf: Buf; #timed: [PassClock, string];
+  readonly #at: Part = { first: [0, 0], groups: [0, 0] }; readonly #from: Part = { first: [0, 0], groups: [0, 0] };
 
   /** what the cone reads */
   readonly view: View;
@@ -52,21 +52,19 @@ export class CasterMap {
     const cellTex = eg.rawTexture({ size: [side, side], format: 'rgba16float', usage: TEX.READ | TEX.STORAGE, label: 'caster cells' }, side * side * 8, 'shadow', 'shadow');
     const cells = shader.kernel('cells'), casters = shader.kernel('casters'), uniforms = { frame: { buffer: this.#frameBuf }, part: { buffer: this.#partBuf } };
     this.ready = made(cells, casters).then(() => {
-      this.#steps = [{ kernel: cells, bound: cells.bind({ ...uniforms, depths: from.shadow, cellW: viewOf(cellTex) }, 'caster cells'), part: this.#cells },
-        { kernel: casters, bound: casters.bind({ ...uniforms, depths: from.shadow, cellTex: viewOf(cellTex), heightTex: from.height, casterW: view }, 'casters'), part: this.#at }];
+      this.#cells = { kernel: cells, bound: cells.bind({ ...uniforms, depths: from.shadow, cellW: viewOf(cellTex) }, 'caster cells') };
+      this.#casters = { kernel: casters, bound: casters.bind({ ...uniforms, depths: from.shadow, cellTex: viewOf(cellTex), heightTex: from.height, casterW: view }, 'casters') };
     });
   }
   /** whether it is made: its kernels are there */
-  get live(): boolean { return this.#steps.length > 0; }
+  get live(): boolean { return !!this.#casters; }
   /** after the frame's near map, and before the kernel that reads it. values: the Frame of the camera's picture */
   record(encoder: object, values: Readonly<Record<string, unknown>>): void {
-    if (!this.live) return;
-    const work = this.eg.work.of(encoder), at = this.#at, far = (values['shadowInfo'] as Vec)[0]!;
-    pictureIn(at, values['shadow0'] as Vec, values['eye'] as Vec, values['camRight'] as Vec, values['camUp'] as Vec, values['camFwd'] as Vec, far, this.near / TILE); cellsOf(this.#cells, at, this.near / 2);
+    const A = this.#cells, B = this.#casters; if (!A || !B) return;
+    const work = this.eg.work.of(encoder), at = this.#at, from = this.#from, far = (values['shadowInfo'] as Vec)[0]!;
+    pictureIn(at, values['shadow0'] as Vec, values['eye'] as Vec, values['camRight'] as Vec, values['camUp'] as Vec, values['camFwd'] as Vec, far, this.near / TILE); cellsOf(from, at, this.near / 2);
     for (const f of FIELDS) this.#frame.put(f, values[f] as Vec);
-    this.#part.put('first', at.first); this.#part.put('cell', this.#cells.first); this.eg.work.write(this.#frameBuf, 0, this.#frame.bytes); this.eg.work.write(this.#partBuf, 0, this.#part.bytes);
-    this.clock.begin(); const pass = work.compute('casters', this.#timed);
-    for (const s of this.#steps) pass.use(s.kernel).run(s.bound, s.part.groups[0]!, s.part.groups[1]!);
-    pass.end(); work.time(this.clock);
+    this.#part.put('first', at.first); this.#part.put('cell', from.first); this.eg.work.write(this.#frameBuf, 0, this.#frame.bytes); this.eg.work.write(this.#partBuf, 0, this.#part.bytes);
+    this.clock.begin(); work.compute('casters', this.#timed).use(A.kernel).run(A.bound, from.groups[0]!, from.groups[1]!).use(B.kernel).run(B.bound, at.groups[0]!, at.groups[1]!).end(); work.time(this.clock);
   }
 }

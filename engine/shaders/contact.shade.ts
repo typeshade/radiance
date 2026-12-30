@@ -223,19 +223,21 @@ function sunAt(o: Seen): vec4 {
   }
   return o.code(s);
 }
-/** A number from 0 to 1 for each texel, and any 3 x 3 of them lie about evenly (Jimenez 2014, interleaved gradient noise) */
-function evenly(q: vec2): f32 {
-  return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715))));
+/** Two numbers from 0 to 1 for each texel. Any 3 x 3 texels have nine pairs that lie evenly, each once. So the mean over them (calm) shows no pattern */
+function evenly(g: vec3u): vec2 {
+  const k = g.x % 3 + g.y % 3 * 3;
+  return (vec2(f32(k), f32(k * 2 % 9)) + 0.5) / 9.;
 }
 /** through the cone to the sun. Its reads turn from texel to texel and from frame to frame */
-function rayAt(o: Seen, g: vec2): vec4 {
+function rayAt(o: Seen, g: vec3u): vec4 {
   if (!o.known) {
     return vec4(0.);
   }
   const spot = o.spot();
   let s = 1.;
   if (spot.inside(frame.fog.w)) {
-    const ask: SunAsk = { reads: u32(near.cone.y), parts: true, turn: fract(evenly(g) + near.cone.x), out: fract(evenly(g.yx + 19.) + near.cone.w), a: o.a, b: o.b };
+    const at = fract(evenly(g) + near.cone.xw);
+    const ask: SunAsk = { reads: u32(near.cone.y), parts: true, turn: at.x, out: at.y, a: o.a, b: o.b };
     s = sunLight(spot, spotsOf(spot), frame.shadow0, o.n, ask, casterTex, lin, shadowMap, shadowSmp).sun();
   }
   return o.code(s);
@@ -274,11 +276,11 @@ export function sunOne(gid: builtin<"global_invocation_id">): void {
 }
 @compute([8, 8, 1])
 export function rays(gid: builtin<"global_invocation_id">): void {
-  textureStore(again, gid.xy, rayAt(seenMs(gid), vec2(f32(gid.x), f32(gid.y))));
+  textureStore(again, gid.xy, rayAt(seenMs(gid), gid));
 }
 @compute([8, 8, 1])
 export function raysOne(gid: builtin<"global_invocation_id">): void {
-  textureStore(again, gid.xy, rayAt(seenOne(gid), vec2(f32(gid.x), f32(gid.y))));
+  textureStore(again, gid.xy, rayAt(seenOne(gid), gid));
 }
 function codeAt(q: vec2i): f32 {
   return textureLoad(src, clamp(q, vec2i(0, 0), vec2i(KEPT) - vec2i(1, 1)), 0).x;

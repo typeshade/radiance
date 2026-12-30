@@ -50,7 +50,7 @@ test('the ground behind a low plant does not take the shadow of the plant, and f
 test('a texel of the history gives its share back and its distance within 0.4 mm at 1 m and 2 mm at 30 m, for a normal of any way', () => {
   const code = sun['keptCode']! as (s: number, z: number, n: readonly number[]) => number;
   for (const n of [[1, 0, 0], [-0.6, 0.5, -0.62], [0, 1, 0], [0.1, -0.99, 0.1], [0, 0.6, 0.8], [0.2, 0.3, -0.93]]) for (const z of [0.2, 1, 3.3, 30]) for (const s of [0, 0.5, 1]) {
-    const c = code(s, z, n), v = Math.abs(c); expect(Number.isInteger(c)).toBe(true); expect(v).toBeLessThan(2 ** 24); expect(Math.fround(c)).toBe(c); expect(v % 256 / 255).toBeCloseTo(s, 2);
+    const c = code(s, z, n), v = Math.abs(c); expect(Number.isInteger(c)).toBe(true); expect(v).toBeLessThan(2 ** 24); expect(Math.fround(c)).toBe(c); expect((v % 256 / 255) ** 2).toBeCloseTo(s, 2); expect(sun['keptShare']!(c)).toBeCloseTo(s, 2); expect(Math.abs(sun['keptFar']!(c) as number - z)).toBeLessThan(0.004 * z + 0.002); expect(sun['keptWith']!(c, s)).toBe(c);
     expect(Math.abs(32 * (Math.floor(v / 1024) / 16383) ** 2 - z)).toBeLessThan(0.0004 * Math.sqrt(z)); expect(n[Math.floor(v / 256) % 4]! * Math.sign(c)).toBeGreaterThan(0.577);
   }
 });

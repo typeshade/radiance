@@ -726,7 +726,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
     } },
     { name: 'air', kind: 'render', reads: ['light', 'depth', 'shadowMap', 'cover', ...(giOn ? ['gi'] : [])], writes: ['light'], optional: true, record: (c, t) => { air?.record(c.frame.encoder, { values: c.values, size: c.size, time: (c.values['eye'] as number[])[3]!, depth: texOf(t('depth')), light: texOf(t('light')) }); } },
     // what stands close by each point of this picture, for the draws of the next one
-    { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on || history || contact?.sunny) contact?.record(c.frame.encoder, texOf(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }, !!gi?.on, history && R.shadows > 0 ? { way: history, values: c.values } : null); } },
+    { name: 'contact', kind: 'compute', reads: [...SCENE, 'depth'], writes: ['contact'], optional: true, record: (c, t) => { if (gi?.on || history || contact?.sunny) contact?.record(c.frame.encoder, texOf(t('depth')), { vp: c.vp, size: c.size, fov: cam.fov, near: 0.15, far: 3000 }, !!gi?.on, history && R.shadows > 0 ? history : null, c.values); } },
   ];
   const off = new Set([...(clusters?.pyramid ? [] : ['late']), ...(giOn ? [] : ['gi']), ...(contact ? [] : ['contact']), ...(air ? [] : ['air'])]);
   const turns = new CascadeTurns(tier.name === 'phone' ? PHONE_TURNS : TURNS);

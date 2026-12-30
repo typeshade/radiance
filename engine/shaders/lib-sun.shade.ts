@@ -17,6 +17,12 @@ const SEAM = 0.1;
 const CX = vec4(-1., 1., 1., -1.);
 const CY = vec4(-1., 1., -1., 1.);
 
+/** Where the four wide reads lie, a quarter turn from map to map (texels): over the disc of the sun, as a caster 15 m up the light sees it */
+const WIDE_X = vec4(2., -2., -0.9, 0.9);
+const WIDE_Y = vec4(0.9, -0.9, 2., -2.);
+/** a surface that the history does not know mostly lies at the rim of a trunk. So its casters lie over it by so many times what those of a leaf do */
+export const GRAZING = 5.;
+
 /** The share of the near map in the shadow at `away` metres from the eye. soft: over the last tenth of its reach the far map takes over
  *  little by little. Else all at once */
 export function nearPart(away: f32, split: f32, soft: bool): f32 {
@@ -34,14 +40,18 @@ const OFF_FAR = 0.0006;
 const ENOUGH = 0.5;
 /** the distance that the code of a texel ends at (m): the near map ends before it */
 const LAST = 32.;
+function rootOf(s: f32): f32 {
+  return floor(sqrt(clamp(s, 0., 1.)) * 255. + 0.5);
+}
 /** A texel of the history as a whole number under 2^24 with a sign: the root of the distance z from the eye (14 bits), the axis of the world that the normal n
- *  lies next to (its side is the sign), and the share s of the sun in 255 steps. 0 is a texel that knows nothing */
+ *  lies next to (its side is the sign), and the root of the share s of the sun in 255 steps. 0 is a texel that knows nothing.
+ *  Without the root a share of 1/255 would never get to 0, as a part of it rounds to itself. Beside a deep shade it shows as a line */
 export function keptCode(s: f32, z: f32, n: vec3): f32 {
   const a = abs(n);
   const axis = select(select(2., 1., a.y >= a.z), 0., a.x >= a.y && a.x >= a.z);
   const way = select(select(n.z, n.y, axis == 1.), n.x, axis == 0.);
   const far = clamp(floor(sqrt(z / LAST) * 16383. + 0.5), 1., 16383.);
-  return (far * 1024. + axis * 256. + floor(clamp(s, 0., 1.) * 255. + 0.5)) * select(-1., 1., way > 0.);
+  return (far * 1024. + axis * 256. + rootOf(s)) * select(-1., 1., way > 0.);
 }
 /** what such a code holds: the distance (m), the axis, and the share */
 export function keptFar(code: f32): f32 {
@@ -52,11 +62,12 @@ export function keptAxis(code: f32): f32 {
   return floor(abs(code) / 256.) - floor(abs(code) / 1024.) * 4.;
 }
 export function keptShare(code: f32): f32 {
-  return (abs(code) - floor(abs(code) / 256.) * 256.) / 255.;
+  const root = (abs(code) - floor(abs(code) / 256.) * 256.) / 255.;
+  return root * root;
 }
 /** the same code with another share */
 export function keptWith(code: f32, s: f32): f32 {
-  return (floor(abs(code) / 256.) * 256. + floor(clamp(s, 0., 1.) * 255. + 0.5)) * sign(code);
+  return (floor(abs(code) / 256.) * 256. + rootOf(s)) * sign(code);
 }
 /** The share of the sun at p in that history, as x, and as y whether it knows the surface of p. n: the normal there, of length 1. first: the row of tex that it begins at.
  *  proj: world -> clip of the picture that it was made from. The test is that of the temporal filters of light (SVGF, ReBLUR): how far each old point lies off the plane of the surface.
@@ -95,7 +106,8 @@ export function kept(p: vec3, n: vec3, first: f32, proj: mat4, tex: texture_2d<f
   // (the main axis of a normal has 0.58 of it at least. A texel that holds nothing has near = 0)
   const w = select(vec4(0.), vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y) * clamp(2. - abs(off) * (1. / (OFF + OFF_FAR * c.w)), vec4(0.), vec4(1.)), near > vec4(0.45));
   const all = dot(w, vec4(1.));
-  return vec2(dot(w, code - whole * 256.) / (255. * max(all, 0.0001)), select(0., 1., all > ENOUGH));
+  const root = code - whole * 256.;
+  return vec2(dot(w, root * root) / (65025. * max(all, 0.0001)), select(0., 1., all > ENOUGH));
 }
 
 /** a place in a shadow map */
@@ -165,6 +177,11 @@ export class SunSpots {
   /** a leaf: it moves itself, and is small on the screen. Four reads */
   leaf(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     return this.read(vec4(0.), vec4(0.), map, smp);
+  }
+  /** The four reads of a leaf with shadow=rays, and of a surface that the history does not know. up: the depth that a caster has to lie over the place, so a leaf that leans does not
+   *  shade itself */
+  wide(up: f32, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
+    return this.raised(vec4(up)).read(WIDE_X, WIDE_Y, map, smp);
   }
   soft(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const first = this.read(CX * FIRST, CY * FIRST, map, smp);
