@@ -50,7 +50,7 @@ import { addCells, kernelNeeds, needs, needPlanes, OG, tileBoxes, type Camera, t
 import { makeCover, CN } from '../scene/cover.ts';
 import { basis, planesOf } from '../scene/math.ts';
 import { CascadeTurns, PHONE_TURNS, TURNS } from '../frame/cascades.ts';
-import { NEAR_LAYERS, NearMaps, fourMaps, type ShadowEdge } from '../frame/near-maps.ts';
+import { NEAR_LAYERS, NearMaps, edgeOf, fourMaps, type ShadowEdge } from '../frame/near-maps.ts';
 import { openGpu, closeGpu, canvasView, arrayView, counted, depthLayer, done, pipelinesOf, readCanvasInto, watch, type Gpu } from '../gpu/ext.ts';
 import { Pace } from '../gpu/backlog.ts';
 import { Refusals, wordsOf } from '../frame/refused.ts';
@@ -88,7 +88,7 @@ export interface OpenOptions {
   readonly view?: string;
   /** render switches: ground detail tiles, the eye's adaptation (-1: on when meshes cast shade), shadows, a debug view (terrain.shade.ts opts.y) */
   readonly render?: { readonly detail?: number; readonly adapt?: number; readonly shadows?: number; readonly debug?: number;
-    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'history' (soft, and mixed with the pictures before), 'rays' (the same, and every caster as wide as the sun makes it, docs/sun-rays.md); default: the tier's */
+    /** the near shadow: 'soft' (as wide as the sun makes it), 'narrow' (one narrow filter, fewer reads), 'history' (soft, and mixed with the pictures before), 'rays' (the same, and every caster as wide as the sun makes it, docs/sun-rays.md); default: the tier's, and for a scene without a crown 'history' in place of 'rays' (frame/near-maps.ts edgeOf) */
     readonly shadowEdge?: ShadowEdge;
     /** setShadowEdge may ask for the soft shadow later (the test hooks): the shadow texture then has the layers for it, also with a narrow one (default: no) */
     readonly shadowSwitch?: boolean;
@@ -473,7 +473,7 @@ async function openEngine(canvas: HTMLCanvasElement, o: OpenOptions): Promise<En
   groundPairs.set(FIRST, new TexturePair(eg, GS / FIRST, gm.length, FIRST, 'first:ground', undefined, gm.some((m) => m.alpha)));
   const DL = Math.max(man.detail.layers, 1);
   const gainTex = eg.layered({ size: [128, 128, DL], format: 'rg8unorm', mipLevelCount: 1 }, 'images', 'detail'), tileTex = eg.layered({ size: [128, 128, DL], format: 'rgba8unorm', mipLevelCount: 2 }, 'images', 'detail');
-  const SHN = tier.shadow, edgeNow = o.render?.shadowEdge ?? tier.edge, nearMaps = new NearMaps(fourMaps(tier, edgeNow, o.render?.shadowSwitch), SHN), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
+  const SHN = tier.shadow, edgeNow = edgeOf(tier, doc.meshes, o.render?.shadowEdge), nearMaps = new NearMaps(fourMaps(tier, edgeNow, o.render?.shadowSwitch), SHN), shadowTex = eg.layered({ size: [SHN, SHN, nearMaps.many ? NEAR_LAYERS : 2], format: 'depth32float', mipLevelCount: 1 }, 'shadow', 'shadow');
   const coverTex = eg.texture({ size: [CN, CN], format: 'r8unorm' }, 'terrain', 'cover');
   const hzbDummy = eg.rawTexture({ size: [1, 1], format: 'r32float', usage: 4 /* TEXTURE_BINDING */, label: 'no pyramid' }, 4, 'culling', 'meshes');
   const smp = eg.aniso(8), smpTile = eg.sampler({ filter: 'linear', mipmapFilter: 'linear', address: 'repeat' }), shadowSmp = eg.sampler({ compare: 'less-equal', filter: 'linear' });

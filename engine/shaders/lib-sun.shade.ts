@@ -231,7 +231,7 @@ export class SunSpots {
   leaf(map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     return this.read(vec4(0.), vec4(0.), map, smp);
   }
-  /** The four reads of a surface that the history of the cone does not know */
+  /** The eight reads of a surface that the history of the cone does not know: two rings, along the surface */
   wide(plane: SunPlane, map: texture_depth_2d_array, smp: sampler_comparison): f32 {
     const x = CX * FIRST;
     const y = CY * FIRST;
