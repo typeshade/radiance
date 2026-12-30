@@ -85,6 +85,7 @@ const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
 const NEW: u32 = 4160749568; // lamp: a voxel that was filled after the last round of the light. It reads as black, and black has another code
 const SHUT: u32 = 1;         // cells: traced, and it lies in a wall, in the rock or under the ground. 0: nobody has looked, or nothing is near
+const MUTE: u32 = 1;         // raw, the third word where the second is 0: an open cell that says nothing yet, for its ways are not known
 const DIM: u32 = 12582912;   // HIT and SKY: it came to a block that is not filled yet, so nobody knows what it meets
 
 // ---- the volumes' storage: block by block, in a block 4 x 4 x 4 bricks, in a brick 4 x 4 x 4 voxels
@@ -726,7 +727,7 @@ export function gather(gid: builtin<"global_invocation_id">): void {
   }
   // the ways that nobody knows count as the mean of the others, never as the sky; with most of them unknown the cell says nothing
   if (n < f32(RAYS) * select(0.9, 0.25, run.a.x == 1)) {
-    rawW[at] = vec4u(0, 0, 0, 0);
+    rawW[at] = vec4u(0, 0, MUTE, 0);
     return;
   }
   const m = max(j, vec3(0.0000001));
@@ -746,17 +747,20 @@ export function spread(gid: builtin<"global_invocation_id">): void {
   let db = vec3(0.);
   let thin = 0.;
   let s = 0.;
+  let mute = 0.;
   for (let i: u32 = 0; i < 27; i++) {
     if (!hasBit(st, i)) {
       continue;
     }
     const o = vec3<i32>(i32(i % 3), i32((i / 3) % 3), i32(i / 9)) - 1;
     const r = raw[cellAt(lv, w + o)];
+    // (a cell farther off says less of this place: its ways fill the gaps between the cell's own)
+    const near = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z));
     if (r.y == 0) {
+      mute = mute + select(0., near, r.z == MUTE);
       continue;
     }
-    // (a cell farther off says less of this place: its ways fill the gaps between the cell's own)
-    const f = exp(-u.land.w * f32(o.x * o.x + o.y * o.y + o.z * o.z)) * unpack4x8snorm(r.y).w;
+    const f = near * unpack4x8snorm(r.y).w;
     const l = Rgb9e5.unpack(r.x) * f;
     j = j + l;
     dr = dr + unpack4x8snorm(r.y).xyz * l.r;
@@ -766,7 +770,10 @@ export function spread(gid: builtin<"global_invocation_id">): void {
     s = s + f;
   }
   // (a cell of the coarse volume that was looked at and knows no light is dark. One that nobody has looked at has no weight: the rule stands in)
-  const have = select(select(0., DARK, lv == 1 && cells[at] != 0), select(0.06, 1., open), s > 0.);
+  // The first cells whose ways are known are those in narrow places, which seldom see the sky. Their light alone is too dark. So a cell of the fine volume
+  // says nothing while more than a tenth of what it takes is unknown, and the coarse volume stands in for it
+  const partial = lv == 0 && mute > 0.1 * (s + mute);
+  const have = select(select(0., DARK, lv == 1 && cells[at] != 0), select(0.06, 1., open), s > 0. && !partial);
   const m = max(j, vec3(0.0000001));
   // The packed words and back: a float that a word holds goes into its texture as it is, whatever way the driver rounds. A direct store of a way may
   // round another way than pack4x8snorm (an earlier benchmark on an RTX 2080). The light keeps the clamp of Rgb9e5, so no infinity and no NaN gets
