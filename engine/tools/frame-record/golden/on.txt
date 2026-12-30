@@ -1746,6 +1746,8 @@ encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 24
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 240, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 752, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 656, 8
+device().createBuffer {size:64 usage:9 label:means back} -> buffer(means back)
+encoder().copyBufferToBuffer buffer(material mean), 0, buffer(means back), 0, 16
 encoder().beginComputePass {} -> computePass()#3
 computePass()#3.setPipeline computePipeline(clusters.mean)
 device().createBindGroup {label: layout:computePipeline(clusters.mean).layout0 entries:[{binding:27 resource:view(texture(colour)#3 {})} {binding:28 resource:view(texture(nra)#3 {})} {binding:29 resource:view(texture(ro)#2 {})} {binding:30 resource:{buffer:buffer(material mean)}}]} -> bindGroup(computePipeline(clusters.mean).layout0)#2
@@ -1754,6 +1756,7 @@ computePass()#3.dispatchWorkgroups 1
 computePass()#3.end 
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 1264, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 1072, 8
+encoder().copyBufferToBuffer buffer(material mean), 0, buffer(means back), 16, 16
 device().createBuffer {size:3684 usage:140 label:visibility tiles 0} -> buffer(visibility tiles 0)
 device().createBuffer {size:3684 usage:140 label:visibility tiles 1} -> buffer(visibility tiles 1)
 device().createBuffer {size:16777216 usage:136 label:visibility buffer} -> buffer(visibility buffer)
@@ -2516,6 +2519,7 @@ encoder(read counts).copyBufferToBuffer buffer(args 2), 0, buffer(counts back), 
 encoder(read counts).finish  -> commands()#2
 queue().submit [commands()#2]
 buffer(counts back).mapAsync 1
+buffer(means back).mapAsync 1
 buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
@@ -2525,6 +2529,7 @@ buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 buffer(counts back).unmap 
+buffer(means back).unmap 
 buffer(wanted back 0).unmap 
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 

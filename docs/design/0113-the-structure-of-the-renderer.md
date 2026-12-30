@@ -585,6 +585,9 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **Amendment, 2026-12-30.** Section 12 names the small plants that stay, and names them as an exception to section 1.
   The owner reported on 2026-12-30 that the small plants vanish when the camera rises. The amendment and its code are one pull
   request, as for the ground.
+- **Fix, 2026-12-30.** Under load the first images of a material have been read as empty. The mean occlusion of its
+  voxels was then 0 for good, so its leaves stayed black in the shade. `engine/src/units/means.ts` takes such a mean
+  again. Why the images were read as empty is not known.
 - **Deviation, 2026-12-29, closed.** The amendment on the ground and its code are one pull request, not two. The change
   is one shader, and the amendment names no other change.
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for
