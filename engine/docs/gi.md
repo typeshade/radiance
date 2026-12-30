@@ -74,6 +74,23 @@ The power is a fit on the software GPU: 3,852 places on the ground of a dense fo
 
 At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
 
+**The height of a plant.** The cover map holds the crowns above the ground. A place in a crown has only a part of them above it. So the cover fades out with the height above the foot of the plant (`underCrowns`).
+
+- With `gi=0` the fade goes from 3 m to 14 m, for each plant.
+- With `gi=1` it goes from 0.3 of the plant's height to its top. The two ends are never lower than 3 m and 14 m, because a low plant stands under the crowns of others.
+- The sun beyond the shadow maps and the fog keep the fade of 3 m to 14 m.
+
+The two shares are a fit on the software GPU, in two made forests. In the first each tree is 17 m high. The second has the heights of the real forest: 62 % large trees of 13.7 m to 34.6 m (median 22 m), and small trees of 4.1 m to 17.2 m (median 8.2 m). The eye looks down from 20 m and from 24 m. The table gives the light by rule on the plants over the light of the settled volumes.
+
+| forest | eye | 3 m to 14 m | 0.3 to 1 of the height |
+|---|---|---|---|
+| 17 m | 24 m | 1.41 | 1.07 |
+| 17 m | 20 m | 1.45 | 0.99 |
+| real heights | 24 m | 1.60 | 1.12 |
+| real heights | 20 m | 2.21 | 1.07 |
+
+Beyond the volumes the light by rule is all there is. There the lower parts of tall trees are darker than before.
+
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 
 ## The order of the work
