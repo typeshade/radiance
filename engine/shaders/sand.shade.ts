@@ -8,7 +8,7 @@
 //   vs          the ground's grid, in tiles that are finer near the eye. The crust moves its vertices up and down, so lumps and plates have an outline
 //               and hide what is behind them. The vertices also say where each relief lies (slope, hollows, noise);
 //   fs          a short march through the gravel and the ripples near the eye, the colour, the light.
-import { Frame, applyFog, lightOut, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
+import { Frame, applyFog, lightOut, coverAround, shadeLight, shadowEnd, terrainHeightGrad } from "./lib-common.shade.ts";
 import { KEPT_ROW, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giRelief, giShine, logCoded, nearRead } from "./lib-gi.shade.ts";
@@ -628,13 +628,22 @@ function groundAt(f: VOut): vec4 {
   const bend = (slope - grit) * mix(0.5, 0.4, far) + grit * mix(0.8, 0.15, far);
   const fold = normalize(vec3(ng.x / ng.y - bend.x, 1., ng.z / ng.y - bend.y));
   const deepIn = mix(open, 1., 0.75 * far);
-  let amb = shadeLight(soft, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * shut;
+  let amb = vec3(0.);
+  let known = 0.;   // how much of the light the volumes know here
   let shone = vec3(0.);
   if (giAt.gi.x > 0.5) {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
     const near = nearRead(f.world, frame.nearProj, frame.near, nearTex);
-    amb = mix(amb, giRelief(g, fold, ng, near, deepIn, albedo), g.w);
+    amb = giRelief(g, fold, ng, near, deepIn, albedo);
+    known = g.w;
     shone = giShine(g, fold, V, rough, near * deepIn * deepIn * g.w);
+  }
+  if (known < 1.) {
+    let hidden = cover;
+    if (giAt.gi.x > 0.) {
+      hidden = coverAround(coverTex, smpTile, p, frame.ground.x, cover);
+    }
+    amb = mix(shadeLight(soft, frame.sun, frame.sunCol, hidden, frame.expo.y, frame.shade, 1., giAt.gi.x) * shut, amb, known);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit) + shone;
   // a grain that throws the sun back: each turns its own way, so few of them shine at a time

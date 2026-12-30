@@ -21,8 +21,8 @@ export class GiLook {
   /** voxel: metres a voxel of the fine volume. ratio: how many times larger the coarse one's are */
   constructor(readonly plan: GiWork, readonly means: GiMeans, readonly mesh: MeshRaster, readonly clusters: ClusterRaster | null, readonly tune: GiTune, readonly voxel: number, readonly ratio: number) {}
 
-  /** the light is off. True once: the draws are to be told */
-  off(): boolean { const was = this.#told; this.#told = false; return was; }
+  /** the light is off: when it comes back, the first look has work */
+  off(): void { this.#told = false; }
   /** the GPU was given the frame `now`. kept: it will tell of it. (Else no buffer was free, so another frame follows) */
   sent(now: number, kept: boolean): void { this.#sent = now; if (!kept) this.#changed = now + 1; }
   /** whether number i is another one than at the last look */
