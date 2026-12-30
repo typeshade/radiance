@@ -52,8 +52,8 @@ type Pipes = Record<(typeof KERNELS)[number], Kernel>;
 const PASSES = ['plan', 'fill', 'trace', 'look', 'light'] as const;
 /** the units of work of the GPU (lib-giplan.shade.ts UNIT) in one of the pace: a filled block takes a sixth, a traced one an eighth */
 const WORK = 30000;
-/** what stands for no light in the first numbers of GiPlace */
-const NONE = new Float32Array(4);
+/** the first numbers of GiPlace without the light, and with it before the plan has said where the volumes lie (lib-gi.shade.ts NIGH) */
+const NONE = new Float32Array(4), NIGH = new Float32Array([0.25, 0, 0, 0]);
 
 export class GiLight {
   on = true;
@@ -66,7 +66,7 @@ export class GiLight {
    *  on an RTX 2080, so the first frames take half as many */
   readonly #calm = new Pace(0.55, 0.06, 0.02, 3, 0.01);
   readonly tune: GiTune = { off: 0.6, back: 0.92, tight: 0.8 };
-  #live = false;
+  #live = false; /** what GiPlace says: the light is on, or off (null: nobody has written it) */ #says: boolean | null = null;
   #pipes!: Pipes;
   #u: StructData; #uBuf: Buf; #runBuf: Buf; #acc: Buf; #mats: Buf;
   #vol: Buf; #lamp: Buf; #full: Buf; #rays: Buf; #cells: Buf; #raw: Buf; #more: Buf; #mend: Buf; #parts: Buf;
@@ -130,7 +130,7 @@ export class GiLight {
   }
   /** the frame's work, after the shadow maps and before the draws that read the light */
   record(encoder: object, map: GiMap): void {
-    this.clock.begin(); this.#tick++; if (!this.on) { if (this.#look.off()) this.eg.work.write(this.tex.at, 0, NONE); return; }
+    this.clock.begin(); this.#tick++; if (this.#says !== this.on) { this.#says = this.on; this.eg.work.write(this.tex.at, 0, this.on ? NIGH : NONE); } if (!this.on) { this.#look.off(); return; }
     const f = this.#f; if (!f || !this.#live) return;
     if (this.clusters?.settled === false) return;   // (pages came and their table is not made: a slot may hold another page than it says)
     const work = this.eg.work.of(encoder);

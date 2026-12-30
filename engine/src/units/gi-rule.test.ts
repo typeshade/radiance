@@ -20,3 +20,15 @@ test('takes over from the coarse volume along 8 m of its sides, and along 4 m of
   const inside = (x: number, y: number): number => G['insideFar']!([x, y, 0], [0, 0, 0], 2) as number;
   expect(inside(53.9, 0)).toBe(1); expect(inside(58, 0)).toBeCloseTo(0.5, 6); expect(inside(62, 0)).toBe(0); expect(inside(0, -25.9)).toBe(1); expect(inside(0, -28)).toBeCloseTo(0.5, 6); expect(inside(0, -30)).toBe(0);
 });
+test('is under the crowns by the height of the plant itself, and no low plant loses the crowns above it', () => {
+  const under = L['underCrowns'] as (y: number, tall: number) => number;
+  for (const tall of [15, 17, 22, 30, 34]) { expect(under(0.25 * tall, tall)).toBe(1); expect(under(tall, tall)).toBe(0); expect(under(0.6 * tall, tall)).toBeGreaterThan(0.2); }
+  expect(under(14, 30)).toBeGreaterThan(0.6);   // (before: 0, so the lower half of a tall tree had the open sky)
+  for (const tall of [0.3, 2, 8]) for (const y of [0, 0.3, 2, 8]) if (y <= tall) expect(under(y, tall)).toBe(under(y, 1));
+});
+test('takes the mean depth of the crowns round a gap for the ground, and an even cover as it is', () => {
+  const mean = L['meanCover'] as (here: number, round: number[]) => number;
+  for (const c of [0, 0.3, 0.9]) expect(mean(c, [c, c, c, c])).toBeCloseTo(c, 6);
+  expect(mean(0, [0.9, 0.9, 0.9, 0.9])).toBeCloseTo(1 - 0.1 ** 0.8, 6); expect(mean(0, [0.9, 0, 0, 0])).toBeCloseTo(1 - 0.1 ** 0.2, 6);
+  expect(mean(1, [1, 1, 1, 1])).toBeLessThan(1);
+});
