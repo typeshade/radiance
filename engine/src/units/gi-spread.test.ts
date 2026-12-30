@@ -51,6 +51,42 @@ test('each texture holds its own part: the light, the ways of red, of green and 
   expect(blue).toEqual([...WAYS[2].map(q), q(LEAF)]);
 });
 
+/** the weight and the light that the cell (4, 5, 6) of volume lv gets from itself and the 26 round it, when `mute` of them (offsets, 13 is itself) know no light yet */
+function among(lv: number, mute: readonly number[]): { weight: number; light: number } {
+  const cells = new Uint32Array(2 * 256 * 512), raw: number[][] = Array.from({ length: cells.length }, () => [0, 0, 0, 0]), textures = [new Kept(), new Kept(), new Kept(), new Kept()];
+  for (let i = 0; i < 27; i++) {
+    const at = fn('cellAt')(lv, [4 + i % 3 - 1, 5 + Math.floor(i / 3) % 3 - 1, 6 + Math.floor(i / 9) - 1]);
+    cells[at] = 0x87ffffff; raw[at] = mute.includes(i) ? [0, 0, 1, 0] : [grey(256, 16), 127 << 24, 0, 0];   // (open, it sees all 27)
+  }
+  M.setBinding('u', { land: [0, 0, 0, 0.8] } as never); M.setBinding('run', { a: [lv, 0, 0, 0] } as never); M.setBinding('cells', cells as never); M.setBinding('raw', raw as never);
+  ['giAW', 'giRW', 'giGW', 'giBW'].forEach((n, i) => M.setBinding(n, textures[i] as never));
+  fn('spread')([4 + 64 * 5 + 2048 * 6, 0, 0]);
+  const [light, red] = textures.map((t) => [...t.at.values()][0]!);
+  return { weight: red![3]!, light: light![0]! };
+}
+
+test('a cell of the fine volume says nothing while more than a tenth of what it takes is unknown', () => {
+  // the cell counts 1, the 6 beside it 0.45 each, the 12 at an edge 0.20 each and the 8 at a corner 0.09 each: 6.84 in all
+  expect(among(0, [])).toEqual({ weight: 1, light: 1 });
+  expect(among(0, [12])).toEqual({ weight: 1, light: 1 });           // 7 %
+  expect(among(0, [12, 14])).toEqual({ weight: 0, light: 0 });       // 13 %
+  expect(among(0, [13])).toEqual({ weight: 0, light: 0 });           // 15 %: itself
+  // all but one know nothing: the one must not speak for them
+  expect(among(0, [...Array(27).keys()].filter((i) => i !== 12))).toEqual({ weight: 0, light: 0 });
+});
+
+test('a cell of the coarse volume speaks with what it knows, for no other volume stands in for it', () => {
+  for (const mute of [[], [12, 14], [13], [...Array(27).keys()].filter((i) => i !== 12)]) expect(among(1, mute)).toEqual({ weight: 1, light: 1 });
+});
+
+test('an open cell whose ways are not known tells `spread` so, and a closed one does not', () => {
+  const N = 2 * 256 * 512, cells = new Uint32Array(N), raw: number[][] = Array.from({ length: N }, () => [9, 9, 9, 9]), at = fn('cellAt')(0, [4, 5, 6]);
+  M.setBinding('u', { sky: [1, 1, 1, 0] } as never); M.setBinding('run', { a: [0, 0, 0, 0] } as never); M.setBinding('giAt', { lo: [[0, 0, 0, 0.25], [0, 0, 0, 1]] } as never);
+  M.setBinding('cells', cells as never); M.setBinding('rays', new Uint32Array(N * 24).fill(0xc0c0c0c0) as never); M.setBinding('lamp', new Uint32Array(1) as never); M.setBinding('rawW', raw as never);
+  cells[at] = 0x80000000; fn('gather')([at, 0, 0]); expect([...raw[at]!]).toEqual([0, 0, 1, 0]);
+  cells[at] = 1; fn('gather')([at, 0, 0]); expect([...raw[at]!]).toEqual([0, 0, 0, 0]);
+});
+
 test('the light is clamped before it goes into a 16-bit float, as in a word of rgb9e5', () => {
   // the largest word holds 65,408. The clamp of Rgb9e5 is 60,000, which rounds to 469 * 2^7
   const [light] = spread(0, 1, 2, 3, grey(511, 31));
