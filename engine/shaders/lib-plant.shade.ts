@@ -9,7 +9,7 @@ import { Quat } from "./math/quat.shade.ts";
 export class Inst {
   p: vec4;   // xyz position, w scale
   q: Quat;   // rotation
-  m: vec4;   // x model index, y random 0..1, z tint, w unused
+  m: vec4;   // x model index, y random 0..1, z tint, w the scale it was placed with
 }
 export class Part {
   qmin: vec4;    // xyz: corner of the model's box, w: unused

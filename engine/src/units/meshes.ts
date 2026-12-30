@@ -21,7 +21,7 @@ import { BUF, type Binding, type Buf, type Format, type Resource, type Smp, type
 import { StructData, structOf, type RasterPack, type StructLayout } from '../gpu/raster.ts';
 import { made as allMade, Shader, type Draw as DrawStep, type DrawWork, type Kernel, type Points } from '../gpu/work.ts';
 import type { Tables, Lod, Cards, Material } from '../store/catalog.ts';
-import type { Scene } from '../store/types.ts';
+import { drawnTo, type Scene } from '../store/types.ts';
 import { LIMITS } from '../store/contract.ts';
 import type { ModelInfo } from '../scene/models.ts';
 import { MeshoptDecoder } from '../../lib/meshopt_decoder.mjs';
@@ -144,6 +144,9 @@ export class MeshRaster {
   /** the pipelines are made (B3 item 0c: frames before that draw the terrain and the sky only) */
   #live = false;
   #place: Kernel;
+  /** place.shade.ts grow, in a scene where a model has `keep`: the kernel, its uniform, and what the sizes were made for (the eye, the LOD scale; the slots, placedVersion) */
+  #grow: { readonly kernel: Kernel; readonly eye: Buf; readonly set: StructData; bg?: Binding } | null = null;
+  readonly #grownAt = new Float32Array(4).fill(NaN); readonly #grownOf = new Uint32Array(2);
   /** B3: the LODs of the models drawn from cluster pages (their pieces in a shared file are not put in the pools) */
   readonly #clusteredLods = new Set<Lod>();
   /** B3: bumped when the culling's buffers change (the cluster raster binds them too) */
@@ -189,7 +192,9 @@ export class MeshRaster {
 
     // ---- programs and pipelines
     const look = this.#mesh = new Shader(ops, packs.mesh, 'mesh'), culls = new Shader(ops, packs.cull, 'cull');
-    this.#place = new Shader(ops, packs.place, 'place').kernelNow('place');   // synchronous: the first units' instances are placed before the first frame
+    const places = new Shader(ops, packs.place, 'place');
+    this.#place = places.kernelNow('place');   // synchronous: the first units' instances are placed before the first frame
+    const thins = scene.modelParams.some((P) => P.keep) ? places.kernel('grow') : null;
     const points: Points[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'uint16x4' }, { shaderLocation: 1, offset: 8, format: 'unorm16x2' }] }];
     const S = o.samples, from = (card: boolean) => card ? { vertex: 'vsCard' } : { vertex: 'vs', points };
     const main = (cull: 'none' | 'back', cover: boolean, card: boolean) => look.draw({ ...from(card), fragment: cover && S > 1 ? 'fsCover' : 'fs', targets: o.formats.map((format) => ({ format })), reads: [from(card).vertex, 'fs'], cull, front: 'ccw', depth: 'less', samples: S });
@@ -197,7 +202,8 @@ export class MeshRaster {
     const shadow = (card: boolean) => look.draw({ ...from(card), fragment: 'fsShadow', targets: [], cull: 'none', depth: 'less', bias: [2, 2.5] });
     const D = { opaque: main('back', false, false), double: main('none', false, false), leaf: main('none', true, false), card: main('none', true, true), shadow: shadow(false), shadowLeaf: shadow(false), shadowCard: shadow(true) };
     const cull = culls.kernel('cull'), finish = culls.kernel('finish');
-    this.ready = allMade(...Object.values(D), cull, finish).then(() => {
+    if (thins) { const set = places.values('growing'); this.#grow = { kernel: thins, eye: eg.buffer(set.layout.size, BUF.UNIFORM | BUF.COPY_DST, 'culling', 'meshes', 'growing'), set }; }
+    this.ready = allMade(...Object.values(D), cull, finish, ...(thins ? [thins] : [])).then(() => {
       this.#p = D; this.#cull = cull; this.#finish = finish;
       this.#bindSets(); this.#stale = true; this.#live = true;
     });
@@ -264,6 +270,7 @@ export class MeshRaster {
       const r: Record<string, Resource> = { view: { buffer: this.#view[s]! }, insts: { buffer: this.inst.insts }, models: { buffer: this.#modelsBuf }, batchBase: { buffer: this.#batchBaseBuf }, counts: { buffer: st.counts }, visible: { buffer: st.visible }, partBatch: { buffer: this.#partBatchBuf }, args: { buffer: st.args }, hzb: this.o.shared.hzb, needs: { buffer: st.needs } };
       st.bg = cull.bind(r, 'cull ' + s); st.bgF = finish.bind(r, 'finish ' + s);
     });
+    const G = this.#grow; if (G) G.bg = G.kernel.bind({ growing: { buffer: G.eye }, packed: { buffer: this.inst.packed }, models: { buffer: this.#modelsBuf }, insts: { buffer: this.inst.insts } }, 'grow');
   }
 
   // ---- the model table (cull.shade.ts Model): LOD distances, draw distance, the finest LOD here
@@ -271,13 +278,13 @@ export class MeshRaster {
     const mv = this.#mv;
     this.man.models.forEach((m, mi) => {
       const P = this.scene.modelParams[mi]!, I = this.info[mi]!, d = I.lodDist;
-      mv.put('sphere', I.sphere, mi); mv.put('lodA', d.slice(0, 4), mi); mv.put('lodB', [d[4]!, P.far, P.shadow, P.thin], mi);
+      mv.put('sphere', I.sphere, mi); mv.put('lodA', d.slice(0, 4), mi); mv.put('lodB', [d[4]!, drawnTo(P), P.shadow, P.thin], mi); mv.put('keep', I.keep, mi);
       mv.put('info', [this.modelFirst[mi]!, m.nlod, 0, 0], mi);   // no far picture (stage B2)
       mv.put('place', [P.smin, P.smax, P.lean, P.sink], mi); mv.put('cyl', [I.cyl[0], I.cyl[1], I.cyl[2], 0], mi);
       mv.put('boxC', [m.lo[0] + m.size[0] / 2, m.lo[1] + m.size[1] / 2, m.lo[2] + m.size[2] / 2, I.reach], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, this.have[mi]!], mi);
       // B3: a clustered model has one batch (its LOD 0's): the culling kernel lists its visible plants there and the
       // cluster cut (units/clusters.ts) chooses the detail; its LOD draws have no data and draw nothing
-      if (this.o.clustered?.has(mi)) { mv.put('lodA', [1e9, 1e9, 1e9, 1e9], mi); mv.put('lodB', [1e9, P.far, P.shadow, P.thin], mi); mv.put('info', [this.modelFirst[mi]!, 1, 0, 0], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, 0], mi); }
+      if (this.o.clustered?.has(mi)) { mv.put('lodA', [1e9, 1e9, 1e9, 1e9], mi); mv.put('lodB', [1e9, drawnTo(P), P.shadow, P.thin], mi); mv.put('info', [this.modelFirst[mi]!, 1, 0, 0], mi); mv.put('boxH', [m.size[0] / 2, m.size[1] / 2, m.size[2] / 2, 0], mi); }
     });
     this.eg.work.write(this.#modelsBuf, 0, mv.bytes); this.#modelsDirty = false;
   }
@@ -443,7 +450,9 @@ export class MeshRaster {
     // a cascade that is not drawn this frame keeps its counts and its needs
     const run = [0, 1, 2].filter((s) => !s || f.redraw[s - 1]), nsets = view.shadows ? 3 : 1, ND = this.draws.length;
     for (const s of view.shadows ? run : [0, 1, 2]) { const st = this.#sets[s]!; work.clear(st.counts); work.clear(st.needs); }
+    const G = this.#grow, grows = !!G && N > 0 && this.#moved(f, N); if (grows) { G.set.put('eye', this.#grownAt); G.set.put('many', this.#grownOf); this.eg.work.write(G.eye, 0, G.set.bytes); }
     const cp = work.first(), finish = (s: number) => cp.bind(this.#sets[s]!.bgF!).use(this.#finish!).over(Math.max(Math.ceil(ND / 64), 1));
+    if (grows) cp.bind(G.bg!).use(G.kernel).over(Math.ceil(N / 64));
     for (const s of run) { if (N > 0) cp.bind(this.#sets[s]!.bg!).use(this.#cull!).over(Math.ceil(N / 64)); finish(s); }
     cp.end();
     const nk = this.#needBusy[this.#needAt] ? -1 : this.#needAt, NB = this.NM * NW * 4;
@@ -451,6 +460,12 @@ export class MeshRaster {
     else this.#pendingNeed = -1;
   }
   #pendingNeed = -1;
+  /** whether the plants of the models with `keep` need other sizes than they have: the camera moved, or plants came or went */
+  #moved(f: FrameIn, slots: number): boolean {
+    const a = this.#grownAt, b = this.#grownOf, x = Math.fround(f.eye[0]!), y = Math.fround(f.eye[1]!), z = Math.fround(f.eye[2]!), s = Math.fround(f.lodScale);
+    if (a[0] === x && a[1] === y && a[2] === z && a[3] === s && b[0] === slots && b[1] === this.placedVersion) return false;
+    a[0] = x; a[1] = y; a[2] = z; a[3] = s; b[0] = slots; b[1] = this.placedVersion; return true;
+  }
 
   /** the shadow casters of cascade c, into a depth pass (RenderPass.raw) */
   drawShadow(pass: object, c: 0 | 1): void {

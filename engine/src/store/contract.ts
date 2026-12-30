@@ -9,7 +9,7 @@
 // packed placement) are listed here with their stored bytes. `toInternal` turns a document into the
 // tables the engine's layers read (store/types.ts `Scene`), and the inline placements into words.
 import { indexSum, sumOf } from './checksum.ts';
-import type { FileRec, ModelParams, PlantFileRec, Scene, ViewRec } from './types.ts';
+import { thinsFrom, type FileRec, type ModelParams, type PlantFileRec, type Scene, type ViewRec } from './types.ts';
 
 export const SCENE_FORMAT = 'engine-scene/1';
 export const STORE_FORMAT = 2;
@@ -316,6 +316,7 @@ export function checkScene(d: unknown): string[] {
     if (miss.length) bad.push(`meshes[${i}].params: ${miss.join(', ')} missing or not a number${typeof P.cls !== 'string' ? ' (cls: a string)' : ''}`);
     else if (P.smin <= 0 || P.smax < P.smin) bad.push(`meshes[${i}].params: 0 < smin <= smax`);
     if (P.cover !== undefined && (!isNum(P.cover) || P.cover < 0 || P.cover > 1)) bad.push(`meshes[${i}].params.cover: 0..1`);
+    const K = P.keep; if (K !== undefined && (!K || !isNum(K.most) || K.most < 1 || !isNum(K.end) || !isNum(K.start ?? 0) || !(thinsFrom(P) > 0) || K.end <= thinsFrom(P))) bad.push(`meshes[${i}].params.keep: { start, most, end } with most >= 1 and 0 < start < end (metres; start: far x thin if absent)`);
   });
   const half = t && isNum(t.size) ? t.size / 2 : Infinity;
   let inlineCount = 0;

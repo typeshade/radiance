@@ -75,7 +75,7 @@ device().create {layout:auto vertex:{module:module(mesh) entryPoint:vs buffers:[
 device().create {layout:auto vertex:{module:module(mesh) entryPoint:vsCard buffers:[]} fragment:{module:module(mesh) entryPoint:fsShadow targets:[]} primitive:{topology:triangle-list cullMode:none} depthStencil:{format:depth32float depthWriteEnabled:true depthCompare:less depthBias:2 depthBiasSlopeScale:2.5}} -> renderPipeline(mesh.vsCard mesh.fsShadow)
 device().create {layout:auto compute:{module:module(cull) entryPoint:cull}} -> computePipeline(cull.cull)
 device().create {layout:auto compute:{module:module(cull) entryPoint:finish}} -> computePipeline(cull.finish)
-device().createBuffer {size:384 usage:136 label:models} -> buffer(models)
+device().createBuffer {size:432 usage:136 label:models} -> buffer(models)
 device().createBuffer {size:1024 usage:72 label:parts} -> buffer(parts)
 queue().writeBuffer buffer(parts), 0, 1024B 5edcaf52ff79
 device().createBuffer {size:624 usage:72 label:frame 0} -> buffer(frame 0)
@@ -114,7 +114,7 @@ device().createBuffer {size:136 usage:9 label:counts back} -> buffer(counts back
 device().createBuffer {size:16 usage:516 label:timestamps} -> buffer(timestamps)
 device().createBuffer {size:16 usage:9 label:timestamps back 0} -> buffer(timestamps back 0)
 device().createBuffer {size:16 usage:9 label:timestamps back 1} -> buffer(timestamps back 1)
-queue().writeBuffer buffer(models), 0, 384B 2d083d97e0ab
+queue().writeBuffer buffer(models), 0, 432B 90509473dc3a
 device().createTexture {size:[528 528 6] format:bc3-rgba-unorm mipLevelCount:5 usage:6 label:tiles, colour} -> texture(tiles, colour)
 device().createTexture {size:[528 528 6] format:bc5-rg-unorm mipLevelCount:5 usage:6 label:tiles, normal} -> texture(tiles, normal)
 device().createBuffer {size:24 usage:136 label:tile table} -> buffer(tile table)
@@ -941,7 +941,7 @@ device().createBuffer {size:16 usage:72 label:placing} -> buffer(placing)
 queue().writeBuffer buffer(placing), 0, 16B 8ba2e07dadf0
 encoder(place).beginComputePass {} -> computePass()#4
 computePass()#4.setPipeline computePipeline(place.place)
-device().createBindGroup {label:place layout:computePipeline(place.place).layout0 entries:[{binding:0 resource:{buffer:buffer(placing)}} {binding:1 resource:{buffer:buffer(packed)#2}} {binding:2 resource:{buffer:buffer(models)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:view(texture()#6 {})}]} -> bindGroup(place)
+device().createBindGroup {label:place layout:computePipeline(place.place).layout0 entries:[{binding:0 resource:{buffer:buffer(placing)}} {binding:2 resource:{buffer:buffer(packed)#2}} {binding:3 resource:{buffer:buffer(models)}} {binding:4 resource:{buffer:buffer(instances)#2}} {binding:5 resource:view(texture()#6 {})}]} -> bindGroup(place)
 computePass()#4.setBindGroup 0, bindGroup(place)
 computePass()#4.dispatchWorkgroups 1
 computePass()#4.end 
@@ -1652,7 +1652,7 @@ queue().writeBuffer buffer(library parts), 0, 24B 947352581003
 queue().writeBuffer buffer(cluster table), 0, 128B 2c6d77e1f185
 queue().writeBuffer buffer(clustered models), 0, 32B 3c46be48baa3
 queue().writeBuffer buffer(usable pages), 0, 16B 6fd8f06c9d19
-queue().writeBuffer buffer(models), 0, 384B 158edf023848
+queue().writeBuffer buffer(models), 0, 432B 4e8efbec07a4
 queue().writeBuffer buffer(frame 0), 0, 624B 1b9e1283ba90
 queue().writeBuffer buffer(frame 1), 0, 624B 3a85c265b074
 queue().writeBuffer buffer(frame 2), 0, 624B 30db6c42dab2
@@ -1746,6 +1746,8 @@ encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 24
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 240, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 752, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 656, 8
+device().createBuffer {size:64 usage:9 label:means back} -> buffer(means back)
+encoder().copyBufferToBuffer buffer(material mean), 0, buffer(means back), 0, 16
 encoder().beginComputePass {} -> computePass()#3
 computePass()#3.setPipeline computePipeline(clusters.mean)
 device().createBindGroup {label: layout:computePipeline(clusters.mean).layout0 entries:[{binding:27 resource:view(texture(colour)#3 {})} {binding:28 resource:view(texture(nra)#3 {})} {binding:29 resource:view(texture(ro)#2 {})} {binding:30 resource:{buffer:buffer(material mean)}}]} -> bindGroup(computePipeline(clusters.mean).layout0)#2
@@ -1754,6 +1756,7 @@ computePass()#3.dispatchWorkgroups 1
 computePass()#3.end 
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 1264, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 1072, 8
+encoder().copyBufferToBuffer buffer(material mean), 0, buffer(means back), 16, 16
 device().createBuffer {size:3684 usage:140 label:visibility tiles 0} -> buffer(visibility tiles 0)
 device().createBuffer {size:3684 usage:140 label:visibility tiles 1} -> buffer(visibility tiles 1)
 device().createBuffer {size:16777216 usage:136 label:visibility buffer} -> buffer(visibility buffer)
@@ -2516,6 +2519,7 @@ encoder(read counts).copyBufferToBuffer buffer(args 2), 0, buffer(counts back), 
 encoder(read counts).finish  -> commands()#2
 queue().submit [commands()#2]
 buffer(counts back).mapAsync 1
+buffer(means back).mapAsync 1
 buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
@@ -2525,6 +2529,7 @@ buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 buffer(counts back).unmap 
+buffer(means back).unmap 
 buffer(wanted back 0).unmap 
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 
@@ -3674,7 +3679,7 @@ queue().writeBuffer buffer(library parts), 0, 24B adff6ea7bc14
 queue().writeBuffer buffer(cluster table), 0, 208B 59a277ef7eeb
 queue().writeBuffer buffer(clustered models), 0, 32B cd8a0cc3d1ee
 queue().writeBuffer buffer(usable pages), 0, 16B e12bd0e3e222
-queue().writeBuffer buffer(models), 0, 384B bffabd03f630
+queue().writeBuffer buffer(models), 0, 432B 9d1c683b9930
 queue().writeBuffer buffer(frame 0), 0, 624B 8d4f27f34eed
 queue().writeBuffer buffer(frame 1), 0, 624B 4c338d2f7f15
 queue().writeBuffer buffer(frame 2), 0, 624B eb0898493618

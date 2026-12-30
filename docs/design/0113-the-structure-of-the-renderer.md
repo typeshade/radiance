@@ -443,6 +443,25 @@ The proof is a test on the CPU, `engine/src/units/tiling.test.ts`: the likeness 
 and the contrast. The GPU time of the main pass must not rise. **The GPU time and the picture on a device are not
 measured in this text.** The pull request that adds this paragraph records them.
 
+**The small plants stay.** This is a second exception to section 1, because the picture looks different. In the forest
+the grass, the small plants and the saplings ended at 40 m to 170 m. So they vanished when the camera rose.
+
+`algorithm/thinning.shade.ts` holds the class `Thinning`, after Cook et al. 2007. The rules:
+
+- Up to a start distance each plant stands in its own size.
+- Past it the share of the plants that stand falls with the square of the distance,
+  where the eye looks down on them. For an eye near the ground it falls with the fourth power.
+- The plants that stand grow by as much, up to a limit, where the eye looks down on them.
+- A plant shrinks to nothing before its own end. No plant goes in one step.
+- One kernel, `grow` in `place.shade.ts`, sets the size of each plant. All other shaders read that size.
+- On a desktop a scene with such plants has longer cluster lists, so that the trees keep their detail.
+- The cost in the forest on a desktop: 12.2 MB for the culling and 7.5 MB for the resident instances. The far layer
+  file grows from 188 to 902 KB.
+- The field `keep` of a mesh in the scene document turns this on. A scene without it does not change.
+
+The proof is a test on the CPU, `engine/src/units/thinning.test.ts`: the covered ground, the number of plants and
+the size of a step. The pull request that adds this paragraph records the GPU times and the pictures.
+
 Two faults of the compiler have a workaround: a generic function cannot build a generic class from
 its own type parameter (typeshade/typeshade#3287), and some callbacks need written types
 (typeshade/typeshade#3113).
@@ -563,6 +582,12 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **Amendment, 2026-12-29.** Section 12 names the ground without a repeat, and section 1 names it as an exception.
   The owner reported the fault on 2026-12-29: "그리고 숲 데모에서 바닥에 패턴이 보여요". Later that day the owner asked for the
   delivery of the change: "다 고쳐지면 바로 배포해주세요".
+- **Amendment, 2026-12-30.** Section 12 names the small plants that stay, and names them as an exception to section 1.
+  The owner reported on 2026-12-30 that the small plants vanish when the camera rises. The amendment and its code are one pull
+  request, as for the ground.
+- **Fix, 2026-12-30.** Under load the first images of a material have been read as empty. The mean occlusion of its
+  voxels was then 0 for good, so its leaves stayed black in the shade. `engine/src/units/means.ts` takes such a mean
+  again. Why the images were read as empty is not known.
 - **Deviation, 2026-12-29, closed.** The amendment on the ground and its code are one pull request, not two. The change
   is one shader, and the amendment names no other change.
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for

@@ -8,7 +8,7 @@
 // a plant hidden behind another, or a cell box in view with no plant in view, still counts: the CPU
 // estimate asks for at least what the kernel asks for. The kernel's report replaces it in stage B.
 import type { Material, Tables } from '../store/catalog.ts';
-import type { Scene } from '../store/types.ts';
+import { drawnTo, thinsFrom, type Scene } from '../store/types.ts';
 import { nearestBound } from '../store/ground.ts';
 import type { PlantFile } from '../store/plants.ts';
 import type { SceneUnits } from './catalog.ts';
@@ -61,8 +61,8 @@ export function tileBoxes(man: Tables, scene: Scene, info: readonly ModelInfo[],
   const ix = (v: number) => Math.min(HN - 1, Math.max(0, Math.round((v / scene.size + 0.5) * (HN - 1))));
   const NEARP = man.models.reduce((o, m, mi) => {
     const P = scene.modelParams[mi]!; if (!scene.perModel[mi] || P.far > scene.plants.near) return o;
-    const I = info[mi]!, R = I.cyl[0] * P.smax + I.reach;
-    return { top: Math.max(o.top, (m.lo[1] + m.size[1]) * P.smax + I.reach), r: Math.max(o.r, R) };
+    const I = info[mi]!, S = P.smax * (P.keep ? Math.min(P.keep.most, Math.max(scene.plants.near / thinsFrom(P), 1)) : 1), R = I.cyl[0] * S + I.reach;   // (S: with what it grows by in the reach of the squares)
+    return { top: Math.max(o.top, (m.lo[1] + m.size[1]) * S + I.reach), r: Math.max(o.r, R) };
   }, { top: 0, r: 0 });
   for (const pf of near) {
     const lo2 = pf.lo!, hi2 = pf.hi!; let a = 65535, b = 0;
@@ -85,7 +85,7 @@ export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, a
   const { man, scene, units, info } = ctx, out = new Map<string, number>(), scale = lodScaleOf(cam, ctx.lodBias ?? 1);
   const planes = needPlanes(cam, lead), NM = man.models.length;
   // near plants: their box in the view within the draw distance, or their shadow's box within the shadow distance
-  const farNear = man.models.reduce((o, _m, mi) => { const P = scene.modelParams[mi]!; return scene.perModel[mi] && P.far <= scene.plants.near ? { far: Math.max(o.far, P.far), shadow: Math.max(o.shadow, P.shadow) } : o; }, { far: 0, shadow: 0 });
+  const farNear = man.models.reduce((o, _m, mi) => { const P = scene.modelParams[mi]!; return scene.perModel[mi] && P.far <= scene.plants.near ? { far: Math.max(o.far, Math.min(drawnTo(P), scene.plants.near)), shadow: Math.max(o.shadow, P.shadow) } : o; }, { far: 0, shadow: 0 });
   for (const [id, pf] of units.tiles) {
     const T = ctx.tileBox.get(id)!, p = cam.pos;
     const d = Math.hypot(Math.max(pf.lo![0] - p[0], p[0] - pf.hi![0], 0), Math.max(p[1] - T.h1 - 3, T.h0 - p[1], 0), Math.max(pf.lo![1] - p[2], p[2] - pf.hi![1], 0));
@@ -112,7 +112,7 @@ export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, a
     for (const [mi, k] of L.uses) {
       if (k >= capK(mi)) best = Math.max(best, 1);
       const P = scene.modelParams[mi]!, d = near[mi]!, dist = info[mi]!.lodDist;
-      if (d / scale > P.far) continue;   // beyond the model's draw distance: not drawn
+      if (d / scale > drawnTo(P)) continue;   // beyond the model's draw distance: not drawn
       let want = 0; for (const t of dist) if (d > t) want++;
       if (want <= k) best = Math.max(best, Math.max((k < dist.length ? dist[k]! : 1e3) / Math.max(d, 0.3), 1));
     }
@@ -125,7 +125,7 @@ export function needs(ctx: NeedContext, cam: Camera, lead: Lead = { metres: 0, a
     const px = (div: number) => {
       let n = 0;
       for (const mi of ms) {
-        const P = scene.modelParams[mi]!, d = near[mi]!; if (!Number.isFinite(d) || d / scale > P.far) continue;
+        const P = scene.modelParams[mi]!, d = near[mi]!; if (!Number.isFinite(d) || d / scale > drawnTo(P)) continue;
         // the way to the axis: the kernel measures it (kernelNeeds, a frame later); here the far side of the plant's cylinder
         n = Math.max(n, div * texelAt(m, d / P.smax, d / P.smax + info[mi]!.cyl[0]));
         if (I.pair.cards && div > 1) n = Math.max(n, 1);

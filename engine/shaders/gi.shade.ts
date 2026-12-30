@@ -200,7 +200,7 @@ export function splat(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
   const vs = giAt.lo[u32(b.w) >> 8].w;
   const p = parts[jb.z];
   // the plant's place and turn, then the part instance's in it. (Values, not the record: a name for the record would write to it)
-  let ip: vec4 = insts[jb.y].p;
+  let ip: vec4 = vec4(insts[jb.y].p.xyz, insts[jb.y].m.w);   // (the size it was placed with: giplan.shade.ts plantOf)
   let iq = Quat.of(insts[jb.y].q.xyzw);
   if (jb.w > 255) {
     const k = ((jb.w >> 8) - 1) * 4;
