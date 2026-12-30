@@ -2031,6 +2031,7 @@ bundleEncoder(clusters 2 shadow 0 true false).drawIndirect buffer(draw args 2), 
 bundleEncoder(clusters 2 shadow 0 true false).finish  -> bundle()#2
 renderPass()#2.executeBundles [bundle()#2]
 renderPass()#2.end 
+queue().writeBuffer buffer(gi place), 0, 16B cf189f62412d
 queue().writeBuffer buffer(gi materials), 0, 16B 54a51f748590
 queue().writeBuffer buffer(gi materials), 16, 16B 54a51f748590
 encoder().beginComputePass {label:gi means} -> computePass(gi means)

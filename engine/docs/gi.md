@@ -60,6 +60,7 @@ Outside the volumes, and in a block that waits for its ways, the draws take the 
 
 - With `gi=0` it has the numbers that were chosen for a picture without volumes. Under crowns these are far brighter than the volumes.
 - With `gi=1` the share of the open sky under a cover c is `0.02 + 0.98 (1 - c)^6` (`skyShare`). It also cuts the sunlight that comes through the crowns.
+- The numbers for `gi=1` hold from the first frame on. The engine writes them into `GiPlace` when the light is switched on. Before, the frames before the first plan had the numbers of `gi=0`.
 
 **The number 6.** The cover is `1 - exp(-s)`, with s the depth of the crowns above. So the power is the depth for light from all sides, in units of s. Two causes make it larger than 1:
 
@@ -71,7 +72,52 @@ The power is a fit on the software GPU: 3,852 places on the ground of a dense fo
 - Under closed crowns the target is 1.46 times the volumes. On the desktop the volumes had 0.85 and 0.55 times the light of the path tracer, from 24 m and from 20 m.
 - In the glade the target is the volumes divided by 1.21, from the same comparison.
 
-At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops.
+At 6 the mean error is 0.0 stops under the crowns and +0.1 stops in the glade. The root mean square of all errors falls from 2.9 stops to 0.4 stops. The fit took the mean depth of the crowns within some metres of each place.
+
+**The height of a plant.** The cover map holds the crowns above the ground. A place in a crown has only a part of them above it. So the cover fades out with the height above the foot of the plant (`underCrowns`).
+
+- With `gi=0` the fade goes from 3 m to 14 m, for each plant.
+- With `gi=1` it goes from 0.3 of the plant's height to its top. The two ends are never lower than 3 m and 14 m, because a low plant stands under the crowns of others.
+- The sun beyond the shadow maps and the fog keep the fade of 3 m to 14 m.
+
+The two shares are a fit on the software GPU, in two made forests. In the first each tree is 17 m high. The second has the heights of the real forest: 62 % large trees of 13.7 m to 34.6 m (median 22 m), and small trees of 4.1 m to 17.2 m (median 8.2 m). The eye looks down from 20 m and from 24 m. The table gives the light by rule on the plants over the light of the settled volumes.
+
+| forest | eye | 3 m to 14 m | 0.3 to 1 of the height |
+|---|---|---|---|
+| 17 m | 24 m | 1.41 | 1.07 |
+| 17 m | 20 m | 1.45 | 0.99 |
+| real heights | 24 m | 1.60 | 1.12 |
+| real heights | 20 m | 2.21 | 1.07 |
+
+Beyond the volumes the light by rule is all there is. There the lower parts of tall trees are darker than before.
+
+**The crowns round a gap.** The fit took the depth of the crowns as a mean over some metres round each place. The draws read the cover at the place alone, so the ground in a small gap had almost the open sky. Now the ground takes the mean depth of five places: its own and four at 4 m from it (`coverAround`). The leaves still read one place.
+
+| the 3,852 places of the fit | one place | five places |
+|---|---|---|
+| root mean square of the errors under the crowns, in stops | 1.22 | 0.50 |
+| the same in the glade | 1.24 | 0.66 |
+
+In the made forests above, the light by rule on the bare ground over that of the settled volumes changes so:
+
+| forest | eye | one place | five places |
+|---|---|---|---|
+| 17 m | 24 m | 4.18 | 1.84 |
+| 17 m | 20 m | 4.46 | 1.81 |
+| real heights | 24 m | 2.81 | 1.76 |
+| real heights | 20 m | 2.51 | 1.83 |
+
+What is left has two known parts. The target of the fit lies 1.46 times above the volumes. The volumes also take the shade of what stands close by (0.64 on this ground), and the rule does not know it.
+
+**In the real forest.** An RTX 2080 measured `9138725` on 2026-12-30. The table gives the light about 0.3 s after a jump over that of the path tracer.
+
+| view | before | now |
+|---|---|---|
+| from 24 m | 2.01 | 0.99 |
+| from 20 m | 5.92 | 1.62 |
+| glade | 1.27 | 1.11 |
+
+From 20 m the bark still has 3.34 times the light. It has 1.94 times at rest too, so a part of that is not from the jump. In the glade the trees beyond 40 m went from 1.69 to 1.05 at rest.
 
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 

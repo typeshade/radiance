@@ -196,6 +196,27 @@ const DEEP: f32 = 0.02;
 export function skyShare(c: f32): f32 {
   return mix(DEEP, 1., max(1. - c, 0.) ** CROWN);
 }
+/** How far under the crowns a place of a plant is, for the light by rule beside the volumes: 1 below, 0 above them. y: metres above the plant's foot,
+ *  tall: the plant's height. The fade ends at the top of a tree. A low plant stands under the crowns of others (docs/gi.md, The light by rule) */
+export function underCrowns(y: f32, tall: f32): f32 {
+  return 1. - smoothstep(max(3., 0.3 * tall), max(14., tall), y);
+}
+/** The cover whose depth of crowns (skyShare) is the mean of that at five places */
+export function meanCover(here: f32, round: vec4): f32 {
+  // (exp of the mean depth is the fifth root of the product of the open shares. A texel says no more than 254 of 255)
+  const o = max(1. - round, vec4(0.004));
+  return 1. - (max(1. - here, 0.004) * o.x * o.y * o.z * o.w) ** 0.2;
+}
+/** The cover of the ground at p (metres) for the light by rule beside the volumes. here: the cover at p itself. The light of the sky comes from all sides, so the crowns
+ *  round a gap count: four places AROUND metres from p, and p. size: metres of the map a side */
+const AROUND: f32 = 4.;
+export function coverAround(cover: texture_2d<f32>, smp: sampler, p: vec2, size: f32, here: f32): f32 {
+  const k = AROUND * 0.70710678;
+  const lo = clamp((p - k) / size + 0.5, vec2(0.), vec2(1.));
+  const hi = clamp((p + k) / size + 0.5, vec2(0.), vec2(1.));
+  return meanCover(here, vec4(textureSampleLevel(cover, smp, lo, 0.).r, textureSampleLevel(cover, smp, vec2(hi.x, lo.y), 0.).r,
+    textureSampleLevel(cover, smp, vec2(lo.x, hi.y), 0.).r, textureSampleLevel(cover, smp, hi, 0.).r));
+}
 export function shadeLight(n: vec3, sun: vec4, sunCol: vec4, cover: f32, k: f32, back: vec4, open: f32, gi: f32): vec3 {
   const share = select(1. - 0.55 * cover, skyShare(cover), gi > 0.);
   const sky = mix(vec3(0.42, 0.56, 0.78), vec3(0.20, 0.27, 0.12), cover * select(0.7, 0., gi > 0.));   // under the crowns the light from above is less, and green

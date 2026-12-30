@@ -3,7 +3,7 @@
 // The ground of a scene: a grid with no vertex buffer (position from the vertex index), lifted by the scene's height samples
 // (terrainHeight, the same sum as the CPU's groundAt), textured with one to four ground materials laid over each other by
 // the scene's rules (store/contract.ts GroundMix: value noise, slope, a weight map).
-import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, shadeLight, shadowEnd } from "./lib-common.shade.ts";
+import { Frame, terrainHeight, terrainNormal, applyFog, lightOut, coverAround, shadeLight, shadowEnd } from "./lib-common.shade.ts";
 import { KEPT_ROW, SunPlane, SunSpot, SunSpots, kept, nearPart } from "./lib-sun.shade.ts";
 import { triGrid, tileUV } from "./lib-detail.shade.ts";
 import { GiPlace, giRead, giFacing, logCoded, nearRead, nearShare } from "./lib-gi.shade.ts";
@@ -261,10 +261,19 @@ function groundAt(f: VOut): vec4 {
   const ndh = max(dot(n, h), 0.);
   const dd = ndh * ndh * (a2 - 1.) + 1.;
   const spec = 0.04 * a2 / (3.14159 * dd * dd) * ndl;
-  let amb = shadeLight(n, frame.sun, frame.sunCol, cover, frame.expo.y, frame.shade, 1., giAt.gi.x) * soil.matter.y;
+  let amb = vec3(0.);
+  let known = 0.;   // how much of the light the volumes know here
   if (giAt.gi.x > 0.5) {
     const g = giRead(f.world, ng, giAt.gi, giAt.mid0.xyz, giAt.mid1.xyz, giA, giR, giG, giB, giSmp);
-    amb = mix(amb, giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * soil.matter.y, g.w);
+    amb = giFacing(g, n) * nearShare(nearRead(f.world, frame.nearProj, frame.near, nearTex), g.thin, albedo) * soil.matter.y;
+    known = g.w;
+  }
+  if (known < 1.) {
+    let hidden = cover;
+    if (giAt.gi.x > 0.) {
+      hidden = coverAround(coverTex, smpTile, p, frame.ground.x, cover);
+    }
+    amb = mix(shadeLight(n, frame.sun, frame.sunCol, hidden, frame.expo.y, frame.shade, 1., giAt.gi.x) * soil.matter.y, amb, known);
   }
   let rgb = albedo * (frame.sunCol.rgb * (ndl * lit) + amb) + frame.sunCol.rgb * (spec * lit);
   rgb = applyFog(rgb, f.world, frame.eye.xyz, L, frame.fog, frame.expo.z * (0.5 + 0.5 * cover));
