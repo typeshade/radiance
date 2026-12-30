@@ -151,6 +151,8 @@ export function wipe(wid: builtin<"workgroup_id">, lid: builtin<"local_invocatio
   }
   for (let k = lid; k < 512; k = k + 128) {
     cellW[b * 512 + k] = 0;
+    // (the light too: a round that gathered it before the volume moved writes the textures after)
+    rawW[b * 512 + k] = vec4u(0, 0, 0, 0);
   }
   fullW[b * 128 + lid] = 0;
 }

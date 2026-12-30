@@ -140,6 +140,7 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - The blocks of the coarse volume that nobody has filled go first. Nothing is traced before they are filled. Then their own ways go first.
 - The new light shows after that. Until then the picture has the light by rule.
 - A block that comes into a volume that shows already has no weight until its ways are traced. The light by rule stands in for it.
+- Such a block takes the storage of one that left at the other end of the volume. The kernel `wipe` clears the light of its cells too. A round may gather the light, then the volume moves, then `spread` writes the textures.
 - A voxel that was filled after the last round has no light yet. A way that meets it is unknown until the next round, and does not count as black.
 - A way that comes to a block that is not filled is unknown. It does not count as the sky. A cell of the coarse volume takes the mean of its known ways.
 - A cell of the fine volume with more than a tenth of its ways unknown says nothing. The coarse volume stands in for it.
