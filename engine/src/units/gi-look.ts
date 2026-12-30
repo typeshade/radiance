@@ -33,7 +33,7 @@ export class GiLook {
     const W = this.plan, C = this.clusters, M = this.mesh, v = W.version, t = this.tune; let some = false;
     // (a look at each draw of the scene only when an image, a page or a plant came)
     const come = this.#isNew(0, M.tex.size), again = this.#isNew(1, M.version), plants = this.#isNew(2, M.placedVersion), pages = this.#isNew(3, C?.moves ?? 0); let light = come || again || plants || pages;
-    if (light) { const got = this.means.come(work); if (got & 1) v.draws++; if (got & 2) v.grounds++; if (got) some = true; }
+    if (this.means.begin() || light) { const got = this.means.come(work); if (got & 1) v.draws++; if (got & 2) v.grounds++; if (got) some = light = true; }
     if (plants || again) { v.plants++; W.slots = M.inst.pool.high; some = true; }
     // Pages that came may wait for each other: a cut of the clusters that were here before is still right. After a page has left its slot it is not
     if (C && C.made !== this.#cutOf && (C.left !== this.#leftOf || now - this.#cutAt >= CUTS)) { this.#cutOf = C.made; this.#leftOf = C.left; this.#cutAt = now; v.pages++; some = true; }

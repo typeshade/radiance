@@ -19,6 +19,7 @@ import { BUF, type Binding, type Buf, type Format, type Resource, type Tex } fro
 import { StructData, type RasterPack } from '../gpu/raster.ts';
 import { made as allMade, Shader, viewOf, type Commands, type ComputeWork, type Draw, type DrawDesc, type DrawWork, type Kernel, type Recorded } from '../gpu/work.ts';
 import type { Tables } from '../store/catalog.ts';
+import { Means } from './means.ts';
 import type { MeshRaster } from './meshes.ts';
 import { depthOf, VisRaster, type VisOcc } from './vis.ts';
 import { DepthPyramid } from './pyramid.ts';
@@ -216,6 +217,7 @@ export class ClusterRaster {
     // the roots: the pages without dependencies of the clustered models' assets (the manager's first units)
     this.plan = new SlotPlan({ deps: this.deps, slots: o.slots, roots: [...new Set(this.models.map((M) => M.asset))].flatMap((ai) => this.assets[ai]!.pages.flatMap((p, k) => (p.deps.length ? [] : [this.base[ai]! + k]))) });
     const ND = Math.max(this.draws.length, 1), NC = Math.max(this.models.length, 1);
+    this.#taken = new Means(eg, 'clusters', Math.max(man.materials.length, 1));
     const cap0 = o.capacity ?? 1 << 18; this.#cap = [cap0, cap0 >> 1, cap0 >> 1]; this.#lcap = [cap0 * 8 - 8192, cap0 * 2, cap0 * 2];   // (32 KB less: the room of the wind records in cmodel)
     const pageHost = { ledger: eg.ledger, buffer: eg.buffer.bind(eg), range: eg.range.bind(eg), free: eg.free.bind(eg), ...(o.canGrow ? { canGrow: o.canGrow } : {}) };
     this.pool = new PagePool(pageHost, 'pages', o.slots * PAGE, BUF.STORAGE | BUF.COPY_DST, 'geometry', 4, { maxChunks: 1, sub: 0 });
@@ -542,18 +544,19 @@ export class ClusterRaster {
   /** pixels a metre spans at 1 m, of this frame's cut */
   #k = 0;
   /** the mean roughness and occlusion of the materials whose first images came since, into the draws' part values */
-  #meant = new Set<number>(); #mean: Buf | null = null;
+  readonly #taken: Means<number>; #meansOf = 0; #mean: Buf | null = null;
   #means(work: Commands): void {
-    if (this.#meant.size === this.mesh.tex.size) return;
+    const again = this.#taken.begin(); if (!again && this.#meansOf === this.mesh.tex.size) return;
+    this.#meansOf = this.mesh.tex.size;
     const P = this.#pipes.mean, L = this.mesh.cullOut.partLayout, at = L.fields.find((f) => f.name === 'lod')!.offset;
     this.#mean ??= this.eg.buffer(16, BUF.STORAGE | BUF.COPY_SRC, 'culling', 'clusters', 'material mean');
     for (const [mat, t] of this.mesh.tex) {
-      if (this.#meant.has(mat)) continue;
-      this.#meant.add(mat);
-      if (this.mesh.man.materials[mat]!.look) continue;   // the catalog names the means: the images hold no roughness of their own
-      const of = this.draws.flatMap((d, i) => d.mat === mat ? [i] : []); if (!of.length) continue;
+      if (!this.#taken.wants(mat)) continue;
+      if (this.mesh.man.materials[mat]!.look) { this.#taken.done(mat); continue; }   // the catalog names the means: the images hold no roughness of their own
+      const of = this.draws.flatMap((d, i) => d.mat === mat ? [i] : []); if (!of.length) { this.#taken.done(mat); continue; }
       work.compute().use(P).run(P.bind({ colorTex: t.color, nraTex: t.nra, roTex: t.ro, meanOut: { buffer: this.#mean } }), 1).end();
       for (const i of of) { work.copy(this.#mean, 0, this.#partBuf, i * this.#stride + at, 8); if (this.vis) work.copy(this.#mean, 0, this.vis.parts, i * L.size + at, 8); }
+      this.#taken.ask(work, mat, this.#mean, 0);
     }
   }
   /** how far the wind moves a point of each clustered model (m), its sway and its flutter (lib-common windOffset) */
@@ -594,6 +597,7 @@ export class ClusterRaster {
   keep(encoder: object, depth: Tex, vp: ArrayLike<number>, cut: boolean): void { if (this.#two) this.pyramid!.keep(encoder, depth, vp, cut); }
   /** after the frame's submit: read the wanted pages (one buffer in flight at a time each) */
   afterSubmit(): void {
+    this.#taken.afterSubmit();
     const k = this.#wantPending; this.#wantPending = -1; if (k < 0) return;
     const b = this.#wantBack[k]!; this.#wantBusy[k] = true; const at0 = this.#wantFrame, t0 = performance.now(), two = this.#wantTwo;
     let raw = new ArrayBuffer(0);

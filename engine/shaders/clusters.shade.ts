@@ -1017,6 +1017,8 @@ export function trimList(gid: builtin<"global_invocation_id">): void {
 
 // The mean roughness and occlusion of a material's images over what its opacity keeps: a voxel stands for a piece of that
 // surface, so it is lit with them (mesh.shade.ts voxelLit). Once a material, when its first images are there: 64 x 64 texels.
+// w: 1, or 0 where the images were read as empty. Then the usual means stay (the host writes the same), and the host takes this one again (units/means.ts).
+const USUAL: vec2 = vec2(0.7, 0.8);
 declare const colorTex: texture_2d<f32>;
 declare const nraTex: texture_2d<f32>;    // all four planes, or roTex holds roughness and occlusion (mesh.shade.ts planes)
 declare const roTex: texture_2d<f32>;
@@ -1035,5 +1037,6 @@ export function mean(): void {
       sum = sum + vec3(ro, 1.) * a;
     }
   }
-  meanOut[0] = vec4(sum.xy / max(sum.z, 0.001), 0., 0.);
+  const there = sum.y > 0.;   // (a surface that no light reaches anywhere is no surface)
+  meanOut[0] = vec4(select(USUAL, sum.xy / max(sum.z, 0.001), there), 0., select(0., 1., there));
 }

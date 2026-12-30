@@ -13,6 +13,7 @@ import { AT, ORDER, SIZE } from './gi-work.ts';
 import type { GiTextures } from './gi-cells.ts';
 import { follow } from './gi-focus.ts';
 import { GiLight } from './gi.ts';
+import { AGAIN } from './means.ts';
 import type { MeshRaster } from './meshes.ts';
 
 interface Back { label: string; done: (() => void) | null; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }
@@ -20,12 +21,12 @@ interface Back { label: string; done: (() => void) | null; mapAsync(): Promise<v
 interface Said { shown?: number; todo?: number; left?: number; work?: number; traces?: number; fills?: number }
 async function light() {
   const w = world(), state = new ArrayBuffer(SIZE.light + 16), I = new Int32Array(state); I.set([4, 16].flatMap((m) => [follow(null, 0, 8), follow(null, 8 / m + 0.8, 4), follow(null, 0, 8), 0])); let passes = 0;
-  const told: number[] = [], tex = { at: {}, views: {} } as unknown as GiTextures;
+  const taken = new Float32Array(4 * 64).fill(1).buffer; const told: number[] = [], tex = { at: {}, views: {} } as unknown as GiTextures;
   const say = (s: Said): void => { I[AT.shown] = s.shown ?? 1; I[AT.todo] = s.todo ?? 0; I[AT.left] = s.left ?? 0; I[AT.work] = s.work ?? 0; I[AT.traces] = s.traces ?? 0; I[AT.fills] = s.fills ?? 0; };
   const pass: object = new Proxy({}, { get: () => () => {} }), enc = { beginComputePass: () => { passes++; return pass; }, copyBufferToBuffer() {}, clearBuffer() {} };
   const backs: Back[] = [], buffer = (_n: number, _use: number, _a: string, _b: string, label: string): object => {
-    if (!label.startsWith('gi state back')) return { label };
-    const b: Back = { label, done: null, mapAsync: () => new Promise((ok) => { b.done = ok; }), getMappedRange: () => state, unmap() {} }; backs.push(b); return b;
+    if (!label.startsWith('gi state back') && label !== 'means back') return { label };
+    const b: Back = { label, done: null, mapAsync: () => new Promise((ok) => { b.done = ok; }), getMappedRange: () => label === 'means back' ? taken : state, unmap() {} }; backs.push(b); return b;
   };
   const raster = { module: () => ({}), computeAsync: async () => ({ getBindGroupLayout: () => ({}) }), group: () => ({}), queue: { writeBuffer(to: object, _at: number, from: ArrayLike<number>) { if (to === tex.at) told.push(from[0]!); } }, querySet: () => null, nativeEncoder: () => enc };
   const eg = { raster, work: new Work(raster as unknown as RasterOps), buffer } as unknown as EngineGpu<'texprep'>;
@@ -38,7 +39,7 @@ async function light() {
   const g = new GiLight(eg, pack, M as unknown as MeshRaster, C as unknown as ClusterRaster, tex, { scene: sceneOf(w), height: any, ground: () => ({ view: any, n: 1 }), shadow: any, shadowSmp: any, smp: any, voxel: 0.25, ratio: 4, texel: 0.19, work });
   await g.ready;
   const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
-  return { g, C, M, backs, say, /** the first number of each GiPlace that the CPU wrote */ told, /** a frame: whether it gave the GPU work. late: its state does not come */ async frame(o: { x?: number; sun?: number; late?: boolean } = {}): Promise<boolean> {
+  return { g, C, M, backs, say, /** what the kernel says of the means: the fourth number of each is 0 where the images were empty */ taken: new Float32Array(taken), /** the first number of each GiPlace that the CPU wrote */ told, /** a frame: whether it gave the GPU work. late: its state does not come */ async frame(o: { x?: number; sun?: number; late?: boolean } = {}): Promise<boolean> {
     const n = passes; g.frame({ eye: [o.x ?? 0, 8, 0], sun: [0, o.sun ?? 1, 0], sunCol: [1, 1, 1], sky: [1, 1, 1] }); g.record({}, { vp: new Float32Array(16), on: true, bias: 0 }); g.read(); if (!o.late) { for (const b of backs) { b.done?.(); b.done = null; } await settle(); } return passes > n;
   }, async come(): Promise<void> { for (const b of backs) { b.done?.(); b.done = null; } await settle(); } };
 }
@@ -61,6 +62,10 @@ test('the sun, a placement, an image and the switch each wake it, and an eye whe
   expect(await l.frame({ sun: 0.8 })).toBe(true); await rest({ sun: 0.8 }); l.M.placedVersion++; expect(await l.frame({ sun: 0.8 })).toBe(true); await rest({ sun: 0.8 }); l.M.tex.set(3, { color: {} }); expect(await l.frame({ sun: 0.8 })).toBe(true); await rest({ sun: 0.8 });
   l.g.on = false; expect(await l.frame({ sun: 0.8 })).toBe(false); expect(l.g.atRest).toBe(true); l.g.on = true; expect(await l.frame({ sun: 0.8 })).toBe(true); await rest({ sun: 0.8 });
   expect(await l.frame({ sun: 0.8, x: 1 })).toBe(false); expect(await l.frame({ sun: 0.8, x: 9 })).toBe(true);
+});
+test('a mean whose images were read as empty wakes it later, until the image is there', async () => {
+  const l = await light(); l.say({}); l.taken.fill(0); l.M.tex.set(3, { color: {} }); const work = async (n: number): Promise<number> => { let k = 0; for (let i = 0; i < n; i++) if (await l.frame()) k++; return k; };
+  await work(5); expect(l.g.atRest).toBe(true); expect(await work(AGAIN)).toBeGreaterThan(0); l.taken.fill(1); expect(await work(2 * AGAIN + 5)).toBeGreaterThan(0); expect(await work(20 * AGAIN)).toBe(0); expect(l.g.atRest).toBe(true);
 });
 test('a page that came waits for others a while, and it is not at rest until then. One that left does not wait', async () => {
   const l = await light(), { C } = l; l.say({}); for (let i = 0; i < 20; i++) await l.frame(); expect(l.g.atRest).toBe(true);

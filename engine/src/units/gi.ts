@@ -80,7 +80,7 @@ export class GiLight {
     this.#runBuf = buf(3 * RUN, BUF.UNIFORM | BUF.COPY_DST, 'gi runs'); eg.work.write(this.#runBuf, 0, runs);
     const means = buf((ND + NG) * RUN, BUF.UNIFORM | BUF.COPY_DST, 'gi mean runs');
     this.#acc = buf(FILL * 4096 * ACC, S, 'gi splats');
-    this.#mats = buf((ND + NG) * 16, S, 'gi materials');
+    this.#mats = buf((ND + NG) * 16, S | BUF.COPY_SRC, 'gi materials');
     const V = 2 * BLOCKS;
     this.#vol = buf(V * 4096 * 4, S, 'gi voxels'); this.#lamp = buf(V * 4096 * 4, S, 'gi voxel light'); this.#full = buf(V * 64 * 8, S, 'gi bricks');
     this.#rays = buf(V * 512 * 32 * 3, S, 'gi ways'); this.#cells = buf(V * 512 * 4, S, 'gi cells'); this.#raw = buf(V * 512 * 16, S, 'gi cell light');
@@ -144,7 +144,7 @@ export class GiLight {
     work.time(this.clock, this.#tick);
   }
   /** the frame is submitted: its numbers come some frames later */
-  read(): void { this.#work.read(); this.clock.read(); }
+  read(): void { this.#work.read(); this.clock.read(); this.#look.means.afterSubmit(); }
   /** the GPU told of a frame (units/gi-work.ts Seen) */
   #hear(): void {
     const s = this.#work.seen, t = this.stats, d = this.#did[s.tick & 7]!; d.tick = s.tick; d.work = s.work / WORK; d.filled = s.fills > 0; d.traced = s.traces > 0; d.lit = s.steps > 0;
