@@ -109,6 +109,16 @@ In the made forests above, the light by rule on the bare ground over that of the
 
 What is left has two known parts. The target of the fit lies 1.46 times above the volumes. The volumes also take the shade of what stands close by (0.64 on this ground), and the rule does not know it.
 
+**In the real forest.** An RTX 2080 measured `9138725` on 2026-12-30. The table gives the light about 0.3 s after a jump over that of the path tracer.
+
+| view | before | now |
+|---|---|---|
+| from 24 m | 2.01 | 0.99 |
+| from 20 m | 5.92 | 1.62 |
+| glade | 1.27 | 1.11 |
+
+From 20 m the bark still has 3.34 times the light. It has 1.94 times at rest too, so a part of that is not from the jump. In the glade the trees beyond 40 m went from 1.69 to 1.05 at rest.
+
 **The number 0.02.** A real crown has holes. The path tracer gives 0.006 in the forest views `deep` and `trunk`, against about 0.3 in the open.
 
 ## The order of the work
