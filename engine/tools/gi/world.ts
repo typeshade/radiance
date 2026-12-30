@@ -70,6 +70,6 @@ export function recordOf(w: World, run: Run, i: number): number[] {
   const a = run.words[2 * i]!, b = run.words[2 * i + 1]!, S = sceneOf(w), x = ((a & 16383) / 16383 - 0.5) * S.size, z = (((a >>> 14) & 16383) / 16383 - 0.5) * S.size, yaw = ((b >>> 10) & 255) / 256 * 2 * Math.PI, s = PARAMS.smin + (PARAMS.smax - PARAMS.smin) * ((b >>> 18) & 127) / 127;
   const [h, gx, gz] = groundGrad(HEIGHTS, S, x, z), L = Math.hypot(gx, 1, gz), nx = -gx / L * PARAMS.lean, nz = -gz / L * PARAMS.lean, ny = 1 + (1 / L - 1) * PARAMS.lean, l = Math.hypot(nx, ny, nz), ux = nx / l, uy = ny / l, uz = nz / l, f = 1 / Math.hypot(uz, ux, 1 + uy);
   const ax = uz * f, az = -ux * f, aw = (1 + uy) * f, sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2);
-  return [x, h - PARAMS.sink * s, z, s, cy * ax - az * sy, aw * sy, cy * az + ax * sy, aw * cy, b & 1023, 0, 0, 0];
+  return [x, h - PARAMS.sink * s, z, s, cy * ax - az * sy, aw * sy, cy * az + ax * sy, aw * cy, b & 1023, 0, 0, s];
 }
 export const sceneOf = (w: World): Scene => ({ size: w.spec.size, modelParams: w.spec.balls.map(() => PARAMS), height: LAND }) as unknown as Scene;

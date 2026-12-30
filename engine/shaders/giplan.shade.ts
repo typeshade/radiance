@@ -430,21 +430,25 @@ function put(slot: u32, tag: u32, i: u32, s: Stand): void {
     }
   }
 }
+/** a plant as it was placed: the light does not follow the size that the camera's distance gives it */
+function plantOf(slot: u32): Stand {
+  return { p: vec4(insts[slot].p.xyz, insts[slot].m.w), q: Quat.of(insts[slot].q.xyzw) };
+}
 @compute([64, 1, 1])
 export function reach(gid: builtin<"global_invocation_id">): void {
   const slot = gid.x;
   if (slot >= ask.num.z) {
     return;
   }
-  const p: vec4 = insts[slot].p;
-  if (p.w == 0.) {
+  const plant = plantOf(slot);
+  if (plant.p.w == 0.) {
     return;
   }
   const j = table[ask.at.y + u32(insts[slot].m.x)];
   if (j == 0) {
     return;
   }
-  put(slot, 0, j - 1, { p: p, q: Quat.of(insts[slot].q.xyzw) });
+  put(slot, 0, j - 1, plant);
   const first = table[ask.at.y + 1024 + (j - 1) * 2];
   const n = table[ask.at.y + 1025 + (j - 1) * 2];
   if (n == 0) {
@@ -470,10 +474,10 @@ export function reachParts(wid: builtin<"workgroup_id">, lid: builtin<"local_inv
   }
   const l = ask.at.w + ((crowd >> 7) + lid) * 2;
   const i = table[l];
-  put(slot, i + 1, table[l + 1], partOf({ p: insts[slot].p, q: Quat.of(insts[slot].q.xyzw) }, pinst[i * 4], pinst[i * 4 + 1]));
+  put(slot, i + 1, table[l + 1], partOf(plantOf(slot), pinst[i * 4], pinst[i * 4 + 1]));
 }
 function standOf(slot: u32, tag: u32): Stand {
-  const plant: Stand = { p: insts[slot].p, q: Quat.of(insts[slot].q.xyzw) };
+  const plant = plantOf(slot);
   if (tag == 0) {
     return plant;
   }

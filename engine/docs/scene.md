@@ -24,7 +24,7 @@ The engine reads it through `open(canvas, { scene })` (src/engine/open.ts).
 | `terrain.grounds` | one to four ground asset ids of the store (kind `ground`, images of one size), the layers of the terrain's mix |
 | `terrain.mix` | where each ground lies: one rule per ground (`noise`, `slope`, `map`), an optional weight map and moss (below). Absent: the first ground everywhere |
 | `terrain.sand` | optional: bare ground made by the shader, with a crust, gravel, wind ripples and grain. `{ ripples, crust, gravel, grain, patches, damp, glints, wind, ripple, seed, relief, reach, stone }`, each optional (`docs/sand.md`). The scene then has one or two grounds and no `terrain.mix` |
-| `meshes[]` | `{ id: "asset/model", params }`; `params`: `smin`, `smax` (scale), `lean` (0..1 with the ground), `sink` (m), `far` (draw distance, m), `shadow` (shadow distance, m), `thin` (share of `far` where thinning starts), `sway`, `flutter` (wind, m), `through` (light through leaves, 0..1), `cls` (a free label; shade cover counts `canopy` and `mid`) |
+| `meshes[]` | `{ id: "asset/model", params }`; `params`: `smin`, `smax` (scale), `lean` (0..1 with the ground), `sink` (m), `far` (draw distance, m), `shadow` (shadow distance, m), `thin` (share of `far` where thinning starts), `sway`, `flutter` (wind, m), `through` (light through leaves, 0..1), `cls` (a free label; shade cover counts `canopy` and `mid`), `keep` (optional: small plants that stay with the distance, "Plants that stay" below) |
 | `instances[]` | sets, each of one kind (below); an instance names a mesh by its index in `meshes` |
 | `sun` | `{ dir: [x, y, z] toward the sun, color: [r, g, b, sky share] }` |
 | `sky.fog` | fog density, >= 0 |
@@ -110,6 +110,32 @@ The forest page (`src/app/loading.ts`) writes the box every 200 ms. The box and 
 - Mix rules: each ground k > 0 covers the grounds before it by the largest of its terms (`noise`: value noise
   through smoothstep, `slope`: 1 - smoothstep of the normal's up part, `map`: a channel of the weight map).
   Ground 0 lies under everything, and its own terms are not read.
+
+## Plants that stay
+
+A mesh ends at `far`, and its plants thin out over the last part of the way there. For grass and small plants `far` is short, since there are hundreds
+of thousands of them. So from the air the ground was bare. A mesh with `keep` in its `params` stays (`shaders/algorithm/thinning.shade.ts`):
+`{ "start": 40, "most": 2.5, "end": 600 }`.
+
+- Up to `start` metres every plant stands in its own size. Without `start` it is `far` times `thin`, so the picture near the camera is that of a mesh without `keep`.
+- Past `start` the share of the plants that stand is (`start` / d)^2 for a camera that looks down on them. So the number of them on a piece of the
+  picture stays about the same.
+- The plants that stand grow, up to `most` times their size, so that they cover the ground as all of them would. A camera near the ground sees them from the
+  side, where they cover the ground by their height. There the share is (`start` / d)^4 and they do not grow.
+- A plant goes by shrinking over the last fifth of its own way. The last ones go at `end`.
+- `shadow` and `thin` hold for the shadows as before. The indirect light takes each plant in the size that it was placed with.
+
+The kernel `grow` (`shaders/place.shade.ts`) sets the sizes when the camera moves or plants come. All that draws a plant reads that size.
+
+The squares of a `packed` set are fetched within `near` metres of the camera. So the plants that stand farther off than that belong in the far layer.
+`bun tools/keep_plants.ts <scene.json> <out folder> <rules.json>` puts `keep` on the meshes of a class and moves those plants. A mesh without voxels in the cluster store
+should not have `keep`: it has no coarse level.
+
+On a desktop a scene with `keep` has longer cluster lists (`KEPT_CLUSTERS`, `src/units/clusters.ts`). With lists that are too short the cut takes coarser
+levels for all models, the trees too.
+
+The cost in the forest, measured on a desktop: the buffers of the culling grow by 12.2 MB (86.1 to 98.3 MB) and the resident instances by 7.5 MB (1.8 to 9.3 MB).
+The file of the far layer grows from 188 to 902 KB.
 
 ## Limits
 
