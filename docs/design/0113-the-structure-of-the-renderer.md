@@ -588,6 +588,10 @@ its test is the start of the reference. Also, the work on the owner's desktop
 - **Fix, 2026-12-30.** Under load the first images of a material have been read as empty. The mean occlusion of its
   voxels was then 0 for good, so its leaves stayed black in the shade. `engine/src/units/means.ts` takes such a mean
   again. Why the images were read as empty is not known.
+- **Fix, 2026-12-30.** While the volumes were made, a cell of the fine volume took the light of the few cells round
+  it that already knew theirs. Those cells seldom see the sky, so the shade was dark and yellow-green until all blocks
+  were filled. Now such a cell says nothing while more than a tenth of what it takes is unknown (`spread` in
+  `engine/shaders/gi.shade.ts`).
 - **Deviation, 2026-12-29, closed.** The amendment on the ground and its code are one pull request, not two. The change
   is one shader, and the amendment names no other change.
 - **Deviation, closed on 2026-12-29.** Step 3 took five pull requests: #168, #170, #171, #172, and one for

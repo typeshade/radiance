@@ -143,6 +143,8 @@ A frame fills or traces, never both. How much it does follows the measured time 
 - A voxel that was filled after the last round has no light yet. A way that meets it is unknown until the next round, and does not count as black.
 - A way that comes to a block that is not filled is unknown. It does not count as the sky. A cell of the coarse volume takes the mean of its known ways.
 - A cell of the fine volume with more than a tenth of its ways unknown says nothing. The coarse volume stands in for it.
+- The same holds for what a cell of the fine volume takes from the cells round it. The first cells that know their light lie in narrow places
+  and seldom see the sky, so their light alone is too dark.
 - A new placement fills only the blocks round the plants that came, went or moved.
 - The colour of a material comes with its opacity. Without it the material leaves no wall. When it comes, the blocks that were filled without it are filled again, and the ways round them are traced again.
 - The mean colour of a ground fills a block again and traces nothing.
