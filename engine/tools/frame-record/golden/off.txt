@@ -75,7 +75,7 @@ device().create {layout:auto vertex:{module:module(mesh) entryPoint:vs buffers:[
 device().create {layout:auto vertex:{module:module(mesh) entryPoint:vsCard buffers:[]} fragment:{module:module(mesh) entryPoint:fsShadow targets:[]} primitive:{topology:triangle-list cullMode:none} depthStencil:{format:depth32float depthWriteEnabled:true depthCompare:less depthBias:2 depthBiasSlopeScale:2.5}} -> renderPipeline(mesh.vsCard mesh.fsShadow)
 device().create {layout:auto compute:{module:module(cull) entryPoint:cull}} -> computePipeline(cull.cull)
 device().create {layout:auto compute:{module:module(cull) entryPoint:finish}} -> computePipeline(cull.finish)
-device().createBuffer {size:128 usage:136 label:models} -> buffer(models)
+device().createBuffer {size:144 usage:136 label:models} -> buffer(models)
 device().createBuffer {size:1024 usage:72 label:parts} -> buffer(parts)
 queue().writeBuffer buffer(parts), 0, 1024B 90bbed576c7b
 device().createBuffer {size:624 usage:72 label:frame 0} -> buffer(frame 0)
@@ -114,7 +114,7 @@ device().createBuffer {size:136 usage:9 label:counts back} -> buffer(counts back
 device().createBuffer {size:16 usage:516 label:timestamps} -> buffer(timestamps)
 device().createBuffer {size:16 usage:9 label:timestamps back 0} -> buffer(timestamps back 0)
 device().createBuffer {size:16 usage:9 label:timestamps back 1} -> buffer(timestamps back 1)
-queue().writeBuffer buffer(models), 0, 128B 8d0e6a0a2cf1
+queue().writeBuffer buffer(models), 0, 144B 857d3c30a312
 device().createTexture {size:[1 1 1] format:rgba8unorm mipLevelCount:1 label:no tile usage:22} -> texture(no tile)
 queue().writeTexture {texture:texture(no tile) mipLevel:0 origin:[0 0 0]}, 4B 14b83016dc46, {bytesPerRow:4 rowsPerImage:1}, [1 1 1]
 device().createTexture {size:[128 128 1] format:bc1-rgba-unorm mipLevelCount:8 label:colour usage:6} -> texture(colour)#2
@@ -428,7 +428,7 @@ device().createBuffer {size:16 usage:72 label:placing} -> buffer(placing)
 queue().writeBuffer buffer(placing), 0, 16B 219e1a313020
 encoder(place).beginComputePass {} -> computePass()#2
 computePass()#2.setPipeline computePipeline(place.place)
-device().createBindGroup {label:place layout:computePipeline(place.place).layout0 entries:[{binding:0 resource:{buffer:buffer(placing)}} {binding:1 resource:{buffer:buffer(packed)#2}} {binding:2 resource:{buffer:buffer(models)}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:view(texture()#6 {})}]} -> bindGroup(place)
+device().createBindGroup {label:place layout:computePipeline(place.place).layout0 entries:[{binding:0 resource:{buffer:buffer(placing)}} {binding:2 resource:{buffer:buffer(packed)#2}} {binding:3 resource:{buffer:buffer(models)}} {binding:4 resource:{buffer:buffer(instances)#2}} {binding:5 resource:view(texture()#6 {})}]} -> bindGroup(place)
 computePass()#2.setBindGroup 0, bindGroup(place)
 computePass()#2.dispatchWorkgroups 1
 computePass()#2.end 
@@ -455,7 +455,7 @@ device().create {layout:auto compute:{module:module(contact) entryPoint:sunOne}}
 device().createTexture {size:[640 360] format:rgb10a2unorm usage:20 label:picture 0} -> texture(picture 0)
 device().createTexture {size:[160 90] format:rg11b10ufloat usage:20 label:bloom 0} -> texture(bloom 0)
    ... 5 times, with other numbers: 1f7a7b73684e
-queue().writeBuffer buffer(models), 0, 128B 4ebf17891cab
+queue().writeBuffer buffer(models), 0, 144B 4b9d349facd6
 queue().writeBuffer buffer(frame 0), 0, 624B e5dd7328af44
 queue().writeBuffer buffer(frame 1), 0, 624B 3f1a3b75a9eb
 queue().writeBuffer buffer(frame 2), 0, 624B d976105f14c5
@@ -1150,7 +1150,7 @@ buffer(block params)#3.destroy
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 -- frame 4
-queue().writeBuffer buffer(models), 0, 128B 29c7410df041
+queue().writeBuffer buffer(models), 0, 144B 3f7200d4b396
 queue().writeBuffer buffer(frame 0), 0, 624B 731f3fc61a7f
 queue().writeBuffer buffer(frame 1), 0, 624B 51d46d7a3bec
 queue().writeBuffer buffer(frame 2), 0, 624B bf972d13350b

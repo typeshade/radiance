@@ -163,7 +163,14 @@ export interface ModelParams {
   readonly through: number;
   /** how much of the sky the crown hides from the ground under it, 0..1 (absent: 0) */
   readonly cover?: number;
+  /** the plants thin out with the distance and those that stay grow, in place of all of them ending at `far` (shaders/algorithm/thinning.shade.ts):
+   *  start: metres to where every one stands in its own size (absent: far x thin), most: how many times its size one grows to at most, end: metres where the last one goes */
+  readonly keep?: { readonly start?: number; readonly most: number; readonly end: number };
 }
+/** the distance past which no plant of a model is drawn */
+export const drawnTo = (P: ModelParams): number => P.keep ? P.keep.end : P.far;
+/** the distance from which a model with `keep` thins out */
+export const thinsFrom = (P: ModelParams): number => P.keep?.start ?? P.far * P.thin;
 
 export interface PlantFileRec extends FileRec {
   readonly count: number;
