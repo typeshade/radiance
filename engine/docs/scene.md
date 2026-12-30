@@ -231,8 +231,9 @@ What the engine does with it:
 
 `textures: { "index": "<path>", "slots": <n> }` names the index of a store of texture tiles (`tex.json`, format
 `engine-tiles/1`, `docs/convert.md` "The textures of the rocks"). The path is relative to the scene file. A model from
-cluster pages whose asset is in the index takes its colour, normal and occlusion from the tiles. The images of its material are
-then not read. An asset that is not in the index keeps its material.
+cluster pages whose asset is in the index takes its colour, normal and occlusion from the tiles. An asset that is not in the index keeps
+its material. Of an opaque material that only such models show, the page fetches the first image and no larger one and no detail record.
+The tiles of an asset are one picture. So an asset whose opaque parts have two materials cannot have tiles.
 
 `tint` gives an asset another colour: `{ "<asset>": [red, green, blue, saturation, even] }`. The saturation works first and 1 leaves it as it is.
 Then each channel `v` (linear light) becomes `v k / (1 + v (k - 1))` with its gain `k`. This keeps black and white. The gains are 0.05 to 20
