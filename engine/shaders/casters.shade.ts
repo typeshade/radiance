@@ -140,7 +140,8 @@ export function casters(gid: builtin<"global_invocation_id">): void {
   let free = 0.;
   for (let m: u32 = 0; m < 4; m++) {
     const to = mapOf(m);
-    const corner = u32(to.w);
+    // (the near maps are the layers 0, 2, 3 and 4. A layer keeps its corner, so a new map in one of them changes no other)
+    const corner = u32(max(to.w - 1., 0.));
     for (let k: u32 = 0; k < 4; k++) {
       const z = depthAt(from + vec2(f32((k & 1) * 2 + (corner & 1)), f32((k >> 1) * 2 + ((corner >> 1) & 1))), to);
       const up = (0.5 - z) / beam.metre;
