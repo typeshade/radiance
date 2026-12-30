@@ -1,4 +1,4 @@
-// The means that a kernel takes once of the images of a material (units/clusters.ts, units/gi-means.ts). Under load the images have been read as
+// The means that a kernel takes once of the images of a material (units/clusters.ts). Under load the images have been read as
 // empty, so the mean was 0 and the voxels of the leaves stayed black in the shade. The kernel leaves a 0 in the last number of a mean that it could
 // not take, and its reader goes on with the usual value. The number is read back, and such a mean is taken again some frames later.
 import type { EngineGpu } from '../gpu/device.ts';
@@ -15,8 +15,6 @@ export class Means<K> {
   /** means that wait to be taken again */
   #missing = 0;
   #back: Buf | null = null; #busy = false; #frame = 0; #next = Infinity;
-  /** means taken again so far */
-  repeats = 0;
   constructor(readonly eg: Pick<EngineGpu<'texprep'>, 'buffer' | 'work'>, readonly owner: string, /** the means a frame may ask for */ readonly room: number) {}
 
   /** a frame begins. True: look which means are wanted now */
@@ -28,7 +26,7 @@ export class Means<K> {
     return from <= this.#frame;
   }
   /** the mean is known: nobody asks for it again */
-  done(key: K): void { if ((this.#from.get(key) ?? Infinity) !== Infinity) { this.#missing--; this.repeats++; } this.#from.set(key, Infinity); }
+  done(key: K): void { if ((this.#from.get(key) ?? Infinity) !== Infinity) this.#missing--; this.#from.set(key, Infinity); }
   /** the kernel wrote this mean (four numbers from byte `at` of `from`) */
   ask(work: Commands, key: K, from: Buf, at: number): void {
     this.#back ??= this.eg.buffer(this.room * 16, BUF.COPY_DST | BUF.MAP_READ, 'readback', this.owner, 'means back');

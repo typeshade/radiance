@@ -957,7 +957,7 @@ device().createBuffer {size:768 usage:72 label:gi runs} -> buffer(gi runs)
 queue().writeBuffer buffer(gi runs), 0, 768B 834ecbb9c4fc
 device().createBuffer {size:1024 usage:72 label:gi mean runs} -> buffer(gi mean runs)
 device().createBuffer {size:2162688 usage:136 label:gi splats} -> buffer(gi splats)
-device().createBuffer {size:64 usage:140 label:gi materials} -> buffer(gi materials)
+device().createBuffer {size:64 usage:136 label:gi materials} -> buffer(gi materials)
 device().createBuffer {size:8388608 usage:136 label:gi voxels} -> buffer(gi voxels)
 device().createBuffer {size:8388608 usage:136 label:gi voxel light} -> buffer(gi voxel light)
 device().createBuffer {size:262144 usage:136 label:gi bricks} -> buffer(gi bricks)
@@ -1746,8 +1746,6 @@ encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 24
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 240, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 752, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 656, 8
-device().createBuffer {size:64 usage:9 label:means back} -> buffer(means back)
-encoder().copyBufferToBuffer buffer(material mean), 0, buffer(means back), 0, 16
 encoder().beginComputePass {} -> computePass()#3
 computePass()#3.setPipeline computePipeline(clusters.mean)
 device().createBindGroup {label: layout:computePipeline(clusters.mean).layout0 entries:[{binding:27 resource:view(texture(colour)#3 {})} {binding:28 resource:view(texture(nra)#3 {})} {binding:29 resource:view(texture(ro)#2 {})} {binding:30 resource:{buffer:buffer(material mean)}}]} -> bindGroup(computePipeline(clusters.mean).layout0)#2
@@ -1756,7 +1754,6 @@ computePass()#3.dispatchWorkgroups 1
 computePass()#3.end 
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(cluster parts), 1264, 8
 encoder().copyBufferToBuffer buffer(material mean), 0, buffer(vis parts), 1072, 8
-encoder().copyBufferToBuffer buffer(material mean), 0, buffer(means back), 16, 16
 device().createBuffer {size:3684 usage:140 label:visibility tiles 0} -> buffer(visibility tiles 0)
 device().createBuffer {size:3684 usage:140 label:visibility tiles 1} -> buffer(visibility tiles 1)
 device().createBuffer {size:16777216 usage:136 label:visibility buffer} -> buffer(visibility buffer)
@@ -2048,9 +2045,6 @@ device().createBindGroup {label:gi mean layout:computePipeline(gi.mean).layout0 
 computePass(gi means).setBindGroup 0, bindGroup(gi mean)#2
 computePass(gi means).dispatchWorkgroups 1
 computePass(gi means).end 
-device().createBuffer {size:64 usage:9 label:means back} -> buffer(means back)#2
-encoder().copyBufferToBuffer buffer(gi materials), 32, buffer(means back)#2, 0, 16
-encoder().copyBufferToBuffer buffer(gi materials), 48, buffer(means back)#2, 16, 16
 device().createBindGroup {label:gi splat layout:computePipeline(gi.splat).layout0 entries:[{binding:1 resource:{buffer:buffer(gi place)}} {binding:2 resource:{buffer:buffer(gi runs) offset:0 size:16}} {binding:3 resource:{buffer:buffer(instances)#2}} {binding:4 resource:{buffer:buffer(vis parts)}} {binding:5 resource:{buffer:buffer(pages chunk)}} {binding:6 resource:{buffer:buffer(gi jobs)}} {binding:7 resource:{buffer:buffer(part instances)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:11 resource:{buffer:buffer(gi materials)}}]} -> bindGroup(gi splat)
 device().createBindGroup {label:gi ground layout:computePipeline(gi.ground).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:4 resource:{buffer:buffer(vis parts)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:11 resource:{buffer:buffer(gi materials)}} {binding:38 resource:view(texture()#6 {})}]} -> bindGroup(gi ground)
 device().createBindGroup {label:gi resolve layout:computePipeline(gi.resolve).layout0 entries:[{binding:0 resource:{buffer:buffer(gi values)}} {binding:1 resource:{buffer:buffer(gi place)}} {binding:8 resource:{buffer:buffer(gi blocks)}} {binding:9 resource:{buffer:buffer(gi splats)}} {binding:12 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:16 resource:{buffer:buffer(gi bricks)}} {binding:38 resource:view(texture()#6 {})}]} -> bindGroup(gi resolve)
@@ -2522,22 +2516,18 @@ encoder(read counts).copyBufferToBuffer buffer(args 2), 0, buffer(counts back), 
 encoder(read counts).finish  -> commands()#2
 queue().submit [commands()#2]
 buffer(counts back).mapAsync 1
-buffer(means back).mapAsync 1
 buffer(wanted back 0).mapAsync 1
 buffer(gi state back 0).mapAsync 1
 buffer(gi timestamps back 0).mapAsync 1
-buffer(means back)#2.mapAsync 1
 buffer(contact timestamps back 0).mapAsync 1
 buffer(casters timestamps back 0).mapAsync 1
 buffer(air timestamps back 0).mapAsync 1
 buffer(needs back 0).unmap 
 buffer(timestamps back 0).unmap 
 buffer(counts back).unmap 
-buffer(means back).unmap 
 buffer(wanted back 0).unmap 
 buffer(gi state back 0).unmap 
 buffer(gi timestamps back 0).unmap 
-buffer(means back)#2.unmap 
 buffer(contact timestamps back 0).unmap 
 buffer(casters timestamps back 0).unmap 
 buffer(air timestamps back 0).unmap 

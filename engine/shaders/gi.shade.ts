@@ -120,8 +120,7 @@ function planeOf(a: u32): f32 {
   return (f32(bits(a, 26, 4)) - 7.5) * 0.11;
 }
 
-// ---- the mean colour of a material: its image at a level of about 32 texels a side, by its opacity. run.a: x the place in mats, y 1 a ground (its layer in z).
-// An image that is all black was read as empty: the record stays 0, as before the image came, and the host takes the mean again (units/means.ts)
+// ---- the mean colour of a material: its image at a level of about 32 texels a side, by its opacity. run.a: x the place in mats, y 1 a ground (its layer in z)
 @compute([1, 1, 1])
 export function mean(): void {
   let c = vec3(0.);
@@ -139,7 +138,7 @@ export function mean(): void {
       o = o + t.a;
     }
   }
-  mats[run.a.x] = vec4(c / max(o, 0.001), select(0., o / 256., c.x + c.y + c.z > 0.));
+  mats[run.a.x] = vec4(c / max(o, 0.001), o / 256.);
 }
 
 // ---- before a block is filled, and when it holds nothing any more
