@@ -2053,7 +2053,7 @@ device().createBindGroup {label:gi next layout:computePipeline(giplan.next).layo
 device().createBindGroup {label:gi wipe layout:computePipeline(gi.wipe).layout0 entries:[{binding:12 resource:{buffer:buffer(gi voxels)}} {binding:14 resource:{buffer:buffer(gi voxel light)}} {binding:16 resource:{buffer:buffer(gi bricks)}} {binding:20 resource:{buffer:buffer(gi cells)}} {binding:24 resource:{buffer:buffer(gi other ways)}} {binding:26 resource:{buffer:buffer(gi mends)}} {binding:32 resource:{buffer:buffer(gi wipes)}}]} -> bindGroup(gi wipe)
 device().createBindGroup {label:gi empty layout:computePipeline(gi.empty).layout0 entries:[{binding:33 resource:{buffer:buffer(gi splats)}}]} -> bindGroup(gi empty)
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
-queue().writeBuffer buffer(gi ask), 0, 96B 9db2a8ed8b56
+queue().writeBuffer buffer(gi ask), 0, 96B e663ef4f021e
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
 computePass(gi plan).setPipeline computePipeline(giplan.follow)
 computePass(gi plan).setBindGroup 0, bindGroup(gi follow)
@@ -4051,7 +4051,7 @@ bundleEncoder(clusters 1 shadow 0 true false)#2.finish  -> bundle()#7
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
-queue().writeBuffer buffer(gi ask), 0, 96B 2ef88b9e8a7e
+queue().writeBuffer buffer(gi ask), 0, 96B 6b050eb87aa0
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
 computePass(gi plan).setPipeline computePipeline(giplan.follow)
 computePass(gi plan).setBindGroup 0, bindGroup(gi follow)
@@ -5042,7 +5042,7 @@ renderPass().draw 3
 renderPass().executeBundles [bundle()#7]
 renderPass().end 
 queue().writeBuffer buffer(gi values), 0, 144B 2e9ac44b70ae
-queue().writeBuffer buffer(gi ask), 0, 96B 6cbfac733322
+queue().writeBuffer buffer(gi ask), 0, 96B 5ccacd599cfc
 encoder().beginComputePass {label:gi plan timestampWrites:{querySet:querySet()#2 beginningOfPassWriteIndex:0 endOfPassWriteIndex:1}} -> computePass(gi plan)
 computePass(gi plan).setPipeline computePipeline(giplan.follow)
 computePass(gi plan).setBindGroup 0, bindGroup(gi follow)

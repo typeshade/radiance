@@ -60,7 +60,7 @@ export class GiLight {
   /** a frame fills or traces, never both: each has its own pace */
   readonly #pace = [new Pace(), new Pace()] as const;
   /** the other ways come beside the light of a frame, and nobody waits for them. A block with all its cells is an eighth of a unit */
-  readonly #calm = new Pace(0.55, 0.125, 0.03, 3, 0.03);
+  readonly #calm = new Pace(0.55, 0.25, 0.03, 3, 0.03);
   readonly tune: GiTune = { off: 0.6, back: 0.92, tight: 0.8 };
   #live = false;
   #pipes!: Pipes;

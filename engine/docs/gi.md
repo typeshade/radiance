@@ -108,14 +108,14 @@ A cell keeps what its 32 ways meet, and the 32 ways are always the same. So the 
 
 Nearly all of the error is in how much of the sky a cell sees. That depends on the place alone and holds under every sun. So a cell looks along some sets of 32 other ways one time (kernel `finer`), and what they say of the sky is kept.
 
-- **Which cells.** Only a cell that a surface reads: a wall lies in it, next to it, or two cells off along an axis. The air and the leaves keep 32 ways. `finer` counts these cells for each block first. A layer of a block without such a cell takes no time.
+- **Which cells.** Only a cell that a plain surface reads: a wall with one normal lies in it, next to it, or two cells off along an axis. The air, the leaves, the twigs and thin plates keep 32 ways. `finer` counts these cells for each block first. A layer of a block without such a cell takes no time.
 - **How many sets.** 4 for a cell of 0.5 m and 8 for a cell of 2 m.
 - **When.** In each frame that fills and traces nothing, once the light shows. The near blocks come first, and a block takes one set in a frame.
 - **How the light takes them.** The buffer `more` holds what the sets of a cell say beyond its 32 ways. The buffer `mend` holds how much of that the light has taken. Each has 8 bytes a cell (`shaders/lib-gifine.shade.ts`).
 - **The steps.** At rest four frames take sets, then one gathers the light of the cells and one spreads it. Each such step goes 0.15 of the way that is left (`EASE`). After the last set 8 steps go the rest. So the picture gets better from the first second on, with no jump.
 - **Another sun** asks for no set. The rounds of the light are all that it takes.
 - **Another block.** When something comes or goes, only the blocks next to it begin again. After a change farther off, a cell traces its 32 ways again and its sets count on.
-- **The pace.** The sets have a pace of their own, by the time of the pass `trace` in the frames that take some. The aim is 0.55 ms, and one block is the least. A frame before the first measured time takes one block.
+- **The pace.** The sets have a pace of their own, by the time of the pass `trace` in the frames that take some. The aim is 0.55 ms, and one block is the least. Before the first measured time, and on a GPU that gives none, a frame takes two full blocks.
 - `atRest` waits for the sets. `even` is true as soon as the rounds are done, and the loading box of the page waits for that alone.
 
 The test `src/units/gi-ground.test.ts` runs the shader's own code over a made dense wood, against 1,024 ways a cell. The error is the standard deviation of the ratio.
@@ -127,7 +127,7 @@ The test `src/units/gi-ground.test.ts` runs the shader's own code over a made de
 
 What is left comes from the bounced light, which keeps its 32 ways. With 8 sets for all cells, and the bounced light in them, the error was 2.8 % and 3.1 %. That took 10 blocks a frame over 415 frames on an RTX 2080, after each step of the sun. The frames had 1.25 ms at the middle and 2.4 ms at the highest 5 %.
 
-**The work now**, reckoned for a made wood with trunks. A full block is one set for its 512 cells, and takes about 0.125 ms on the RTX 2080:
+**The work now**, reckoned for a made wood with trunks. In a cave every block has walls, and there it can be up to 3,072 full blocks, against 4,096 before. A full block is one set for its 512 cells, and takes about 0.125 ms on the RTX 2080:
 
 | | before | now |
 |---|---|---|

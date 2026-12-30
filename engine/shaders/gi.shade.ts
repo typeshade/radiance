@@ -91,7 +91,7 @@ const HIT: u32 = 4194304;    // rays: 1 << 22 a voxel (its place below), 1 << 23
 const SKY: u32 = 8388608;
 const BACK: u32 = 16777216;  // the back of a wall
 const NEW: u32 = 4160749568; // lamp: a voxel that was filled after the last round of the light. It reads as black, and black has another code
-const WALLS: u32 = 13;       // cells: the bit of an open cell that a wall runs through it. (It would say that the cell sees itself)
+const WALLS: u32 = 13;       // cells: the bit of an open cell that a wall with one normal runs through it. (It would say that the cell sees itself)
 const FRESH: u32 = 512;      // blocks: no way was traced at this place before
 const SHUT: u32 = 1;         // cells: traced, and it lies in a wall, in the rock or under the ground. 0: nobody has looked, or nothing is near
 const DIM: u32 = 12582912;   // HIT and SKY: it came to a block that is not filled yet, so nobody knows what it meets
@@ -628,12 +628,13 @@ export function trace(wid: builtin<"workgroup_id">, lid: builtin<"local_invocati
     if (open && i != WALLS) { sees = sees | (u32(1) << i); }
   }
   for (let i: u32 = 0; i < 8; i++) {
-    if (isWall(vol[voxelAt(lv, v0 + vec3i(cubePlace(i, 1)))])) { sees = sees | (u32(1) << WALLS); }
+    if (isPlane(vol[voxelAt(lv, v0 + vec3i(cubePlace(i, 1)))])) { sees = sees | (u32(1) << WALLS); }
   }
   cellW[at] = 2147483648 | sees | (u32(round(leaves / max(met, 1.) * 15.)) << 27);
 }
 
-// whether a surface reads the light of the cell c: it lies in it, next to it or two cells off along an axis
+// Whether a plain surface reads the light of the cell c: it lies in it, next to it or two cells off along an axis. The twigs of a crown are walls
+// with no one normal, and among them no error shows
 function isOfUse(lv: u32, c: vec3<i32>): bool {
   for (let i: u32 = 0; i < 33; i++) {
     const o = select(vec3<i32>(i32(i % 3), i32((i / 3) % 3), i32(i / 9)) - 1, vec3i(cubePlace(u32(1) << (i % 3), 1)) * select(i32(-2), i32(2), i > 29), i > 26);
