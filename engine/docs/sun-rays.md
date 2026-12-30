@@ -114,7 +114,7 @@ Wind: from frame to frame, with a camera that stands still. Walk: 0.6 m/s with t
 
 At the trunk the cone was measured first, while the light in the air still changed, so its walk holds that too. The same measurement of `192dcb3` gave 0.33 and 0.08 %.
 
-A walk is a little less still than with the history of the soft filter. The rest is at the rims of plants.
+A walk is less still than with the history of the soft filter, in the glade the most. The rest is at the rims of plants.
 At rest with no wind 0.02 % or less change by 8 levels.
 
 ### The time
